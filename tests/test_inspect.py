@@ -47,14 +47,6 @@ busybox:
   meta-core                          1.36.1
 """
 
-_GETVAR_PATHS_OK = """\
-WORKDIR="/build/tmp/work/aarch64-poky-linux/busybox/1.36.1-r0"
-S="/build/tmp/work/aarch64-poky-linux/busybox/1.36.1-r0/busybox-1.36.1"
-B="/build/tmp/work/aarch64-poky-linux/busybox/1.36.1-r0/build"
-D="/build/tmp/work/aarch64-poky-linux/busybox/1.36.1-r0/image"
-T="/build/tmp/work/aarch64-poky-linux/busybox/1.36.1-r0/temp"
-"""
-
 _ENV_OK = """\
 PN="busybox"
 PV="1.36.1"

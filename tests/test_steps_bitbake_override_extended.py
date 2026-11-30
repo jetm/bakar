@@ -23,7 +23,6 @@ and the on-disk fixtures live under ``tmp_path``.
 from __future__ import annotations
 
 import os
-import subprocess
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
@@ -77,10 +76,6 @@ def _write_bsp_bitbake(cfg: BuildConfig, version: str) -> Path:
     init_py.parent.mkdir(parents=True, exist_ok=True)
     init_py.write_text(f'__version__ = "{version}"\n', encoding="utf-8")
     return bsp_bitbake
-
-
-def _fake_git_ok(stdout: str = "") -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess(args=["git"], returncode=0, stdout=stdout, stderr="")
 
 
 # ---------------------------------------------------------------------------

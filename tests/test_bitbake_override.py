@@ -70,11 +70,6 @@ def _bsp_bitbake_relpath(family: str) -> tuple[str, ...]:
     return ("sources", "poky", "bitbake")
 
 
-def _expected_symlink(family: str) -> str:
-    """Relative target from BSP-bundled bitbake's parent to upstream-bitbake."""
-    return "../upstream-bitbake" if family == "ti" else "../../upstream-bitbake"
-
-
 def _make_bsp_tree(workspace: Path, family: str, version: str) -> Path:
     """Build a minimal BSP-bundled bitbake tree with a version stamp.
 
