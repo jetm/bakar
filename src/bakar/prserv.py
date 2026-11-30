@@ -400,11 +400,6 @@ def central_listening(host: str, port: int = CENTRAL_DEFAULT_PORT, *, timeout: f
     return central_service.is_listening(host, port, timeout=timeout)
 
 
-def central_service_argv(binary: str, *, bind: str, database: str) -> list[str]:
-    """argv to start the avocado-prserv Rust service against ``database``."""
-    return central_service.service_argv(binary, bind=bind, database=database)
-
-
 def central_ensure_running(
     *,
     binary: str,
