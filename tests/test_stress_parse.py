@@ -66,13 +66,6 @@ def _cfg(workspace: Path, family: str = "nxp") -> BuildConfig:
     )
 
 
-def _bsp_stub() -> MagicMock:
-    """Bare BspModel placeholder; stress_parse never reads its fields."""
-    bsp = MagicMock()
-    bsp.family = "nxp"
-    return bsp
-
-
 def _patch_run_shell_capture(monkeypatch: pytest.MonkeyPatch, payloads: list[str]) -> list[dict]:
     """Replace run_shell_capture with a stub that writes ``payloads[i]`` to disk.
 
