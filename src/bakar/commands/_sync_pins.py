@@ -251,11 +251,6 @@ def _dry_run_verdicts(
     return verdicts
 
 
-def dry_run_lines(entries: list[PinnedRepo], facts: list[RepoFacts], rejected: dict[int, str]) -> list[str]:
-    """One line per pinned repository saying what a sync would do with it."""
-    return [line for line, _settled in _dry_run_verdicts(entries, facts, rejected)]
-
-
 def _probe(target: _Target) -> list[RepoFacts]:
     from bakar.steps import pin_probe
 

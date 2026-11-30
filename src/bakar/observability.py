@@ -153,10 +153,6 @@ class RunLogger:
         return self.run_dir / "env.txt"
 
     @property
-    def error_report_path(self) -> Path:
-        return self.run_dir / "error-report.json"
-
-    @property
     def eventlog_path(self) -> Path:
         return self.run_dir / "bitbake_eventlog.json"
 

@@ -32,8 +32,6 @@ from bakar.observability import iter_run_events, last_run_event
 
 _IS_ACTIVE_TIMEOUT = 5
 
-STATES = ("starting", "running", "succeeded", "failed", "unknown")
-
 
 @dataclass(frozen=True)
 class StatusRecord:
