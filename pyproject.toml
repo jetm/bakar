@@ -52,7 +52,7 @@ dev = [
   "pytest-timeout",
   "pytest-xdist",
   "ruff>=0.16",
-  "ty>=0.0.104",
+  "ty>=1.0.0",
 ]
 
 [build-system]
@@ -180,11 +180,9 @@ known-first-party = ["bakar"]
 "tests/test_getvar.py" = ["PLR0913"]
 
 [tool.ty.rules]
-# Still noisy under gradual typing; src reports nothing under the rules
-# removed from this table, so only these three remain ignored.
-invalid-argument-type = "ignore"
-invalid-assignment = "ignore"
-invalid-explicit-return = "ignore"
+# A `# ty: ignore[...]` that no longer matches a diagnostic hides nothing and
+# misleads the next reader, so fail on it. ty only warns by default.
+unused-ignore-comment = "error"
 
 [tool.uv]
 package = true
