@@ -51,7 +51,7 @@ def _cfg(**over: Any) -> BuildConfig:
         "dl_dir": "/cache/downloads",
     }
     base.update(over)
-    return BuildConfig(**base)  # type: ignore[arg-type]
+    return BuildConfig(**base)
 
 
 def _blocked_check(cfg: BuildConfig) -> CheckResult:

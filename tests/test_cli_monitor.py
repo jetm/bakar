@@ -888,7 +888,7 @@ def test_recent_kas_errors_split_multibyte_first_line_reads_each_byte_once(tmp_p
             return chunk
 
     class _CountingPath(type(kas_log)):  # ty: ignore[unsupported-base]
-        def open(self, *_a, **_kw):  # type: ignore[override]
+        def open(self, *_a, **_kw):
             return _CountingReader(io.FileIO(str(self), "rb"))
 
     expected = _full_recent_errors(body)

@@ -143,7 +143,7 @@ def test_hashequiv_overlay_deduped_when_user_passes_it(
 
     recorded: list[list] = []
 
-    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):  # type: ignore[no-untyped-def]
+    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):
         recorded.append(list(extra_overlays or []))
         return 0
 
@@ -177,7 +177,7 @@ def test_hashequiv_overlay_not_appended_when_use_hashequiv_false(
 
     recorded: list[list] = []
 
-    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):  # type: ignore[no-untyped-def]
+    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):
         recorded.append(list(extra_overlays or []))
         return 0
 
@@ -275,7 +275,7 @@ def test_target_option_threads_into_build_context(
     """`--target` reaches the KasBuildContext handed to run_build."""
     recorded: list[str | None] = []
 
-    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):  # type: ignore[no-untyped-def]
+    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):
         recorded.append(ctx.target)
         return 0
 
@@ -296,7 +296,7 @@ def test_target_absent_defaults_to_none_in_context(
     """Without --target, KasBuildContext.target is None - build the YAML's own target."""
     recorded: list[str | None] = []
 
-    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):  # type: ignore[no-untyped-def]
+    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):
         recorded.append(ctx.target)
         return 0
 
@@ -396,7 +396,7 @@ def test_dry_run_script_does_not_invoke_run_build(
 
     build_calls: list[object] = []
 
-    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):  # type: ignore[no-untyped-def]
+    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):
         build_calls.append(ctx)
         return 0
 
@@ -453,7 +453,7 @@ def _stub_preset_loader(monkeypatch: pytest.MonkeyPatch, presets: list) -> None:
     """
 
     def fake_load_presets_safe() -> None:
-        _state._PRESETS = presets  # type: ignore[assignment]
+        _state._PRESETS = presets
 
     monkeypatch.setattr(_state, "_load_presets_safe", fake_load_presets_safe)
     monkeypatch.setattr(_state, "_PRESETS", presets, raising=False)
@@ -471,20 +471,20 @@ def _stub_dispatchers(monkeypatch: pytest.MonkeyPatch) -> dict:
 
     captured: dict = {"bsp_dispatch": [], "yaml_dispatch": [], "run_build": []}
 
-    def fake_dispatch_bsp(manifest):  # type: ignore[no-untyped-def]
+    def fake_dispatch_bsp(manifest):
         captured["bsp_dispatch"].append(manifest)
         bsp = get_model("nxp")
         return ("nxp", bsp)
 
-    def fake_dispatch_yaml(yaml_path):  # type: ignore[no-untyped-def]
+    def fake_dispatch_yaml(yaml_path):
         captured["yaml_dispatch"].append(yaml_path)
         return ("generic", None)
 
-    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):  # type: ignore[no-untyped-def]
+    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):
         captured["run_build"].append(ctx)
         return 0
 
-    def fake_detect(cfg):  # type: ignore[no-untyped-def]
+    def fake_detect(cfg):
         # Return a fully-initialized state so no sync/setup-env/gen-kas steps run.
         return WorkspaceState(
             bsp_family="nxp",
@@ -572,7 +572,7 @@ def test_preset_explicit_image_overrides_preset(
 
     original_resolve = config_mod.resolve
 
-    def capturing_resolve(request):  # type: ignore[no-untyped-def]
+    def capturing_resolve(request):
         cfg = original_resolve(request)
         resolved_configs.append(cfg)
         return cfg
@@ -612,11 +612,11 @@ def test_preset_dispatch_bbsetup_uses_dispatch_from_yaml(
     yaml_dispatched: list = []
     bsp_dispatched: list = []
 
-    def fake_dispatch_yaml(yaml_path):  # type: ignore[no-untyped-def]
+    def fake_dispatch_yaml(yaml_path):
         yaml_dispatched.append(yaml_path)
         return ("generic", None)
 
-    def fake_dispatch_bsp(manifest):  # type: ignore[no-untyped-def]
+    def fake_dispatch_bsp(manifest):
         bsp_dispatched.append(manifest)
         from bakar.bsp_model import get_model
 
@@ -658,7 +658,7 @@ def test_nxp_preset_output_path_contains_manifest_version(
     resolved_workspaces: list = []
     original_resolve = config_mod.resolve
 
-    def capturing_resolve(request):  # type: ignore[no-untyped-def]
+    def capturing_resolve(request):
         resolved_workspaces.append(request.workspace)
         return original_resolve(request)
 
@@ -721,7 +721,7 @@ def _stub_single_release_runner(monkeypatch: pytest.MonkeyPatch, *, fail_index: 
 
     call_indices: list[int] = []
 
-    def fake_run_single(preset, spec_index, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_run_single(preset, spec_index, **kwargs):
         call_indices.append(spec_index)
         return 1 if spec_index == fail_index else 0
 
@@ -836,7 +836,7 @@ def test_multi_release_bbsetup_distinct_output_dirs(
     # Capture the output subdirs computed for each release.
     captured_subdirs: list[str] = []
 
-    def capturing_runner(active_preset, spec_index, **kwargs):  # type: ignore[no-untyped-def]
+    def capturing_runner(active_preset, spec_index, **kwargs):
         captured_subdirs.append(compose_preset_output_path(active_preset, spec_index))
         return 0
 
@@ -876,7 +876,7 @@ def test_multi_release_ctx_carries_every_flag_unchanged(
 
     captured: list[object] = []
 
-    def capturing_runner(active_preset, spec_index, **kwargs):  # type: ignore[no-untyped-def]
+    def capturing_runner(active_preset, spec_index, **kwargs):
         captured.append(kwargs["ctx"])
         return 0
 
@@ -1012,7 +1012,7 @@ def test_release_ctx_sets_only_the_flag_passed(
 
     captured: list[object] = []
 
-    def capturing_runner(active_preset, spec_index, **kwargs):  # type: ignore[no-untyped-def]
+    def capturing_runner(active_preset, spec_index, **kwargs):
         captured.append(kwargs["ctx"])
         return 0
 
@@ -1104,10 +1104,10 @@ def test_run_build_writes_then_removes_build_pid(
     """
     calls: list[tuple[str, int]] = []
 
-    def rec_write(run_dir, pgid):  # type: ignore[no-untyped-def]
+    def rec_write(run_dir, pgid):
         calls.append(("write", pgid))
 
-    def rec_remove(run_dir):  # type: ignore[no-untyped-def]
+    def rec_remove(run_dir):
         calls.append(("remove", 0))
 
     monkeypatch.setattr(step_kas.build_stop, "write_pid", rec_write)
@@ -1215,7 +1215,7 @@ def test_capture_graph_defaults_on_for_a_byo_build(
     _stub_user_config_loader(monkeypatch, hashserv=False)
     seen: list[bool] = []
 
-    def fake_run_build(ctx, **_kw):  # type: ignore[no-untyped-def]
+    def fake_run_build(ctx, **_kw):
         seen.append(ctx.cfg.capture_graph)
         return 0
 
@@ -1242,7 +1242,7 @@ def test_no_capture_graph_reaches_the_byo_build_config(
     _stub_user_config_loader(monkeypatch, hashserv=False)
     seen: list[bool] = []
 
-    def fake_run_build(ctx, **_kw):  # type: ignore[no-untyped-def]
+    def fake_run_build(ctx, **_kw):
         seen.append(ctx.cfg.capture_graph)
         return 0
 

@@ -89,7 +89,7 @@ class _PopenRecorder:
 
     @property
     def env(self) -> dict[str, str]:
-        return self.calls[0][1]["env"]  # type: ignore[return-value]
+        return self.calls[0][1]["env"]
 
 
 class _FakeLogger:

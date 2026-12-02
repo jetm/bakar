@@ -71,8 +71,8 @@ class Host:
         ws = self.world.workspace
         self.bblayers = ws / "build-qemux86-64" / "build" / "conf" / "bblayers.conf"
         # The fake cfg stands in for what the real resolution returns for the recorded workspace and kas file.
-        self.world.cfg.bblayers_conf = self.bblayers  # type: ignore[attr-defined]
-        self.world.cfg.bsp_bitbake_path = tmp_path / "no-bitbake"  # type: ignore[attr-defined]
+        self.world.cfg.bblayers_conf = self.bblayers
+        self.world.cfg.bsp_bitbake_path = tmp_path / "no-bitbake"
         self.resolved: list[tuple[Path, Path, str | None, str | None]] = []
         self.provider_calls: list[list[str]] = []
         testdata = self.deploy_root / "images" / "qemux86-64" / "avocado-qemux86-64.testdata.json"
@@ -122,7 +122,7 @@ class Host:
         return describe.DescribeDeps(
             run_dir_for_run=self.lookup,
             lock_probe=self.probe,  # ty: ignore[invalid-argument-type]
-            resolve_cfg=self.resolve_cfg,  # type: ignore[arg-type]
+            resolve_cfg=self.resolve_cfg,
             resolve_provider=self.resolve_provider,
         )
 
@@ -558,7 +558,7 @@ def test_bitbake_commit_is_the_full_commit_of_the_bitbake_directory(host: Host, 
     (bitbake / "lib" / "bb").mkdir(parents=True)
     (bitbake / "lib" / "bb" / "__init__.py").write_text('__version__ = "2.8.0"\n')
     head = git_repo(bitbake)
-    host.world.cfg.bsp_bitbake_path = bitbake  # type: ignore[attr-defined]
+    host.world.cfg.bsp_bitbake_path = bitbake
     doc = host.describe()
     assert doc.bitbake_commit == head
     assert FULL_COMMIT.fullmatch(head)

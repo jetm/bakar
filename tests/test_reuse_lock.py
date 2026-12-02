@@ -149,7 +149,7 @@ def _cfg(tmp_path: Path) -> tuple[BuildConfig, Path, Path]:
     kas_yaml.write_text("header:\n  version: 16\n", encoding="utf-8")
     cfg = BuildConfig(
         workspace=tmp_path,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="generic",
         distro="generic",
         image="generic",

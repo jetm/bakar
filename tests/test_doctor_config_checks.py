@@ -35,7 +35,7 @@ def _cfg(**over: Any) -> BuildConfig:
         "kas_container_image": "img:latest",
     }
     base.update(over)
-    return BuildConfig(**base)  # type: ignore[arg-type]
+    return BuildConfig(**base)
 
 
 def _no_probe(*_a: Any, **_k: Any) -> bool:

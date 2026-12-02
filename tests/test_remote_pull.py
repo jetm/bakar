@@ -905,7 +905,7 @@ def test_an_interrupt_while_waiting_stops_and_reaps_the_child(monkeypatch: pytes
     started: list[subprocess.Popen[bytes]] = []
     real_popen = subprocess.Popen
 
-    class InterruptedOnce(real_popen):  # type: ignore[misc, valid-type]
+    class InterruptedOnce(real_popen):
         interrupted = False
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:

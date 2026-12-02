@@ -36,7 +36,7 @@ def generic_yaml(tmp_path: Path) -> Path:
 def launched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], Path]]:
     calls: list[tuple[list[str], Path]] = []
 
-    def fake(argv, cwd) -> NoReturn:  # type: ignore[no-untyped-def]
+    def fake(argv, cwd) -> NoReturn:
         calls.append((list(argv), cwd))
         raise SystemExit(0)
 

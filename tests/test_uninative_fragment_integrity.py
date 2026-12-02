@@ -31,7 +31,7 @@ def _cfg(*, host_mode: bool = True, uninative: bool = True) -> BuildConfig:
     """Return a minimal BuildConfig for the uninative integrity checks."""
     return BuildConfig(
         workspace=Path("/tmp"),
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="m",
         distro="d",
         image="i",

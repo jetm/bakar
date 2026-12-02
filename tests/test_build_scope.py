@@ -126,7 +126,7 @@ def test_unavailable_when_probe_fails(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_unavailable_when_probe_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     build_scope.systemd_run_available.cache_clear()
 
-    def _boom(*_a, **_k):  # type: ignore[no-untyped-def]
+    def _boom(*_a, **_k):
         raise subprocess.TimeoutExpired(cmd="systemd-run", timeout=10)
 
     monkeypatch.setattr(build_scope.subprocess, "run", _boom)
@@ -425,7 +425,7 @@ def _capture_pty_ctx(
     """
     captured: list[_PtyCtx] = []
 
-    def fake_pty(ctx, *_a, **_kw):  # type: ignore[no-untyped-def]
+    def fake_pty(ctx, *_a, **_kw):
         captured.append(ctx)
         return _PtyOutcome(rc=0)
 
@@ -468,7 +468,7 @@ def test_run_build_unscoped_when_disabled(tmp_path: Path, monkeypatch: pytest.Mo
 def test_run_shell_live_scopes_the_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     captured: list[_PtyCtx] = []
 
-    def fake_pty(ctx, *_a, **_kw):  # type: ignore[no-untyped-def]
+    def fake_pty(ctx, *_a, **_kw):
         captured.append(ctx)
         return _PtyOutcome(rc=0)
 

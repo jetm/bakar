@@ -45,7 +45,7 @@ def _make_cfg(workspace: Path) -> BuildConfig:
     bsp_root.mkdir(parents=True, exist_ok=True)
     return BuildConfig(
         workspace=workspace,
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="imx8mp-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",

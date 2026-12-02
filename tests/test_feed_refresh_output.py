@@ -32,7 +32,7 @@ def _req(tmp_path: Path) -> SimpleNamespace:
 
 def _opts(tmp_path: Path, **kw: Any) -> out.OutputOptions:
     (tmp_path / "proj").mkdir(exist_ok=True)
-    return out.OutputOptions(project_dir=tmp_path / "proj", **kw)  # type: ignore[arg-type]
+    return out.OutputOptions(project_dir=tmp_path / "proj", **kw)
 
 
 class Spy:

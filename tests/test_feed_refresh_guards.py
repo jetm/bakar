@@ -31,7 +31,7 @@ def _guards(tmp_path: Path, **over: Any) -> None:
         "channel": "edge",
     }
     kwargs.update(over)
-    refresh.check_guards(**kwargs)  # type: ignore[arg-type]
+    refresh.check_guards(**kwargs)
 
 
 @pytest.fixture(autouse=True)

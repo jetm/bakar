@@ -263,7 +263,7 @@ def _sccache_build_cfg(
 
     cfg = BuildConfig(
         workspace=workspace,
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="imx8mp-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",
@@ -331,7 +331,7 @@ def test_host_sccache_build_starts_persistent_server(tmp_path: Path, monkeypatch
     monkeypatch.setattr(kas_build.sccache_server, "ensure_running", fake_ensure)
     cfg = _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
 
-    kas_build._build_env(cfg, ensure_hashserv=True)  # type: ignore[arg-type]
+    kas_build._build_env(cfg, ensure_hashserv=True)
 
     assert calls == [("http://localhost:10600", str(sccache_server.default_uds_path()))]
 
@@ -345,7 +345,7 @@ def test_dry_run_env_does_not_start_sccache_server(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(kas_build.sccache_server, "ensure_running", lambda url=None, **kw: calls.append(url) or True)
     cfg = _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
 
-    kas_build._build_env(cfg, ensure_hashserv=False)  # type: ignore[arg-type]
+    kas_build._build_env(cfg, ensure_hashserv=False)
 
     assert calls == []
 
@@ -364,7 +364,7 @@ def test_container_sccache_build_does_not_start_host_server(tmp_path: Path, monk
         host_mode=False,
     )
 
-    kas_build._build_env(cfg, ensure_hashserv=True)  # type: ignore[arg-type]
+    kas_build._build_env(cfg, ensure_hashserv=True)
 
     assert calls == []
 
@@ -389,7 +389,7 @@ def _overlay_cfg(*, sccache_dist: bool = False, ccache: bool = True, host_mode: 
 
     return BuildConfig(
         workspace=Path("/tmp"),
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="m",
         distro="d",
         image="i",
@@ -409,7 +409,7 @@ def test_overlay_sccache_extra_overlays_returns_path_when_enabled() -> None:
     from bakar.commands._overlays import _sccache_extra_overlays
 
     cfg = _overlay_cfg(sccache_dist=True)
-    result = _sccache_extra_overlays(cfg)  # type: ignore[arg-type]
+    result = _sccache_extra_overlays(cfg)
 
     assert len(result) == 1
     assert result[0].name == "bakar-tuning-sccache.yml"
@@ -422,7 +422,7 @@ def test_overlay_sccache_extra_overlays_returns_empty_when_disabled() -> None:
     from bakar.commands._overlays import _sccache_extra_overlays
 
     cfg = _overlay_cfg(sccache_dist=False)
-    result = _sccache_extra_overlays(cfg)  # type: ignore[arg-type]
+    result = _sccache_extra_overlays(cfg)
 
     assert result == []
 
@@ -433,7 +433,7 @@ def test_overlay_ccache_extra_overlays_returns_path_when_effective() -> None:
     from bakar.commands._overlays import _ccache_extra_overlays
 
     cfg = _overlay_cfg(sccache_dist=False, ccache=True)
-    result = _ccache_extra_overlays(cfg)  # type: ignore[arg-type]
+    result = _ccache_extra_overlays(cfg)
 
     assert len(result) == 1
     assert result[0].name == "bakar-tuning-ccache.yml"
@@ -452,7 +452,7 @@ def test_overlay_ccache_extra_overlays_present_under_sccache() -> None:
     from bakar.commands._overlays import _ccache_extra_overlays
 
     cfg = _overlay_cfg(sccache_dist=True, ccache=True)
-    result = _ccache_extra_overlays(cfg)  # type: ignore[arg-type]
+    result = _ccache_extra_overlays(cfg)
 
     assert len(result) == 1
     assert result[0].name == "bakar-tuning-ccache.yml"
@@ -465,7 +465,7 @@ def test_overlay_ccache_extra_overlays_empty_when_ccache_disabled() -> None:
 
     cfg = _overlay_cfg(sccache_dist=False, ccache=False)
 
-    assert _ccache_extra_overlays(cfg) == []  # type: ignore[arg-type]
+    assert _ccache_extra_overlays(cfg) == []
 
 
 @pytest.mark.unit
@@ -474,7 +474,7 @@ def test_overlay_in_tuning_stack_when_enabled() -> None:
     from bakar.commands._helpers import _tuning_extra_overlays
 
     cfg = _overlay_cfg(sccache_dist=True)
-    names = [p.name for p in _tuning_extra_overlays(cfg)]  # type: ignore[arg-type]
+    names = [p.name for p in _tuning_extra_overlays(cfg)]
 
     assert "bakar-tuning-sccache.yml" in names
 
@@ -485,7 +485,7 @@ def test_overlay_absent_from_tuning_stack_when_disabled() -> None:
     from bakar.commands._helpers import _tuning_extra_overlays
 
     cfg = _overlay_cfg(sccache_dist=False)
-    names = [p.name for p in _tuning_extra_overlays(cfg)]  # type: ignore[arg-type]
+    names = [p.name for p in _tuning_extra_overlays(cfg)]
 
     assert "bakar-tuning-sccache.yml" not in names
 
@@ -496,7 +496,7 @@ def test_overlay_host_extra_overlays_returns_path_in_host_mode() -> None:
     from bakar.commands._helpers import _host_extra_overlays
 
     cfg = _overlay_cfg(host_mode=True)
-    result = _host_extra_overlays(cfg)  # type: ignore[arg-type]
+    result = _host_extra_overlays(cfg)
 
     assert len(result) == 1
     assert result[0].name == "bakar-tuning-host.yml"
@@ -509,7 +509,7 @@ def test_overlay_host_extra_overlays_empty_in_container_mode() -> None:
     from bakar.commands._helpers import _host_extra_overlays
 
     cfg = _overlay_cfg(host_mode=False)
-    result = _host_extra_overlays(cfg)  # type: ignore[arg-type]
+    result = _host_extra_overlays(cfg)
 
     assert result == []
 
@@ -520,7 +520,7 @@ def test_host_overlay_in_tuning_stack_in_host_mode() -> None:
     from bakar.commands._helpers import _tuning_extra_overlays
 
     cfg = _overlay_cfg(host_mode=True)
-    names = [p.name for p in _tuning_extra_overlays(cfg)]  # type: ignore[arg-type]
+    names = [p.name for p in _tuning_extra_overlays(cfg)]
 
     assert "bakar-tuning-host.yml" in names
 
@@ -531,7 +531,7 @@ def test_host_overlay_absent_from_tuning_stack_in_container_mode() -> None:
     from bakar.commands._helpers import _tuning_extra_overlays
 
     cfg = _overlay_cfg(host_mode=False)
-    names = [p.name for p in _tuning_extra_overlays(cfg)]  # type: ignore[arg-type]
+    names = [p.name for p in _tuning_extra_overlays(cfg)]
 
     assert "bakar-tuning-host.yml" not in names
 
@@ -554,7 +554,7 @@ def test_materialize_host_layer_copies_rpm_bbappend_into_bsp_root(tmp_path: Path
     root = Path(str(tmp_path))
     cfg = BuildConfig(
         workspace=root,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="m",
         distro="d",
         image="i",
@@ -602,13 +602,13 @@ def test_overlay_hybrid_co_selects_ccache_before_sccache() -> None:
     from bakar.commands._overlays import _sccache_extra_overlays
 
     cfg = _overlay_cfg(sccache_dist=True, ccache=True)
-    names = [p.name for p in _tuning_extra_overlays(cfg)]  # type: ignore[arg-type]
+    names = [p.name for p in _tuning_extra_overlays(cfg)]
 
     assert "bakar-tuning-ccache.yml" in names
     assert "bakar-tuning-sccache.yml" in names
     assert names.index("bakar-tuning-ccache.yml") < names.index("bakar-tuning-sccache.yml")
 
-    text = _sccache_extra_overlays(cfg)[0].read_text()  # type: ignore[arg-type]
+    text = _sccache_extra_overlays(cfg)[0].read_text()
     assert 'INHERIT += "sccache"' in text
     assert 'INHERIT:remove = "ccache"' not in text
 
@@ -625,7 +625,7 @@ def test_overlay_adds_sccache_layer_repo() -> None:
     from bakar.commands._overlays import _sccache_extra_overlays
 
     cfg = _overlay_cfg(sccache_dist=True)
-    overlay = _sccache_extra_overlays(cfg)[0]  # type: ignore[arg-type]
+    overlay = _sccache_extra_overlays(cfg)[0]
     text = overlay.read_text()
 
     assert "meta-bakar-sccache:" in text
@@ -1014,7 +1014,7 @@ def test_materialize_sccache_layer_copies_class_into_bsp_root(tmp_path: object) 
     root = Path(str(tmp_path))
     cfg = BuildConfig(
         workspace=root,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="m",
         distro="d",
         image="i",
@@ -1053,7 +1053,7 @@ def test_materialize_cache_classify_layer_copies_class_into_bsp_root(tmp_path: o
     root = Path(str(tmp_path))
     cfg = BuildConfig(
         workspace=root,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="m",
         distro="d",
         image="i",
@@ -1089,7 +1089,7 @@ def test_build_kas_arg_materializes_cache_classify_layer_unconditionally(tmp_pat
     root = tmp_path
     cfg = BuildConfig(
         workspace=root,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="m",
         distro="d",
         image="i",
@@ -1135,7 +1135,7 @@ def test_materialize_sccache_layer_targets_workspace_for_meta_avocado(tmp_path: 
     avocado_yaml = root / "meta-avocado" / "kas" / "machine" / "qemux86-64.yml"
     cfg = BuildConfig(
         workspace=root,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="m",
         distro="d",
         image="i",
@@ -1163,7 +1163,7 @@ def test_overlay_exports_sccache_scheduler_env() -> None:
     from bakar.commands._overlays import _sccache_extra_overlays
 
     cfg = _overlay_cfg(sccache_dist=True)
-    overlay = _sccache_extra_overlays(cfg)[0]  # type: ignore[arg-type]
+    overlay = _sccache_extra_overlays(cfg)[0]
     text = overlay.read_text()
 
     assert "BAKAR_SCCACHE_SCHEDULER_URL" in text
@@ -1193,7 +1193,7 @@ def test_bbclass_allowlists_heavy_recipes_and_omits_qemu(tmp_path: Path) -> None
     root = Path(str(tmp_path))
     cfg = BuildConfig(
         workspace=root,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="m",
         distro="d",
         image="i",
@@ -1255,7 +1255,7 @@ def _doctor_cfg(
 
     return BuildConfig(
         workspace=Path("/tmp"),
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="m",
         distro="d",
         image="i",
@@ -1275,7 +1275,7 @@ def test_doctor_sccache_skips_when_disabled() -> None:
     from bakar.diagnostics import Status, check_sccache_dist
 
     cfg = _doctor_cfg(sccache_dist=False)
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert result.status is Status.SKIP
 
@@ -1302,7 +1302,7 @@ def test_doctor_sccache_fails_when_binary_missing(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(shutil, "which", lambda name: None)
 
     cfg = _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert result.status is Status.FAIL
     assert result.severity is Severity.BLOCK
@@ -1328,7 +1328,7 @@ def test_doctor_sccache_fails_when_scheduler_unreachable(monkeypatch: pytest.Mon
     monkeypatch.setattr(socket, "create_connection", _refuse)
 
     cfg = _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert result.status is Status.FAIL
     assert result.severity is Severity.BLOCK
@@ -1362,7 +1362,7 @@ def test_doctor_sccache_passes_when_binary_and_scheduler_present(monkeypatch: py
     )
 
     cfg = _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert result.status is Status.PASS
 
@@ -1398,7 +1398,7 @@ def test_doctor_sccache_fails_when_client_dist_disabled(monkeypatch: pytest.Monk
     )
 
     cfg = _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert result.status is Status.FAIL
     assert result.severity is Severity.BLOCK
@@ -1415,7 +1415,7 @@ def test_doctor_sccache_fails_when_scheduler_url_unset(monkeypatch: pytest.Monke
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/sccache")
 
     cfg = _doctor_cfg(sccache_dist=True, sccache_scheduler_url=None)
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert result.status is Status.FAIL
     assert result.severity is Severity.BLOCK
@@ -1444,7 +1444,7 @@ def test_doctor_sccache_skips_in_container_mode(tmp_path: Path, monkeypatch: pyt
         _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://localhost:10600"),
         host_mode=False,
     )
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert result.status is Status.SKIP
 
@@ -1471,7 +1471,7 @@ def test_doctor_sccache_warns_localhost_scheduler_in_container(tmp_path: Path, m
         _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://localhost:10600"),
         host_mode=False,
     )
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert result.status is Status.FAIL
     assert result.severity is Severity.WARN
@@ -1507,7 +1507,7 @@ def test_doctor_sccache_reports_cluster_capacity_host_mode(monkeypatch: pytest.M
     )
 
     cfg = _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://h:10600")
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert result.status is Status.PASS
     assert "2 build server" in result.message
@@ -1543,7 +1543,7 @@ def test_doctor_sccache_reports_capacity_container_mode(tmp_path: Path, monkeypa
         _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://10.42.0.1:10600"),
         host_mode=False,
     )
-    result = check_sccache_dist(cfg)  # type: ignore[arg-type]
+    result = check_sccache_dist(cfg)
 
     assert "2 build server" in result.message
     assert "64 cpu" in result.message
@@ -1563,7 +1563,7 @@ def _container_sccache_cfg(workspace: Path, *, scheduler_url: str = "http://loca
     from dataclasses import replace
 
     cfg = _sccache_build_cfg(workspace, sccache_dist=True, sccache_scheduler_url=scheduler_url)
-    return replace(cfg, host_mode=False)  # type: ignore[arg-type]
+    return replace(cfg, host_mode=False)
 
 
 def _container_cfg_no_sccache(workspace: Path) -> Any:
@@ -1576,7 +1576,7 @@ def _container_cfg_no_sccache(workspace: Path) -> Any:
     from dataclasses import replace
 
     cfg = _sccache_build_cfg(workspace, sccache_dist=False)
-    return replace(cfg, host_mode=False, ccache=True)  # type: ignore[arg-type]
+    return replace(cfg, host_mode=False, ccache=True)
 
 
 @pytest.mark.unit
@@ -1602,7 +1602,7 @@ def test_runtime_args_container_mounts_sccache_when_enabled(tmp_path: Path, monk
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/sccache" if name == "sccache" else None)
 
     cfg = _container_sccache_cfg(tmp_path)
-    args = _ccache_args(cfg)  # type: ignore[arg-type]
+    args = _ccache_args(cfg)
 
     assert args[0] == "--runtime-args"
     s = args[1]
@@ -1621,7 +1621,7 @@ def test_runtime_args_container_omits_sccache_when_disabled(tmp_path: Path) -> N
     from bakar.steps.kas_build import _ccache_args
 
     cfg = _container_cfg_no_sccache(tmp_path)
-    args = _ccache_args(cfg)  # type: ignore[arg-type]
+    args = _ccache_args(cfg)
 
     s = args[1]
     assert "sccache" not in s, s
@@ -1638,7 +1638,7 @@ def test_container_env_rewrites_scheduler_to_host_docker_internal(tmp_path: Path
     from bakar.steps.kas_build import _build_env
 
     cfg = _container_sccache_cfg(tmp_path)
-    env = _build_env(cfg, ensure_hashserv=False)  # type: ignore[arg-type]
+    env = _build_env(cfg, ensure_hashserv=False)
 
     assert env["BAKAR_SCCACHE_SCHEDULER_URL"] == "http://host.docker.internal:10600"
 
@@ -1649,7 +1649,7 @@ def test_host_env_keeps_localhost_scheduler(tmp_path: Path) -> None:
     from bakar.steps.kas_build import _build_env
 
     cfg = _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
-    env = _build_env(cfg, ensure_hashserv=False)  # type: ignore[arg-type]
+    env = _build_env(cfg, ensure_hashserv=False)
 
     assert env["BAKAR_SCCACHE_SCHEDULER_URL"] == "http://localhost:10600"
 
@@ -1670,7 +1670,7 @@ def test_host_env_omits_sccache_conf_and_dir(tmp_path: Path, monkeypatch: pytest
     conf.write_text('[dist]\nscheduler_url = "http://localhost:10600"\n')
 
     cfg = _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
-    env = _build_env(cfg, ensure_hashserv=False)  # type: ignore[arg-type]
+    env = _build_env(cfg, ensure_hashserv=False)
 
     assert "BAKAR_SCCACHE_CONF" not in env
     assert "BAKAR_SCCACHE_DIR" not in env
@@ -1695,7 +1695,7 @@ def test_host_inject_exports_server_uds(tmp_path: Path) -> None:
     cfg = _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://192.168.8.172:10600")
     text = 'local_conf_header:\n  zz-bakar-50-sccache: |\n    INHERIT += "sccache"\n'
 
-    out = _inject_literal_sccache(cfg, text)  # type: ignore[arg-type]
+    out = _inject_literal_sccache(cfg, text)
 
     assert f'export SCCACHE_SERVER_UDS = "{sccache_server.default_uds_path()}"' in out
 
@@ -1723,7 +1723,7 @@ def test_container_inject_still_exports_conf_not_uds(tmp_path: Path, monkeypatch
     )
     text = 'local_conf_header:\n  zz-bakar-50-sccache: |\n    INHERIT += "sccache"\n'
 
-    out = _inject_literal_sccache(cfg, text)  # type: ignore[arg-type]
+    out = _inject_literal_sccache(cfg, text)
 
     assert f'export SCCACHE_CONF = "{conf}"' in out
     assert "SCCACHE_SERVER_UDS" not in out

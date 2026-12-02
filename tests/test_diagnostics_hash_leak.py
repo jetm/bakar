@@ -31,7 +31,7 @@ def _cfg(workspace: Path) -> BuildConfig:
     """A bbsetup cfg so ``bsp_root`` resolves to ``workspace`` directly."""
     return BuildConfig(
         workspace=workspace,
-        bsp_family="bbsetup",  # type: ignore[arg-type]
+        bsp_family="bbsetup",
         machine="qemux86-64",
         distro="nodistro",
         image="core-image-minimal",

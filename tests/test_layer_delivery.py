@@ -367,7 +367,7 @@ def _layer(repo: Path, **overrides: Any) -> LayerRepo:
         "branch": "main",
     }
     fields.update(overrides)
-    return LayerRepo(**fields)  # type: ignore[arg-type]
+    return LayerRepo(**fields)
 
 
 def test_layer_delivery_name_main_checkout_uses_branch(tmp_path: Path) -> None:

@@ -143,9 +143,9 @@ def test_triage_suggestions_consume_shared_signatures() -> None:
     """
     from bakar import triage
 
-    assert not [sug for _pat, sug in triage._SUGGESTIONS if sug == FORK_RACE_SUGGESTION], (  # type: ignore[attr-defined]
+    assert not [sug for _pat, sug in triage._SUGGESTIONS if sug == FORK_RACE_SUGGESTION], (
         "triage._SUGGESTIONS must not carry a fork-race regex; scan() owns that pattern set"
     )
     for line in (line for _expected, line in POSITIVE_CASES):
-        hits = triage._match_suggestions(line)  # type: ignore[attr-defined]
+        hits = triage._match_suggestions(line)
         assert hits.count(FORK_RACE_SUGGESTION) == 1, f"triage did not suggest the fork-race fix for {line!r}"

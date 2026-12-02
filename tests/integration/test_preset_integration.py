@@ -101,7 +101,7 @@ def _plant_presets(monkeypatch: pytest.MonkeyPatch, presets: list[PresetEntry]) 
     """Plant a preset list into _state and prevent the startup loader from overwriting it."""
 
     def fake_load_presets_safe() -> None:
-        _state._PRESETS = presets  # type: ignore[assignment]
+        _state._PRESETS = presets
 
     monkeypatch.setattr(_state, "_load_presets_safe", fake_load_presets_safe)
     monkeypatch.setattr(_state, "_PRESETS", presets, raising=False)
@@ -118,19 +118,19 @@ def _stub_build_infra(monkeypatch: pytest.MonkeyPatch) -> dict:
 
     captured: dict = {"bsp_dispatch": [], "yaml_dispatch": [], "run_build": []}
 
-    def fake_dispatch_bsp(manifest):  # type: ignore[no-untyped-def]
+    def fake_dispatch_bsp(manifest):
         captured["bsp_dispatch"].append(manifest)
         return ("nxp", get_model("nxp"))
 
-    def fake_dispatch_yaml(yaml_path):  # type: ignore[no-untyped-def]
+    def fake_dispatch_yaml(yaml_path):
         captured["yaml_dispatch"].append(yaml_path)
         return ("generic", None)
 
-    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):  # type: ignore[no-untyped-def]
+    def fake_run_build(ctx, *, extra_overlays=None, show_layers=False):
         captured["run_build"].append(ctx)
         return 0
 
-    def fake_detect(cfg):  # type: ignore[no-untyped-def]
+    def fake_detect(cfg):
         return WorkspaceState(
             bsp_family="nxp",
             repo_initialized=True,
@@ -191,7 +191,7 @@ def test_nxp_preset_dispatches_via_bsp(
 
     original_resolve = config_mod.resolve
 
-    def capturing_resolve(request):  # type: ignore[no-untyped-def]
+    def capturing_resolve(request):
         resolved_workspaces.append(request.workspace)
         return original_resolve(request)
 

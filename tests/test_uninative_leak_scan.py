@@ -271,7 +271,7 @@ def _cfg(workspace: Path, *, host_mode: bool = True, uninative: bool = True) -> 
     """Return a minimal BuildConfig rooted at ``workspace``."""
     return BuildConfig(
         workspace=workspace,
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="m",
         distro="d",
         image="i",
@@ -1138,7 +1138,7 @@ def is_file_spy(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
 
     def recording(self: Path, *args: Any, **kwargs: Any) -> bool:
         seen.append(self)
-        return real(self, *args, **kwargs)  # type: ignore[arg-type]
+        return real(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "is_file", recording)
     return seen

@@ -98,12 +98,12 @@ def test_normalize_captures_runqueue_total(tmp_path: Path) -> None:
     """normalize records the runqueue total/completed/active from the latest
     runQueueTaskStarted.stats, so consumers can show how far the build has to go."""
     stats = _StubStats()
-    stats.total = 120  # type: ignore[attr-defined]
-    stats.completed = 80  # type: ignore[attr-defined]
-    stats.active = 3  # type: ignore[attr-defined]
-    stats.setscene_total = 0  # type: ignore[attr-defined]
+    stats.total = 120
+    stats.completed = 80
+    stats.active = 3
+    stats.setscene_total = 0
     event = _StubEvent()
-    event.stats = stats  # type: ignore[attr-defined]
+    event.stats = stats
 
     log = tmp_path / "el.json"
     log.write_text(
@@ -226,15 +226,15 @@ def test_metadata_event_classifies_cache_backend(tmp_path: Path) -> None:
     matching task row (matched via _package/_task) and sets cache_backend
     from _localdata - the positive classification case."""
     started = _StubEvent()
-    started._package = "busybox-1.36.1-r0"  # type: ignore[attr-defined]
-    started._task = "do_compile"  # type: ignore[attr-defined]
-    started.time = 100.0  # type: ignore[attr-defined]
+    started._package = "busybox-1.36.1-r0"
+    started._task = "do_compile"
+    started.time = 100.0
 
     classified = _StubEvent()
-    classified._package = "busybox-1.36.1-r0"  # type: ignore[attr-defined]
-    classified._task = "do_compile"  # type: ignore[attr-defined]
-    classified.type = "bakar-cache-backend"  # type: ignore[attr-defined]
-    classified._localdata = "sccache"  # type: ignore[attr-defined]
+    classified._package = "busybox-1.36.1-r0"
+    classified._task = "do_compile"
+    classified.type = "bakar-cache-backend"
+    classified._localdata = "sccache"
 
     log = tmp_path / "bitbake_eventlog.json"
     log.write_text(
@@ -256,9 +256,9 @@ def test_task_without_metadata_event_has_null_cache_backend(tmp_path: Path) -> N
     ``None`` and present as a key - distinguishing "unclassified" from any
     classified value, never simply absent from the row."""
     started = _StubEvent()
-    started._package = "zlib-1.3-r0"  # type: ignore[attr-defined]
-    started._task = "do_fetch"  # type: ignore[attr-defined]
-    started.time = 50.0  # type: ignore[attr-defined]
+    started._package = "zlib-1.3-r0"
+    started._task = "do_fetch"
+    started.time = 50.0
 
     log = tmp_path / "bitbake_eventlog.json"
     log.write_text(
@@ -288,10 +288,10 @@ def test_non_utf8_log_does_not_raise(tmp_path: Path) -> None:
 def _task_event(class_name: str, recipe: str, task: str, *, started: float | None = None) -> str:
     """Build one JSONL event line for ``class_name`` with recipe/task/time fields."""
     ev = _StubEvent()
-    ev._package = recipe  # type: ignore[attr-defined]
-    ev._task = task  # type: ignore[attr-defined]
+    ev._package = recipe
+    ev._task = task
     if started is not None:
-        ev.time = started  # type: ignore[attr-defined]
+        ev.time = started
     return json.dumps({"class": class_name, "vars": _encode_event(ev)})
 
 
@@ -359,10 +359,10 @@ def test_normalize_psi_disk_absent_when_no_records(tmp_path: Path) -> None:
 def test_normalize_captures_psi_event(tmp_path: Path) -> None:
     """A PSIEvent record decodes into psi.samples with cpu/io/memory fields."""
     ev = _StubEvent()
-    ev.time = 42.0  # type: ignore[attr-defined]
-    ev.cpu = 12.5  # type: ignore[attr-defined]
-    ev.io = 60.0  # type: ignore[attr-defined]
-    ev.memory = 3.0  # type: ignore[attr-defined]
+    ev.time = 42.0
+    ev.cpu = 12.5
+    ev.io = 60.0
+    ev.memory = 3.0
 
     log = tmp_path / "bitbake_eventlog.json"
     log.write_text(
@@ -386,15 +386,13 @@ def test_normalize_captures_disk_usage_and_full_events(tmp_path: Path) -> None:
     from bitbake/lib/bb/event.py, not a flat path/used/free/total/message
     guess."""
     usage_event = _StubEvent()
-    usage_event.disk_usage = {  # type: ignore[attr-defined]
-        "/work/build": _StubDiskUsageSample(available_bytes=45, free_bytes=50, total_bytes=150)
-    }
+    usage_event.disk_usage = {"/work/build": _StubDiskUsageSample(available_bytes=45, free_bytes=50, total_bytes=150)}
 
     full = _StubEvent()
-    full._dev = "/dev/sda1"  # type: ignore[attr-defined]
-    full._type = "ext4"  # type: ignore[attr-defined]
-    full._free = 1024  # type: ignore[attr-defined]
-    full._mountpoint = "/work/build"  # type: ignore[attr-defined]
+    full._dev = "/dev/sda1"
+    full._type = "ext4"
+    full._free = 1024
+    full._mountpoint = "/work/build"
 
     log = tmp_path / "bitbake_eventlog.json"
     log.write_text(

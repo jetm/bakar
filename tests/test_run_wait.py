@@ -32,7 +32,7 @@ def _rec(state: str, **kw: Any) -> StatusRecord:
         "failure": None,
     }
     base.update(kw)
-    return StatusRecord(**base)  # type: ignore[arg-type]
+    return StatusRecord(**base)
 
 
 class Clock:

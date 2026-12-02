@@ -446,7 +446,7 @@ def test_ensure_running_closes_stderr_handle_when_spawn_fails(
         hashserv_mod.ensure_running(tmp_path, binary_root=tmp_path)
     handle = seen["stderr"]
     assert hasattr(handle, "closed")
-    assert handle.closed  # type: ignore[union-attr]
+    assert handle.closed
     assert (tmp_path / ".bakar" / "hashserv.stderr").exists()
 
 

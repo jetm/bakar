@@ -90,7 +90,7 @@ def _make_tuning_cfg(
     return BuildConfig(
         workspace=workspace,
         host_mode=False,
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="imx8mp-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",
@@ -198,7 +198,7 @@ def _hashequiv_cfg(
 ) -> BuildConfig:
     return BuildConfig(
         workspace=workspace,
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="imx8mp-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",

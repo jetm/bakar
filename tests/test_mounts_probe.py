@@ -230,7 +230,7 @@ def _patch_reads(monkeypatch: pytest.MonkeyPatch, contents: dict[str, str]) -> N
     untouched."""
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_read_text(self: Path, *args, **kwargs):
         if str(self) in contents:
             return contents[str(self)]
         return real_read_text(self, *args, **kwargs)

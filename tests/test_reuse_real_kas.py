@@ -101,7 +101,7 @@ def _checkout(base: Path, entry_repos: dict, overlay_repos: dict | None = None) 
 def _cfg(ws: Path, entry: Path) -> BuildConfig:
     cfg = BuildConfig(
         workspace=ws,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="generic",
         distro="generic",
         image="generic",

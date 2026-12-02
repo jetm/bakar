@@ -134,7 +134,7 @@ def test_run_build_through_real_pty_pump_records_error(tmp_path: Path, monkeypat
             return 2
 
     def _fake_popen(*_args: Any, **kw: Any) -> _FakeProc:
-        os.write(kw["stdout"], b"ERROR: boom\r\n")  # type: ignore[arg-type]
+        os.write(kw["stdout"], b"ERROR: boom\r\n")
         return _FakeProc()
 
     monkeypatch.setattr(kas_build.subprocess, "Popen", _fake_popen)
@@ -171,7 +171,7 @@ def test_run_shell_live_through_real_pty_pump_records_error(tmp_path: Path, monk
             return 3
 
     def _fake_popen(*_args: Any, **kw: Any) -> _FakeProc:
-        os.write(kw["stdout"], b"ERROR: shell boom\r\n")  # type: ignore[arg-type]
+        os.write(kw["stdout"], b"ERROR: shell boom\r\n")
         return _FakeProc()
 
     monkeypatch.setattr(kas_build.subprocess, "Popen", _fake_popen)

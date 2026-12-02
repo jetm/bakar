@@ -306,7 +306,7 @@ def _make_workspace(tmp_path: Path) -> tuple[BuildConfig, Path, Path]:
     cfg = BuildConfig(
         workspace=tmp_path / "ws",
         host_mode=True,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="m",
         distro="generic",
         image="generic",

@@ -19,7 +19,7 @@ def _mold_cfg(*, mold: bool = False) -> BuildConfig:
     """Return a minimal BuildConfig for the mold overlay helper tests."""
     return BuildConfig(
         workspace=Path("/tmp"),
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="m",
         distro="d",
         image="i",

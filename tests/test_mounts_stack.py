@@ -45,7 +45,7 @@ def _patch_proc_mounts(monkeypatch: pytest.MonkeyPatch, content: str) -> None:
     """
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_read_text(self: Path, *args, **kwargs):
         if str(self) == "/proc/mounts":
             return content
         return real_read_text(self, *args, **kwargs)

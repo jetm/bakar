@@ -87,7 +87,7 @@ def _make_nxp_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfig:
     bsp_root.mkdir(parents=True, exist_ok=True)
     return BuildConfig(
         workspace=workspace,
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="imx8mp-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",
@@ -115,7 +115,7 @@ def _make_meta_avocado_cfg(workspace: Path) -> tuple[BuildConfig, Path]:
     kas_yaml.write_text("header:\n  version: 16\n", encoding="utf-8")
     cfg = BuildConfig(
         workspace=workspace,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="generic",
         distro="generic",
         image="generic",
@@ -215,7 +215,7 @@ def test_write_meta_avocado_wrapper_names_the_repo_the_yaml_lives_in(tmp_path: P
     entry.write_text("header:\n  version: 16\n", encoding="utf-8")
     cfg = BuildConfig(
         workspace=tmp_path,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="generic",
         distro="generic",
         image="generic",
@@ -259,7 +259,7 @@ def test_write_meta_avocado_wrapper_worktree_pins_absolute_path(meta_avocado_wor
     layout = meta_avocado_worktree_layout
     cfg = BuildConfig(
         workspace=layout.ws,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="generic",
         distro="generic",
         image="generic",
@@ -1023,7 +1023,7 @@ def _patch_proc_mounts(monkeypatch: pytest.MonkeyPatch, content: str) -> None:
     """Patch ``Path.read_text`` so reads of ``/proc/mounts`` return ``content``."""
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_read_text(self: Path, *args, **kwargs):
         if str(self) == "/proc/mounts":
             return content
         return real_read_text(self, *args, **kwargs)
@@ -1232,7 +1232,7 @@ def test_run_shell_live_single_terminal_event_on_lock_refusal(tmp_path: Path, mo
     monkeypatch.setattr("bakar.steps.kas_build._run_pty_with_ui", _fail_if_launched)
 
     @contextlib.contextmanager
-    def _fake_lock_owner_marker(_cfg: object, _log: object):  # type: ignore[no-untyped-def]
+    def _fake_lock_owner_marker(_cfg: object, _log: object):
         raise LockHeldByPeerError(host="peer-host")
         yield  # pragma: no cover - unreachable, required to keep this a generator
 
@@ -1292,7 +1292,7 @@ def _stub_capture_launch(monkeypatch: pytest.MonkeyPatch, proc: _FakeCaptureProc
     monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
 
     @contextlib.contextmanager
-    def _noop_marker(_cfg: object, _log: object):  # type: ignore[no-untyped-def]
+    def _noop_marker(_cfg: object, _log: object):
         yield
 
     monkeypatch.setattr("bakar.steps.kas_build.lock_owner_marker", _noop_marker)
@@ -1438,7 +1438,7 @@ def test_run_shell_capture_labels_the_container_only_when_isolated(
     monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
 
     @contextlib.contextmanager
-    def _noop_marker(_cfg: object, _log: object):  # type: ignore[no-untyped-def]
+    def _noop_marker(_cfg: object, _log: object):
         yield
 
     monkeypatch.setattr("bakar.steps.kas_build.lock_owner_marker", _noop_marker)
@@ -2238,7 +2238,7 @@ def _run_build_with_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sum
     monkeypatch.setattr("bakar.steps.kas_build._capture_dependency_graph", lambda *a, **kw: None)
 
     @contextlib.contextmanager
-    def _noop_marker(_cfg: object, _log: object):  # type: ignore[no-untyped-def]
+    def _noop_marker(_cfg: object, _log: object):
         yield
 
     monkeypatch.setattr("bakar.steps.kas_build.lock_owner_marker", _noop_marker)

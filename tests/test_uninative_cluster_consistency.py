@@ -51,7 +51,7 @@ def _cfg(*, host_mode: bool = True, uninative: bool = True, cluster: bool = True
     """Return a minimal BuildConfig for the cluster-consistency check."""
     return BuildConfig(
         workspace=Path("/tmp"),
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="m",
         distro="d",
         image="i",

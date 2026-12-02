@@ -72,7 +72,7 @@ class FakeHost:
         # The CLI derives the delta and its staging area as siblings of the feed root.
         self.feed_root = tmp / "feed"
         self.delta_root = tmp / "feed-delta"
-        self.build.world.cfg.effective_feed_dir = self.feed_root  # type: ignore[attr-defined]
+        self.build.world.cfg.effective_feed_dir = self.feed_root
         self._stub_local_side(monkeypatch)
         self._stub_ssh(monkeypatch)
         self._stub_describe(monkeypatch)

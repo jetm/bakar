@@ -46,7 +46,7 @@ def _cfg(**over: Any) -> BuildConfig:
         "dl_dir": "/cache/downloads",
     }
     base.update(over)
-    return BuildConfig(**base)  # type: ignore[arg-type]
+    return BuildConfig(**base)
 
 
 _STATUS_DEFAULTS: dict[str, Any] = {
@@ -64,7 +64,7 @@ _STATUS_DEFAULTS: dict[str, Any] = {
 
 def _status(**over: Any) -> CacheMountStatus:
     fields = {**_STATUS_DEFAULTS, **over}
-    return CacheMountStatus(**fields)  # type: ignore[arg-type]
+    return CacheMountStatus(**fields)
 
 
 # --- _cache_mounts_result (pure formatting) ---------------------------------

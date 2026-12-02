@@ -38,7 +38,7 @@ def _call(**flags: Any) -> None:
         "rich_output": False,
     }
     kwargs.update(flags)
-    _app._main(**kwargs)  # type: ignore[arg-type]
+    _app._main(**kwargs)
 
 
 def test_object_carries_each_flag() -> None:

@@ -29,7 +29,7 @@ def _cfg(**over: Any) -> BuildConfig:
         "kas_container_image": "img:latest",
     }
     base.update(over)
-    return BuildConfig(**base)  # type: ignore[arg-type]
+    return BuildConfig(**base)
 
 
 @pytest.mark.unit

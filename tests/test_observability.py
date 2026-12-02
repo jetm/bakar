@@ -607,7 +607,7 @@ class _FrozenDatetime(datetime):
     """datetime whose now() is a fixed UTC instant, ignoring the host zone."""
 
     @classmethod
-    def now(cls, tz=None):  # type: ignore[override]
+    def now(cls, tz=None):
         return cls(2026, 3, 4, 5, 6, 7, tzinfo=UTC).astimezone(tz)
 
 

@@ -32,7 +32,7 @@ PIN = "0123456789abcdef0123456789abcdef01234567"
 def _cfg(workspace: Path, kas_yaml: Path) -> BuildConfig:
     cfg = BuildConfig(
         workspace=workspace,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="generic",
         distro="generic",
         image="generic",

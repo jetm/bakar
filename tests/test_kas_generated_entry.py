@@ -77,7 +77,7 @@ def _cfg(tmp_path: Path, kas_yaml: Path) -> BuildConfig:
 
     return BuildConfig(
         workspace=tmp_path,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="generic",
         distro="generic",
         image="generic",

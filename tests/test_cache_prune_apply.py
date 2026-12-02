@@ -204,7 +204,7 @@ def test_failure_between_stamp_and_payload_leaves_payload_without_stamp(
     assert result.removed["hub"] == 0
 
 
-def test_locked_item_is_kept_in_use(dl: Path, holder_factory) -> None:  # type: ignore[no-untyped-def]
+def test_locked_item_is_kept_in_use(dl: Path, holder_factory) -> None:
     item = _hub_item(dl)
     holder_factory(item.lock)
     result = apply_plan(_plan(item), dl)
@@ -213,7 +213,7 @@ def test_locked_item_is_kept_in_use(dl: Path, holder_factory) -> None:  # type: 
     assert result.kept["hub", "in use"] == 1
 
 
-def test_tarball_kept_when_clone_lock_held(dl: Path, holder_factory) -> None:  # type: ignore[no-untyped-def]
+def test_tarball_kept_when_clone_lock_held(dl: Path, holder_factory) -> None:
     item = _tarball_item(dl)
     holder_factory(item.lock)
     result = apply_plan(_plan(item), dl)
@@ -285,7 +285,7 @@ def test_clone_outside_git2_is_kept(dl: Path) -> None:
     assert result.kept["clone", "changed since planned"] == 1
 
 
-def test_report_names_counts_sizes_and_reasons(dl: Path, holder_factory) -> None:  # type: ignore[no-untyped-def]
+def test_report_names_counts_sizes_and_reasons(dl: Path, holder_factory) -> None:
     free = _hub_item(dl, "free.bin")
     busy = _hub_item(dl, "busy.bin")
     holder_factory(busy.lock)

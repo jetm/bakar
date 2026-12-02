@@ -64,7 +64,7 @@ def _patch_stat_distinct(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give each distinct path its own st_dev so no dedup occurs."""
     devs: dict[str, int] = {}
 
-    def fake_stat(path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_stat(path, *args, **kwargs):
         key = str(path)
         devs.setdefault(key, len(devs) + 1)
         return _stat_with_dev(devs[key])
@@ -123,7 +123,7 @@ def test_same_device_paths_deduplicated(tmp_path: Path, monkeypatch: pytest.Monk
 
     calls: list[object] = []
 
-    def counting_usage(path):  # type: ignore[no-untyped-def]
+    def counting_usage(path):
         calls.append(path)
         return _Usage(total=1000 * _GiB, used=0, free=5 * _GiB)
 

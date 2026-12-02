@@ -269,7 +269,7 @@ def _bbsetup_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfig:
     """Build a bbsetup BuildConfig rooted at ``workspace`` (the setup dir)."""
     return BuildConfig(
         workspace=workspace,
-        bsp_family="bbsetup",  # type: ignore[arg-type]
+        bsp_family="bbsetup",
         machine="qemux86-64",
         distro="nodistro",
         image="core-image-minimal",
@@ -927,7 +927,7 @@ def _patch_meminfo(
         swap_rows.append(f"{name}\t{kind}\t{size_kb}\t{used_kb}\t-2")
     swaps_text = "\n".join(swap_rows) + "\n"
 
-    def fake_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_read_text(self: Path, *args, **kwargs):
         target = str(self)
         if target == "/proc/meminfo":
             return meminfo
@@ -995,7 +995,7 @@ def test_check_git_global_config_both_set(monkeypatch: pytest.MonkeyPatch) -> No
         "user.name": _mock_run("Anon User\n"),
     }
 
-    def fake_run(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(cmd, *args, **kwargs):
         return responses[cmd[-1]]
 
     monkeypatch.setattr("bakar.diagnostics.subprocess.run", fake_run)
@@ -1012,7 +1012,7 @@ def test_check_git_global_config_email_missing(monkeypatch: pytest.MonkeyPatch) 
         "user.name": _mock_run("Anon User\n"),
     }
 
-    def fake_run(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(cmd, *args, **kwargs):
         return responses[cmd[-1]]
 
     monkeypatch.setattr("bakar.diagnostics.subprocess.run", fake_run)
@@ -1031,7 +1031,7 @@ def test_check_git_global_config_name_missing(monkeypatch: pytest.MonkeyPatch) -
         "user.name": _mock_run("", returncode=1),
     }
 
-    def fake_run(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(cmd, *args, **kwargs):
         return responses[cmd[-1]]
 
     monkeypatch.setattr("bakar.diagnostics.subprocess.run", fake_run)
@@ -1046,7 +1046,7 @@ def test_check_git_global_config_name_missing(monkeypatch: pytest.MonkeyPatch) -
 def test_check_git_global_config_git_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """FileNotFoundError from subprocess.run -> FAIL at BLOCK (git absent)."""
 
-    def fake_run(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(cmd, *args, **kwargs):
         raise FileNotFoundError("git")
 
     monkeypatch.setattr("bakar.diagnostics.subprocess.run", fake_run)
@@ -1117,7 +1117,7 @@ def test_check_kas_yaml_syntax_runs_in_the_workspace(monkeypatch: pytest.MonkeyP
     cfg = _kas_yaml_cfg(yaml_path)
     captured: dict[str, Any] = {}
 
-    def fake_run(*_args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(*_args, **kwargs):
         captured["cwd"] = kwargs.get("cwd")
         captured["env"] = kwargs.get("env")
         return _mock_run("", returncode=0)
@@ -1130,18 +1130,18 @@ def test_check_kas_yaml_syntax_runs_in_the_workspace(monkeypatch: pytest.MonkeyP
     assert captured["env"]["KAS_WORK_DIR"] == str(cfg.workspace)
 
 
-def _worktree_cfg(layout, yaml_path: Path) -> BuildConfig:  # type: ignore[no-untyped-def]
+def _worktree_cfg(layout, yaml_path: Path) -> BuildConfig:
     return dataclasses.replace(_kas_yaml_cfg(yaml_path), workspace=layout.ws)
 
 
 def test_check_kas_yaml_syntax_worktree_dumps_wrapper(
     monkeypatch: pytest.MonkeyPatch, meta_avocado_worktree_layout
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     layout = meta_avocado_worktree_layout
     cfg = _worktree_cfg(layout, layout.kas_yaml)
     captured: dict[str, Any] = {}
 
-    def fake_run(argv, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(argv, **kwargs):
         captured["argv"] = argv
         captured["cwd"] = kwargs.get("cwd")
         captured["env"] = kwargs.get("env")
@@ -1151,12 +1151,12 @@ def test_check_kas_yaml_syntax_worktree_dumps_wrapper(
     monkeypatch.setattr("bakar.diagnostics.subprocess.run", fake_run)
     monkeypatch.setattr("bakar.diagnostics.shutil.which", lambda _name: "/usr/bin/kas")
     result = check_kas_yaml_syntax(cfg)
-    dumped = Path(captured["argv"][2])  # type: ignore[index]
+    dumped = Path(captured["argv"][2])
     assert dumped.name == "avocado-wrapper.yml"
     assert dumped != layout.kas_yaml
-    assert str(layout.worktree.resolve()) in captured["content"]  # type: ignore[operator]
+    assert str(layout.worktree.resolve()) in captured["content"]
     assert captured["cwd"] == cfg.workspace
-    assert captured["env"]["KAS_WORK_DIR"] == str(cfg.workspace)  # type: ignore[index]
+    assert captured["env"]["KAS_WORK_DIR"] == str(cfg.workspace)
     assert result.status is Status.PASS
     assert str(layout.kas_yaml) in result.message
     assert "avocado-wrapper" not in result.message
@@ -1164,13 +1164,13 @@ def test_check_kas_yaml_syntax_worktree_dumps_wrapper(
 
 def test_check_kas_yaml_syntax_main_checkout_dumps_kas_file(
     monkeypatch: pytest.MonkeyPatch, meta_avocado_worktree_layout
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     layout = meta_avocado_worktree_layout
     main_yaml = layout.main / "kas" / "machine" / "m.yml"
     cfg = _worktree_cfg(layout, main_yaml)
     captured: dict[str, Any] = {}
 
-    def fake_run(argv, **_kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(argv, **_kwargs):
         captured["argv"] = argv
         return _mock_run("", returncode=0)
 
@@ -1180,11 +1180,11 @@ def test_check_kas_yaml_syntax_main_checkout_dumps_kas_file(
     assert captured["argv"] == ["kas", "dump", str(main_yaml)]
 
 
-def test_check_kas_yaml_syntax_worktree_fail(monkeypatch: pytest.MonkeyPatch, meta_avocado_worktree_layout) -> None:  # type: ignore[no-untyped-def]
+def test_check_kas_yaml_syntax_worktree_fail(monkeypatch: pytest.MonkeyPatch, meta_avocado_worktree_layout) -> None:
     layout = meta_avocado_worktree_layout
     cfg = _worktree_cfg(layout, layout.kas_yaml)
 
-    def fake_run(argv, **_kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(argv, **_kwargs):
         return subprocess.CompletedProcess(
             args=argv,
             returncode=1,
@@ -1207,12 +1207,12 @@ def test_check_kas_yaml_syntax_worktree_fail(monkeypatch: pytest.MonkeyPatch, me
 
 def test_check_kas_yaml_syntax_main_checkout_fail_keeps_the_kas_dump_hint(
     monkeypatch: pytest.MonkeyPatch, meta_avocado_worktree_layout
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     layout = meta_avocado_worktree_layout
     main_yaml = layout.main / "kas" / "machine" / "m.yml"
     cfg = _worktree_cfg(layout, main_yaml)
 
-    def fake_run(argv, **_kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(argv, **_kwargs):
         return subprocess.CompletedProcess(
             args=argv, returncode=1, stdout="", stderr="2026-01-01 00:00:00 - ERROR    - bad yaml\n"
         )
@@ -1227,7 +1227,7 @@ def test_check_kas_yaml_syntax_main_checkout_fail_keeps_the_kas_dump_hint(
 
 def test_check_kas_yaml_syntax_worktree_include_only_in_worktree(
     monkeypatch: pytest.MonkeyPatch, meta_avocado_worktree_layout
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     layout = meta_avocado_worktree_layout
     entry = layout.worktree / "kas" / "entry.yml"
     entry.write_text("header:\n  version: 16\n  includes:\n    - kas/only-in-wt.yml\n")
@@ -1235,7 +1235,7 @@ def test_check_kas_yaml_syntax_worktree_include_only_in_worktree(
     cfg = _worktree_cfg(layout, entry)
     captured: dict[str, str] = {}
 
-    def fake_run(argv, **_kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(argv, **_kwargs):
         captured["content"] = Path(argv[2]).read_text()
         return _mock_run("", returncode=0)
 
@@ -1255,7 +1255,7 @@ def test_check_kas_yaml_syntax_invalid(monkeypatch: pytest.MonkeyPatch, tmp_path
     yaml_path.write_text("header: !!!broken\n")
     cfg = _kas_yaml_cfg(yaml_path)
 
-    def fake_run(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(*_args, **_kwargs):
         return subprocess.CompletedProcess(
             args=[],
             returncode=1,
@@ -1284,7 +1284,7 @@ def test_check_kas_yaml_syntax_git_state_mismatch(monkeypatch: pytest.MonkeyPatc
     yaml_path.write_text("header:\n  version: 14\nmachine: qemux86-64\n")
     cfg = _kas_yaml_cfg(yaml_path)
 
-    def fake_run(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+    def fake_run(*_args, **_kwargs):
         return subprocess.CompletedProcess(
             args=[],
             returncode=1,
@@ -1345,7 +1345,7 @@ def _patch_proc_mounts(monkeypatch: pytest.MonkeyPatch, content: str) -> None:
     """
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_read_text(self: Path, *args, **kwargs):
         if str(self) == "/proc/mounts":
             return content
         return real_read_text(self, *args, **kwargs)
@@ -1606,7 +1606,7 @@ def test_check_workspace_filesystem_unreadable(monkeypatch: pytest.MonkeyPatch, 
     workspace.mkdir()
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_read_text(self: Path, *args, **kwargs):
         if str(self) == "/proc/mounts":
             raise OSError("permission denied")
         return real_read_text(self, *args, **kwargs)
@@ -1644,7 +1644,7 @@ def test_is_path_on_nfs_unreadable_mounts_none(monkeypatch: pytest.MonkeyPatch, 
     target.mkdir()
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_read_text(self: Path, *args, **kwargs):
         if str(self) == "/proc/mounts":
             raise OSError("permission denied")
         return real_read_text(self, *args, **kwargs)
@@ -1987,7 +1987,7 @@ def _hashserv_cfg(workspace: Path, *, use_hashequiv: bool = True) -> BuildConfig
     """BuildConfig with cfg.bsp_root = workspace/nxp (NXP family default)."""
     return BuildConfig(
         workspace=workspace,
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="imx8mp-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",
@@ -2531,7 +2531,7 @@ def test_probe_build_daemon_falls_back_to_host_uds_when_no_container(
         "dist_errors": 739,
     }
 
-    def fake_run(cmd, *a, **k):  # type: ignore[no-untyped-def]
+    def fake_run(cmd, *a, **k):
         if cmd[:2] == ["docker", "ps"]:
             return _mock_run("")  # no build container
         if "--stats-format=json" in cmd:
@@ -2554,7 +2554,7 @@ def test_probe_build_daemon_no_container_no_host_daemon_returns_not_running(
 ) -> None:
     """No container and no responding host UDS daemon -> running=False, never auto-starts one."""
 
-    def fake_run(cmd, *a, **k):  # type: ignore[no-untyped-def]
+    def fake_run(cmd, *a, **k):
         if cmd[:2] == ["docker", "ps"]:
             return _mock_run("")
         raise AssertionError(f"must not query sccache when no host daemon answers: {cmd}")
@@ -2577,7 +2577,7 @@ def test_probe_build_daemon_uses_detect_runtime_not_hardcoded_docker(
 
     seen_cmds: list[list[str]] = []
 
-    def fake_run(cmd, *a, **k):  # type: ignore[no-untyped-def]
+    def fake_run(cmd, *a, **k):
         seen_cmds.append(cmd)
         return _mock_run("")  # no build container
 
@@ -2658,7 +2658,7 @@ def test_shared_cache_mounts_reads_proc_mounts_once(monkeypatch: pytest.MonkeyPa
     real_read_text = Path.read_text
     calls: list[str] = []
 
-    def fake_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_read_text(self: Path, *args, **kwargs):
         if str(self) == "/proc/mounts":
             calls.append(str(self))
             return "10.42.0.1:/export/sstate /mnt nfs rw,hard,vers=4 0 0\n"
@@ -2688,7 +2688,7 @@ def test_shared_cache_mounts_proc_mounts_unreadable_keeps_prior_target_problems(
 
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_read_text(self: Path, *args, **kwargs):
         if str(self) == "/proc/mounts":
             raise OSError("permission denied")
         return real_read_text(self, *args, **kwargs)

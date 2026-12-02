@@ -76,7 +76,7 @@ class _Recorder:
         self.stderr = stderr
         self.stdout = stdout
 
-    def __call__(self, argv, **kwargs):  # type: ignore[no-untyped-def]
+    def __call__(self, argv, **kwargs):
         target = Path(argv[-1])
         self.calls.append(
             {
@@ -107,14 +107,14 @@ def test_main_checkout_outside_workspace_dumps_a_wrapper(
     assert result.status is Status.PASS
     assert len(rec.calls) == 1
     call = rec.calls[0]
-    dumped = Path(call["argv"][-1])  # type: ignore[index]
+    dumped = Path(call["argv"][-1])
     assert dumped != kas_yaml
     assert dumped.name == "avocado-wrapper.yml"
-    wrapper = yaml.safe_load(call["content"])  # type: ignore[arg-type]
+    wrapper = yaml.safe_load(call["content"])
     assert wrapper["repos"]["meta-avocado"]["path"] == str(checkout.resolve())
     assert wrapper["header"]["includes"][0] == {"repo": "meta-avocado", "file": "kas/machine/m.yml"}
     assert call["cwd"] == ws
-    assert call["env"]["KAS_WORK_DIR"] == str(ws)  # type: ignore[index]
+    assert call["env"]["KAS_WORK_DIR"] == str(ws)
     assert str(kas_yaml) in result.message
     assert "avocado-wrapper" not in result.message
 
@@ -128,7 +128,7 @@ def test_kas_file_inside_workspace_meta_avocado_is_dumped_directly(
 
     assert check_kas_yaml_syntax(_cfg(ws, kas_yaml)).status is Status.PASS
     assert [c["argv"] for c in rec.calls] == [["kas", "dump", str(kas_yaml)]]
-    assert rec.calls[0]["env"]["KAS_WORK_DIR"] == str(ws)  # type: ignore[index]
+    assert rec.calls[0]["env"]["KAS_WORK_DIR"] == str(ws)
 
 
 def test_workspace_given_through_a_symlink_still_dumps_directly(
@@ -153,7 +153,7 @@ def test_failure_message_never_names_the_temporary_wrapper(
 
     result = check_kas_yaml_syntax(_cfg(ws, kas_yaml))
 
-    tmp_dir = str(Path(rec.calls[0]["argv"][-1]).parent)  # type: ignore[index]
+    tmp_dir = str(Path(rec.calls[0]["argv"][-1]).parent)
     assert result.status is Status.FAIL
     assert result.severity is Severity.BLOCK
     assert str(kas_yaml) in result.message
@@ -188,7 +188,7 @@ def test_reuse_policy_never_dumps_against_the_workspace(
     assert rec.calls, "the kas file must still be validated"
     assert _dumps_against(rec, ws) == []
     for call in rec.calls:
-        work_dir = Path(call["env"]["KAS_WORK_DIR"])  # type: ignore[index]
+        work_dir = Path(call["env"]["KAS_WORK_DIR"])
         assert not work_dir.resolve().is_relative_to(ws.resolve())
     assert str(kas_yaml) in result.message
 
@@ -203,7 +203,7 @@ def test_reuse_policy_maps_a_routing_error_to_block(
 
     result = check_kas_yaml_syntax(_cfg(ws, kas_yaml))
 
-    tmp_dir = str(Path(rec.calls[0]["argv"][-1]).parent)  # type: ignore[index]
+    tmp_dir = str(Path(rec.calls[0]["argv"][-1]).parent)
     assert result.status is Status.FAIL
     assert result.severity is Severity.BLOCK
     assert str(kas_yaml) in result.message

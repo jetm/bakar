@@ -109,7 +109,7 @@ def test_outage_entries_reach_runner_after_recovery(dl: Path, tmp_path: Path) ->
                 h.stop.set()
             return res
 
-        h.runner = runner  # type: ignore[method-assign]
+        h.runner = runner
         h.run(dl, q)
         assert q.pending() == []
     assert len(h.pushed) == 3
@@ -128,7 +128,7 @@ def test_reconcile_enqueues_download_finished_before_startup(dl: Path, tmp_path:
                 h.stop.set()
             return res
 
-        h.runner = runner  # type: ignore[method-assign]
+        h.runner = runner
         h.run(dl, q)
         assert q.snapshot().last_reconcile is not None
     assert h.pushed == [["old.tar.gz", "old.tar.gz.done"]]
@@ -145,7 +145,7 @@ def test_reopening_queue_keeps_entries(dl: Path, tmp_path: Path) -> None:
             if h.pushed:
                 h.stop.set()
 
-        h.sleep = sleep  # type: ignore[method-assign]
+        h.sleep = sleep
         h.run(dl, q)
     with PushQueue(tmp_path / "q") as q2:
         assert q2.pending() == ["a.tar.gz", "a.tar.gz.done"]
@@ -185,7 +185,7 @@ def test_full_disk_keeps_entries_and_retries_after_interval(dl: Path, tmp_path: 
                     h.stop.set()
             return res
 
-        h.runner = runner  # type: ignore[method-assign]
+        h.runner = runner
         h.run(dl, q)
     assert times[1] - times[0] >= 300
 
@@ -208,7 +208,7 @@ def test_watch_launches_non_recursive_inotifywait(dl: Path, tmp_path: Path) -> N
             orig(secs)
             h.stop.set()
 
-        h.sleep = sleep  # type: ignore[method-assign]
+        h.sleep = sleep
         h.run(dl, q)
     assert h.popen_argvs
     assert "-r" not in h.popen_argvs[0]
@@ -225,7 +225,7 @@ def test_inotify_exit_restarts_after_five_seconds(dl: Path, tmp_path: Path) -> N
                 h.stop.set()
             return proc
 
-        h.popen = popen  # type: ignore[method-assign]
+        h.popen = popen
         h.run(dl, q)
     assert len(h.popen_argvs) == 2
     assert h.t >= 5
@@ -258,7 +258,7 @@ def test_popen_oserror_backs_off_and_retries(dl: Path, tmp_path: Path) -> None:
         h.stop.set()
         return orig(argv, **kw)
 
-    h.popen = popen  # type: ignore[method-assign]
+    h.popen = popen
     with PushQueue(tmp_path / "q") as q:
         h.run(dl, q)
     assert len(attempts) == 2
@@ -292,7 +292,7 @@ def test_inotify_exit_reaps_process(dl: Path, tmp_path: Path) -> None:
             h.stop.set()
         return proc
 
-    h.popen = popen  # type: ignore[method-assign]
+    h.popen = popen
     with PushQueue(tmp_path / "q") as q:
         h.run(dl, q)
     assert procs[0].waited

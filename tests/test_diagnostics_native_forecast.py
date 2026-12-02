@@ -57,7 +57,7 @@ def _advance(repo: Path, n: int = 1) -> None:
 def _cfg(workspace: Path, sstate: Path | None) -> BuildConfig:
     return BuildConfig(
         workspace=workspace,
-        bsp_family="nxp",  # type: ignore[arg-type]
+        bsp_family="nxp",
         machine="m",
         distro="d",
         image="i",

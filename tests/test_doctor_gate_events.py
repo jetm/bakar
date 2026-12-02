@@ -36,7 +36,7 @@ def _cfg() -> BuildConfig:
         kas_container_image="img:latest",
         sstate_dir="/cache/sstate",
         dl_dir="/cache/downloads",
-    )  # type: ignore[arg-type]
+    )
 
 
 def _first_check(cfg: BuildConfig) -> CheckResult:

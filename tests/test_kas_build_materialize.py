@@ -33,7 +33,7 @@ def _cfg(
 ) -> BuildConfig:
     return BuildConfig(
         workspace=root,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="m",
         distro="d",
         image="i",

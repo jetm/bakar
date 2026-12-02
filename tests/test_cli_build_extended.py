@@ -119,7 +119,7 @@ def _make_subprocess_router(
     """
     real_run = _subprocess.run
 
-    def router(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def router(cmd, *args, **kwargs):
         first = cmd[0] if isinstance(cmd, (list, tuple)) and cmd else None
         if first == "repo":
             if record is not None:
@@ -225,7 +225,7 @@ def _invoke_build_with_overrides(
     """
     captured: list[BuildConfig] = []
 
-    def record_run_build(ctx, *_args: Any, **_kwargs: Any) -> int:  # type: ignore[no-untyped-def]
+    def record_run_build(ctx, *_args: Any, **_kwargs: Any) -> int:
         captured.append(ctx.cfg)
         return 0
 

@@ -253,7 +253,7 @@ def test_runs_no_kas_and_no_network(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     def spy(repo: Path, *args: str, **kw: Any) -> str | None:
         seen.append(args[0])
-        return real(repo, *args, **kw)  # type: ignore[arg-type]
+        return real(repo, *args, **kw)
 
     monkeypatch.setattr(bakar.bsp_detect, "git_stdout", spy)
     assert layer_repo_of(kas) is not None
@@ -265,7 +265,7 @@ def _generic_cfg(workspace: Path, kas_yaml: Path):
 
     return BuildConfig(
         workspace=workspace,
-        bsp_family="generic",  # type: ignore[arg-type]
+        bsp_family="generic",
         machine="generic",
         distro="generic",
         image="generic",

@@ -58,7 +58,7 @@ def _block_mutations(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     """Trap any subprocess.run; return the list it appends invocations to."""
     calls: list[list[str]] = []
 
-    def fake_run(argv, *a, **k):  # type: ignore[no-untyped-def]
+    def fake_run(argv, *a, **k):
         calls.append(list(argv))
         raise AssertionError(f"setup --dry-run must not spawn a subprocess: {argv}")
 

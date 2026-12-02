@@ -82,7 +82,7 @@ def _delta_rpms(w: World) -> list[str]:
 def _with(w: World, **over: Any) -> refresh.RefreshRequest:
     import dataclasses
 
-    return dataclasses.replace(w.req, **over)  # type: ignore[arg-type]
+    return dataclasses.replace(w.req, **over)
 
 
 def test_second_refresh_leaves_no_stale_packages(world: World) -> None:

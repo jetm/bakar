@@ -195,7 +195,7 @@ def test_cluster_info_prints_node_table_when_servers_present(
     assert "10.42.0.2:10501 - 32 cpus, 0 job(s)" in result.output
 
 
-def _daemon_with_langs():  # type: ignore[no-untyped-def]
+def _daemon_with_langs():
     from bakar.diagnostics import BuildDaemonReport
 
     return BuildDaemonReport(

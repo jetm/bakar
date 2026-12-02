@@ -126,7 +126,7 @@ def _calls_plain_resolve(callback: object) -> bool:
     called = _bare_calls(callback)
     if "resolve" in called:
         return True
-    module = import_module(callback.__module__)  # type: ignore[attr-defined]
+    module = import_module(callback.__module__)
     for name in called:
         helper = getattr(module, name, None)
         if inspect.isfunction(helper) and helper.__module__ == module.__name__ and "resolve" in _bare_calls(helper):
