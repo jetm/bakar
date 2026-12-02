@@ -316,10 +316,10 @@ def _resolve_refresh_cfg(workspace: Path | None, kas_yaml: Path):
     import bakar.commands._app as _state
     from bakar.config import ResolveRequest
 
-    family, _bsp, kas_yaml, _manifest = _normalize_dispatch(kas_yaml, None)
-    ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)
+    family, _bsp, dispatched_yaml, _manifest = _normalize_dispatch(kas_yaml, None)
+    ws = _resolve_workspace(workspace, kas_yaml=dispatched_yaml, family=family)
     return resolve_global_config(
-        ResolveRequest(workspace=ws, bsp_family=family, kas_yaml=kas_yaml, user_config=_state._USER_CONFIG)
+        ResolveRequest(workspace=ws, bsp_family=family, kas_yaml=dispatched_yaml, user_config=_state._USER_CONFIG)
     )
 
 

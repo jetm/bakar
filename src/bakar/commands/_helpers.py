@@ -590,11 +590,11 @@ def _print_diagnosis(results: list[CheckResult]) -> None:
                 markup_safe(r.message),
             )
     console.print(table)
-    hints = [r for r in results if r.status is Status.FAIL and r.fix_hint]
+    hints = [(r, r.fix_hint) for r in results if r.status is Status.FAIL and r.fix_hint]
     if hints:
         console.print()
-        for r in hints:
-            console.print(f"[yellow]fix[/] [bold]{r.name}[/]: {markup_safe(r.fix_hint)}")
+        for r, fix_hint in hints:
+            console.print(f"[yellow]fix[/] [bold]{r.name}[/]: {markup_safe(fix_hint)}")
 
 
 def _run_doctor_gate(cfg: BuildConfig, log, bsp: BspModel | None, *, dry_run: bool = False) -> None:

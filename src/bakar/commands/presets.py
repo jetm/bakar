@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import cast
 
 import questionary
 import typer
@@ -109,7 +110,7 @@ def add_preset() -> None:
 
     config_path = _CONFIG_PATH
     raw: dict[str, object] = _load_raw(config_path)
-    presets_list: list[dict[str, object]] = raw.setdefault("presets", [])
+    presets_list = cast("list[dict[str, object]]", raw.setdefault("presets", []))
     existing_names = {d.get("name") for d in presets_list}
     if name in existing_names:
         console.print(f"[red]Preset '[bold]{escape(name)}[/bold]' already exists in {config_path}.[/red]")
@@ -125,7 +126,7 @@ def remove_preset(name: str = typer.Argument(..., help="Preset name to remove.")
     """Remove a named preset from config.toml."""
     config_path = _CONFIG_PATH
     raw: dict[str, object] = _load_raw(config_path)
-    original: list[dict[str, object]] = raw.get("presets", [])
+    original = cast("list[dict[str, object]]", raw.get("presets", []))
     new_list = [d for d in original if d.get("name") != name]
 
     if len(new_list) == len(original):

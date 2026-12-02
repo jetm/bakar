@@ -6,7 +6,7 @@ import sys
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, TextIO
 
 import typer
 from rich.console import Console
@@ -127,7 +127,14 @@ _PACKAGE_DIR = Path(__file__).resolve().parent.parent
 _ORIGINAL_SHOWWARNING = warnings.showwarning
 
 
-def _bakar_showwarning(message, category, filename, lineno, file=None, line=None):
+def _bakar_showwarning(
+    message: Warning | str,
+    category: type[Warning],
+    filename: str,
+    lineno: int,
+    file: TextIO | None = None,
+    line: str | None = None,
+) -> None:
     """Render a warning raised from inside bakar as one ``bakar: warning:`` line.
 
     Warnings attributed to other code keep the stock rendering, so a
@@ -149,7 +156,8 @@ def _bakar_showwarning(message, category, filename, lineno, file=None, line=None
 
 def _install_warning_format() -> None:
     if warnings.showwarning is not _bakar_showwarning:
-        warnings.showwarning = _bakar_showwarning
+        # typeshed declares showwarning as a def, which ty will not let a module assign over.
+        warnings.showwarning = _bakar_showwarning  # ty: ignore[invalid-assignment]
 
 
 def _main_impl(opts: _GlobalOptions) -> None:

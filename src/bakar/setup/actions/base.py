@@ -65,14 +65,17 @@ class Action(Protocol):
     operations require the single ``sudo`` escalation.
     """
 
-    check_name: str
-    needs_root: bool
+    @property
+    def check_name(self) -> str: ...
+
+    @property
+    def needs_root(self) -> bool: ...
 
     def describe(self) -> str:
         """A one-line human summary of what applying this action does."""
         ...
 
-    def is_satisfied(self, profile: HostProfile) -> bool:
+    def is_satisfied(self, profile: HostProfile, /) -> bool:
         """Whether ``profile`` already meets this action's recommended target.
 
         When True the plan builder drops the action, so a prepared host yields

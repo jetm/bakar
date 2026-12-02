@@ -706,8 +706,8 @@ def running_from_rows(rows: list[dict[str, Any]]) -> list[RunningTask]:
     """
     return [
         RunningTask(
-            recipe=row.get("recipe"),
-            task=row.get("task"),
+            recipe=row.get("recipe", ""),
+            task=row.get("task", ""),
             started_epoch=row.get("started"),
             cache_backend=row.get("cache_backend"),
         )

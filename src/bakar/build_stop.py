@@ -291,7 +291,7 @@ class _WaitCtx:
     """
 
     liveness: Callable[[], str]
-    escalate: Callable[[], None]
+    escalate: Callable[[], object]
     target_desc: str
     run_dir: Path | None = None
     console_out: Console | None = None

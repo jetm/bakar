@@ -23,7 +23,7 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
@@ -359,7 +359,7 @@ def classify_facts(
     states: list[RepoState] = []
     for entry, fact in zip(entries, facts, strict=True):
         pin = entry.pin
-        extra = {"head": fact.head, "clean": fact.clean, "pin_present": fact.pin_present}
+        extra: dict[str, Any] = {"head": fact.head, "clean": fact.clean, "pin_present": fact.pin_present}
         if not pin or not _HEX_PIN.fullmatch(pin):
             reason = "no commit pin" if not pin else "commit pin is not a hexadecimal commit id"
             states.append(RepoState(entry.name, entry.path, pin, "invalid", blocking=reason, **extra))

@@ -226,7 +226,7 @@ def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: 
 
     entries = _entry_tasks(rows)
     recipes = sorted(entries)
-    base = {"executed_tasks": len(rows), "restored": restored, "rebuilt_recipes": len(recipes)}
+    base: dict[str, Any] = {"executed_tasks": len(rows), "restored": restored, "rebuilt_recipes": len(recipes)}
 
     manifest = _load_manifest(Path(run_dir) / native_ledger.MANIFEST_NAME)
     if manifest is None:
@@ -257,6 +257,8 @@ def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: 
         for recipe in current:
             _add(buckets.no_previous, REASON_NO_WINDOW, recipe)
         current = {}
+    # With no start, ``current`` was emptied above, so the 0.0 is never read.
+    window_start = 0.0 if start is None else start
     previous: dict[str, tuple[str, Path]] = {}
     order = _execution_order(rows)
     for recipe in list(current):
@@ -267,7 +269,7 @@ def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: 
             hash_ = manifest.get((recipe, task))
             if hash_ is None:
                 continue
-            earlier = native_ledger.earlier_ledger_signatures(sstate_dir, recipe, task, before=start)
+            earlier = native_ledger.earlier_ledger_signatures(sstate_dir, recipe, task, before=window_start)
             if not earlier or earlier[0][0] == hash_:
                 continue
             path = native_ledger.ledger_entry(sstate_dir, recipe, task, hash_) or native_ledger.stamps_entry(
@@ -279,14 +281,14 @@ def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: 
                 break
         if recipe in previous:
             continue
-        earlier = native_ledger.earlier_ledger_signatures(sstate_dir, recipe, current[recipe].task, before=start)
+        earlier = native_ledger.earlier_ledger_signatures(sstate_dir, recipe, current[recipe].task, before=window_start)
         if earlier:
             previous[recipe] = (earlier[0][0], earlier[0][1])
     lacking = {r: p.task for r, p in current.items() if r not in previous}
     scan_incomplete = False
     if lacking:
         scan = native_ledger.scan_sstate_siginfo(
-            sstate_namespaces, lacking, before=start, deadline=time.monotonic() + _SCAN_BUDGET_SECONDS
+            sstate_namespaces, lacking, before=window_start, deadline=time.monotonic() + _SCAN_BUDGET_SECONDS
         )
         scan_incomplete = not scan.complete
         for recipe, found in scan.found.items():
@@ -304,7 +306,7 @@ def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: 
             pend.old = prev[1]
             to_compare.append(pend)
 
-    common = {
+    common: dict[str, Any] = {
         **base,
         "no_previous": sum(len(v) for v in buckets.no_previous.values()),
         "no_previous_groups": _reason_groups(buckets.no_previous),

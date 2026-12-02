@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bakar.layers import collect_layer_hashes
 from bakar.observability import last_run_event
@@ -366,7 +366,7 @@ def assemble_report(run_dir: Path, cfg: BuildConfig) -> ReportSummary:
         else None
     )
 
-    sstate = _parse_sstate_summary(run_dir / "kas.log")
+    sstate: dict[str, Any] = _parse_sstate_summary(run_dir / "kas.log")
     # Parse buildhistory once here; the command derives its display gate from
     # ``has_buildhistory`` rather than re-parsing the tree. The dict keys match
     # the ReportSummary field names exactly, so both maps splat directly.

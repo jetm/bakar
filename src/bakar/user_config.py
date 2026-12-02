@@ -6,6 +6,7 @@ import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import tomli_w
 
@@ -428,7 +429,7 @@ def walk_schema(
     tables: Sequence[SchemaTable],
     *,
     top_level_extra: frozenset[str] = frozenset(),
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Walk ``data`` against ``tables`` and return the mapped ``{field: value}`` pairs.
 
     A known table that is present but not a table raises ``ValueError`` naming
@@ -436,7 +437,7 @@ def walk_schema(
     top-level name, each emit one ``UserWarning`` naming what is recognized, and
     the load continues. Values are checked with :func:`_check_type`.
     """
-    values: dict[str, object] = {}
+    values: dict[str, Any] = {}
     for section, mapping, extra in tables:
         node: object = data
         for depth, name in enumerate(section):
@@ -834,7 +835,7 @@ def _dump_raw(path: Path, data: dict[str, object]) -> None:
         raise
 
 
-def get_setting(key: str, path: Path | None = None) -> str | bool | None:
+def get_setting(key: str, path: Path | None = None) -> str | bool | int | float | None:
     """Return the current value of a recognized dotted ``key``.
 
     Returns ``None`` when the key is recognized but absent from the config file
@@ -849,7 +850,8 @@ def get_setting(key: str, path: Path | None = None) -> str | bool | None:
         table = table.get(part, {})
     if not isinstance(table, dict):
         return None
-    return table.get(spec.key)
+    value = table.get(spec.key)
+    return value if isinstance(value, str | bool | int | float) else None
 
 
 def set_setting(key: str, raw_value: str, path: Path | None = None) -> None:
@@ -985,7 +987,7 @@ def set_buildtools_dir_for_release(release_key: str, value: str, path: Path | No
     _dump_raw(config_path, data)
 
 
-def list_settings(path: Path | None = None) -> dict[str, str | bool | None]:
+def list_settings(path: Path | None = None) -> dict[str, str | bool | int | float | None]:
     """Return every recognized key mapped to its current value or ``None``.
 
     Keys absent from the file (or when no file exists) map to ``None``. Order

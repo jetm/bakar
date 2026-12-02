@@ -63,6 +63,7 @@ from bakar.steps.build_ui_render import make_renderable, plain_status_line
 
 if TYPE_CHECKING:
     from rich.console import Console
+    from rich.live_render import VerticalOverflowMethod
 
 # knotty in TTY mode emits ANSI CSI escapes to manipulate the cursor and
 # redraw progress lines in place.  We strip both the standard CSI form
@@ -111,7 +112,7 @@ class _PlainFrameController:
         self.transient = False
         # Read and written by the failure-freeze path, which is shared with the
         # Rich branch; plain mode has no live region for it to affect.
-        self.vertical_overflow = "ellipsis"
+        self.vertical_overflow: VerticalOverflowMethod = "ellipsis"
         self._ui = ui
         self._stop_event = stop_event
         self._thread: threading.Thread | None = None
@@ -327,7 +328,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
             # frame renders uncropped, and never puts it back. The freeze below
             # restarts the Live afterwards, so the value has to be carried
             # across the stop by hand - see the restore at the restart site.
-            frozen_overflow = "ellipsis"
+            frozen_overflow: VerticalOverflowMethod = "ellipsis"
 
             def _process_line(line: str) -> None:  # pragma: no cover
                 nonlocal live_frozen, frozen_overflow

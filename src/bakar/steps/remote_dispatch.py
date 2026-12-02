@@ -680,7 +680,7 @@ def decode_partial(value: bytes | str | None) -> str:
 
 
 def _ssh_bash_capture(
-    host: str, script: str, *, batch_mode: bool = True, timeout: float = PROBE_TIMEOUT_SECONDS
+    host: str, script: str, *, batch_mode: bool = True, timeout: float | None = PROBE_TIMEOUT_SECONDS
 ) -> subprocess.CompletedProcess[str]:
     """Run ``script`` on ``host`` through ``bash -s`` and capture its output.
 

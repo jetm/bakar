@@ -209,7 +209,7 @@ def report(
     if any(stat.count for stat in summary.task_family_rollup.values()):
         total_family_s = sum(stat.seconds for stat in summary.task_family_rollup.values())
         console.print("[bold]task families:[/]")
-        for family, stat in summary.task_family_rollup.items():
+        for task_family, stat in summary.task_family_rollup.items():
             share = 100.0 * stat.seconds / total_family_s if total_family_s else 0.0
-            console.print(f"  {family}: {stat.seconds:.0f}s, {stat.count} tasks, {share:.1f}%")
+            console.print(f"  {task_family}: {stat.seconds:.0f}s, {stat.count} tasks, {share:.1f}%")
         console.print(f"  go compile: {summary.go_compile_seconds:.0f}s")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 import questionary
 import typer
@@ -19,7 +19,7 @@ _FAMILIES = ["nxp", "ti", "bbsetup", "generic"]
 
 def _scaffold_workspace(
     path: Path,
-    family: Literal["nxp", "ti", "bbsetup", "generic"],
+    family: str,
     settings: dict[str, str],
 ) -> None:
     """Scaffold a workspace directory layout and write ``.bakar.toml``.

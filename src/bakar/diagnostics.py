@@ -34,7 +34,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 # ``is_path_on_nfs`` has no reader in this module. build_stop calls it as
 # ``mounts.is_path_on_nfs`` through the module, so there is no import cycle and
@@ -4437,9 +4437,9 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     cache_crash_exc: BaseException | None = None
     if check_cache_mounts in checks:
         _emit("start", "cache-mounts", None, 0.0)
-        cache_slot: dict[str, object] = {}
+        cache_slot: dict[str, Any] = {}
 
-        def _run_cache_probe(slot: dict[str, object] = cache_slot) -> None:
+        def _run_cache_probe(slot: dict[str, Any] = cache_slot) -> None:
             try:
                 slot["result"] = mounts.assess_cache_mounts(cfg.effective_cache_targets)
             except Exception as exc:  # noqa: BLE001 - a crash here must not silently pass every gated check
@@ -4498,7 +4498,8 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
                     message=f"check crashed: {cache_crash_exc!r}",
                 )
             else:
-                result = _cache_mounts_result(cache_statuses)
+                # Neither timed out nor crashed, so the probe thread stored its result.
+                result = _cache_mounts_result(cast("list[mounts.CacheMountStatus]", cache_statuses))
             results.append(result)
             _emit("end", result.name, result, cache_mounts_seconds)
             continue
@@ -4524,9 +4525,9 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
             continue
 
         _emit("start", resolved_name, None, 0.0)
-        slot: dict[str, object] = {}
+        slot: dict[str, Any] = {}
 
-        def _run(check: CheckFunc = check, slot: dict[str, object] = slot) -> None:
+        def _run(check: CheckFunc = check, slot: dict[str, Any] = slot) -> None:
             try:
                 slot["result"] = check(cfg)
             except Exception as exc:  # noqa: BLE001 - one check's bug must not abort the doctor run

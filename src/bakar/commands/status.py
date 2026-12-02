@@ -487,7 +487,7 @@ def run_on_host(
     words = ["bakar", command, *options]
     if handle is not None:
         words += ["--", handle]
-    proc = rd._ssh_bash_capture(host, shlex.join(words) + "\n", timeout=capture_timeout)  # type: ignore[arg-type]
+    proc = rd._ssh_bash_capture(host, shlex.join(words) + "\n", timeout=capture_timeout)
     if proc.returncode == SSH_TRANSPORT_FAILURE:
         _report_transport(host, proc)
         return transport_exit

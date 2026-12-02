@@ -820,7 +820,7 @@ class BuildUIState:
         with self._lock:
             self._failed_final = True
 
-    def journal_report(self) -> dict[str, object]:
+    def journal_report(self) -> dict[str, Any]:
         """Return the current build state as structured fields for the journal.
 
         Reads the same ``_lock``-guarded state as ``build_ui_render.plain_status_line`` and
@@ -847,7 +847,7 @@ class BuildUIState:
             error_count = self.error_count
             failures = list(self._failures)
 
-        report: dict[str, object] = {
+        report: dict[str, Any] = {
             "phase": stage if phase is _Phase.SETUP else (kind or "tasks"),
             "elapsed_s": elapsed,
             "tasks_done": completed,

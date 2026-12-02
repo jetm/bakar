@@ -74,6 +74,7 @@ if TYPE_CHECKING:
     from bakar.config import BuildConfig
     from bakar.setup.actions.base import Action
     from bakar.setup.profile import HostProfile
+    from bakar.user_config import UserConfig
 
 # Host-environment checks ``setup`` remediates. A check NOT in this set is never
 # mapped to an action - that excludes every workspace/runtime check (manifest,
@@ -245,7 +246,7 @@ def build(  # noqa: PLR0913 - keyword-only options; callers pass them by name
     workspace: Path | None = None,
     git_email: str | None = None,
     git_name: str | None = None,
-    user_config: object = None,
+    user_config: UserConfig | None = None,
 ) -> SetupPlan:
     """Build the :class:`SetupPlan` for ``profile``.
 
@@ -343,7 +344,7 @@ def build_init_plan(  # noqa: PLR0913 - mirrors build()'s keyword-only options
     extra_actions: Sequence[Action],
     git_email: str | None = None,
     git_name: str | None = None,
-    user_config: object = None,
+    user_config: UserConfig | None = None,
 ) -> SetupPlan:
     """Build the host plan for ``workspace`` with ``extra_actions`` appended last.
 

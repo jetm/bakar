@@ -402,7 +402,7 @@ def _run_single_preset_release(
     byo_form = spec.kas_yaml is not None
     main_yaml: Path | None
     user_extras: list[Path] = []
-    if byo_form:
+    if spec.kas_yaml is not None:
         main_yaml, user_extras = split_kas_yaml_arg(spec.kas_yaml)
         family, bsp = _dispatch_from_yaml(main_yaml)
     else:
@@ -414,7 +414,9 @@ def _run_single_preset_release(
             workspace=ws,
             bsp_family=family,
             spec=BSPSpec(
-                machine=ctx.machine or spec.machine or (machine_from_yaml(main_yaml) if byo_form else None),
+                machine=ctx.machine
+                or spec.machine
+                or (machine_from_yaml(main_yaml) if main_yaml is not None else None),
                 distro=ctx.distro or spec.distro,
                 image=ctx.image or spec.image,
                 manifest=spec.manifest,

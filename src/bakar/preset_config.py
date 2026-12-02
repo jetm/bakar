@@ -117,7 +117,7 @@ class PresetEntry:
                 for m, b in zip(manifests, branches, strict=True)
             ]
         # bbsetup / generic
-        kas_yamls = self.kas_yamls or [self.kas_yaml]
+        kas_yamls = self.kas_yamls or ([self.kas_yaml] if self.kas_yaml else [])
         return [
             PresetSpec(
                 family=self.family,

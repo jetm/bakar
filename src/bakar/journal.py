@@ -26,7 +26,7 @@ import os
 import shutil
 import socket
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bakar import psi
 
@@ -88,7 +88,7 @@ class JournalEmitter:
         # once here rather than paying an exception per record.
         self.enabled = enabled and socket_path.exists()
 
-    def send(self, event: str, message: str, *, priority: int = PRIORITY_INFO, **fields: object) -> bool:
+    def send(self, event: str, message: str, *, priority: int = PRIORITY_INFO, **fields: Any) -> bool:
         """Emit one record. Returns True when it reached the journal.
 
         ``fields`` are upper-cased and prefixed; a None value is dropped rather
@@ -142,7 +142,7 @@ def _meminfo() -> dict[str, int]:
     return values
 
 
-def health_fields(tmpdir: Path | None = None) -> dict[str, str]:
+def health_fields(tmpdir: Path | None = None) -> dict[str, Any]:
     """OS counters that explain a build that is slow rather than broken.
 
     Load and PSI separate "saturated" from "idle and stuck" - the distinction
@@ -172,7 +172,7 @@ def health_fields(tmpdir: Path | None = None) -> dict[str, str]:
     return fields
 
 
-def cache_fields(daemon_doc: Mapping | None, ccache_doc: Mapping | None) -> dict[str, str]:
+def cache_fields(daemon_doc: Mapping | None, ccache_doc: Mapping | None) -> dict[str, Any]:
     """sccache/ccache counters, so a cache that silently stopped hitting is visible.
 
     A build that loses its cache does not fail - it just gets slower, which is

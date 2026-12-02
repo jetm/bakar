@@ -344,7 +344,7 @@ def _match_suggestions(text: str) -> list[str]:
     return hits
 
 
-def write_error_report(run_dir: Path, cfg, exit_code: int) -> None:
+def write_error_report(run_dir: Path, cfg, exit_code: int | None) -> None:
     """Write a structured failure artifact to ``run_dir/error-report.json``.
 
     Captures the kas.log tail, recipe-level errors, and matched suggestions

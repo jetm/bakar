@@ -27,7 +27,7 @@ import lzma
 import zlib
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, BinaryIO
+from typing import TYPE_CHECKING, BinaryIO, cast
 
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
@@ -196,15 +196,15 @@ class _BoundedReader:
 def _decompressor(stream: BinaryIO, href: str) -> BinaryIO:
     suffix = PurePosixPath(href).suffix
     if suffix == ".gz":
-        return gzip.GzipFile(fileobj=stream, mode="rb")
+        return cast("BinaryIO", gzip.GzipFile(fileobj=stream, mode="rb"))
     if suffix == ".xz":
-        return lzma.LZMAFile(stream)
+        return cast("BinaryIO", lzma.LZMAFile(stream))
     if suffix == ".bz2":
-        return bz2.BZ2File(stream)
+        return cast("BinaryIO", bz2.BZ2File(stream))
     if suffix == ".zst":
         if zstd is None:
             raise MetadataError(f"{href}: zstd compression is unsupported by this Python (no compression.zstd)")
-        return zstd.ZstdFile(stream)
+        return cast("BinaryIO", zstd.ZstdFile(stream))
     if suffix == ".xml":
         return stream
     raise MetadataError(f"{href}: unsupported compression format {suffix or '(no suffix)'!r}")

@@ -51,7 +51,10 @@ def declared_release_channel(cfg: BuildConfig) -> tuple[str, str] | tuple[None, 
     Read through ``feed_consolidate.declared_release_channel``, the same reader
     the preflight cross-check uses. Local reads only.
     """
-    return feed_consolidate.declared_release_channel(deploy_dir(cfg).parent)  # type: ignore[return-value]
+    release, channel = feed_consolidate.declared_release_channel(deploy_dir(cfg).parent)
+    if release is None or channel is None:
+        return None, None
+    return release, channel
 
 
 def default_release_channel(cfg: BuildConfig, release: str | None, channel: str | None) -> tuple[str, str, bool]:

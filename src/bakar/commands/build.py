@@ -768,7 +768,7 @@ def build(
 
     main_yaml, user_extras = split_kas_yaml_arg(kas_yaml if byo_form else None)
 
-    if byo_form:
+    if main_yaml is not None:
         family, bsp = _dispatch_from_yaml(main_yaml)
     else:
         family, bsp = _dispatch_bsp(manifest)
@@ -776,7 +776,7 @@ def build(
     # BYO kas YAMLs carry the real MACHINE; without an explicit --machine the
     # family default ("generic") would otherwise land the artifacts path on a
     # nonexistent deploy/images/generic dir.
-    if byo_form and machine is None:
+    if main_yaml is not None and machine is None:
         machine = machine_from_yaml(main_yaml)
 
     ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family, strict_routing=True)

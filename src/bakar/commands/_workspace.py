@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal, overload
 
 import typer
 
@@ -220,7 +220,7 @@ def _resolve_workspace(
     workspace: Path | None,
     *,
     kas_yaml: Path | None = None,
-    family: Literal["nxp", "ti", "generic", "qcom"] | None = None,
+    family: BspFamily | None = None,
     strict_routing: bool = True,
 ) -> Path:
     """Resolve the workspace path with a BYO+generic carve-out.
@@ -482,6 +482,12 @@ def _dispatch_from_yaml(yaml_path: Path) -> tuple[Literal["nxp", "ti", "generic"
     return (family, get_model(family))
 
 
+@overload
+def split_kas_yaml_arg(raw: str | Path) -> tuple[Path, list[Path]]: ...
+@overload
+def split_kas_yaml_arg(raw: None) -> tuple[None, list[Path]]: ...
+@overload
+def split_kas_yaml_arg(raw: str | Path | None) -> tuple[Path | None, list[Path]]: ...
 def split_kas_yaml_arg(raw: str | Path | None) -> tuple[Path | None, list[Path]]:
     """Split a colon-joined kas YAML arg into (head, extras), validating each segment.
 

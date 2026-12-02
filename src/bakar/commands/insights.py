@@ -495,7 +495,7 @@ def insights(
 
     # Normalizing re-reads and re-unpickles the whole raw event log; load it
     # once and share it across sections instead of once per section.
-    artifact = None
+    artifact: dict = {}
     if show_sstate or show_timing or show_disk or show_natives or show_all:
         artifact = _load_artifact(log)
 

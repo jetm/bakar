@@ -242,7 +242,7 @@ def _translation_root_for(run_dir: Path, fallback: Path) -> Path:
     recorded value is never a containment root."""
     cfg = last_build_config(run_dir)
     mount = cfg.get("work_mount") if cfg else None
-    if mount is None:
+    if not isinstance(mount, str | Path):
         return fallback
     try:
         run_dir.resolve().relative_to(Path(mount).resolve())

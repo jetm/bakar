@@ -198,7 +198,7 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
 
     main_yaml, user_extras = split_kas_yaml_arg(kas_yaml if byo_form else None)
 
-    if byo_form:
+    if main_yaml is not None:
         family, bsp = _dispatch_from_yaml(main_yaml)
     else:
         family, bsp = _dispatch_bsp(manifest)
@@ -206,7 +206,7 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
     # BYO kas YAMLs carry the real MACHINE; without an explicit --machine the
     # family default ("generic") would otherwise land the artifacts path on a
     # nonexistent deploy/images/generic dir.
-    if byo_form and machine is None:
+    if main_yaml is not None and machine is None:
         machine = machine_from_yaml(main_yaml)
 
     ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family)
@@ -244,7 +244,7 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
                 log.step_skip("bitbake_override", reason="generic mode")
             else:
                 step_override.apply(cfg, log)
-            if not byo_form:
+            if not byo_form and bsp is not None:
                 step_kas.regenerate_yaml(cfg, log, bsp=bsp)
             summary = step_stress_parse.run(
                 ctx=step_stress_parse.StressParseContext(
