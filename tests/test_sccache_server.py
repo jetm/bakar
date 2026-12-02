@@ -8,7 +8,7 @@ idempotent "already running" short-circuit, without touching a real sccache.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -25,7 +25,7 @@ def test_server_responding_uses_shared_probe(monkeypatch: pytest.MonkeyPatch) ->
 
     calls: list[tuple[str, int]] = []
 
-    def _fake(host: str, port: int, **_kw: object) -> bool:
+    def _fake(host: str, port: int, **_kw: Any) -> bool:
         calls.append((host, port))
         return True
 

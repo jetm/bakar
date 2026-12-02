@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -69,7 +69,7 @@ def test_build_fail_error_matrix() -> None:
 def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, line: str | None, outcome: _PtyOutcome) -> list[dict]:
     def _fake_pty(pty_ctx: object) -> _PtyOutcome:
         if line is not None:
-            pty_ctx.ui.process_line(line)  # type: ignore[attr-defined]
+            pty_ctx.ui.process_line(line)  # ty: ignore[missing-attribute]
         return outcome
 
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", _fake_pty)
@@ -133,7 +133,7 @@ def test_run_build_through_real_pty_pump_records_error(tmp_path: Path, monkeypat
         def poll(self) -> int:
             return 2
 
-    def _fake_popen(*_args: object, **kw: object) -> _FakeProc:
+    def _fake_popen(*_args: Any, **kw: Any) -> _FakeProc:
         os.write(kw["stdout"], b"ERROR: boom\r\n")  # type: ignore[arg-type]
         return _FakeProc()
 
@@ -170,7 +170,7 @@ def test_run_shell_live_through_real_pty_pump_records_error(tmp_path: Path, monk
         def poll(self) -> int:
             return 3
 
-    def _fake_popen(*_args: object, **kw: object) -> _FakeProc:
+    def _fake_popen(*_args: Any, **kw: Any) -> _FakeProc:
         os.write(kw["stdout"], b"ERROR: shell boom\r\n")  # type: ignore[arg-type]
         return _FakeProc()
 

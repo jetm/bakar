@@ -14,7 +14,7 @@ import dataclasses
 import subprocess
 import threading
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -49,7 +49,7 @@ class _FakeLog:
         self.infos.append(msg)
 
 
-def _cfg(workspace: Path, **overrides: object) -> BuildConfig:
+def _cfg(workspace: Path, **overrides: Any) -> BuildConfig:
     base = BuildConfig(
         workspace=workspace,
         bsp_family="generic",
@@ -185,7 +185,7 @@ _CMD = ["kas-container", "build", "foo.yml:bar.yml"]
 def test_wrap_disabled_returns_cmd_unchanged(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, scope=False)
     log = _FakeLog()
-    assert build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build") == _CMD
+    assert build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build") == _CMD  # ty: ignore[invalid-argument-type]
     assert log.warns == []
     assert log.infos == []
 
@@ -195,7 +195,7 @@ def test_wrap_unavailable_returns_cmd_and_warns(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(build_scope.shutil, "which", lambda _name: None)
     cfg = _cfg(tmp_path)
     log = _FakeLog()
-    assert build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build") == _CMD
+    assert build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build") == _CMD  # ty: ignore[invalid-argument-type]
     assert len(log.warns) == 1
     assert "systemd-run unavailable" in log.warns[0]
 
@@ -203,7 +203,7 @@ def test_wrap_unavailable_returns_cmd_and_warns(tmp_path: Path, monkeypatch: pyt
 def test_wrap_builds_scope_prefix_and_properties(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
     log = _FakeLog()
-    out = build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build")
+    out = build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build")  # ty: ignore[invalid-argument-type]
     unit = build_scope.scope_unit_name(cfg, "build")
     assert out[:6] == ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}"]
     # All resource controls are OFF by default: memory ceilings swap-thrash /
@@ -227,7 +227,7 @@ def test_wrap_controller_weights_opt_in_emits_them(tmp_path: Path) -> None:
     # CPUWeight=/IOWeight= properties for the rare host where measured
     # contention justifies the session-wide controller realization.
     cfg = _cfg(tmp_path, scope_cpu_weight=50, scope_io_weight=50)
-    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build"))
+    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build"))  # ty: ignore[invalid-argument-type]
     assert "CPUWeight=50" in joined
     assert "IOWeight=50" in joined
 
@@ -237,7 +237,7 @@ def test_wrap_memory_ceiling_opt_in_emits_cap_and_swap_deny(tmp_path: Path) -> N
     # RAM ceiling (a clean cgroup-OOM), not one defeated by zram. MemoryHigh
     # rides along when also set.
     cfg = _cfg(tmp_path, scope_memory_high=0.85, scope_memory_max=0.90)
-    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build"))
+    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build"))  # ty: ignore[invalid-argument-type]
     assert "MemoryHigh=85%" in joined
     assert "MemoryMax=90%" in joined
     assert "MemorySwapMax=0" in joined
@@ -246,7 +246,7 @@ def test_wrap_memory_ceiling_opt_in_emits_cap_and_swap_deny(tmp_path: Path) -> N
 def test_wrap_no_swap_deny_when_ceilings_off(tmp_path: Path) -> None:
     # Default (ceilings off): the build must NOT be denied swap - unconditional
     # MemorySwapMax=0 with no cap just shifts swap pressure onto the desktop.
-    joined = " ".join(build_scope.wrap_build_command(_CMD, _cfg(tmp_path), _FakeLog(), unit_suffix="build"))
+    joined = " ".join(build_scope.wrap_build_command(_CMD, _cfg(tmp_path), _FakeLog(), unit_suffix="build"))  # ty: ignore[invalid-argument-type]
     assert "MemorySwapMax" not in joined
 
 
@@ -261,7 +261,7 @@ def test_wrap_resets_stale_scope_before_launch(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(build_scope, "systemd_run_available", lambda: True)
     calls: list[list[str]] = []
 
-    def _record(argv: list[str], *_a: object, **_k: object) -> subprocess.CompletedProcess:
+    def _record(argv: list[str], *_a: Any, **_k: Any) -> subprocess.CompletedProcess:
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0)
 
@@ -269,14 +269,14 @@ def test_wrap_resets_stale_scope_before_launch(tmp_path: Path, monkeypatch: pyte
     cfg = _cfg(tmp_path)
     unit = build_scope.scope_unit_name(cfg, "build")
 
-    build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")
+    build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")  # ty: ignore[invalid-argument-type]
 
     assert ["systemctl", "--user", "reset-failed", unit] in calls
 
 
 def test_wrap_sets_oom_via_exec_shim(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, scope_oom_score_adjust=750)
-    out = build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")
+    out = build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")  # ty: ignore[invalid-argument-type]
     sep = out.index("--")
     inner = out[sep + 1 :]
     # OOMScoreAdjust is not a scope property (rejected by systemd); it is applied
@@ -294,7 +294,7 @@ def test_wrap_escapes_dollar_in_user_tokens(tmp_path: Path) -> None:
     # carrying either must reach systemd doubled; the oom shim stays literal.
     cmd = ["bash", "-c", "echo '${HOME} $$ $x'"]
     cfg = _cfg(tmp_path, scope_oom_score_adjust=750)
-    out = build_scope.wrap_build_command(cmd, cfg, _FakeLog(), unit_suffix="build")
+    out = build_scope.wrap_build_command(cmd, cfg, _FakeLog(), unit_suffix="build")  # ty: ignore[invalid-argument-type]
     inner = out[out.index("--") + 1 :]
     assert inner[-3:] == ["bash", "-c", "echo '$${HOME} $$$$ $$x'"]
     assert 'exec "$@"' in inner[2]
@@ -302,14 +302,14 @@ def test_wrap_escapes_dollar_in_user_tokens(tmp_path: Path) -> None:
 
 def test_wrap_no_shim_when_oom_zero(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, scope_oom_score_adjust=0)
-    out = build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")
+    out = build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")  # ty: ignore[invalid-argument-type]
     sep = out.index("--")
     assert out[sep + 1 :] == _CMD  # no sh shim, kas command runs directly
 
 
 def test_wrap_omits_zero_weights(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path, scope_cpu_weight=0, scope_io_weight=0, scope_memory_max=0.90)
-    out = build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")
+    out = build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")  # ty: ignore[invalid-argument-type]
     joined = " ".join(out)
     assert "CPUWeight" not in joined
     assert "IOWeight" not in joined
@@ -319,7 +319,7 @@ def test_wrap_omits_zero_weights(tmp_path: Path) -> None:
 def test_wrap_zero_disables_and_one_is_full_ram(tmp_path: Path) -> None:
     # 0.0 is the in-range disable value (property omitted); 1.0 is the max.
     cfg = _cfg(tmp_path, scope_memory_high=0.0, scope_memory_max=1.0)
-    out = build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")
+    out = build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")  # ty: ignore[invalid-argument-type]
     joined = " ".join(out)
     assert "MemoryHigh" not in joined  # 0.0 disabled
     assert "MemoryMax=100%" in joined  # 1.0 == total RAM
@@ -331,7 +331,7 @@ def test_wrap_high_only_is_ignored_and_warns(tmp_path: Path) -> None:
     # cap. High-only emits no memory property and logs a warning.
     cfg = _cfg(tmp_path, scope_memory_high=0.85, scope_memory_max=0.0)
     log = _FakeLog()
-    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build"))
+    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build"))  # ty: ignore[invalid-argument-type]
     assert "MemoryHigh" not in joined
     assert "MemoryMax" not in joined
     assert "MemorySwapMax" not in joined
@@ -342,7 +342,7 @@ def test_wrap_sub_percent_fraction_omitted(tmp_path: Path) -> None:
     # A positive fraction that rounds to 0% must be omitted, not emitted as
     # MemoryMax=0% (which is memory.max=0 - an instant OOM of the scope).
     cfg = _cfg(tmp_path, scope_memory_max=0.004)
-    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build"))
+    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build"))  # ty: ignore[invalid-argument-type]
     assert "MemoryMax" not in joined
     assert "MemorySwapMax" not in joined
 
@@ -350,7 +350,7 @@ def test_wrap_sub_percent_fraction_omitted(tmp_path: Path) -> None:
 def test_parallelism_never_touched(tmp_path: Path) -> None:
     # The whole point: containment must not cap concurrency.
     cfg = _cfg(tmp_path)
-    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build"))
+    joined = " ".join(build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build"))  # ty: ignore[invalid-argument-type]
     assert "BB_NUMBER_THREADS" not in joined
     assert "PARALLEL_MAKE" not in joined
 
@@ -398,7 +398,7 @@ def test_scope_env_does_not_override_existing(tmp_path: Path, monkeypatch: pytes
 # ---------------------------------------------------------------------------
 
 
-def _run_build_ctx(tmp_path: Path, log: RunLogger, **cfg_overrides: object) -> KasBuildContext:
+def _run_build_ctx(tmp_path: Path, log: RunLogger, **cfg_overrides: Any) -> KasBuildContext:
     cfg = _cfg(tmp_path, **cfg_overrides)
     bsp_root = cfg.bsp_root
     bsp_root.mkdir(parents=True, exist_ok=True)
@@ -416,7 +416,7 @@ def _capture_pty_ctx(
     shell_command: str | None = None,
     show_layers: bool = False,
     output_mode: OutputMode = OutputMode.RICH,
-    **cfg_overrides: object,
+    **cfg_overrides: Any,
 ) -> tuple[_PtyCtx, KasBuildContext]:
     """Drive a call site and hand back the ``_PtyCtx`` it assembled.
 
@@ -447,7 +447,7 @@ def _capture_pty_ctx(
     return captured[0], build_ctx
 
 
-def _capture_run_build_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **cfg_overrides: object) -> _PtyCtx:
+def _capture_run_build_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **cfg_overrides: Any) -> _PtyCtx:
     return _capture_pty_ctx(tmp_path, monkeypatch, **cfg_overrides)[0]
 
 
@@ -559,7 +559,7 @@ def test_pty_ctx_has_no_two_fields_sharing_type_and_default() -> None:
 
     groups: dict[tuple[str, object], list[str]] = {}
     for f in fields:
-        groups.setdefault((f.type, f.default), []).append(f.name)
+        groups.setdefault((f.type, f.default), []).append(f.name)  # ty: ignore[no-matching-overload]
     collisions = {key: names for key, names in groups.items() if len(names) > 1}
     assert not collisions, f"same-typed, same-defaulted _PtyCtx fields need a one-at-a-time test: {collisions}"
 
@@ -640,7 +640,7 @@ def test_settle_classifies_idle_and_busy(monkeypatch: pytest.MonkeyPatch) -> Non
     """Classification only: settling never stops anything itself."""
     calls: list[list[str]] = []
 
-    def _record(argv: list[str], *_a: object, **_k: object) -> subprocess.CompletedProcess:
+    def _record(argv: list[str], *_a: Any, **_k: Any) -> subprocess.CompletedProcess:
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0)
 
@@ -775,7 +775,7 @@ def test_reclaim_stops_waiting_when_unit_disappears(monkeypatch: pytest.MonkeyPa
 def test_reclaim_survives_missing_systemctl(monkeypatch: pytest.MonkeyPatch) -> None:
     """Best-effort: no systemctl binary is a no-op, not a crash."""
 
-    def _boom(*_a: object, **_k: object) -> subprocess.CompletedProcess:
+    def _boom(*_a: Any, **_k: Any) -> subprocess.CompletedProcess:
         raise OSError("no systemctl")
 
     monkeypatch.setattr(build_scope, "_scope_is_idle", lambda _unit: True)
@@ -811,7 +811,7 @@ def test_wrap_keeps_the_cooker_when_no_resource_controls(tmp_path: Path, monkeyp
     stable = build_scope.scope_unit_name(cfg, "bitbake")
     log = _FakeLog(run_id="20260815-101500")
 
-    out = build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="bitbake")
+    out = build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="bitbake")  # ty: ignore[invalid-argument-type]
 
     assert ["systemctl", "--user", "stop", stable] not in calls
     launched = build_scope.unit_from_command(out)
@@ -830,7 +830,7 @@ def test_wrap_reclaims_idle_scope_when_controls_are_configured(tmp_path: Path, m
     unit = build_scope.scope_unit_name(cfg, "bitbake")
     log = _FakeLog()
 
-    out = build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="bitbake")
+    out = build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="bitbake")  # ty: ignore[invalid-argument-type]
 
     stop = ["systemctl", "--user", "stop", unit]
     reset = ["systemctl", "--user", "reset-failed", unit]
@@ -848,7 +848,7 @@ def test_wrap_leaves_busy_scope_alone(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(build_scope, "_scope_is_idle", lambda _unit: False)
     calls: list[list[str]] = []
 
-    def _record(argv: list[str], *_a: object, **_k: object) -> subprocess.CompletedProcess:
+    def _record(argv: list[str], *_a: Any, **_k: Any) -> subprocess.CompletedProcess:
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0)
 
@@ -856,7 +856,7 @@ def test_wrap_leaves_busy_scope_alone(tmp_path: Path, monkeypatch: pytest.Monkey
     cfg = _cfg(tmp_path)
     unit = build_scope.scope_unit_name(cfg, "bitbake")
 
-    build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="bitbake")
+    build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="bitbake")  # ty: ignore[invalid-argument-type]
 
     assert ["systemctl", "--user", "stop", unit] not in calls
 
@@ -873,13 +873,13 @@ def test_systemctl_argv_uses_scope_suffixed_unit(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(build_scope, "_scope_loaded", lambda _unit: True)
     calls: list[list[str]] = []
 
-    def _record(argv: list[str], *_a: object, **_k: object) -> subprocess.CompletedProcess:
+    def _record(argv: list[str], *_a: Any, **_k: Any) -> subprocess.CompletedProcess:
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr(build_scope.subprocess, "run", _record)
 
-    build_scope.wrap_build_command(_CMD, _cfg(tmp_path), _FakeLog(), unit_suffix="build")
+    build_scope.wrap_build_command(_CMD, _cfg(tmp_path), _FakeLog(), unit_suffix="build")  # ty: ignore[invalid-argument-type]
 
     systemctl = [argv for argv in calls if argv[:1] == ["systemctl"]]
     assert systemctl, "expected at least one systemctl call"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import types
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from typer.testing import CliRunner
@@ -29,7 +29,7 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hub_mount, "_PROBE_MEMO", {})
 
 
-def _config(monkeypatch: pytest.MonkeyPatch, **fields: object) -> None:
+def _config(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
     cfg = types.SimpleNamespace(**fields)
     monkeypatch.setattr(_state, "_load_user_config_safe", lambda: cfg)
 

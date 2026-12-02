@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -278,7 +279,7 @@ def test_interrupted_write_keeps_previous_store_and_baselines(tmp_path: Path, mo
     task_timings.update_from_events(_one_task_events(tmp_path / "e1.json", "glibc-2.39-r0", 110.0), timings)
     before = timings.read_text(encoding="utf-8")
 
-    def boom(*_a: object, **_k: object) -> None:
+    def boom(*_a: Any, **_k: Any) -> None:
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(task_timings.json, "dump", boom)

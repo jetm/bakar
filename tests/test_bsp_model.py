@@ -176,7 +176,7 @@ def test_get_model_ti() -> None:
 
 def test_get_model_unknown_raises() -> None:
     with pytest.raises(ValueError, match="Unknown BSP family"):
-        get_model("openbsd")  # type: ignore[arg-type]
+        get_model("openbsd")  # ty: ignore[invalid-argument-type]
 
 
 def test_get_model_applies_vendor_override() -> None:

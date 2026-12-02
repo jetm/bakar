@@ -28,7 +28,7 @@ to inject a BLOCK finding.
 from __future__ import annotations
 
 import subprocess as _subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -102,7 +102,7 @@ def _make_subprocess_router(
     record: list[str] | None = None,
     repo_rc: int = 0,
     setup_env_rc: int = 0,
-) -> object:
+) -> Any:
     """Build a ``subprocess.run`` replacement that dispatches by ``argv[0]``.
 
     All step modules share the same stdlib ``subprocess`` module reference, so
@@ -180,7 +180,7 @@ def test_build_pipeline_runs_sync_then_setup_env_then_kas(
     """
     call_order: list[str] = []
 
-    def record_run_build(*_args: object, **_kwargs: object) -> int:
+    def record_run_build(*_args: Any, **_kwargs: Any) -> int:
         call_order.append("kas_build")
         return 0
 
@@ -225,7 +225,7 @@ def _invoke_build_with_overrides(
     """
     captured: list[BuildConfig] = []
 
-    def record_run_build(ctx, *_args: object, **_kwargs: object) -> int:  # type: ignore[no-untyped-def]
+    def record_run_build(ctx, *_args: Any, **_kwargs: Any) -> int:  # type: ignore[no-untyped-def]
         captured.append(ctx.cfg)
         return 0
 
@@ -452,7 +452,7 @@ def test_sbom_with_the_publication_filter_reaches_the_build_context(
 
     assert result.exit_code == 0, result.output
     assert len(captured) == 1
-    assert captured[0][1].sbom is not None
+    assert captured[0][1].sbom is not None  # ty: ignore[missing-attribute]
 
 
 def test_cve_flag_reaches_the_build_context(
@@ -464,7 +464,7 @@ def test_cve_flag_reaches_the_build_context(
 
     assert result.exit_code == 0, result.output
     assert len(captured) == 1
-    assert captured[0][1].cve is True
+    assert captured[0][1].cve is True  # ty: ignore[missing-attribute]
 
 
 def test_feed_release_and_channel_reach_the_build_context(
@@ -489,6 +489,6 @@ def test_feed_release_and_channel_reach_the_build_context(
 
     assert result.exit_code == 0, result.output
     assert len(captured) == 1
-    feed = captured[0][1].feed
+    feed = captured[0][1].feed  # ty: ignore[missing-attribute]
     assert feed is not None
     assert (feed.release, feed.channel) == ("wrynose", "nightly")

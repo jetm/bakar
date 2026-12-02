@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import subprocess
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -55,7 +56,7 @@ def test_container_liveness_nonzero_exit_is_error(monkeypatch: pytest.MonkeyPatc
 def test_container_liveness_oserror_is_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """An OSError (runtime binary absent) is a query error, never _DEAD."""
 
-    def _boom(*_a: object, **_k: object) -> SimpleNamespace:
+    def _boom(*_a: Any, **_k: Any) -> SimpleNamespace:
         raise OSError("no runtime")
 
     monkeypatch.setattr(stop_container.subprocess, "run", _boom)
@@ -69,7 +70,7 @@ def test_container_discovery_excludes_stopped_containers(monkeypatch: pytest.Mon
     """Only currently-running containers are queried and reported - no ``-a``."""
     captured_args: list[list[str]] = []
 
-    def _fake_run(args: list[str], **_kwargs: object) -> SimpleNamespace:
+    def _fake_run(args: list[str], **_kwargs: Any) -> SimpleNamespace:
         captured_args.append(args)
         return SimpleNamespace(
             returncode=0,
@@ -96,7 +97,7 @@ def test_container_discovery_never_queries_a_second_runtime(monkeypatch: pytest.
     """A build running under the non-selected runtime is absent - no second query is made."""
     captured_args: list[list[str]] = []
 
-    def _fake_run(args: list[str], **_kwargs: object) -> SimpleNamespace:
+    def _fake_run(args: list[str], **_kwargs: Any) -> SimpleNamespace:
         captured_args.append(args)
         # The selected runtime ("docker") has nothing running; a build is only
         # visible under "podman", which discovery must never query to "find" it.
@@ -158,7 +159,7 @@ def test_container_discovery_nonzero_exit_raises(monkeypatch: pytest.MonkeyPatch
 def test_container_discovery_oserror_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     """A missing runtime binary (OSError) raises rather than being swallowed here."""
 
-    def _boom(*_a: object, **_k: object) -> SimpleNamespace:
+    def _boom(*_a: Any, **_k: Any) -> SimpleNamespace:
         raise OSError("no such file")
 
     monkeypatch.setattr(stop_container.subprocess, "run", _boom)
@@ -170,7 +171,7 @@ def test_container_discovery_oserror_raises(monkeypatch: pytest.MonkeyPatch) -> 
 def test_container_discovery_timeout_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     """A timed-out query raises rather than hanging or being swallowed here."""
 
-    def _timeout(*_a: object, **_k: object) -> SimpleNamespace:
+    def _timeout(*_a: Any, **_k: Any) -> SimpleNamespace:
         raise subprocess.TimeoutExpired(cmd="docker", timeout=stop_container._RUNTIME_QUERY_TIMEOUT_S)
 
     monkeypatch.setattr(stop_container.subprocess, "run", _timeout)
@@ -267,7 +268,7 @@ def test_discover_or_warn_nonzero_exit_degrades_to_empty_list_and_warning(monkey
 def test_discover_or_warn_oserror_degrades_to_empty_list_and_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     """A missing runtime binary (OSError) degrades the same way as any other query failure."""
 
-    def _boom(*_a: object, **_k: object) -> SimpleNamespace:
+    def _boom(*_a: Any, **_k: Any) -> SimpleNamespace:
         raise OSError("no such file")
 
     monkeypatch.setattr(stop_container.subprocess, "run", _boom)
@@ -282,7 +283,7 @@ def test_discover_or_warn_oserror_degrades_to_empty_list_and_warning(monkeypatch
 def test_discover_or_warn_timeout_degrades_to_empty_list_and_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     """A timed-out query degrades the same way as any other query failure."""
 
-    def _timeout(*_a: object, **_k: object) -> SimpleNamespace:
+    def _timeout(*_a: Any, **_k: Any) -> SimpleNamespace:
         raise subprocess.TimeoutExpired(cmd="docker", timeout=stop_container._RUNTIME_QUERY_TIMEOUT_S)
 
     monkeypatch.setattr(stop_container.subprocess, "run", _timeout)
@@ -385,7 +386,7 @@ def test_sigint_bitbake_in_container_execs_pkill_main_bitbake(monkeypatch: pytes
     """It execs `pkill -INT -f 'bin/bitbake '` (trailing space targets the UI, not workers)."""
     calls: list[list[str]] = []
 
-    def _fake_run(args: list[str], **_kwargs: object) -> SimpleNamespace:
+    def _fake_run(args: list[str], **_kwargs: Any) -> SimpleNamespace:
         calls.append(args)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -409,7 +410,7 @@ def test_sigint_bitbake_in_container_no_match_returns_false(monkeypatch: pytest.
 def test_sigint_bitbake_in_container_oserror_returns_false(monkeypatch: pytest.MonkeyPatch) -> None:
     """An OSError from the exec (runtime binary absent) -> False, never raises."""
 
-    def _boom(*_a: object, **_k: object) -> SimpleNamespace:
+    def _boom(*_a: Any, **_k: Any) -> SimpleNamespace:
         raise OSError("no runtime")
 
     monkeypatch.setattr(stop_container.subprocess, "run", _boom)
@@ -427,7 +428,7 @@ def _ps_result(stdout: str, rc: int = 0) -> subprocess.CompletedProcess[str]:
 def test_container_gone_lists_by_id_including_stopped_containers(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[list[str]] = []
 
-    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         seen.append(args)
         assert kwargs["timeout"] == stop_container._RUNTIME_QUERY_TIMEOUT_S
         return _ps_result("")
@@ -444,7 +445,7 @@ def test_container_gone_false_when_the_id_is_still_listed(monkeypatch: pytest.Mo
 
 @pytest.mark.parametrize("failure", ["rc", "oserror", "timeout"])
 def test_container_gone_is_unknown_when_the_query_fails(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
-    def fake_run(*_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(*_a: Any, **_k: Any) -> subprocess.CompletedProcess[str]:
         if failure == "oserror":
             raise FileNotFoundError("docker")
         if failure == "timeout":

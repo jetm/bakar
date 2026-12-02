@@ -179,7 +179,7 @@ def test_latest_capture_picks_the_newest_of_several(tmp_path: Path) -> None:
     for ts in ("20260101000000", "20260909123055", "20260501000000"):
         _capture(tmp_path, ts)
 
-    assert latest_capture(tmp_path).name == "20260909123055"
+    assert latest_capture(tmp_path).name == "20260909123055"  # ty: ignore[missing-union-attribute]
 
 
 def test_latest_capture_on_an_absent_tree_is_none(tmp_path: Path) -> None:
@@ -687,10 +687,10 @@ def test_discovery_settles_absent_and_empty_without_parsing(tmp_path: Path) -> N
     """
     from bakar.buildstats import discover
 
-    assert discover(tmp_path).outcome == "absent"
+    assert discover(tmp_path).outcome == "absent"  # ty: ignore[missing-union-attribute]
 
     (tmp_path / "buildstats").mkdir()
-    assert discover(tmp_path).outcome == "empty"
+    assert discover(tmp_path).outcome == "empty"  # ty: ignore[missing-union-attribute]
 
     _task(_capture(tmp_path), "acl-2.3.2-r0", "do_compile")
     assert discover(tmp_path) is None

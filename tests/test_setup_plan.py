@@ -23,7 +23,7 @@ import inspect
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.setup import plan as plan_mod
@@ -86,7 +86,7 @@ def test_prepared_host_yields_empty_plan(monkeypatch: pytest.MonkeyPatch) -> Non
         _ok("cache-dirs"),
     ]
     _patch_results(monkeypatch, results)
-    result = plan_mod.build(make_host_profile(), cfg=_CFG)
+    result = plan_mod.build(make_host_profile(), cfg=_CFG)  # ty: ignore[invalid-argument-type]
     assert result.actions == []
 
 
@@ -119,7 +119,7 @@ def test_failing_checks_map_to_their_actions(monkeypatch: pytest.MonkeyPatch) ->
     # not on HostProfile), so on any machine with git configured it would drop the
     # action and mask the mapping. Force it False like the siblings above.
     monkeypatch.setattr(GitConfigAction, "is_satisfied", lambda _self, _p: False)
-    result = plan_mod.build(profile, cfg=_CFG, git_email="me@example.com", git_name="Me")
+    result = plan_mod.build(profile, cfg=_CFG, git_email="me@example.com", git_name="Me")  # ty: ignore[invalid-argument-type]
 
     present = _types(result.actions)
     assert KasInstallAction in present
@@ -150,7 +150,7 @@ def test_workspace_runtime_checks_never_become_actions(monkeypatch: pytest.Monke
         _fail("sstate-hash-leak"),
     ]
     _patch_results(monkeypatch, results)
-    result = plan_mod.build(make_host_profile(), cfg=_CFG)
+    result = plan_mod.build(make_host_profile(), cfg=_CFG)  # ty: ignore[invalid-argument-type]
     assert result.actions == []
 
 
@@ -163,7 +163,7 @@ def test_advisory_checks_are_reported_never_actions(monkeypatch: pytest.MonkeyPa
         _fail("docker-version"),
     ]
     _patch_results(monkeypatch, results)
-    result = plan_mod.build(make_host_profile(), cfg=_CFG)
+    result = plan_mod.build(make_host_profile(), cfg=_CFG)  # ty: ignore[invalid-argument-type]
     assert result.actions == []
     joined = " ".join(result.advisories)
     for advisory in ("memory", "disk-free", "workspace-filesystem", "docker-version"):
@@ -175,7 +175,7 @@ def test_satisfied_action_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_results(monkeypatch, [_fail("sysctl")])
     # The profile already meets the sysctl recommended targets, so the action is
     # satisfied and dropped despite the FAIL status.
-    result = plan_mod.build(make_host_profile(), cfg=_CFG)
+    result = plan_mod.build(make_host_profile(), cfg=_CFG)  # ty: ignore[invalid-argument-type]
     assert result.actions == []
 
 
@@ -184,7 +184,7 @@ def test_sysctl_failure_emits_sysctl_and_persist(monkeypatch: pytest.MonkeyPatch
     _patch_results(monkeypatch, [_fail("sysctl")])
     profile = make_host_profile(inotify_instances=1024, inotify_watches=8192, swappiness=60)
     monkeypatch.setattr(ConfigWriteAction, "is_satisfied", lambda _self, _p: False)
-    result = plan_mod.build(profile, cfg=_CFG)
+    result = plan_mod.build(profile, cfg=_CFG)  # ty: ignore[invalid-argument-type]
     present = _types(result.actions)
     assert SysctlAction in present
     assert ConfigWriteAction in present
@@ -194,7 +194,7 @@ def test_no_persist_without_a_value_applying_action(monkeypatch: pytest.MonkeyPa
     """cache-dirs alone is not value-applying, so no ConfigWriteAction."""
     _patch_results(monkeypatch, [_fail("cache-dirs")])
     monkeypatch.setattr(CacheDirsAction, "is_satisfied", lambda _self, _p: False)
-    result = plan_mod.build(make_host_profile(), cfg=_CFG)
+    result = plan_mod.build(make_host_profile(), cfg=_CFG)  # ty: ignore[invalid-argument-type]
     present = _types(result.actions)
     assert CacheDirsAction in present
     assert ConfigWriteAction not in present
@@ -204,7 +204,7 @@ def test_container_image_action_gets_cfg_image(monkeypatch: pytest.MonkeyPatch) 
     """The docker-pull action is constructed with cfg.container_image."""
     _patch_results(monkeypatch, [_fail("container-image")])
     cfg = SimpleNamespace(kas_container_image="example/image:9.9")
-    result = plan_mod.build(make_host_profile(), cfg=cfg)
+    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
     pulls = [a for a in result.actions if isinstance(a, DockerPullAction)]
     assert len(pulls) == 1
     assert pulls[0].image == "example/image:9.9"
@@ -222,7 +222,7 @@ def test_docker_absent_suppresses_docker_actions_and_adds_advice(monkeypatch: py
     _patch_results(monkeypatch, results)
     monkeypatch.setattr(KasInstallAction, "is_satisfied", lambda _self, _p: False)
     profile = make_host_profile(docker_installed=False, in_docker_group=False, docker_nofile_soft=None)
-    result = plan_mod.build(profile, cfg=_CFG)
+    result = plan_mod.build(profile, cfg=_CFG)  # ty: ignore[invalid-argument-type]
     present = _types(result.actions)
     # kas is bakar-owned and still installs; no docker action survives.
     assert KasInstallAction in present
@@ -238,14 +238,14 @@ def test_docker_absent_suppresses_docker_actions_and_adds_advice(monkeypatch: py
 def test_git_action_omitted_without_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     """git-global-config FAIL with no email/name supplied yields no git action."""
     _patch_results(monkeypatch, [_fail("git-global-config")])
-    result = plan_mod.build(make_host_profile(), cfg=_CFG)
+    result = plan_mod.build(make_host_profile(), cfg=_CFG)  # ty: ignore[invalid-argument-type]
     assert all(not isinstance(a, GitConfigAction) for a in result.actions)
 
 
 def test_git_identity_absent_produces_advisory(monkeypatch: pytest.MonkeyPatch) -> None:
     """git-global-config FAIL without email/name emits an advisory, not silence."""
     _patch_results(monkeypatch, [_fail("git-global-config")])
-    result = plan_mod.build(make_host_profile(), cfg=_CFG)
+    result = plan_mod.build(make_host_profile(), cfg=_CFG)  # ty: ignore[invalid-argument-type]
     assert any("git-global-config" in a for a in result.advisories)
 
 
@@ -253,7 +253,7 @@ def test_git_action_uses_supplied_identity(monkeypatch: pytest.MonkeyPatch) -> N
     """A supplied email/name produces a GitConfigAction carrying them."""
     _patch_results(monkeypatch, [_fail("git-global-config")])
     monkeypatch.setattr(GitConfigAction, "is_satisfied", lambda _self, _p: False)
-    result = plan_mod.build(make_host_profile(), cfg=_CFG, git_email="a@b.co", git_name="A B")
+    result = plan_mod.build(make_host_profile(), cfg=_CFG, git_email="a@b.co", git_name="A B")  # ty: ignore[invalid-argument-type]
     git_actions = [a for a in result.actions if isinstance(a, GitConfigAction)]
     assert len(git_actions) == 1
     assert git_actions[0].email == "a@b.co"
@@ -275,7 +275,7 @@ class _ResolvedCfg:
 
 def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -> None:
     """When cfg is omitted, build() resolves it via config.resolve like doctor."""
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def _fake_resolve(request):
         assert request.workspace is not None, "plan.py must pass workspace"
@@ -306,7 +306,7 @@ def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -
 def test_build_forces_host_mode_off_so_docker_checks_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """A self-resolved cfg has host_mode forced False; otherwise run_all filters
     out every docker check and no docker remediation could ever be produced."""
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
 
     monkeypatch.setattr(
         plan_mod.config,
@@ -334,7 +334,7 @@ def test_build_forces_host_mode_off_so_docker_checks_run(monkeypatch: pytest.Mon
 # ---------------------------------------------------------------------------
 
 
-def _workspace_with_installer(tmp_path) -> object:
+def _workspace_with_installer(tmp_path) -> Any:
     """A tmp workspace dir carrying the oe-core install-buildtools script."""
     script = tmp_path / "openembedded-core" / "scripts" / "install-buildtools"
     script.parent.mkdir(parents=True)
@@ -354,7 +354,7 @@ def test_host_preflight_failing_in_host_mode_adds_buildtools_actions(monkeypatch
     monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: False)
     monkeypatch.setattr(BuildtoolsConfigPersistAction, "is_satisfied", lambda _self, _p: False)
     cfg = _host_cfg(_workspace_with_installer(tmp_path))
-    result = plan_mod.build(make_host_profile(), cfg=cfg)
+    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
     present = _types(result.actions)
     assert BuildtoolsInstallAction in present
     assert BuildtoolsConfigPersistAction in present
@@ -368,7 +368,7 @@ def test_host_preflight_in_container_mode_adds_nothing(monkeypatch: pytest.Monke
     monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: False)
     monkeypatch.setattr(BuildtoolsConfigPersistAction, "is_satisfied", lambda _self, _p: False)
     cfg = SimpleNamespace(kas_container_image="img:1", host_mode=False, workspace=_workspace_with_installer(tmp_path))
-    result = plan_mod.build(make_host_profile(), cfg=cfg)
+    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
     present = _types(result.actions)
     assert BuildtoolsInstallAction not in present
     assert BuildtoolsConfigPersistAction not in present
@@ -381,7 +381,7 @@ def test_host_preflight_toolchain_already_present_is_dropped(monkeypatch: pytest
     monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: True)
     monkeypatch.setattr(BuildtoolsConfigPersistAction, "is_satisfied", lambda _self, _p: True)
     cfg = _host_cfg(_workspace_with_installer(tmp_path))
-    result = plan_mod.build(make_host_profile(), cfg=cfg)
+    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
     present = _types(result.actions)
     assert BuildtoolsInstallAction not in present
     assert BuildtoolsConfigPersistAction not in present
@@ -393,7 +393,7 @@ def test_host_preflight_without_installer_adds_nothing(monkeypatch: pytest.Monke
     monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: False)
     # tmp_path has no openembedded-core/scripts/install-buildtools.
     cfg = _host_cfg(tmp_path)
-    result = plan_mod.build(make_host_profile(), cfg=cfg)
+    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
     present = _types(result.actions)
     assert BuildtoolsInstallAction not in present
     assert BuildtoolsConfigPersistAction not in present
@@ -415,7 +415,7 @@ def test_host_preflight_skipped_by_clobber_is_reevaluated_in_host_mode(
     monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: False)
     monkeypatch.setattr(BuildtoolsConfigPersistAction, "is_satisfied", lambda _self, _p: False)
     cfg = _host_cfg(_workspace_with_installer(tmp_path))
-    result = plan_mod.build(make_host_profile(), cfg=cfg)
+    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
     present = _types(result.actions)
     assert BuildtoolsInstallAction in present
     assert BuildtoolsConfigPersistAction in present
@@ -452,7 +452,7 @@ def test_host_preflight_release_scoped_install_dir_when_oe_core_declares_codenam
     workspace, release_key = _workspace_with_installer_and_release_codename(tmp_path)
     cfg = _host_cfg(workspace)
 
-    result = plan_mod.build(make_host_profile(), cfg=cfg)
+    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
 
     installs = [a for a in result.actions if isinstance(a, BuildtoolsInstallAction)]
     persists = [a for a in result.actions if isinstance(a, BuildtoolsConfigPersistAction)]
@@ -473,7 +473,7 @@ def test_host_preflight_no_release_codename_keeps_flat_install_dir(monkeypatch: 
     monkeypatch.setattr(BuildtoolsConfigPersistAction, "is_satisfied", lambda _self, _p: False)
     cfg = _host_cfg(_workspace_with_installer(tmp_path))
 
-    result = plan_mod.build(make_host_profile(), cfg=cfg)
+    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
 
     installs = [a for a in result.actions if isinstance(a, BuildtoolsInstallAction)]
     assert installs[0].install_dir == tools.DEFAULT_BUILDTOOLS_DIR

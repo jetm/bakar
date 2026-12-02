@@ -27,6 +27,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -612,12 +613,12 @@ def test_clear_stale_bitbake_locks_live_bitbake_pid_leaves_lock(tmp_path: Path) 
     def fake_exists(self: object) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # type: ignore[arg-type]
+        return real_exists(self)  # ty: ignore[invalid-argument-type]
 
     def fake_read_bytes(self: object) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # type: ignore[arg-type]
+        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
 
     # Activity beyond the bare server PID (a worker) - genuine held-locally.
     active_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234, 1235}))
@@ -652,12 +653,12 @@ def test_clear_stale_bitbake_locks_live_non_bitbake_pid_removes_lock(tmp_path: P
     def fake_exists(self: object) -> bool:
         if str(self) == "/proc/4321/cmdline":
             return True
-        return real_exists(self)  # type: ignore[arg-type]
+        return real_exists(self)  # ty: ignore[invalid-argument-type]
 
     def fake_read_bytes(self: object) -> bytes:
         if str(self) == "/proc/4321/cmdline":
             return b"vim\x00/etc/hosts\x00"
-        return real_read_bytes(self)  # type: ignore[arg-type]
+        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
 
     with (
         patch("bakar.steps.kas_build.os.kill", return_value=None),
@@ -791,12 +792,12 @@ def test_clear_stale_bitbake_locks_local_marker_live_pid_refuses_held_locally(
     def fake_exists(self: object) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # type: ignore[arg-type]
+        return real_exists(self)  # ty: ignore[invalid-argument-type]
 
     def fake_read_bytes(self: object) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # type: ignore[arg-type]
+        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
 
     # Activity beyond the bare server PID (a worker) - genuine held-locally.
     active_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234, 1235}))
@@ -838,12 +839,12 @@ def test_clear_stale_bitbake_locks_local_marker_idle_pid_not_refused(
     def fake_exists(self: object) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # type: ignore[arg-type]
+        return real_exists(self)  # ty: ignore[invalid-argument-type]
 
     def fake_read_bytes(self: object) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # type: ignore[arg-type]
+        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
 
     # Only the bare server PID - no worker/client descendants.
     idle_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234}))
@@ -899,12 +900,12 @@ def test_clear_stale_bitbake_locks_no_marker_lock_present_live_bitbake_confirmed
     def fake_exists(self: object) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # type: ignore[arg-type]
+        return real_exists(self)  # ty: ignore[invalid-argument-type]
 
     def fake_read_bytes(self: object) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # type: ignore[arg-type]
+        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
 
     # Activity beyond the bare server PID (a worker) - genuine held-locally.
     active_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234, 1235}))
@@ -943,12 +944,12 @@ def test_clear_stale_bitbake_locks_no_marker_lock_present_idle_bitbake_confirmed
     def fake_exists(self: object) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # type: ignore[arg-type]
+        return real_exists(self)  # ty: ignore[invalid-argument-type]
 
     def fake_read_bytes(self: object) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # type: ignore[arg-type]
+        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
 
     # Only the bare server PID - no worker/client descendants.
     idle_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234}))
@@ -1191,7 +1192,7 @@ def test_run_build_aborts_without_launch_or_marker_on_lock_refusal(
         lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=refusal),
     )
 
-    def _fail_if_launched(*_args: object, **_kwargs: object) -> None:
+    def _fail_if_launched(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("_run_pty_with_ui must not be called after a lock refusal")
 
     monkeypatch.setattr("bakar.steps.kas_build._run_pty_with_ui", _fail_if_launched)
@@ -1225,7 +1226,7 @@ def test_run_shell_live_single_terminal_event_on_lock_refusal(tmp_path: Path, mo
         lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=None),
     )
 
-    def _fail_if_launched(*_args: object, **_kwargs: object) -> None:
+    def _fail_if_launched(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("_run_pty_with_ui must not be called after a lock refusal")
 
     monkeypatch.setattr("bakar.steps.kas_build._run_pty_with_ui", _fail_if_launched)
@@ -1298,7 +1299,7 @@ def _stub_capture_launch(monkeypatch: pytest.MonkeyPatch, proc: _FakeCaptureProc
 
     launches: list[dict[str, object]] = []
 
-    def _fake_popen(_cmd: object, **kwargs: object) -> _FakeCaptureProc:
+    def _fake_popen(_cmd: object, **kwargs: Any) -> _FakeCaptureProc:
         launches.append(kwargs)
         return proc
 
@@ -1423,7 +1424,7 @@ def test_run_shell_capture_labels_the_container_only_when_isolated(
     cfg = _make_nxp_cfg(tmp_path)  # host_mode=False: container mode, where the label matters
     commands: list[list[str]] = []
 
-    def _fake_popen(cmd: list[str], **_kwargs: object) -> _FakeCaptureProc:
+    def _fake_popen(cmd: list[str], **_kwargs: Any) -> _FakeCaptureProc:
         commands.append(cmd)
         return _FakeCaptureProc(rc=0)
 
@@ -1587,7 +1588,7 @@ def test_run_shell_capture_timeout_falls_back_to_host_ladder_when_no_container_r
 def test_run_kas_subcommand_stays_unbounded_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The two existing callers (bakar dump, BYO bakar lock) must see today's behaviour exactly."""
     cfg = _make_nxp_cfg(tmp_path)
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
 
     def _fake_run(_cmd, **kwargs):
         seen.update(kwargs)
@@ -1739,7 +1740,7 @@ class _FakeLog:
     def __init__(self) -> None:
         self.messages: list[str] = []
 
-    def info(self, msg: str, **_fields: object) -> None:
+    def info(self, msg: str, **_fields: Any) -> None:
         self.messages.append(msg)
 
 
@@ -1749,7 +1750,7 @@ def test_autocalibrate_psi_disabled_is_noop(tmp_path: Path) -> None:
     log = _FakeLog()
     config_file = tmp_path / "config.toml"
 
-    assert _autocalibrate_psi(cfg, {"cpu": 40.0}, log, config_file) == {}
+    assert _autocalibrate_psi(cfg, {"cpu": 40.0}, log, config_file) == {}  # ty: ignore[invalid-argument-type]
     assert not config_file.exists()
     assert log.messages == []
 
@@ -1760,7 +1761,7 @@ def test_autocalibrate_psi_writes_and_reports(tmp_path: Path) -> None:
     log = _FakeLog()
     config_file = tmp_path / "config.toml"
 
-    changes = _autocalibrate_psi(cfg, {"cpu": 40.0, "io": 10.0, "memory": 5.0}, log, config_file)
+    changes = _autocalibrate_psi(cfg, {"cpu": 40.0, "io": 10.0, "memory": 5.0}, log, config_file)  # ty: ignore[invalid-argument-type]
 
     assert set(changes) == {"cpu", "io", "memory"}
     assert any("PSI auto-calibrated" in m for m in log.messages)
@@ -1773,7 +1774,7 @@ def test_autocalibrate_psi_no_peaks_is_noop(tmp_path: Path) -> None:
     log = _FakeLog()
     config_file = tmp_path / "config.toml"
 
-    assert _autocalibrate_psi(cfg, {}, log, config_file) == {}
+    assert _autocalibrate_psi(cfg, {}, log, config_file) == {}  # ty: ignore[invalid-argument-type]
     assert not config_file.exists()
 
 
@@ -1950,7 +1951,7 @@ def _native_persist_setup(
     return cfg, log
 
 
-def _persist_native(cfg: BuildConfig, log: RunLogger, **capture: object) -> object:
+def _persist_native(cfg: BuildConfig, log: RunLogger, **capture: Any) -> Any:
     with (
         patch("bakar.steps.kas_build.copy_oe_eventlog_to_run_dir"),
         patch("bakar.observability.RunLogger.persist_bitbake_events"),
@@ -2474,17 +2475,17 @@ class _FakeStepLog:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict]] = []
 
-    def step_ok(self, step: str, **fields: object) -> None:
+    def step_ok(self, step: str, **fields: Any) -> None:
         self.calls.append(("step_ok", step, fields))
 
-    def step_fail(self, step: str, reason: str, **fields: object) -> None:
+    def step_fail(self, step: str, reason: str, **fields: Any) -> None:
         self.calls.append(("step_fail", step, {"reason": reason, **fields}))
 
 
 def test_finish_step_run_shell_rc_zero_emits_step_ok_with_exit_code() -> None:
     log = _FakeStepLog()
 
-    _finish_step(log, "kas_shell", 0)
+    _finish_step(log, "kas_shell", 0)  # ty: ignore[invalid-argument-type]
 
     assert log.calls == [("step_ok", "kas_shell", {"exit_code": 0})]
 
@@ -2496,7 +2497,7 @@ def test_finish_step_run_shell_nonzero_rc_emits_step_fail_with_reason_and_exit_c
     """
     log = _FakeStepLog()
 
-    _finish_step(log, "kas_shell_capture", rc)
+    _finish_step(log, "kas_shell_capture", rc)  # ty: ignore[invalid-argument-type]
 
     assert log.calls == [
         ("step_fail", "kas_shell_capture", {"reason": f"exit_code={rc}", "exit_code": rc}),

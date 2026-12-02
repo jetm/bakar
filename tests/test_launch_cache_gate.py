@@ -19,7 +19,7 @@ the pattern the rest of this file's dependencies already use (see
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -79,7 +79,7 @@ def _unresponsive_status(path: Path) -> CacheMountStatus:
 
 
 def _never_called(name: str):
-    def _fail(*_args: object, **_kwargs: object) -> object:
+    def _fail(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError(f"{name} must not be called after a cache-mount refusal")
 
     return _fail
@@ -163,7 +163,7 @@ def test_gate_runs_before_clear_stale_bitbake_locks_on_healthy_status(
     cfg = _make_cfg(tmp_path)
     call_order: list[str] = []
 
-    def _fake_assess(_targets: object, **_kw: object) -> list[CacheMountStatus]:
+    def _fake_assess(_targets: object, **_kw: Any) -> list[CacheMountStatus]:
         call_order.append("cache_mount_refusal")
         return []
 

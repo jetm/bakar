@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import socket
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import typer
@@ -419,7 +419,7 @@ def test_removal_moves_the_tree_aside_so_a_marker_published_during_the_delete_su
     cfg, build_dir = _live_cfg(tmp_path)
     (build_dir / "tmp" / "work").mkdir()
 
-    def racing_rmtree(root: Path, description: str = "") -> object:
+    def racing_rmtree(root: Path, description: str = "") -> Any:
         # A peer starts after the gate, while the delete is running.
         build_dir.mkdir()
         (build_dir / ".bakar-lock-host").write_text("peer-node")
@@ -539,7 +539,7 @@ def test_every_target_is_moved_aside_before_any_is_deleted(tmp_path: Path, monke
     (second / "y").mkdir(parents=True)
     seen: list[tuple[bool, bool]] = []
 
-    def remover(root: Path, description: str = "") -> object:
+    def remover(root: Path, description: str = "") -> Any:
         seen.append((first.exists(), second.exists()))
         return parallel_rmtree(root, description)
 
@@ -563,7 +563,7 @@ def test_marker_published_during_the_tmpdir_delete_survives(tmp_path: Path, monk
     _no_gate(monkeypatch)
     raced: list[Path] = []
 
-    def racing(root: Path, description: str = "") -> object:
+    def racing(root: Path, description: str = "") -> Any:
         if not raced and root.name.endswith(build_dir.name) and root != build_dir:
             raced.append(root)
             # A build starts after the gate, while the build directory's trash is deleted.
@@ -589,7 +589,7 @@ def test_interrupt_mid_delete_restores_the_names(tmp_path: Path, monkeypatch: py
     cfg, build_dir, tmpdir = _tree_cfg(tmp_path)
     _no_gate(monkeypatch)
 
-    def interrupted(root: Path, description: str = "") -> object:
+    def interrupted(root: Path, description: str = "") -> Any:
         raise KeyboardInterrupt
 
     monkeypatch.setattr("bakar.fsremove.parallel_rmtree", interrupted)
@@ -611,7 +611,7 @@ def test_residue_with_the_name_retaken_leaves_the_trash_and_prints_its_path(
     cfg, build_dir, _tmpdir = _tree_cfg(tmp_path)
     _no_gate(monkeypatch)
 
-    def residue(root: Path, description: str = "") -> object:
+    def residue(root: Path, description: str = "") -> Any:
         build_dir.mkdir(exist_ok=True)  # a build started meanwhile
         return (root / "stuck", OSError("busy"))
 

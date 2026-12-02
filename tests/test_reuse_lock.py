@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -26,7 +26,7 @@ from bakar.steps.repo_reuse import RepoState, workspace_lock
 from tests._proc_locks import flock_rows
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
     from pathlib import Path
 
 PIN = "0123456789abcdef0123456789abcdef01234567"
@@ -174,11 +174,11 @@ def test_build_kas_arg_holds_the_lock_from_classify_through_the_dump(
     lock = tmp_path / ".bakar" / "repos.lock"
     seen: dict[str, bool] = {}
 
-    def classify(_repos: dict, _ws: Path, **_kwargs: object) -> list[RepoState]:
+    def classify(_repos: dict, _ws: Path, **_kwargs: Any) -> list[RepoState]:
         seen["classify"] = _is_locked(lock)
         return [RepoState("meta-foo", tmp_path / "meta-foo", PIN, "missing")]
 
-    def run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         seen["dump"] = _is_locked(lock)
         return subprocess.CompletedProcess(argv, 0, DUMP_YAML, "")
 
@@ -337,7 +337,7 @@ def test_keep_in_use_until_exit_outlives_the_front_end(tmp_path: Path) -> None:
 
 def test_keep_in_use_until_exit_is_a_noop_without_a_hold(tmp_path: Path) -> None:
     with patch("bakar.steps.repo_reuse.subprocess.Popen") as popen:
-        repo_reuse.keep_in_use_until_exit(tmp_path, _FakeProc())
+        repo_reuse.keep_in_use_until_exit(tmp_path, _FakeProc())  # ty: ignore[invalid-argument-type]
     popen.assert_not_called()
 
 
@@ -425,7 +425,7 @@ class _FakeProc:
     def __enter__(self) -> _FakeProc:
         return self
 
-    def __exit__(self, *_exc: object) -> None:
+    def __exit__(self, *_exc: Any) -> None:
         pass
 
 
@@ -434,12 +434,12 @@ def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[kas
     """A kas context whose kas arg takes the reuse lock, with every spawn faked."""
     cfg, kas_yaml, overlay = _cfg(tmp_path)
 
-    def build_kas_arg(cfg: BuildConfig, *_args: object) -> str:
+    def build_kas_arg(cfg: BuildConfig, *_args: Any) -> str:
         repo_reuse.hold_workspace_in_use(cfg.workspace, wait_limit_s=1)
         return "avocado-bakar.yml"
 
     @contextlib.contextmanager
-    def no_marker(_cfg: object, _log: object) -> Iterator[None]:
+    def no_marker(_cfg: object, _log: object) -> Generator[None]:
         yield
 
     holders: list[tuple[Path, int]] = []
@@ -518,8 +518,8 @@ def test_pty_build_hands_the_lock_to_a_holder(tmp_path: Path, monkeypatch: pytes
     holders: list[tuple[Path, int]] = []
     real_popen = subprocess.Popen
 
-    def popen(*args: object, **kwargs: object) -> subprocess.Popen:
-        proc = real_popen(*args, **kwargs)  # ty: ignore[no-matching-overload]
+    def popen(*args: Any, **kwargs: Any) -> subprocess.Popen:
+        proc = real_popen(*args, **kwargs)
         spawned.append(proc.pid)
         return proc
 
@@ -527,7 +527,7 @@ def test_pty_build_hands_the_lock_to_a_holder(tmp_path: Path, monkeypatch: pytes
         holders.append((ws, child.pid))
         raise _StopError
 
-    def launch_record(*_a: object, **_k: object) -> None:
+    def launch_record(*_a: Any, **_k: Any) -> None:
         raise _StopError
 
     monkeypatch.setattr(kas_build, "_build_env", lambda *_a, **_k: {})

@@ -6,7 +6,7 @@ no test reaches a real host.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -23,10 +23,10 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.unit
 
-CFG = object()
+CFG: Any = object()
 
 
-def _forbid(*_args: object, **_kwargs: object) -> object:
+def _forbid(*_args: Any, **_kwargs: Any) -> Any:
     raise AssertionError("must not be called")
 
 
@@ -275,10 +275,10 @@ def test_psi_kernel_probe_follows_the_proc_pressure_read(monkeypatch: pytest.Mon
     from bakar import diagnostics
 
     monkeypatch.setattr(diagnostics, "_read_psi_avg10", lambda _resource: 0.5)
-    met, reason = PROBES["psi-kernel"](None, {}, {})  # type: ignore[arg-type]
+    met, reason = PROBES["psi-kernel"](None, {}, {})  # ty: ignore[invalid-argument-type]
     assert met is True
     monkeypatch.setattr(diagnostics, "_read_psi_avg10", lambda _resource: None)
-    met, reason = PROBES["psi-kernel"](None, {}, {})  # type: ignore[arg-type]
+    met, reason = PROBES["psi-kernel"](None, {}, {})  # ty: ignore[invalid-argument-type]
     assert met is False
     assert "/proc/pressure/cpu" in reason
 

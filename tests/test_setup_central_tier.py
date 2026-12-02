@@ -112,7 +112,7 @@ def test_is_satisfied_false_when_postgres_unreachable(monkeypatch, tmp_path) -> 
     monkeypatch.setattr(prserv, "central_listening", lambda *a, **k: True)
     action = CentralTierAction(_cfg(tmp_path))
     action.apply(tmp_path / "config.toml")  # endpoints persisted, so only pg gates
-    assert action.is_satisfied(None) is False
+    assert action.is_satisfied(None) is False  # ty: ignore[invalid-argument-type]
 
 
 def test_is_satisfied_false_when_hashserv_not_listening(monkeypatch, tmp_path) -> None:
@@ -121,7 +121,7 @@ def test_is_satisfied_false_when_hashserv_not_listening(monkeypatch, tmp_path) -
     monkeypatch.setattr(prserv, "central_listening", lambda *a, **k: True)
     action = CentralTierAction(_cfg(tmp_path))
     action.apply(tmp_path / "config.toml")
-    assert action.is_satisfied(None) is False
+    assert action.is_satisfied(None) is False  # ty: ignore[invalid-argument-type]
 
 
 def test_is_satisfied_false_when_prserv_not_listening(monkeypatch, tmp_path) -> None:
@@ -130,21 +130,21 @@ def test_is_satisfied_false_when_prserv_not_listening(monkeypatch, tmp_path) -> 
     monkeypatch.setattr(prserv, "central_listening", lambda *a, **k: False)
     action = CentralTierAction(_cfg(tmp_path))
     action.apply(tmp_path / "config.toml")
-    assert action.is_satisfied(None) is False
+    assert action.is_satisfied(None) is False  # ty: ignore[invalid-argument-type]
 
 
 def test_is_satisfied_false_when_config_missing_endpoint(monkeypatch, tmp_path) -> None:
     """Services up but no persisted endpoint -> not satisfied (config not written)."""
     _all_probes_up(monkeypatch)
     action = CentralTierAction(_cfg(tmp_path))  # config never written
-    assert action.is_satisfied(None) is False
+    assert action.is_satisfied(None) is False  # ty: ignore[invalid-argument-type]
 
 
 def test_is_satisfied_true_when_all_up_and_persisted(monkeypatch, tmp_path) -> None:
     _all_probes_up(monkeypatch)
     action = CentralTierAction(_cfg(tmp_path))
     action.apply(tmp_path / "config.toml")
-    assert action.is_satisfied(None) is True
+    assert action.is_satisfied(None) is True  # ty: ignore[invalid-argument-type]
 
 
 # --- apply(): start services + persist endpoints -----------------------------
@@ -181,7 +181,7 @@ def test_is_satisfied_false_when_cluster_unset(monkeypatch, tmp_path) -> None:
     _all_probes_up(monkeypatch)
     config_path = tmp_path / "config.toml"
     config_path.write_text('[build]\nbb_hashserve = "10.42.0.1:8686"\nprserv_host = "10.42.0.1:8585"\n')
-    assert CentralTierAction(_cfg(tmp_path)).is_satisfied(None) is False
+    assert CentralTierAction(_cfg(tmp_path)).is_satisfied(None) is False  # ty: ignore[invalid-argument-type]
 
 
 def test_from_inputs_threads_pg_port_into_database_urls() -> None:

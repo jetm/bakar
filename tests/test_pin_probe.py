@@ -8,6 +8,7 @@ import signal
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -275,7 +276,7 @@ def test_run_bash_local_interrupt_kills_the_whole_process_group(
     script = f"sleep 30 & echo $! >{child_pid_file}; echo $$ >{bash_pid_file}; wait"
     real_communicate = subprocess.Popen.communicate
 
-    def interrupted(self: subprocess.Popen[str], input: str | None = None, timeout: float | None = None) -> object:
+    def interrupted(self: subprocess.Popen[str], input: str | None = None, timeout: float | None = None) -> Any:
         with contextlib.suppress(subprocess.TimeoutExpired):
             real_communicate(self, input, timeout=0.25)
         raise KeyboardInterrupt

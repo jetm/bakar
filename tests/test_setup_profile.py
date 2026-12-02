@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import grp
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -97,7 +97,7 @@ def test_detect_performs_no_mutation(monkeypatch: pytest.MonkeyPatch) -> None:
     a guard if ``subprocess.run`` is invoked at all during detection.
     """
 
-    def _fail_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def _fail_run(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         raise AssertionError("detect() must not invoke subprocess.run")
 
     monkeypatch.setattr(subprocess, "run", _fail_run)
@@ -113,7 +113,7 @@ def test_detect_performs_no_mutation(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_in_docker_group_false_without_group(monkeypatch: pytest.MonkeyPatch) -> None:
     """No ``docker`` group on the host means the user is not a member."""
 
-    def _raise(_name: str) -> object:
+    def _raise(_name: str) -> Any:
         raise KeyError(_name)
 
     monkeypatch.setattr(grp, "getgrnam", _raise)

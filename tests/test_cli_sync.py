@@ -16,7 +16,7 @@ sync.py is skipped, avoiding the need to patch setup_env too).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -50,7 +50,7 @@ def _state_needing_sync(family: str) -> WorkspaceState:
     in ``sync.py`` is skipped.
     """
     return WorkspaceState(
-        bsp_family=family,  # type: ignore[arg-type]
+        bsp_family=family,  # ty: ignore[invalid-argument-type]
         repo_initialized=False,
         sources_populated=False,
         build_dir_exists=False,
@@ -141,7 +141,7 @@ def test_sync_ti_dispatches_to_oe_layertool(
         lambda cfg: _state_needing_sync("ti"),
     )
 
-    def _side(*args: object, **kwargs: object) -> MagicMock:
+    def _side(*args: Any, **kwargs: Any) -> MagicMock:
         # populate() verifies sources/oe-core/oe-init-build-env exists after
         # the script returns and raises otherwise; create it as a side effect
         # so the post-subprocess check passes.
@@ -188,7 +188,7 @@ def test_sync_nxp_subprocess_failure_propagates(
         lambda cfg: _state_needing_sync("nxp"),
     )
 
-    def _boom(*args: object, **kwargs: object) -> None:
+    def _boom(*args: Any, **kwargs: Any) -> None:
         raise subprocess.CalledProcessError(returncode=1, cmd=args[0] if args else "repo")
 
     with patch("bakar.steps.repo.subprocess.run", side_effect=_boom):
@@ -412,7 +412,7 @@ def test_sync_ctx_carries_every_flag_unchanged(
     for field, want in expected.items():
         assert getattr(ctx, field) == want, f"_SyncCtx.{field}: expected {want!r}, got {getattr(ctx, field)!r}"
     # Guards against a field being added to the dataclass but left unasserted.
-    assert {f.name for f in dataclasses.fields(ctx)} == set(expected)
+    assert {f.name for f in dataclasses.fields(ctx)} == set(expected)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -21,7 +21,7 @@ from bakar.setup.actions.sysctl import SysctlAction
 from tests.conftest import make_host_profile
 
 if TYPE_CHECKING:
-    from bakar.setup.actions.base import Operation
+    from bakar.setup.actions.base import Operation  # ty: ignore[missing-module-member]
 
 
 @dataclass(frozen=True)
@@ -76,7 +76,7 @@ def _patch_resolve(monkeypatch: pytest.MonkeyPatch, captured: dict[str, object])
 
 @pytest.mark.unit
 def test_build_resolves_with_explicit_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
     _patch_resolve(monkeypatch, captured)
     plan_mod.build(make_host_profile(), workspace=tmp_path)
     assert captured["workspace"] == tmp_path
@@ -84,7 +84,7 @@ def test_build_resolves_with_explicit_workspace(monkeypatch: pytest.MonkeyPatch,
 
 @pytest.mark.unit
 def test_build_without_workspace_resolves_cwd(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
     _patch_resolve(monkeypatch, captured)
     monkeypatch.chdir(tmp_path)
     plan_mod.build(make_host_profile())
@@ -93,7 +93,7 @@ def test_build_without_workspace_resolves_cwd(monkeypatch: pytest.MonkeyPatch, t
 
 @pytest.mark.unit
 def test_init_plan_appends_extra_actions_after_host_actions(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
     _patch_resolve(monkeypatch, captured)
     extra = _ExtraAction()
     result = plan_mod.build_init_plan(make_host_profile(), workspace=tmp_path, extra_actions=[extra])
@@ -108,7 +108,7 @@ def test_init_plan_appends_extra_actions_after_host_actions(monkeypatch: pytest.
 
 @pytest.mark.unit
 def test_apply_plan_confirmed_skips_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _boom(*_a: object, **_k: object) -> bool:
+    def _boom(*_a: Any, **_k: Any) -> bool:
         raise AssertionError("typer.confirm must not be called")
 
     ran: list[int] = []

@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -35,8 +36,8 @@ from bakar.mounts import CacheMountStatus
 pytestmark = pytest.mark.unit
 
 
-def _cfg(**over: object) -> BuildConfig:
-    base: dict[str, object] = {
+def _cfg(**over: Any) -> BuildConfig:
+    base: dict[str, Any] = {
         "workspace": Path("/tmp"),
         "bsp_family": "nxp",
         "machine": "m",

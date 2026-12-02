@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -34,7 +34,7 @@ class _RaisingFH:
     reporting a persistence failure.
     """
 
-    def write(self, *_args: object, **_kwargs: object) -> None:
+    def write(self, *_args: Any, **_kwargs: Any) -> None:
         raise OSError("disk full")
 
     def flush(self) -> None:
@@ -336,7 +336,7 @@ def test_persist_task_timings_never_raises_when_report_path_also_fails(
     """
     from bakar import task_timings
 
-    def _raise(*_args: object, **_kwargs: object) -> None:
+    def _raise(*_args: Any, **_kwargs: Any) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(task_timings, "update_from_events", _raise)
@@ -568,7 +568,7 @@ def test_run_id_prefix_is_utc_timestamp_then_pid() -> None:
     import os
     import re
 
-    rid = RunLogger.__dataclass_fields__["run_id"].default_factory()
+    rid = RunLogger.__dataclass_fields__["run_id"].default_factory()  # ty: ignore[not-callable]
     assert re.fullmatch(r"\d{8}-\d{6}-" + str(os.getpid()), rid)
     assert run_id_epoch(rid) is not None
 
@@ -618,14 +618,14 @@ def test_run_id_timestamp_is_utc_on_a_host_west_of_utc(monkeypatch: pytest.Monke
 
     _set_tz(monkeypatch, "America/Costa_Rica")
     monkeypatch.setattr(observability, "datetime", _FrozenDatetime)
-    rid = RunLogger.__dataclass_fields__["run_id"].default_factory()
+    rid = RunLogger.__dataclass_fields__["run_id"].default_factory()  # ty: ignore[not-callable]
     assert rid.startswith("20260304-050607-")
 
 
 def test_run_id_shape_is_unchanged_by_the_utc_clock() -> None:
     import re
 
-    rid = RunLogger.__dataclass_fields__["run_id"].default_factory()
+    rid = RunLogger.__dataclass_fields__["run_id"].default_factory()  # ty: ignore[not-callable]
     assert re.fullmatch(r"\d{8}-\d{6}-\d+", rid)
     assert len(rid[:15]) == len(f"{datetime.now(UTC):{RUN_ID_TS_FORMAT}}") == 15
 
@@ -635,7 +635,7 @@ def test_run_id_shape_is_unchanged_by_the_utc_clock() -> None:
 def test_run_id_round_trips_to_creation_time(monkeypatch: pytest.MonkeyPatch) -> None:
     _set_tz(monkeypatch, "America/Costa_Rica")
     before = time.time()
-    rid = RunLogger.__dataclass_fields__["run_id"].default_factory()
+    rid = RunLogger.__dataclass_fields__["run_id"].default_factory()  # ty: ignore[not-callable]
     epoch = run_id_epoch(rid)
     assert epoch is not None
     assert abs(epoch - before) < 2

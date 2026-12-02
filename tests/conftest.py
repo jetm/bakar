@@ -35,7 +35,7 @@ import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import pytest
@@ -125,7 +125,7 @@ os.environ.setdefault("NO_COLOR", "1")
 # docker is installed and the user is in its group. The seven ``test_setup_*``
 # suites build on this via ``make_host_profile(**overrides)``, each overriding
 # the fields its action reads to simulate a specific gap.
-_BASE_HOST_PROFILE: dict[str, object] = {
+_BASE_HOST_PROFILE: dict[str, Any] = {
     "cpu_count": 8,
     "mem_available_gb": 32.0,
     "disk_free_gb": 400.0,
@@ -140,7 +140,7 @@ _BASE_HOST_PROFILE: dict[str, object] = {
 }
 
 
-def make_host_profile(**overrides: object) -> HostProfile:
+def make_host_profile(**overrides: Any) -> HostProfile:
     """A prepared-host ``HostProfile`` by default; override fields to simulate gaps."""
     return HostProfile(**{**_BASE_HOST_PROFILE, **overrides})
 
@@ -166,7 +166,7 @@ def run_commands(ops: Sequence[RunCommand | WriteFile]) -> list[RunCommand]:
 # eventlog-injection, and run-build-host suites). Callers pass ``workspace=`` and
 # override any field whose suite-specific value differs, so every constructed
 # config stays field-for-field identical to its former local builder.
-_BUILD_CONFIG_DEFAULTS: dict[str, object] = {
+_BUILD_CONFIG_DEFAULTS: dict[str, Any] = {
     "bsp_family": "nxp",
     "machine": "imx8mp-var-dart",
     "distro": "fsl-imx-xwayland",
@@ -178,9 +178,9 @@ _BUILD_CONFIG_DEFAULTS: dict[str, object] = {
 }
 
 
-def make_build_config(**overrides: object) -> BuildConfig:
+def make_build_config(**overrides: Any) -> BuildConfig:
     """A minimal NXP ``BuildConfig``; pass ``workspace=`` plus any field overrides."""
-    return BuildConfig(**{**_BUILD_CONFIG_DEFAULTS, **overrides})  # type: ignore[arg-type]
+    return BuildConfig(**{**_BUILD_CONFIG_DEFAULTS, **overrides})
 
 
 # A successful-run ``ReportSummary`` shape shared by the report-command tests
@@ -190,7 +190,7 @@ def make_build_config(**overrides: object) -> BuildConfig:
 # every constructed summary stays field-for-field identical to its former local
 # builder. ``layers`` is left to the dataclass ``default_factory`` so each
 # summary gets a fresh list.
-_REPORT_SUMMARY_DEFAULTS: dict[str, object] = {
+_REPORT_SUMMARY_DEFAULTS: dict[str, Any] = {
     "run_id": "20260527-100000",
     "status": "success",
     "duration_s": 1845.0,
@@ -200,9 +200,9 @@ _REPORT_SUMMARY_DEFAULTS: dict[str, object] = {
 }
 
 
-def make_report_summary(**overrides: object) -> ReportSummary:
+def make_report_summary(**overrides: Any) -> ReportSummary:
     """A success-run ``ReportSummary``; override any field the test asserts on."""
-    return ReportSummary(**{**_REPORT_SUMMARY_DEFAULTS, **overrides})  # type: ignore[arg-type]
+    return ReportSummary(**{**_REPORT_SUMMARY_DEFAULTS, **overrides})
 
 
 # Plain-mode glyph icons that must never leak into no-ANSI/no-glyph assertions.
@@ -437,7 +437,7 @@ def _no_systemd_scope_probe(request, monkeypatch):
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Iterator, Sequence
 
 # Two synthetic projects pinned to 40-hex-char SHAs.  parse_manifest_pins
 # only emits pins whose revision matches _HEX40_RE, so the SHAs below are
@@ -589,7 +589,7 @@ _CHILD_READY_TIMEOUT_S = 5.0
 
 
 @contextlib.contextmanager
-def _live_child(*extra_argv: str, script: str = "import time; time.sleep(60)") -> Iterator[subprocess.Popen[bytes]]:
+def _live_child(*extra_argv: str, script: str = "import time; time.sleep(60)") -> Generator[subprocess.Popen[bytes]]:
     """Start a sleeping child in its own session, yield it once /proc shows ``extra_argv``.
 
     ``Popen`` returns before the child's ``/proc/<pid>/cmdline`` is guaranteed
@@ -667,7 +667,7 @@ time.sleep(60)
 @contextlib.contextmanager
 def _bitbake_server(
     argv_build_dir: Path | str, ready_dir: Path, *, children: str = "none"
-) -> Iterator[subprocess.Popen[bytes]]:
+) -> Generator[subprocess.Popen[bytes]]:
     """Start a fake bitbake-server whose argv carries ``argv_build_dir``'s lock paths.
 
     The argv mirrors bb.server.process execServer (lock, socket and cookerdaemon
@@ -726,7 +726,7 @@ class ClickTreeCache:
         self._original: Callable[..., object] | None = None
         self._trees: dict[int, tuple[object, object]] = {}
 
-    def _get_command(self, app: object) -> object:
+    def _get_command(self, app: object) -> Any:
         assert self._original is not None
         entry = self._trees.get(id(app))
         if entry is not None and entry[0] is app:
@@ -739,13 +739,13 @@ class ClickTreeCache:
         import typer.testing
 
         self._original = typer.testing._get_command
-        typer.testing._get_command = self._get_command  # type: ignore[attr-defined]
+        typer.testing._get_command = self._get_command  # ty: ignore[invalid-assignment]
 
     def pytest_unconfigure(self, config: pytest.Config) -> None:
         import typer.testing
 
         if self._original is not None:
-            typer.testing._get_command = self._original  # type: ignore[attr-defined]
+            typer.testing._get_command = self._original  # ty: ignore[invalid-assignment]
             self._original = None
         self._trees.clear()
 

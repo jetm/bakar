@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from typer.testing import CliRunner
@@ -49,7 +49,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return ws
 
 
-def _step_fail(**extra: object) -> dict[str, object]:
+def _step_fail(**extra: Any) -> dict[str, object]:
     return {"event": "step_fail", "step": "kas_build", "exit_code": 2, **extra}
 
 
@@ -79,23 +79,23 @@ RUN_ERROR = {"event": "run_error", "exit_code": 2}
 
 
 def _stopped_with_error(env: Path) -> Path:
-    return _build(env, _step_fail(reason="exit_code=2", error=ERROR_LINE), RUN_ERROR, stopped=True)
+    return _build(env, _step_fail(reason="exit_code=2", error=ERROR_LINE), RUN_ERROR, stopped=True)  # ty: ignore[invalid-argument-type]
 
 
 def _error_line(env: Path) -> Path:
-    return _build(env, _step_fail(reason="exit_code=2", error=ERROR_LINE), RUN_ERROR)
+    return _build(env, _step_fail(reason="exit_code=2", error=ERROR_LINE), RUN_ERROR)  # ty: ignore[invalid-argument-type]
 
 
 def _reason_only(env: Path) -> Path:
-    return _build(env, _step_fail(reason="exit_code=2"), RUN_ERROR)
+    return _build(env, _step_fail(reason="exit_code=2"), RUN_ERROR)  # ty: ignore[invalid-argument-type]
 
 
 def _no_step_fail_stopped(env: Path) -> Path:
-    return _build(env, RUN_ERROR, stopped=True)
+    return _build(env, RUN_ERROR, stopped=True)  # ty: ignore[invalid-argument-type]
 
 
 def _structured(env: Path) -> Path:
-    run = _build(env, _step_fail(reason="exit_code=2", error=ERROR_LINE), RUN_ERROR, stopped=True)
+    run = _build(env, _step_fail(reason="exit_code=2", error=ERROR_LINE), RUN_ERROR, stopped=True)  # ty: ignore[invalid-argument-type]
     (run / "bitbake-events.json").write_text(
         json.dumps(
             {

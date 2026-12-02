@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import types
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from typer.testing import CliRunner
@@ -57,7 +57,7 @@ def test_push_watch_without_target_fails() -> None:
 def test_push_watch_passes_mirror_url(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: str | None, configured: str | None, want: str | None
 ) -> None:
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
     monkeypatch.setattr(cache_push, "check_prerequisites", lambda *a, **k: None)
     monkeypatch.setattr(cache_push, "watch", lambda *a, **k: seen.update(k))
     monkeypatch.setenv("DL_DIR", str(tmp_path / "dl"))

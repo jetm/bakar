@@ -13,6 +13,7 @@ import shutil
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -93,7 +94,7 @@ class Host:
         events: list[dict[str, object]] = [{"event": "run_start"}]
         if build_paths:
             events.append({"event": "build_paths", "tmpdir": str(self.world.tmpdir), "sstate_dir": "/sstate"})
-        config: dict[str, object] = {"event": "build_config", "family": family, "machine": "avocado-qemux86-64"}
+        config: dict[str, Any] = {"event": "build_config", "family": family, "machine": "avocado-qemux86-64"}
         if mode is not None:
             config["mode"] = mode
         events.append(config)
@@ -110,17 +111,17 @@ class Host:
         self.probed.append(path)
         return self.probe_result
 
-    def resolve_cfg(self, workspace: Path, kas_yaml: Path, *, mode: str | None, build_dir: str | None) -> object:
+    def resolve_cfg(self, workspace: Path, kas_yaml: Path, *, mode: str | None, build_dir: str | None) -> Any:
         self.resolved.append((workspace, kas_yaml, mode, build_dir))
         return self.world.cfg
 
     def resolve_provider(self, _cfg: object, _kas: Path, recipes: list[str]) -> None:
         self.provider_calls.append(list(recipes))
 
-    def deps(self) -> describe.DescribeDeps:
+    def deps(self) -> describe.DescribeDeps:  # ty: ignore[missing-attribute]
         return describe.DescribeDeps(
             run_dir_for_run=self.lookup,
-            lock_probe=self.probe,
+            lock_probe=self.probe,  # ty: ignore[invalid-argument-type]
             resolve_cfg=self.resolve_cfg,  # type: ignore[arg-type]
             resolve_provider=self.resolve_provider,
         )
@@ -392,7 +393,7 @@ def local_refresh(host: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(run_discovery, "live_workspace_runs", lambda _p, **_k: [])
     monkeypatch.setattr(refresh.feed_ops, "scripts_dir", lambda _y: tmp_path / "scripts")
 
-    def fake_sync(_cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: object) -> dict:
+    def fake_sync(_cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: Any) -> dict:
         chan = feed.channel_root(feed_root, release=publish.release, channel=publish.channel)
         staged = feed.channel_root(stage_root, release=publish.release, channel=publish.channel)
         for rpm in publish.deploy_dir.rglob("*.rpm"):
@@ -416,7 +417,7 @@ def local_refresh(host: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
     def run(*recipes: str) -> tuple[refresh.RefreshResult, list[dict[str, object]]]:
         req = dataclasses.replace(w.req, recipes=recipes or ("htop",))
-        result = refresh.run_refresh(req, builder=w.builder, resolve_provider=host.resolve_provider)  # type: ignore[arg-type]
+        result = refresh.run_refresh(req, builder=w.builder, resolve_provider=host.resolve_provider)  # ty: ignore[invalid-argument-type]
         chan = feed.channel_root(req.delta_root, release=req.release, channel=req.channel)
         return result, json.loads((chan / "recipe-map.json").read_text())["entries"]
 
@@ -745,11 +746,11 @@ def test_default_provider_runs_nothing_and_warns_that_bitbake_was_not_asked(
 
     real_run, real_popen = subprocess.run, subprocess.Popen
 
-    def forbidden(*args: object, **_kw: object) -> None:
+    def forbidden(*args: Any, **_kw: Any) -> None:
         pytest.fail(f"describe started a process or bitbake lookup: {args!r}")
 
     def only_git(real):
-        def guard(argv: object, *args: object, **kw: object) -> object:
+        def guard(argv: object, *args: Any, **kw: Any) -> Any:
             # The layer readers run read-only git queries; anything else is kas or bitbake.
             if not (isinstance(argv, list) and argv and argv[0] == "git"):
                 forbidden(argv)
@@ -761,7 +762,7 @@ def test_default_provider_runs_nothing_and_warns_that_bitbake_was_not_asked(
     monkeypatch.setattr(subprocess, "Popen", only_git(real_popen))
     monkeypatch.setattr(bitbake_cmd, "resolve_recipe_files", forbidden)
     host.world.recipe("htop", layer="meta-extra")
-    deps = describe.DescribeDeps(run_dir_for_run=host.lookup, lock_probe=host.probe, resolve_cfg=host.resolve_cfg)  # type: ignore[arg-type]
+    deps = describe.DescribeDeps(run_dir_for_run=host.lookup, lock_probe=host.probe, resolve_cfg=host.resolve_cfg)  # ty: ignore[invalid-argument-type]
 
     doc = describe.describe_build(RUN_ID, ("htop",), deps=deps)
 

@@ -53,7 +53,7 @@ def _build_command() -> Any:
     """
     cli = typer.main.get_command(app)
     assert hasattr(cli, "commands"), f"app did not convert to a command group: {cli!r}"
-    command = cli.commands.get("build")
+    command = cli.commands.get("build")  # ty: ignore[missing-attribute]
     assert command is not None, "bakar build is no longer a registered command"
     return command
 

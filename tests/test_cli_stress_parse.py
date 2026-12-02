@@ -22,7 +22,7 @@ exercise sequential dispatch instead.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -114,7 +114,7 @@ def _patch_steps(
         "bakar.commands.stress_parse.step_stress_parse.run",
         return_value=summary,
     )
-    return override_patcher, kas_patcher, stress_patcher
+    return override_patcher, kas_patcher, stress_patcher  # ty: ignore[invalid-explicit-return]
 
 
 def test_stress_parse_runs_count_matches_flag(
@@ -377,7 +377,7 @@ _CTX_FLAG_CASES: list[tuple[list[str], str, object]] = [
     (["--label", "ctx-label"], "label", "ctx-label"),
 ]
 
-_CTX_DEFAULTS: dict[str, object] = {
+_CTX_DEFAULTS: dict[str, Any] = {
     "kas_yaml": None,
     "runs": 10,
     "target": "world",
@@ -415,7 +415,7 @@ def test_stress_parse_ctx_carries_every_flag_unchanged(
     monkeypatch.setattr(sp, "_stress_parse_impl", captured.append)
 
     argv = ["stress-parse"]
-    expected: dict[str, object] = {}
+    expected: dict[str, Any] = {}
     for flag, field, value in _CTX_FLAG_CASES:
         argv += flag
         expected[field] = value
@@ -478,7 +478,7 @@ _STEP_FLAG_CASES: list[tuple[list[str], str, object]] = [
     (["--label", "ctx-label"], "label", "ctx-label"),
 ]
 
-_STEP_DEFAULTS: dict[str, object] = {
+_STEP_DEFAULTS: dict[str, Any] = {
     "runs": 10,
     "target": "world",
     "parse_threads": None,
@@ -682,7 +682,7 @@ def test_stress_parse_mid_run_refusal_exits_one_with_the_gate_wording(
     monkeypatch.setattr("bakar.build_stop.socket.gethostname", lambda: "this-host")
     override_p, kas_p, _stress_p = _patch_steps(summary=_clean_summary(2))
 
-    def peer_appears_then_refuse(**_kwargs: object) -> dict:
+    def peer_appears_then_refuse(**_kwargs: Any) -> dict:
         (build / ".bakar-lock-host").write_text("some-peer-host\n")
         raise BuildLiveError("build owned by some-peer-host")
 

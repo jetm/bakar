@@ -9,7 +9,7 @@ import json
 import socket
 import threading
 from io import StringIO
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from rich.console import Console
@@ -209,10 +209,10 @@ def test_run_build_persist_tail_failure_does_not_duplicate_terminal_event(
 ) -> None:
     cfg, kas_yaml, overlay = _prepare_workspace(tmp_path)
 
-    def _fake_run_pty(*args: object, **kwargs: object) -> kas_build._PtyOutcome:
+    def _fake_run_pty(*args: Any, **kwargs: Any) -> kas_build._PtyOutcome:
         return kas_build._PtyOutcome(rc=0)
 
-    def _boom_persist(*_args: object, **_kwargs: object) -> object:
+    def _boom_persist(*_args: Any, **_kwargs: Any) -> Any:
         raise OSError("disk full")
 
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", _fake_run_pty)
@@ -279,7 +279,7 @@ class _MarkerProbingPopen:
         self._rc = rc
         self.launches: list[str | None] = []
 
-    def __call__(self, *_args: object, **_kwargs: object) -> _FakeProc:
+    def __call__(self, *_args: Any, **_kwargs: Any) -> _FakeProc:
         self.launches.append(self._marker.read_text() if self._marker.exists() else None)
         return _FakeProc(self._rc)
 
@@ -344,13 +344,13 @@ def test_run_shell_lock_marker_race_refusal_records_exit_code(tmp_path: Path, mo
     cfg, kas_yaml, overlay, _marker = _shell_lock_env(tmp_path, monkeypatch)
 
     class _PeerWins:
-        def __init__(self, *_a: object, **_k: object) -> None:
+        def __init__(self, *_a: Any, **_k: Any) -> None:
             pass
 
         def __enter__(self) -> None:
             raise LockHeldByPeerError("peer-host")
 
-        def __exit__(self, *_exc: object) -> None:
+        def __exit__(self, *_exc: Any) -> None:
             return None
 
     monkeypatch.setattr(kas_build, "lock_owner_marker", _PeerWins)
@@ -387,7 +387,7 @@ def test_run_shell_with_the_opt_in_removes_the_marker_when_the_lock_is_absent(
 def test_run_shell_unexpected_oserror_records_step_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg, kas_yaml, overlay, _marker = _shell_lock_env(tmp_path, monkeypatch)
 
-    def boom(*_a: object, **_k: object) -> None:
+    def boom(*_a: Any, **_k: Any) -> None:
         raise OSError(5, "EIO")
 
     monkeypatch.setattr(kas_build.subprocess, "Popen", boom)

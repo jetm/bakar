@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -357,8 +357,8 @@ def test_snapshot_commit_unchanged_for_clean_checkout(tmp_path: Path) -> None:
     assert snapshot_commit(repo, cap_mb=1) == (head, False)
 
 
-def _layer(repo: Path, **overrides: object) -> LayerRepo:
-    fields: dict[str, object] = {
+def _layer(repo: Path, **overrides: Any) -> LayerRepo:
+    fields: dict[str, Any] = {
         "checkout": repo,
         "name": repo.name,
         "dependency": {},

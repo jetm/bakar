@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,8 +22,8 @@ from bakar.diagnostics import (
 )
 
 
-def _cfg(**over: object) -> BuildConfig:
-    base: dict[str, object] = {
+def _cfg(**over: Any) -> BuildConfig:
+    base: dict[str, Any] = {
         "workspace": Path("/tmp"),
         "bsp_family": "nxp",
         "machine": "m",
@@ -37,18 +38,18 @@ def _cfg(**over: object) -> BuildConfig:
     return BuildConfig(**base)  # type: ignore[arg-type]
 
 
-def _no_probe(*_a: object, **_k: object) -> bool:
+def _no_probe(*_a: Any, **_k: Any) -> bool:
     raise AssertionError("no endpoint probe may run here")
 
 
 def _patch_probes(monkeypatch: pytest.MonkeyPatch, hash_up: object, pr_up: object) -> list[tuple[str, int]]:
     seen: list[tuple[str, int]] = []
 
-    def make(up: object) -> object:
+    def make(up: object) -> Any:
         if callable(up):
             return up
 
-        def probe(host: str, port: int, **_k: object) -> bool:
+        def probe(host: str, port: int, **_k: Any) -> bool:
             seen.append((host, port))
             return bool(up)
 

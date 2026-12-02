@@ -113,7 +113,7 @@ def test_scope_off_sets_false() -> None:
 def test_defaults_immutable() -> None:
     f = feature_by_id("ccache")
     with pytest.raises(TypeError):
-        f.off["x"] = None  # type: ignore[index]
+        f.off["x"] = None  # ty: ignore[invalid-assignment]
 
 
 def test_feature_by_id_unknown_lists_ids() -> None:

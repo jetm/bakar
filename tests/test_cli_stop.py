@@ -15,7 +15,7 @@ import os
 import re
 import signal
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -317,7 +317,7 @@ def test_stop_on_host_stops_the_remote_dispatch(runner: _CliRunner, monkeypatch:
 
     monkeypatch.setattr(stop_cmd.remote_dispatch, "stop_remote_dispatch", _rec)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("--on must not signal a local build")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
@@ -633,7 +633,7 @@ def test_stop_no_args_container_query_failure_keeps_candidate_live(
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _rec)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("a run kept live by a failed query must not fall back to stop_build")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
@@ -670,7 +670,7 @@ def test_stop_no_args_single_live_build_stops_it_directly(
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _rec)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("a single live build must not fall back to stop_build")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
@@ -774,7 +774,7 @@ def test_stop_no_args_two_live_builds_refuses_and_lists(
     stop_cmd.build_stop.write_launch_record(run_b, pgid=222, mode="host")
     monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 111, True))
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("two or more live builds must not be auto-stopped")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
@@ -819,7 +819,7 @@ def test_stop_no_args_two_live_builds_tty_prompts_and_stops_chosen(
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _rec)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("interactive pick must not fall back to stop_build")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
@@ -851,7 +851,7 @@ def test_stop_no_args_two_live_builds_tty_invalid_choice_exits_nonzero(
     stop_cmd.build_stop.write_launch_record(run_b, pgid=222, mode="host")
     monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 111, True))
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("an invalid choice must not stop any build")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
@@ -890,7 +890,7 @@ def test_no_bulk_stop_and_isolation_between_concurrent_builds(
     """
     nfs_probe(False)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("no invocation form may stop more than one live build")
 
     # --- Part 1: `--all` without `--on` must not become a bulk-stop path. ---
@@ -962,7 +962,7 @@ def test_confirm_host_wide_no_tty_refuses_without_prompting(
     candidate = _make_candidate(workspace, run_dir)
     monkeypatch.setattr(stop_cmd, "_is_tty", lambda: False)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("typer.confirm must not be called without a TTY")
 
     monkeypatch.setattr(stop_cmd.typer, "confirm", _boom)
@@ -1034,7 +1034,7 @@ def test_confirm_host_wide_uses_module_is_tty_not_sys_stdin(
     monkeypatch.setattr(stop_cmd.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(stop_cmd, "_is_tty", lambda: False)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("typer.confirm must not be called when module _is_tty is False")
 
     monkeypatch.setattr(stop_cmd.typer, "confirm", _boom)
@@ -1136,7 +1136,7 @@ def test_host_wide_candidates_combines_topdirs_and_filters_mode_and_liveness(
         root=root_b, refusal=stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2")
     )
 
-    def _fake_enumerate(path: Path, **_kw: object) -> run_discovery.RunScan:
+    def _fake_enumerate(path: Path, **_kw: Any) -> run_discovery.RunScan:
         if path == topdir_a / "runs":
             return run_discovery.RunScan(candidates=[live_host, dead_host], skipped=[])
         return run_discovery.RunScan(candidates=[live_container], skipped=[skipped_root])
@@ -1241,7 +1241,7 @@ def test_run_option_host_wide_fallback_without_force_requires_confirmation(
     _stage_host_wide_run(tmp_path, monkeypatch, nfs_probe, run_id=run_id)
     monkeypatch.setattr(stop_cmd, "_is_tty", lambda: False)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("stop_run must not be called without confirmation")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _boom)
@@ -1328,7 +1328,7 @@ def test_run_option_host_wide_fallback_never_calls_correlate_host_discoveries(
     run_id = "20260617-150000"
     run_dir = _stage_host_wide_run(tmp_path, monkeypatch, nfs_probe, run_id=run_id)
 
-    def _boom(*a: object, **k: object) -> list[object]:
+    def _boom(*a: Any, **k: Any) -> list[object]:
         raise AssertionError("correlate_host_discoveries must not be called")
 
     monkeypatch.setattr(run_discovery, "correlate_host_discoveries", _boom)
@@ -1362,7 +1362,7 @@ def test_no_run_host_wide_fallback_zero_candidates_reports_no_running_build(
     the workspace-scoped stale-lock cleanup path must not run."""
     monkeypatch.setattr(stop_cmd.proc_tree, "_discover_host_cookers", dict)
 
-    def _boom(*a: object, **k: object) -> object:
+    def _boom(*a: Any, **k: Any) -> Any:
         raise AssertionError("stop_build must not run on the zero-candidate host-wide path")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
@@ -1472,7 +1472,7 @@ def test_no_run_host_wide_fallback_single_candidate_confirms_before_stopping(
     _stage_host_wide_run(tmp_path, monkeypatch, nfs_probe, run_id=run_id)
     monkeypatch.setattr(stop_cmd, "_is_tty", lambda: False)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("stop_run must not be called without confirmation")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _boom)
@@ -1498,7 +1498,7 @@ def test_no_run_host_wide_fallback_single_candidate_force_still_confirms(
     _stage_host_wide_run(tmp_path, monkeypatch, nfs_probe, run_id=run_id)
     monkeypatch.setattr(stop_cmd, "_is_tty", lambda: False)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("stop_run must not be called without confirmation, even with --force")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _boom)
@@ -1566,7 +1566,7 @@ def test_no_run_host_wide_fallback_multiple_candidates_non_interactive_lists_and
     nfs_probe(False)
     monkeypatch.setattr(stop_cmd, "_is_tty", lambda: False)
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("stop_run must not be called on the non-interactive multi-candidate path")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _boom)
@@ -1693,7 +1693,7 @@ def test_run_option_unmatched_id_peer_held_refusal_names_marker(
         bsp_root=workspace / "ti", family="ti", resolve_workspace=workspace, resolve_family="ti"
     )
     marker = workspace / "ti" / "build" / ".bakar-build-owner"
-    refusal = stop_cmd.build_stop.LockRefusal(reason=reason, host="pc2", marker=marker)
+    refusal = stop_cmd.build_stop.LockRefusal(reason=reason, host="pc2", marker=marker)  # ty: ignore[invalid-argument-type]
     skipped_root = run_discovery.SkippedRoot(root=ti_root, refusal=refusal)
     monkeypatch.setattr(
         run_discovery,
@@ -1892,7 +1892,7 @@ def test_stop_no_args_workspace_scoped_sole_live_build_unchanged_by_host_wide_ch
     stop_cmd.build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
     monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
 
-    def _boom_candidates() -> object:
+    def _boom_candidates() -> Any:
         raise AssertionError("workspace-scoped sole-live-build path must not call _host_wide_candidates")
 
     monkeypatch.setattr(stop_cmd, "_host_wide_candidates", _boom_candidates)
@@ -1910,7 +1910,7 @@ def test_stop_no_args_workspace_scoped_sole_live_build_unchanged_by_host_wide_ch
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _rec)
 
-    def _boom_stop_build(*a: object, **k: object) -> bool:
+    def _boom_stop_build(*a: Any, **k: Any) -> bool:
         raise AssertionError("a single live build must not fall back to stop_build")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom_stop_build)
@@ -1952,7 +1952,7 @@ def test_run_option_host_wide_fallback_refuses_ambiguous_match(
         lambda: {topdir_a: frozenset({4242}), topdir_b: frozenset({5252})},
     )
 
-    def _boom(*a: object, **k: object) -> bool:
+    def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("an ambiguous match must never be dispatched to stop_run")
 
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _boom)
@@ -2026,7 +2026,7 @@ def test_print_skipped_root_prints_bracketed_names_verbatim(
         resolve_workspace=tmp_path,
         resolve_family="ti",
     )
-    refusal = stop_cmd.build_stop.LockRefusal(reason=reason, host="pc[/x]")
+    refusal = stop_cmd.build_stop.LockRefusal(reason=reason, host="pc[/x]")  # ty: ignore[invalid-argument-type]
     stop_cmd._print_skipped_root(run_discovery.SkippedRoot(root=root, refusal=refusal))
     out = buf.getvalue()
     assert "/ws/[/x]/bsp" in out.replace("\n", "")

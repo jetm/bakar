@@ -1311,7 +1311,7 @@ def test_getvar_ctx_carries_every_flag_unchanged(
     for field, want in expected.items():
         assert getattr(ctx, field) == want, f"_GetvarCtx.{field}: expected {want!r}, got {getattr(ctx, field)!r}"
     # Guards against a field being added to the dataclass but left unasserted.
-    assert {f.name for f in dataclasses.fields(ctx)} == set(expected)
+    assert {f.name for f in dataclasses.fields(ctx)} == set(expected)  # ty: ignore[invalid-argument-type]
 
 
 def test_getvar_history_with_flag_query_exits_2(runner: _CliRunner) -> None:

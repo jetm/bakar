@@ -63,7 +63,7 @@ def check_clamp_never_sleeps_past_the_deadline(runner: Runner, tmp_path: Path) -
     clock = VirtualTime()
     deadline = clock.now + DEADLINE_S
     path = Path("/stuck")
-    namespace = runner.__globals__
+    namespace = runner.__globals__  # ty: ignore[missing-attribute]
     real_time = namespace["time"]
     namespace["time"] = clock
     try:

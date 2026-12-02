@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from rich.console import Console
@@ -440,7 +440,7 @@ def test_stop_build_grace_seconds_threaded_to_graceful_wait(
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     _record_killpg(monkeypatch)
 
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def _fake_wait(*, ctx: build_stop._WaitCtx) -> str:
         captured["grace_seconds"] = ctx.grace_seconds
@@ -1072,7 +1072,7 @@ def test_check_unclean_stop_no_pidfile_silent(tmp_path: Path) -> None:
 # --- _graceful_wait (unbounded task-aware wait) ----------------------------
 
 
-def _incrementing_clock() -> object:
+def _incrementing_clock() -> Any:
     """Return a clock callable that yields 0.0, 1.0, 2.0, ... on each call."""
     state = {"n": -1.0}
 
@@ -1083,7 +1083,7 @@ def _incrementing_clock() -> object:
     return _clock
 
 
-def _liveness_from(statuses: list[str]) -> object:
+def _liveness_from(statuses: list[str]) -> Any:
     """Return a liveness callable that yields ``statuses`` then repeats the last."""
     it = iter(statuses)
     last = {"v": statuses[-1]}
@@ -1148,7 +1148,7 @@ def test_graceful_wait_ends_on_liveness_not_tasks_zero() -> None:
             liveness=_counting_liveness,
             escalate=lambda: None,
             target_desc="PGID 1",
-            run_dir=SimpleNamespace(),  # non-None so tasks_reader is consulted
+            run_dir=SimpleNamespace(),  # non-None so tasks_reader is consulted  # ty: ignore[invalid-argument-type]
             console_out=Console(record=True, width=100),
             sleep=lambda _s: None,
             clock=_incrementing_clock(),
@@ -1173,7 +1173,7 @@ def test_graceful_wait_frozen_running_set_flips_to_spinner() -> None:
             liveness=_liveness_from([build_stop._ALIVE, build_stop._ALIVE, build_stop._DEAD]),
             escalate=lambda: None,
             target_desc="PGID 4242",
-            run_dir=SimpleNamespace(),
+            run_dir=SimpleNamespace(),  # ty: ignore[invalid-argument-type]
             console_out=out,
             sleep=lambda _s: None,
             clock=_incrementing_clock(),
@@ -1449,7 +1449,9 @@ def test_stop_container_wait_ctx_sets_only_the_none_field_passed(
     captured = _capture_wait_ctx(monkeypatch)
 
     build_stop._stop_container(
-        "podman", "cid123", build_stop._ContainerStopPlan(force=False, term_secs=7, **{field: values[field]})
+        "podman",
+        "cid123",
+        build_stop._ContainerStopPlan(force=False, term_secs=7, **{field: values[field]}),  # ty: ignore[invalid-argument-type]
     )
 
     assert len(captured) == 1, f"expected one ctx, got {len(captured)}"
@@ -1472,7 +1474,7 @@ def test_stop_running_proc_host_sends_single_nonblocking_sigint(
     proc = SimpleNamespace(pid=999)
     cfg = SimpleNamespace(host_mode=True)
     log = SimpleNamespace(run_id="20260101-000000")
-    build_stop.stop_running_proc(proc, cfg, log)  # type: ignore[arg-type]
+    build_stop.stop_running_proc(proc, cfg, log)  # ty: ignore[invalid-argument-type]
 
     assert calls == [(999, signal.SIGINT)]
 
@@ -1938,10 +1940,10 @@ def _forbid_wait_and_escalate(monkeypatch: pytest.MonkeyPatch) -> None:
     either fires, the gate did not actually short-circuit the stop.
     """
 
-    def _fail_wait(**_kwargs: object) -> str:
+    def _fail_wait(**_kwargs: Any) -> str:
         pytest.fail("_graceful_wait must not be reached when the ownership gate refuses")
 
-    def _fail_escalate(*_args: object, **_kwargs: object) -> list[object]:
+    def _fail_escalate(*_args: Any, **_kwargs: Any) -> list[object]:
         pytest.fail("_escalate_host must not be reached when the ownership gate refuses")
 
     monkeypatch.setattr(build_stop, "_graceful_wait", _fail_wait)
@@ -1976,7 +1978,9 @@ def test_stop_build_sends_zero_signals_on_any_refusal(
         build_stop,
         "lock_mutation_guard",
         lambda _cfg: build_stop.LockRefusal(
-            reason=reason, host="peer-host" if reason == "peer-held" else None, marker=marker
+            reason=reason,  # ty: ignore[invalid-argument-type]
+            host="peer-host" if reason == "peer-held" else None,
+            marker=marker,
         ),
     )
     killpg_calls = _record_killpg(monkeypatch)
@@ -2310,7 +2314,7 @@ def test_default_tasks_reader_is_incremental_and_matches_running_tasks(
     first = _task_event("bb.build.TaskStarted", "a-1.0-r0", "do_compile", started=100.0)
     path.write_text(first + "\n", encoding="utf-8")
 
-    def _boom(*_a: object, **_k: object) -> None:
+    def _boom(*_a: Any, **_k: Any) -> None:
         raise AssertionError("full normalize called during a wait poll")
 
     monkeypatch.setattr(eventlog, "normalize", _boom)

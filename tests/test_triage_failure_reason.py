@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -30,7 +30,7 @@ def _events(*recs: dict) -> str:
     return "".join(json.dumps(r) + "\n" for r in recs)
 
 
-def _step_fail(**extra: object) -> dict:
+def _step_fail(**extra: Any) -> dict:
     return {"event": "step_fail", "step": "kas_build", "exit_code": 2, **extra}
 
 

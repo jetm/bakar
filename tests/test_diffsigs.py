@@ -229,7 +229,7 @@ fff
 def test_strip_kas_preamble_removes_log_lines() -> None:
     """kas INFO/WARNING lines are filtered; NOTE and Hash lines are kept."""
     lines = _SAMPLE_DIFFSIGS.splitlines()
-    clean = _strip_kas_preamble(lines)
+    clean = _strip_kas_preamble(lines)  # ty: ignore[invalid-argument-type]
     assert not any("INFO" in line and "kas" in line for line in clean)
     assert any("NOTE:" in line for line in clean)
     assert any("Hash for task" in line for line in clean)
@@ -239,7 +239,7 @@ def test_strip_kas_preamble_removes_log_lines() -> None:
 def test_extract_dep_diff_finds_added_variable() -> None:
     """_extract_dep_diff returns CCACHE_MAXSIZE as added, nothing removed."""
     lines = _SAMPLE_DIFFSIGS.splitlines()
-    clean = _strip_kas_preamble(lines)
+    clean = _strip_kas_preamble(lines)  # ty: ignore[invalid-argument-type]
     added, removed = _extract_dep_diff(clean)
     assert "CCACHE_MAXSIZE" in added
     assert removed == []

@@ -26,7 +26,7 @@ pytestmark = pytest.mark.unit
 def _cfg_at(workspace: Path, *, family: str = "nxp") -> BuildConfig:
     return BuildConfig(
         workspace=workspace,
-        bsp_family=family,  # type: ignore[arg-type]
+        bsp_family=family,  # ty: ignore[invalid-argument-type]
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",

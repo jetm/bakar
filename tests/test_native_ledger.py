@@ -62,7 +62,7 @@ def test_task_selection():
         "tasks": [
             _row("a-native"),
             _row("b-native", outcome="failed"),
-            _row("c-native", outcome=None),
+            _row("c-native", outcome=None),  # ty: ignore[invalid-argument-type]
             _row("d-native", task="do_compile_setscene"),
             _row("busybox"),
         ]

@@ -19,11 +19,11 @@ HOST = {
 
 
 def _measure(build, sstate, **_kw):
-    _measure.calls.append((build, sstate))
+    _measure.calls.append((build, sstate))  # ty: ignore[missing-attribute]
     return dict(HOST)
 
 
-_measure.calls = []
+_measure.calls = []  # ty: ignore[missing-attribute]
 
 
 def _detail(tmp_path: Path, **kw):
@@ -31,7 +31,7 @@ def _detail(tmp_path: Path, **kw):
     if rd is not None:
         rd.mkdir(parents=True, exist_ok=True)
     args = {"state": "running", "progress": None, "has_eventlog": True, "unit_log": None} | kw
-    return sd.build_detail(run_dir=rd, now=NOW, measure=_measure, **args)
+    return sd.build_detail(run_dir=rd, now=NOW, measure=_measure, **args)  # ty: ignore[invalid-argument-type]
 
 
 def _running(*started):
@@ -178,24 +178,24 @@ def test_last_line_does_not_read_whole_file(tmp_path, monkeypatch):
 
 
 def test_host_fallback_uses_runs_parent(tmp_path):
-    _measure.calls.clear()
+    _measure.calls.clear()  # ty: ignore[missing-attribute]
     d = _detail(tmp_path, progress=_running())
-    assert _measure.calls == [(tmp_path / "build", None)]
+    assert _measure.calls == [(tmp_path / "build", None)]  # ty: ignore[missing-attribute]
     assert d["disk_free_gb"] == HOST["disk_free_gb"]
     assert d["mem_available_mb"] == 2048
 
 
 def test_host_uses_recorded_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(sd.observability, "last_build_paths", lambda rd: (Path("/t"), Path("/s")))
-    _measure.calls.clear()
+    _measure.calls.clear()  # ty: ignore[missing-attribute]
     _detail(tmp_path, progress=_running())
-    assert _measure.calls == [(Path("/t"), Path("/s"))]
+    assert _measure.calls == [(Path("/t"), Path("/s"))]  # ty: ignore[missing-attribute]
 
 
 def test_host_without_run_dir_measures_none(tmp_path):
-    _measure.calls.clear()
+    _measure.calls.clear()  # ty: ignore[missing-attribute]
     d = _detail(tmp_path, run_dir=None)
-    assert _measure.calls == [(None, None)]
+    assert _measure.calls == [(None, None)]  # ty: ignore[missing-attribute]
     assert d["last_line"] is None
 
 

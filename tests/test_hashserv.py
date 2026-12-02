@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -128,7 +128,7 @@ def test_find_binary_returns_none_when_absent(
     a different protocol than the workspace bitbake.
     """
 
-    def _explode(*_args: object, **_kwargs: object) -> None:
+    def _explode(*_args: Any, **_kwargs: Any) -> None:
         msg = "shutil.which must not be consulted - hashserv is workspace-pinned"
         raise AssertionError(msg)
 
@@ -307,7 +307,7 @@ def test_ensure_running_returns_existing_when_alive(
     # for that unrelated subprocess call.
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
 
-    def _popen_explodes(*_args: object, **_kwargs: object) -> None:
+    def _popen_explodes(*_args: Any, **_kwargs: Any) -> None:
         msg = "subprocess.Popen must not be called when daemon is already running"
         raise AssertionError(msg)
 
@@ -328,9 +328,9 @@ def test_ensure_running_starts_process_and_probe_succeeds(
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
 
     fake_proc = _FakeProc(pid=12345, poll_returns=[None])
-    captured_popen_args: dict[str, object] = {}
+    captured_popen_args: dict[str, Any] = {}
 
-    def _fake_popen(args: list[str], **kwargs: object) -> _FakeProc:
+    def _fake_popen(args: list[str], **kwargs: Any) -> _FakeProc:
         captured_popen_args["args"] = args
         captured_popen_args["kwargs"] = kwargs
         return fake_proc
@@ -371,9 +371,9 @@ def test_ensure_running_binds_to_cluster_host(
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
 
     fake_proc = _FakeProc(pid=222, poll_returns=[None])
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
-    def _fake_popen(args: list[str], **kwargs: object) -> _FakeProc:
+    def _fake_popen(args: list[str], **kwargs: Any) -> _FakeProc:
         captured["args"] = args
         return fake_proc
 
@@ -434,9 +434,9 @@ def test_ensure_running_closes_stderr_handle_when_spawn_fails(
     monkeypatch.setattr(hashserv_mod, "is_running", lambda _root: False)
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
 
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
 
-    def _failing_popen(*_args: object, **kwargs: object) -> None:
+    def _failing_popen(*_args: Any, **kwargs: Any) -> None:
         seen["stderr"] = kwargs["stderr"]
         raise OSError
 
@@ -478,7 +478,7 @@ def test_ensure_running_aborts_when_probe_times_out(
         lambda *_args, **_kwargs: fake_proc,
     )
 
-    def _refuse(*_args: object, **_kwargs: object) -> None:
+    def _refuse(*_args: Any, **_kwargs: Any) -> None:
         raise ConnectionRefusedError
 
     monkeypatch.setattr(central_service.socket, "create_connection", _refuse)
@@ -514,7 +514,7 @@ def test_ensure_running_aborts_when_probe_times_out(
 
 
 def _forbid_popen(hashserv_mod: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    def _boom(*_args: object, **_kwargs: object) -> None:
+    def _boom(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("Popen must not be called")
 
     monkeypatch.setattr(hashserv_mod.subprocess, "Popen", _boom)
@@ -566,7 +566,7 @@ def test_ensure_running_refusal_survives_a_failing_reason_write(
                 raise OSError(errno.ENOSPC, "No space left on device")
 
     @contextlib.contextmanager
-    def _target(*_args: object, **_kwargs: object) -> Generator[_Handle]:
+    def _target(*_args: Any, **_kwargs: Any) -> Generator[_Handle]:
         yield _Handle()
         if fail_at == "close":
             raise OSError(errno.ENOSPC, "No space left on device")
@@ -591,7 +591,7 @@ def test_ensure_running_binary_lookup_precedes_bind_test(
     monkeypatch.setattr(hashserv_mod, "is_running", lambda _root: False)
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
 
-    def _boom(*_a: object, **_k: object) -> None:
+    def _boom(*_a: Any, **_k: Any) -> None:
         raise AssertionError("bind_conflict must not be called before the binary lookup")
 
     monkeypatch.setattr(central_service, "bind_conflict", _boom)
@@ -694,7 +694,7 @@ def test_ensure_running_skips_bind_test_when_already_running(
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
     monkeypatch.setattr(hashserv_mod, "_read_port", lambda _root: 50000)
 
-    def _boom(*_a: object, **_k: object) -> None:
+    def _boom(*_a: Any, **_k: Any) -> None:
         raise AssertionError("bind_conflict must not be called")
 
     monkeypatch.setattr(central_service, "bind_conflict", _boom)
@@ -712,7 +712,7 @@ def test_ensure_running_nfs_refusal_precedes_bind_test(
 
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: True)
 
-    def _boom(*_a: object, **_k: object) -> None:
+    def _boom(*_a: Any, **_k: Any) -> None:
         raise AssertionError("bind_conflict must not be called")
 
     monkeypatch.setattr(central_service, "bind_conflict", _boom)
@@ -739,7 +739,7 @@ def test_ensure_running_handles_immediate_exit(
         lambda *_args, **_kwargs: fake_proc,
     )
 
-    def _should_not_probe(*_args: object, **_kwargs: object) -> None:
+    def _should_not_probe(*_args: Any, **_kwargs: Any) -> None:
         msg = "socket probe must not run when proc.poll() reports immediate exit"
         raise AssertionError(msg)
 
@@ -1023,9 +1023,9 @@ def test_ensure_running_keys_state_to_state_key_not_binary_root(
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
 
     fake_proc = _FakeProc(pid=4242, poll_returns=[None])
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
-    def _fake_popen(args: list[str], **kwargs: object) -> _FakeProc:
+    def _fake_popen(args: list[str], **kwargs: Any) -> _FakeProc:
         captured["args"] = args
         return fake_proc
 
@@ -1192,7 +1192,7 @@ def test_ensure_running_adopts_live_daemon_without_pid_file(tmp_path: Path, monk
     order: list[str] = []
     real_write = Path.write_text
 
-    def _spy(self: Path, data: str, *a: object, **k: object) -> int:
+    def _spy(self: Path, data: str, *a: Any, **k: Any) -> int:
         order.append(self.name)
         return real_write(self, data, *a, **k)
 
@@ -1241,7 +1241,7 @@ def test_ensure_running_refuses_unadoptable_daemon(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, object], reason: str
 ) -> None:
     """A found daemon that cannot be adopted: None, no state files, log names pid, reason, stop verb."""
-    hashserv_mod = _adoption_setup(tmp_path, monkeypatch, **kwargs)
+    hashserv_mod = _adoption_setup(tmp_path, monkeypatch, **kwargs)  # ty: ignore[invalid-argument-type]
 
     assert hashserv_mod.ensure_running(tmp_path, binary_root=tmp_path) is None
 
@@ -1336,7 +1336,7 @@ def test_ensure_running_skips_scan_when_already_running(tmp_path: Path, monkeypa
     monkeypatch.setattr(hashserv_mod, "is_running", lambda _root: True)
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
 
-    def _boom(*_a: object, **_k: object) -> None:
+    def _boom(*_a: Any, **_k: Any) -> None:
         raise AssertionError("find_owned_daemons must not be called")
 
     monkeypatch.setattr(central_service, "find_owned_daemons", _boom)
@@ -1350,7 +1350,7 @@ def test_ensure_running_network_state_refusal_precedes_scan(tmp_path: Path, monk
 
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: True)
 
-    def _boom(*_a: object, **_k: object) -> None:
+    def _boom(*_a: Any, **_k: Any) -> None:
         raise AssertionError("find_owned_daemons must not be called")
 
     monkeypatch.setattr(central_service, "find_owned_daemons", _boom)
@@ -1449,7 +1449,7 @@ def test_stop_stops_orphan_when_state_files_cannot_be_written(tmp_path: Path, mo
     state_dir = tmp_path / ".bakar"
     real_write = Path.write_text
 
-    def _enospc(self: Path, data: str, *a: object, **k: object) -> int:
+    def _enospc(self: Path, data: str, *a: Any, **k: Any) -> int:
         if self.name in {"hashserv.pid", "hashserv.port"}:
             raise OSError(errno.ENOSPC, "No space left on device")
         return real_write(self, data, *a, **k)
@@ -1495,7 +1495,7 @@ def test_stop_recorded_live_daemon_never_scans(tmp_path: Path, monkeypatch: pyte
     sent: list[tuple[int, int]] = []
     alive = {"n": 0}
 
-    def _boom(*_a: object, **_k: object) -> None:
+    def _boom(*_a: Any, **_k: Any) -> None:
         raise AssertionError("find_owned_daemons must not be called")
 
     def _fake_is_running(_root: Path) -> bool:

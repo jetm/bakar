@@ -6,7 +6,7 @@ import os
 import re
 import textwrap
 from collections import namedtuple
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -34,9 +34,9 @@ def _stat_with_dev(dev: int) -> os.stat_result:
     return os.stat_result((*tuple(st)[:2], dev, *tuple(st)[3:]))
 
 
-def _build_cfg(workspace: Path, **overrides: object) -> BuildConfig:
+def _build_cfg(workspace: Path, **overrides: Any) -> BuildConfig:
     """Minimal NXP BuildConfig rooted at ``workspace`` for disk-free tests."""
-    base: dict[str, object] = {
+    base: dict[str, Any] = {
         "workspace": workspace,
         "bsp_family": "nxp",
         "machine": "imx8mp-var-dart",

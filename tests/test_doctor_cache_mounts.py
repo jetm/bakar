@@ -11,6 +11,7 @@ cache-touching check is skipped - never invoked - when any status blocks.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -30,8 +31,8 @@ from bakar.mounts import CacheMountStatus
 pytestmark = pytest.mark.unit
 
 
-def _cfg(**over: object) -> BuildConfig:
-    base: dict[str, object] = {
+def _cfg(**over: Any) -> BuildConfig:
+    base: dict[str, Any] = {
         "workspace": Path("/tmp"),
         "bsp_family": "nxp",
         "machine": "m",
@@ -48,7 +49,7 @@ def _cfg(**over: object) -> BuildConfig:
     return BuildConfig(**base)  # type: ignore[arg-type]
 
 
-_STATUS_DEFAULTS: dict[str, object] = {
+_STATUS_DEFAULTS: dict[str, Any] = {
     "label": "sstate_dir",
     "path": Path("/cache/sstate"),
     "state": "ready",
@@ -61,7 +62,7 @@ _STATUS_DEFAULTS: dict[str, object] = {
 }
 
 
-def _status(**over: object) -> CacheMountStatus:
+def _status(**over: Any) -> CacheMountStatus:
     fields = {**_STATUS_DEFAULTS, **over}
     return CacheMountStatus(**fields)  # type: ignore[arg-type]
 
@@ -239,8 +240,8 @@ def _install_spy_cache_touching(monkeypatch: pytest.MonkeyPatch, names: list[str
     name_by_spy: dict[object, str] = {}
     for spy_name in names:
 
-        def _make_spy(n: str) -> object:
-            def _spy(_cfg: BuildConfig) -> object:
+        def _make_spy(n: str) -> Any:
+            def _spy(_cfg: BuildConfig) -> Any:
                 call_counts[n] += 1
                 return diagnostics._ok(n, Severity.WARN, "ran")
 
@@ -256,7 +257,7 @@ def _install_spy_cache_touching(monkeypatch: pytest.MonkeyPatch, names: list[str
     # back to the raw (and identical, since every spy shares the closure's
     # inner function) "_spy" __name__ instead of the intended check name.
     patched_check_name = dict(diagnostics._CHECK_NAME)
-    patched_check_name.update(name_by_spy)
+    patched_check_name.update(name_by_spy)  # ty: ignore[no-matching-overload]
     monkeypatch.setattr(diagnostics, "_CHECK_NAME", patched_check_name)
     monkeypatch.setattr(diagnostics, "_CACHE_TOUCHING_CHECKS", tuple(spies))
     monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (check_cache_mounts, *spies))

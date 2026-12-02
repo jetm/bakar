@@ -103,19 +103,19 @@ def test_cache_delta_subtracts_baseline() -> None:
     first = {"cache_hits": 40, "cache_misses": 4, "hit_rate": 90.9, "window": "build"}
     last = {"cache_hits": 90, "cache_misses": 10, "hit_rate": 90.0, "window": "build"}
     delta = cache_delta(first, last)
-    assert delta["cache_hits"] == 50
-    assert delta["cache_misses"] == 6
-    assert delta["window"] == "build"
+    assert delta["cache_hits"] == 50  # ty: ignore[not-subscriptable]
+    assert delta["cache_misses"] == 6  # ty: ignore[not-subscriptable]
+    assert delta["window"] == "build"  # ty: ignore[not-subscriptable]
     # hit_rate recomputed from the delta counts, not carried from last.
-    assert delta["hit_rate"] == pytest.approx(100.0 * 50 / 56)
+    assert delta["hit_rate"] == pytest.approx(100.0 * 50 / 56)  # ty: ignore[not-subscriptable]
 
 
 def test_cache_delta_none_baseline_is_lifetime() -> None:
     last = {"cache_hits": 90, "cache_misses": 10, "hit_rate": 90.0}
     delta = cache_delta(None, last)
-    assert delta["window"] == "lifetime"
-    assert delta["cache_hits"] == 90
-    assert delta["cache_misses"] == 10
+    assert delta["window"] == "lifetime"  # ty: ignore[not-subscriptable]
+    assert delta["cache_hits"] == 90  # ty: ignore[not-subscriptable]
+    assert delta["cache_misses"] == 10  # ty: ignore[not-subscriptable]
 
 
 def test_cache_delta_clamps_negative_counts() -> None:
@@ -123,10 +123,10 @@ def test_cache_delta_clamps_negative_counts() -> None:
     first = {"cache_hits": 90, "cache_misses": 10, "hit_rate": 90.0}
     last = {"cache_hits": 5, "cache_misses": 1, "hit_rate": 83.3}
     delta = cache_delta(first, last)
-    assert delta["cache_hits"] >= 0
-    assert delta["cache_misses"] >= 0
-    assert delta["cache_hits"] == 0
-    assert delta["cache_misses"] == 0
+    assert delta["cache_hits"] >= 0  # ty: ignore[not-subscriptable]
+    assert delta["cache_misses"] >= 0  # ty: ignore[not-subscriptable]
+    assert delta["cache_hits"] == 0  # ty: ignore[not-subscriptable]
+    assert delta["cache_misses"] == 0  # ty: ignore[not-subscriptable]
 
 
 def test_cache_delta_subtracts_per_lang_and_per_node() -> None:
@@ -151,12 +151,12 @@ def test_cache_delta_subtracts_per_lang_and_per_node() -> None:
         "verdict": "DISTRIBUTING",
     }
     delta = cache_delta(first, last)
-    assert delta["distributed"] == 6
-    assert delta["dist_errors"] == 1
-    assert delta["hits_by_lang"] == {"C/C++": 80}
-    assert delta["misses_by_lang"] == {"C/C++": 9}
-    assert delta["per_node"] == {"10.42.0.2": 6}
-    assert delta["window"] == "build"
+    assert delta["distributed"] == 6  # ty: ignore[not-subscriptable]
+    assert delta["dist_errors"] == 1  # ty: ignore[not-subscriptable]
+    assert delta["hits_by_lang"] == {"C/C++": 80}  # ty: ignore[not-subscriptable]
+    assert delta["misses_by_lang"] == {"C/C++": 9}  # ty: ignore[not-subscriptable]
+    assert delta["per_node"] == {"10.42.0.2": 6}  # ty: ignore[not-subscriptable]
+    assert delta["window"] == "build"  # ty: ignore[not-subscriptable]
 
 
 def test_cache_delta_none_last_returns_none() -> None:

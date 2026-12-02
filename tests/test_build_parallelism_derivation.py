@@ -10,7 +10,7 @@ An explicit cfg override always wins; a probe failure or script-gen
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -153,7 +153,7 @@ def test_cluster_probe_failure_falls_back_to_nproc(tmp_path: Path, monkeypatch: 
     _clear_env(monkeypatch)
     _patch_host(monkeypatch, nproc=32, ram_gb=96.0)
 
-    def _boom(url: str | None) -> object:
+    def _boom(url: str | None) -> Any:
         raise OSError("scheduler unreachable")
 
     monkeypatch.setattr(kas_overlay, "probe_cluster", _boom)
@@ -177,7 +177,7 @@ def test_dry_run_does_not_probe_cluster(tmp_path: Path, monkeypatch: pytest.Monk
 
     calls: list[str | None] = []
 
-    def _record(url: str | None) -> object:
+    def _record(url: str | None) -> Any:
         calls.append(url)
         raise AssertionError("probe_cluster must not run in dry-run")
 

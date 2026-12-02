@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -89,7 +89,7 @@ def test_layer_repo_is_frozen(tmp_path: Path) -> None:
     found = layer_repo_of(_entry(_repo(tmp_path / "meta-board")))
     assert isinstance(found, LayerRepo)
     with pytest.raises(AttributeError):
-        found.name = "x"  # type: ignore[misc]
+        found.name = "x"  # ty: ignore[invalid-assignment]
 
 
 def test_name_comes_from_declaration_not_directory(tmp_path: Path) -> None:
@@ -251,7 +251,7 @@ def test_runs_no_kas_and_no_network(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     seen: list[str] = []
     real = bakar.bsp_detect.git_stdout
 
-    def spy(repo: Path, *args: str, **kw: object) -> str | None:
+    def spy(repo: Path, *args: str, **kw: Any) -> str | None:
         seen.append(args[0])
         return real(repo, *args, **kw)  # type: ignore[arg-type]
 

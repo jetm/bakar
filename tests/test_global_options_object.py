@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from bakar.commands import _app
@@ -20,8 +22,8 @@ def _isolated_globals(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_app, "_load_presets_safe", lambda: None)
 
 
-def _call(**flags: object) -> None:
-    kwargs: dict[str, object] = {
+def _call(**flags: Any) -> None:
+    kwargs: dict[str, Any] = {
         "version": False,
         "hide_doctor_report": False,
         "host": False,

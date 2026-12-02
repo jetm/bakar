@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import textwrap
 import tomllib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -181,34 +181,34 @@ def test_bool_version_rejected(tmp_path: Path) -> None:
 
 
 def test_migrate_config_stamps_current_version_from_zero() -> None:
-    raw: dict[str, object] = {"build": {"kas_container_image": "x"}}
+    raw: dict[str, Any] = {"build": {"kas_container_image": "x"}}
     out = _migrate_config(raw, 0)
     assert out["config_version"] == CURRENT_CONFIG_VERSION
     assert out["build"] == {"kas_container_image": "x"}
 
 
 def test_v2_to_v3_renames_container_image_to_kas_container_image() -> None:
-    raw: dict[str, object] = {"build": {"container_image": "custom/kas:4.7"}}
+    raw: dict[str, Any] = {"build": {"container_image": "custom/kas:4.7"}}
     out = _migrate_config(raw, 2)
     assert out["config_version"] == CURRENT_CONFIG_VERSION
     assert out["build"] == {"kas_container_image": "custom/kas:4.7"}
 
 
 def test_v2_to_v3_no_op_when_container_image_absent() -> None:
-    raw: dict[str, object] = {"build": {"dl_dir": "/data/dl"}}
+    raw: dict[str, Any] = {"build": {"dl_dir": "/data/dl"}}
     out = _migrate_config(raw, 2)
     assert out["config_version"] == CURRENT_CONFIG_VERSION
     assert out["build"] == {"dl_dir": "/data/dl"}
 
 
 def test_v2_to_v3_preserves_kas_container_image_when_both_keys_present() -> None:
-    raw: dict[str, object] = {"build": {"container_image": "old/kas:1.0", "kas_container_image": "new/kas:2.0"}}
+    raw: dict[str, Any] = {"build": {"container_image": "old/kas:1.0", "kas_container_image": "new/kas:2.0"}}
     out = _migrate_config(raw, 2)
     assert out["config_version"] == CURRENT_CONFIG_VERSION
     assert out["build"] == {"kas_container_image": "new/kas:2.0"}
 
 
 def test_migrate_config_no_op_at_current_version() -> None:
-    raw: dict[str, object] = {"config_version": CURRENT_CONFIG_VERSION}
+    raw: dict[str, Any] = {"config_version": CURRENT_CONFIG_VERSION}
     out = _migrate_config(raw, CURRENT_CONFIG_VERSION)
     assert out["config_version"] == CURRENT_CONFIG_VERSION

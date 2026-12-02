@@ -257,7 +257,7 @@ def test_stop_running_proc_container_sends_single_sigint(monkeypatch: pytest.Mon
     proc = SimpleNamespace(pid=4242)
     cfg = SimpleNamespace(host_mode=False)
     log = SimpleNamespace(run_id="20260101-000000")
-    build_stop.stop_running_proc(proc, cfg, log)  # type: ignore[arg-type]
+    build_stop.stop_running_proc(proc, cfg, log)  # ty: ignore[invalid-argument-type]
 
     assert sigint_calls == [("docker", "abc123")]  # bitbake signalled inside the container
     assert stop_container_calls == []  # must not run the blocking grace/escalation loop
@@ -275,7 +275,7 @@ def test_stop_running_proc_container_exec_fail_falls_back_to_pgid(monkeypatch: p
     proc = SimpleNamespace(pid=4242)
     cfg = SimpleNamespace(host_mode=False)
     log = SimpleNamespace(run_id="20260101-000000")
-    build_stop.stop_running_proc(proc, cfg, log)  # type: ignore[arg-type]
+    build_stop.stop_running_proc(proc, cfg, log)  # ty: ignore[invalid-argument-type]
 
     assert killpg_calls == [(4242, build_stop.signal.SIGINT)]
 
@@ -292,7 +292,7 @@ def test_stop_running_proc_container_falls_back_to_pgid(monkeypatch: pytest.Monk
     proc = SimpleNamespace(pid=4242)
     cfg = SimpleNamespace(host_mode=False)
     log = SimpleNamespace(run_id="20260101-000000")
-    build_stop.stop_running_proc(proc, cfg, log)  # type: ignore[arg-type]
+    build_stop.stop_running_proc(proc, cfg, log)  # ty: ignore[invalid-argument-type]
 
     assert issued == []  # no runtime call when there is no container to signal
     assert killpg_calls == [(4242, build_stop.signal.SIGINT)]
@@ -308,7 +308,7 @@ def test_stop_running_proc_host_signals_pgid(monkeypatch: pytest.MonkeyPatch) ->
     proc = SimpleNamespace(pid=999)
     cfg = SimpleNamespace(host_mode=True)
     log = SimpleNamespace(run_id="20260101-000000")
-    build_stop.stop_running_proc(proc, cfg, log)  # type: ignore[arg-type]
+    build_stop.stop_running_proc(proc, cfg, log)  # ty: ignore[invalid-argument-type]
 
     assert issued == []
     assert killpg_calls == [(999, build_stop.signal.SIGINT)]

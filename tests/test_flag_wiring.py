@@ -17,7 +17,7 @@ runner = CliRunner()
 
 
 @pytest.fixture(autouse=True)
-def _restore_global_options() -> None:
+def _restore_global_options() -> None:  # ty: ignore[invalid-generator-return-type]
     """Save and restore the published options object so tests can't leak override state."""
     saved = _state._GLOBAL_OPTIONS
     try:

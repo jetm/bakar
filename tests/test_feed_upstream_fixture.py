@@ -23,6 +23,7 @@ from tests._feed_upstream import COMMON_NS, REPO_NS, FeedSpec, build_feed, serve
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+    from xml.etree.ElementTree import Element
 
     from tests._feed_upstream import FeedServer, UpstreamFeed
 
@@ -54,20 +55,20 @@ def _status(url: str) -> int:
         return exc.code
 
 
-def _child(element: ET.Element, tag: str, ns: dict[str, str]) -> ET.Element:
+def _child(element: Element, tag: str, ns: dict[str, str]) -> Element:
     found = element.find(tag, ns)
     assert found is not None, f"missing <{tag}>"
     return found
 
 
-def _text(element: ET.Element, tag: str) -> str:
+def _text(element: Element, tag: str) -> str:
     """Return the text of repomd child ``tag``, asserting it is present."""
     text = _child(element, tag, _REPO).text
     assert text is not None, f"empty <{tag}>"
     return text
 
 
-def _attr(element: ET.Element, tag: str, name: str, ns: dict[str, str]) -> str:
+def _attr(element: Element, tag: str, name: str, ns: dict[str, str]) -> str:
     value = _child(element, tag, ns).get(name)
     assert value is not None, f"<{tag}> has no {name}"
     return value
@@ -77,7 +78,7 @@ def _repo_url(server: FeedServer, repo: str) -> str:
     return f"{server.url}{server.feed.url_path(repo)}/"
 
 
-def _primary(server: FeedServer, repo: str) -> tuple[ET.Element, ET.Element, bytes]:
+def _primary(server: FeedServer, repo: str) -> tuple[Element, Element, bytes]:
     """Fetch ``repo``'s repomd.xml and primary; return (repomd root, primary <data>, compressed primary)."""
     repomd = ET.fromstring(_get(server.url + server.feed.repomd_path(repo)))
     data = next(d for d in repomd.findall("repo:data", _REPO) if d.get("type") == "primary")

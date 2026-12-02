@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -23,7 +23,7 @@ def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hub_mount, "_PROBE_MEMO", {})
 
 
-def _cfg(dl_dir: Path | None, mirrors: list[Path] | None, **kw: object):
+def _cfg(dl_dir: Path | None, mirrors: list[Path] | None, **kw: Any):
     paths = " ".join(str(m) for m in mirrors) if mirrors else None
     kw.setdefault("host_mode", True)
     return make_build_config(
@@ -270,7 +270,7 @@ def test_never_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for states in ({}, {str(m): "missing"}, {str(m): "unresponsive"}):
         _ready(monkeypatch, states)
         for make in cases:
-            assert check_dl_mirror_links(make()).severity != Severity.BLOCK  # type: ignore[arg-type]
+            assert check_dl_mirror_links(make()).severity != Severity.BLOCK  # ty: ignore[invalid-argument-type]
 
 
 def test_message_names_only_the_files_actually_linked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

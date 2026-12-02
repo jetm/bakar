@@ -8,7 +8,7 @@ every test that can reach the routing branch isolates that variable through
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import typer
@@ -45,7 +45,7 @@ def _probe_returns(monkeypatch: pytest.MonkeyPatch, release: str) -> list[tuple[
 
 
 def _probe_must_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(*_a: object, **_k: object) -> str:
+    def fail(*_a: Any, **_k: Any) -> str:
         raise AssertionError("probe_release must not run without a [workspaces] mapping")
 
     monkeypatch.setattr(kas_pins, "probe_release", fail)
@@ -199,7 +199,7 @@ def test_routing_error_falls_back_for_read_only_commands(
     (tmp_path / "peridio-wrynose").mkdir()
     _use_config(monkeypatch, UserConfig(workspaces_template=str(tmp_path / "peridio-{release}")))
 
-    def boom(*_a: object, **_k: object) -> str:
+    def boom(*_a: Any, **_k: Any) -> str:
         raise ReleaseRoutingError("kas not found on PATH")
 
     monkeypatch.setattr(kas_pins, "probe_release", boom)
@@ -226,7 +226,7 @@ def test_routing_error_exits_2_with_message(
     monkeypatch.delenv(_POLICY, raising=False)
     _use_config(monkeypatch, UserConfig(workspaces_template=str(tmp_path / "peridio-{release}")))
 
-    def boom(*_a: object, **_k: object) -> str:
+    def boom(*_a: Any, **_k: Any) -> str:
         raise ReleaseRoutingError("the openembedded-core pin has no branch:")
 
     monkeypatch.setattr(kas_pins, "probe_release", boom)

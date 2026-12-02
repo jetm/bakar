@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
+from typing import Any
 
 import pytest
 import questionary
@@ -36,7 +37,7 @@ class _Q:
     def __init__(self, answer: object) -> None:
         self._answer = answer
 
-    def ask(self) -> object:
+    def ask(self) -> Any:
         return self._answer
 
 
@@ -298,7 +299,7 @@ def test_abort_at_checklist_leaves_scaffold_only(env: SimpleNamespace) -> None:
 
 def _run_aborting(env: SimpleNamespace):
     original = questionary.checkbox
-    questionary.checkbox = lambda _m, choices: _Q(None)
+    questionary.checkbox = lambda _m, choices: _Q(None)  # ty: ignore[invalid-assignment]
     try:
         return _run(env.ws)
     finally:

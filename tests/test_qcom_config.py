@@ -85,7 +85,7 @@ def test_resolve_qcom_build_dir_name_is_build_distro(tmp_path: Path) -> None:
 @pytest.mark.parametrize("family", ["nxp", "ti", "generic"])
 def test_resolve_non_qcom_build_dir_name_is_build(tmp_path: Path, family: str) -> None:
     (tmp_path / family).mkdir(exist_ok=True)
-    cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family=family))  # type: ignore[arg-type]
+    cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family=family))  # ty: ignore[invalid-argument-type]
     assert cfg.build_dir_name == "build"
 
 

@@ -8,6 +8,7 @@ check must not probe a scheduler a ccache-only build never uses, and host mode
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -15,8 +16,8 @@ from bakar.config import BuildConfig
 from bakar.diagnostics import Severity, Status, check_sccache_dist
 
 
-def _cfg(**over: object) -> BuildConfig:
-    base: dict[str, object] = {
+def _cfg(**over: Any) -> BuildConfig:
+    base: dict[str, Any] = {
         "workspace": Path("/tmp"),
         "bsp_family": "nxp",
         "machine": "m",
@@ -35,7 +36,7 @@ def _cfg(**over: object) -> BuildConfig:
 def test_sccache_gated_skips_without_probe_when_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     """Disabled sccache-dist returns SKIP and attempts no scheduler connection."""
 
-    def _boom(*_a: object, **_k: object) -> object:
+    def _boom(*_a: Any, **_k: Any) -> Any:
         raise AssertionError("check_sccache_dist attempted a connection while sccache-dist disabled")
 
     monkeypatch.setattr("bakar.diagnostics.socket.create_connection", _boom)

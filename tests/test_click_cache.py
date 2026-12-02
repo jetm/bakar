@@ -33,7 +33,7 @@ def _install(monkeypatch, cache: ClickTreeCache):
         return real(app)
 
     monkeypatch.setattr(typer.testing, "_get_command", spy)
-    cache.pytest_configure(None)  # type: ignore[arg-type]
+    cache.pytest_configure(None)  # ty: ignore[invalid-argument-type]
     return built
 
 
@@ -75,7 +75,7 @@ def test_unconfigure_restores_builder_and_clears(monkeypatch) -> None:
     original = cache._original
     app = _make_app("a")
     CliRunner().invoke(app, ["hello"])
-    cache.pytest_unconfigure(None)  # type: ignore[arg-type]
+    cache.pytest_unconfigure(None)  # ty: ignore[invalid-argument-type]
     assert typer.testing._get_command is not installed
     assert typer.testing._get_command is original
     assert not cache._trees

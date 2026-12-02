@@ -20,7 +20,7 @@ the shared ``SAMPLE_EVENTS_JSONL`` and ``SAMPLE_KAS_LOG`` constants in
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -330,7 +330,7 @@ def test_registered_run_which_selects_file(
 
 
 def _forbid_registry(monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
-    def _boom(*_a: object) -> None:
+    def _boom(*_a: Any) -> None:
         raise AssertionError(reason)
 
     monkeypatch.setattr(detach_records, "run_dir_for_run", _boom)
@@ -459,7 +459,7 @@ def test_on_host_resolves_nothing_locally(runner: CliRunner, monkeypatch: pytest
     """No workspace, config or registry lookup happens locally with ``--on``."""
     calls = _record_stream(monkeypatch)
 
-    def _boom(*_a: object, **_k: object) -> None:
+    def _boom(*_a: Any, **_k: Any) -> None:
         raise AssertionError("local resolution with --on")
 
     monkeypatch.setattr(log_module, "_resolve_workspace", _boom)

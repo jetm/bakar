@@ -322,7 +322,7 @@ def test_snapshot_budget_exhausted_marks_rest_unreadable_without_git(ws: Path, m
 def test_write_failure_leaves_no_tmp_orphan(ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sstate = tmp_path / "sstate"
 
-    def boom(*_a: object, **_k: object) -> None:
+    def boom(*_a: Any, **_k: Any) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(np_.os, "replace", boom)

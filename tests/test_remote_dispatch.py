@@ -16,6 +16,7 @@ import shlex
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from hypothesis import given, settings
@@ -570,7 +571,7 @@ class FakeSubprocess:
         self.run_kwargs.append(kwargs)
         if self.run_times_out and argv[0] == "ssh":
             self.run_inputs.append(kwargs.get("input"))
-            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))  # ty: ignore[invalid-argument-type]
         stdin_script = kwargs.get("input")
         self.run_inputs.append(stdin_script)
         # Both the preflight probe and the stop script ride `ssh <host> bash -s`;
@@ -2296,7 +2297,7 @@ def test_capture_timeout_keeps_the_output_the_child_already_printed(
 def test_capture_timeout_keeps_the_unreachable_text_on_its_own_line(
     monkeypatch: pytest.MonkeyPatch, partial: bytes | None, joined: str
 ) -> None:
-    def timed_out(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def timed_out(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(argv, 1.0, output=None, stderr=partial)
 
     monkeypatch.setattr(rd.subprocess, "run", timed_out)
@@ -2385,7 +2386,7 @@ def test_dispatch_does_not_forward_a_local_detach_unit(
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "--on", HOST]),
         rd.DispatchFlags(sccache_dist=False, assume_yes=True),
     )
-    script = fake_sp.last_proc.stdin.buffer
+    script = fake_sp.last_proc.stdin.buffer  # ty: ignore[missing-union-attribute]
     assert "BAKAR_OTHER=1" in script
     assert "bakar-detach-20260101" not in script
 
@@ -2592,7 +2593,7 @@ def test_detached_dispatch_refuses_a_host_without_user_units(
     assert f"{HOST} cannot create a user unit" in cap.err
     assert "run without --detach" in cap.err
     assert "BAKAR_DISPATCH_NO_UNIT" not in cap.err
-    assert fake_sp.last_proc.stdin.buffer.endswith("exit 97")
+    assert fake_sp.last_proc.stdin.buffer.endswith("exit 97")  # ty: ignore[missing-union-attribute]
 
 
 def test_plan_prints_workspace_line_first(capsys: pytest.CaptureFixture[str]) -> None:

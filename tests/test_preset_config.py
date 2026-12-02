@@ -24,7 +24,7 @@ def _nxp_single(**kwargs) -> PresetEntry:
         "branch": "lf-6.6.y",
     }
     defaults.update(kwargs)
-    return PresetEntry(**defaults)
+    return PresetEntry(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 def _bbsetup_single(**kwargs) -> PresetEntry:
@@ -35,7 +35,7 @@ def _bbsetup_single(**kwargs) -> PresetEntry:
         "kas_yaml": "conf/qemux86-64.yml",
     }
     defaults.update(kwargs)
-    return PresetEntry(**defaults)
+    return PresetEntry(**defaults)  # ty: ignore[invalid-argument-type]
 
 
 # ---------------------------------------------------------------------------

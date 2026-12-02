@@ -10,7 +10,7 @@ Covers three layers:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -309,7 +309,7 @@ def test_friendly_overlay_lines_is_markup_safe_and_shortened(tmp_path: Path) -> 
 # ---------------------------------------------------------------------------
 
 
-def _make_fake_live_ctx(calls: list[dict]) -> object:
+def _make_fake_live_ctx(calls: list[dict]) -> Any:
     """Return a fake run_shell_live that captures the ctx.extra_overlays."""
 
     def fake_live(ctx, command):

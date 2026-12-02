@@ -81,7 +81,7 @@ def _short_options(params: list[Any]) -> tuple[set[str], set[str]]:
 def test_known_short_options_match_the_real_build_command() -> None:
     group = typer.main.get_command(app)
     assert hasattr(group, "commands"), f"app did not convert to a command group: {group!r}"
-    build = group.commands["build"]
+    build = group.commands["build"]  # ty: ignore[not-subscriptable]
     flags, valued = _short_options(build.params)
     assert flags == rd.BOOL_SHORT, "bakar build's boolean short flags changed; update BOOL_SHORT"
     assert valued <= rd.VALUE_SHORT, f"value-taking short option(s) {valued - rd.VALUE_SHORT} unknown to the strippers"

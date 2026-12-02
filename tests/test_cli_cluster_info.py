@@ -12,7 +12,7 @@ Importing ``bakar.commands.cluster_info`` registers the command on the shared
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -44,7 +44,7 @@ def _stub_build_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
 def _reachable(servers: object = None) -> ClusterReport:
     return ClusterReport(
         reachable=True,
-        capacity=ClusterCapacity(num_servers=2, num_cpus=64, in_progress=7, servers=servers),
+        capacity=ClusterCapacity(num_servers=2, num_cpus=64, in_progress=7, servers=servers),  # ty: ignore[invalid-argument-type]
     )
 
 
@@ -113,7 +113,7 @@ def test_cluster_info_json_exits_1_when_sccache_absent(runner: _CliRunner, monke
 
 
 def test_scheduler_flag_overrides_config(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def _capture(url: str | None) -> ClusterReport:
         captured["url"] = url
@@ -133,7 +133,7 @@ def test_global_sccache_scheduler_used_when_no_command_flag(
     """With no --scheduler, the global --sccache-scheduler wins over config."""
     from bakar.user_config import UserConfig
 
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def _capture(url: str | None) -> ClusterReport:
         captured["url"] = url
@@ -155,7 +155,7 @@ def test_global_sccache_scheduler_used_when_no_command_flag(
 def test_scheduler_falls_back_to_user_config(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
     from bakar.user_config import UserConfig
 
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def _capture(url: str | None) -> ClusterReport:
         captured["url"] = url

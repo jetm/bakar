@@ -11,6 +11,7 @@ could render.
 from __future__ import annotations
 
 import sys
+from typing import Any
 
 import pytest
 
@@ -80,7 +81,7 @@ def test_main_buildtools_missing_returns_1_clean(
     import bakar.cli as cli_mod
     from bakar.steps.kas_build import BuildtoolsMissingError
 
-    def _raise(**_kw: object) -> int:
+    def _raise(**_kw: Any) -> int:
         raise BuildtoolsMissingError("buildtools-extended toolchain not found; set BAKAR_BUILDTOOLS_DIR")
 
     monkeypatch.setattr(cli_mod, "app", _raise)
@@ -108,7 +109,7 @@ def test_main_network_state_dir_error_returns_1_clean(
     import bakar.cli as cli_mod
     from bakar.hashserv import NetworkStateDirError
 
-    def _raise(**_kw: object) -> int:
+    def _raise(**_kw: Any) -> int:
         raise NetworkStateDirError(
             "hashserv state directory /work/.bakar is on nfs; "
             "set [build] bb_hashserve to the central hashserv, or point sstate_dir at local disk"
@@ -150,7 +151,7 @@ class TestTerminalExceptionsReadFromPublicNames:
 
     @staticmethod
     def _app_raising(exc: BaseException):
-        def _raise(**_kw: object) -> int:
+        def _raise(**_kw: Any) -> int:
             raise exc
 
         return _raise
@@ -328,7 +329,7 @@ def test_invalid_vendors_and_presets_error_keep_brackets(
 ) -> None:
     import bakar.commands._app as app_state
 
-    def boom(*_args: object, **_kwargs: object) -> list:
+    def boom(*_args: Any, **_kwargs: Any) -> list:
         raise ValueError(message)
 
     monkeypatch.setattr(app_state, "_VENDORS", None)

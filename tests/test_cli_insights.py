@@ -20,7 +20,7 @@ import pickle
 import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -43,7 +43,7 @@ class _StubEvent:
     """Stand-in for a pickled bitbake event object (mirrors test_eventlog.py)."""
 
 
-def _encode_event(**attrs: object) -> str:
+def _encode_event(**attrs: Any) -> str:
     """base64(pickle(obj)) - the wire format of an event log ``vars`` payload."""
     obj = _StubEvent()
     for key, value in attrs.items():
@@ -52,7 +52,7 @@ def _encode_event(**attrs: object) -> str:
     return base64.b64encode(pickle.dumps(obj)).decode("ascii")
 
 
-def _line(class_name: str, **attrs: object) -> str:
+def _line(class_name: str, **attrs: Any) -> str:
     return json.dumps({"class": class_name, "vars": _encode_event(**attrs)})
 
 
@@ -513,7 +513,7 @@ _REPORT = NativesReport(
 def test_insights_default_does_not_render_natives(
     runner: _CliRunner, nxp_workspace: Path, insights_run_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def boom(*a: object, **k: object) -> NativesReport:
+    def boom(*a: Any, **k: Any) -> NativesReport:
         raise AssertionError("natives_report must not run in the default view")
 
     monkeypatch.setattr(insights_module, "natives_report", boom)
@@ -588,7 +588,7 @@ def _assert_neutralized(output: str) -> None:
 def test_insights_natives_neutralizes_reason_group_reason(
     runner: _CliRunner, nxp_workspace: Path, insights_run_dir: Path, monkeypatch: pytest.MonkeyPatch, bucket: str
 ) -> None:
-    _fake_natives(monkeypatch, NativesReport(rebuilt_recipes=1, **{bucket: (ReasonGroup(_HOSTILE, 1, ("r",)),)}))
+    _fake_natives(monkeypatch, NativesReport(rebuilt_recipes=1, **{bucket: (ReasonGroup(_HOSTILE, 1, ("r",)),)}))  # ty: ignore[invalid-argument-type]
     result = runner.invoke(app, ["insights", "--natives", "--workspace", str(nxp_workspace)])
     assert result.exit_code == 0, result.output
     _assert_neutralized(result.output)
@@ -637,7 +637,7 @@ def _natives_cfg(tmp_path: Path) -> SimpleNamespace:
 def _capture_natives_kwargs(monkeypatch: pytest.MonkeyPatch) -> dict[str, NativesInputs]:
     captured: dict[str, NativesInputs] = {}
 
-    def fake(*a: object, inputs: NativesInputs, **k: object) -> NativesReport:
+    def fake(*a: Any, inputs: NativesInputs, **k: Any) -> NativesReport:
         captured["inputs"] = inputs
         return NativesReport()
 

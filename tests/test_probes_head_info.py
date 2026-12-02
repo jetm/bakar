@@ -20,7 +20,7 @@ def _serve(status: int, length: str | None):
                 self.send_header("Content-Length", length)
             self.end_headers()
 
-        def log_message(self, *args):
+        def log_message(self, *args):  # ty: ignore[incompatible-method-override]
             pass
 
     server = HTTPServer(("127.0.0.1", 0), Handler)

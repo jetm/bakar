@@ -642,7 +642,7 @@ def test_json_once_defaults_to_ccache_branch(
     # the BAKAR_SCCACHE_DIST=0 guard above).
     monkeypatch.setenv("BAKAR_CCACHE", "1")
 
-    def _must_not_probe_cluster(*_a: object, **_k: object) -> None:
+    def _must_not_probe_cluster(*_a: Any, **_k: Any) -> None:
         raise AssertionError("probe_cluster called while sccache-dist is off")
 
     monkeypatch.setattr(monitor_module, "probe_cluster", _must_not_probe_cluster)
@@ -887,7 +887,7 @@ def test_recent_kas_errors_split_multibyte_first_line_reads_each_byte_once(tmp_p
             read_bytes += len(chunk)
             return chunk
 
-    class _CountingPath(type(kas_log)):
+    class _CountingPath(type(kas_log)):  # ty: ignore[unsupported-base]
         def open(self, *_a, **_kw):  # type: ignore[override]
             return _CountingReader(io.FileIO(str(self), "rb"))
 

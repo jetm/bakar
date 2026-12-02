@@ -60,7 +60,7 @@ class FakeHost:
         ws = self.build.world.workspace
         self.pin = git_repo(ws / "meta-x")
         self.build.layer_conf(ws / "meta-x")
-        self.declared: dict[str, object] = {"meta-x": {"commit": self.pin}}
+        self.declared: dict[str, Any] = {"meta-x": {"commit": self.pin}}
         self.ssh_log = tmp / "ssh-calls.log"
         self.describe_calls: list[list[str]] = []
         self.mutate: Mutate | None = None
@@ -92,7 +92,7 @@ class FakeHost:
         )
 
         def fake_sync(
-            _cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: object
+            _cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: Any
         ) -> dict:
             chan = feed.channel_root(feed_root, release=publish.release, channel=publish.channel)
             staged = feed.channel_root(stage_root, release=publish.release, channel=publish.channel)

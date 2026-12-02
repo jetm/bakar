@@ -13,7 +13,7 @@ Also covers the ``--dry-run-script`` option: writing to a file and to stdout
 from __future__ import annotations
 
 import dataclasses
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -414,7 +414,7 @@ def test_dry_run_script_does_not_invoke_run_build(
 # ---------------------------------------------------------------------------
 
 
-def _make_nxp_preset() -> object:
+def _make_nxp_preset() -> Any:
     """Return a minimal NXP PresetEntry-like object with known fields."""
     from bakar.preset_config import PresetEntry
 
@@ -429,7 +429,7 @@ def _make_nxp_preset() -> object:
     )
 
 
-def _make_generic_preset(tmp_path: Path) -> object:
+def _make_generic_preset(tmp_path: Path) -> Any:
     """Return a minimal generic/bbsetup PresetEntry-like object."""
     from bakar.preset_config import PresetEntry
 
@@ -679,7 +679,7 @@ def test_nxp_preset_output_path_contains_manifest_version(
 # ---------------------------------------------------------------------------
 
 
-def _make_multi_release_nxp_preset() -> object:
+def _make_multi_release_nxp_preset() -> Any:
     """Return a two-release NXP PresetEntry with distinct manifests."""
     from bakar.preset_config import PresetEntry
 
@@ -694,7 +694,7 @@ def _make_multi_release_nxp_preset() -> object:
     )
 
 
-def _make_multi_release_bbsetup_preset(tmp_path: Path) -> object:
+def _make_multi_release_bbsetup_preset(tmp_path: Path) -> Any:
     """Return a two-release bbsetup PresetEntry with two distinct kas YAML stems."""
     from bakar.preset_config import PresetEntry
 
@@ -939,7 +939,7 @@ def test_multi_release_ctx_carries_every_flag_unchanged(
         for field, want in expected.items():
             assert getattr(ctx, field) == want, f"_ReleaseCtx.{field}: expected {want!r}, got {getattr(ctx, field)!r}"
     # Guards against a field being added to the dataclass but left unasserted.
-    assert {f.name for f in dataclasses.fields(captured[0])} == set(expected)
+    assert {f.name for f in dataclasses.fields(captured[0])} == set(expected)  # ty: ignore[invalid-argument-type]
 
 
 def test_release_ctx_optional_fields_default_to_none(tmp_path: Path) -> None:

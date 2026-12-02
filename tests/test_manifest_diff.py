@@ -9,7 +9,7 @@ mocked because CI has no synced layer checkouts (pattern from
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -143,7 +143,7 @@ def test_rev_list_count_rejects_non_hex_without_running_git(tmp_path: Path) -> N
 
 
 def test_rev_list_count_passes_end_of_options(tmp_path: Path) -> None:
-    def fake_run(cmd: list[str], **_kw: object) -> _Completed:
+    def fake_run(cmd: list[str], **_kw: Any) -> _Completed:
         assert cmd[-2] == "--end-of-options"
         assert cmd[-1] == "abc1234..def5678"
         return _Completed(0, stdout="3\n")

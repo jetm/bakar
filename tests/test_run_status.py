@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from typer.testing import CliRunner
@@ -63,7 +63,7 @@ def _run_dir(env: Path, run_id: str = RUN_ID) -> Path:
 
 
 def _terminal(run: Path, code: int | None, event: str = "run_end") -> None:
-    rec: dict[str, object] = {"event": event}
+    rec: dict[str, Any] = {"event": event}
     if code is not None:
         rec["exit_code"] = code
     (run / "events.jsonl").write_text(json.dumps(rec) + "\n")

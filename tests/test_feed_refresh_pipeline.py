@@ -9,7 +9,7 @@ import re
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -26,7 +26,7 @@ pytestmark = pytest.mark.unit
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     w = World(tmp_path)
 
-    def fake_live(path: Path, **_k: object) -> list:
+    def fake_live(path: Path, **_k: Any) -> list:
         w.guard_workspaces.append(path)
         return []
 
@@ -38,10 +38,10 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
         lambda _cfg: [layers.LayerHash(repo="meta-oe", short_hash="abc123def456", branch="")],
     )
 
-    def fake_sync(_cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: object) -> dict:
+    def fake_sync(_cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: Any) -> dict:
         w.events.append("sync")
-        w.head_only = publish.head_only  # type: ignore[attr-defined]
-        w.view_files = sorted(str(p.relative_to(publish.deploy_dir)) for p in publish.deploy_dir.rglob("*.rpm"))  # type: ignore[attr-defined]
+        w.head_only = publish.head_only  # ty: ignore[missing-attribute]
+        w.view_files = sorted(str(p.relative_to(publish.deploy_dir)) for p in publish.deploy_dir.rglob("*.rpm"))  # ty: ignore[missing-attribute]
         chan = feed.channel_root(feed_root, release=publish.release, channel=publish.channel)
         staged = feed.channel_root(stage_root, release=publish.release, channel=publish.channel)
         # Like the real sync: RPMs are staged per repo root, the delta gets the
@@ -63,12 +63,12 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
 
     def fake_createrepo(repo: Path) -> None:
         """Stand-in for createrepo_c: a primary whose hrefs are relative to ``repo``."""
-        w.createrepo_calls.append(repo)  # type: ignore[attr-defined]
+        w.createrepo_calls.append(repo)  # ty: ignore[missing-attribute]
         hrefs = "".join(f'<location href="{p.relative_to(repo)}"/>' for p in sorted(repo.rglob("*.rpm")))
         (repo / "repodata").mkdir(exist_ok=True)
         (repo / "repodata" / "primary.xml").write_text(hrefs)
 
-    w.createrepo_calls = []  # type: ignore[attr-defined]
+    w.createrepo_calls = []  # ty: ignore[missing-attribute]
     monkeypatch.setattr(refresh.feed, "sync", fake_sync)
     monkeypatch.setattr(refresh, "_createrepo", fake_createrepo)
     return w
@@ -79,7 +79,7 @@ def _delta_rpms(w: World) -> list[str]:
     return sorted(p.name for p in chan.rglob("*.rpm"))
 
 
-def _with(w: World, **over: object) -> refresh.RefreshRequest:
+def _with(w: World, **over: Any) -> refresh.RefreshRequest:
     import dataclasses
 
     return dataclasses.replace(w.req, **over)  # type: ignore[arg-type]
@@ -102,7 +102,7 @@ def test_only_named_recipes_are_staged(world: World) -> None:
 
     world.run()
 
-    assert world.view_files == ["core2_64/htop-1.0-r0.1.core2_64.rpm"]  # type: ignore[attr-defined]
+    assert world.view_files == ["core2_64/htop-1.0-r0.1.core2_64.rpm"]  # ty: ignore[missing-attribute]
     assert world.build_calls == [["htop"]]
 
 
@@ -125,7 +125,7 @@ def test_unknown_recipe_fails_before_build_and_names_it(world: World) -> None:
     with pytest.raises(refresh.RefreshFailedError, match="nosuch"):
         refresh.run_refresh(
             _with(world, recipes=("htop", "nosuch")),
-            builder=world.builder,
+            builder=world.builder,  # ty: ignore[invalid-argument-type]
         )
     assert world.build_calls == []
     assert not world.req.delta_root.exists()
@@ -137,10 +137,10 @@ def test_find_recipe_matches_exact_and_versioned_names(tmp_path: Path) -> None:
     (rdir / "htop_3.5.0.bb").write_text("")
     (tmp_path / "ws" / "layers" / "meta-oe" / "recipes-support" / "nano.bb").write_text("")
     cfg = SimpleNamespace(workspace=tmp_path / "ws", bsp_root=tmp_path / "ws")
-    assert refresh.find_recipe(cfg, "htop") is not None  # type: ignore[arg-type]
-    assert refresh.find_recipe(cfg, "nano") is not None  # type: ignore[arg-type]
-    assert refresh.find_recipe(cfg, "ht") is None  # type: ignore[arg-type]
-    assert refresh.find_recipe(cfg, "bash") is None  # type: ignore[arg-type]
+    assert refresh.find_recipe(cfg, "htop") is not None  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipe(cfg, "nano") is not None  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipe(cfg, "ht") is None  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipe(cfg, "bash") is None  # ty: ignore[invalid-argument-type]
 
 
 def test_failed_build_keeps_previous_delta(world: World) -> None:
@@ -163,10 +163,10 @@ def test_guard_refusal_happens_before_build(world: World) -> None:
 def test_default_publish_is_head_only_and_snapshot_option_mints(world: World) -> None:
     world.recipe("htop")
     assert world.run().sync["snapshot"] is None
-    assert world.head_only is True  # type: ignore[attr-defined]
+    assert world.head_only is True  # ty: ignore[missing-attribute]
     result = world.run(_with(world, snapshot=True))
     assert result.sync["snapshot"] == "snap-x"
-    assert world.head_only is False  # type: ignore[attr-defined]
+    assert world.head_only is False  # ty: ignore[missing-attribute]
 
 
 def test_manifests_record_entry_and_base(world: World) -> None:
@@ -270,13 +270,13 @@ def test_find_recipe_follows_a_symlinked_layer_and_skips_tmp(tmp_path: Path) -> 
     (build / "tmp" / "work" / "inside-tmp.bb").write_text("")
     cfg = SimpleNamespace(workspace=ws, bsp_root=build)
 
-    found = refresh.find_recipe(cfg, "foo")  # type: ignore[arg-type]
+    found = refresh.find_recipe(cfg, "foo")  # ty: ignore[invalid-argument-type]
 
     assert found is not None
     assert found.layer == "meta-avocado"
     assert found.path.name == "foo_1.0.bb"
-    assert refresh.find_recipe(cfg, "foo") is not None  # type: ignore[arg-type]
-    assert refresh.find_recipe(cfg, "inside-tmp") is None  # type: ignore[arg-type]
+    assert refresh.find_recipe(cfg, "foo") is not None  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipe(cfg, "inside-tmp") is None  # ty: ignore[invalid-argument-type]
 
 
 def test_layer_and_srcrev_come_from_the_recipe_file_not_pkgdata(world: World) -> None:
@@ -320,7 +320,7 @@ def test_failed_publish_keeps_the_previous_delta_whole(world: World, monkeypatch
     before = _delta_files(world)
     assert feed_delta.DELTA_NAME in before
 
-    def boom(*_a: object, **_k: object) -> dict:
+    def boom(*_a: Any, **_k: Any) -> dict:
         raise subprocess.CalledProcessError(1, "repo-stage-rpms.sh")
 
     monkeypatch.setattr(refresh.feed, "sync", boom)
@@ -352,7 +352,7 @@ def test_pr_bump_publishes_only_the_newest_build_of_a_package(world: World) -> N
 
     result = world.run()
 
-    assert world.view_files == ["core2_64/htop-1.0-r1.1.core2_64.rpm"]  # type: ignore[attr-defined]
+    assert world.view_files == ["core2_64/htop-1.0-r1.1.core2_64.rpm"]  # ty: ignore[missing-attribute]
     assert _delta_rpms(world) == ["htop-1.0-r1.1.core2_64.rpm"]
     (entry,) = result.entries
     assert (entry.pv, entry.pr) == ("1.0", "r1.1")
@@ -370,7 +370,7 @@ def test_release_comparison_is_numeric_per_segment(world: World) -> None:
 def test_dependency_rebuilt_in_this_run_does_not_make_the_map_stale(world: World) -> None:
     """A runtime dependency rebuilt by this build is newer than the map; it was not stale before."""
     world.recipe("htop")
-    world.during_build.append(lambda: _make_rpm(world.deploy, "core2_64", "libncurses", mtime=4_000_000))
+    world.during_build.append(lambda: _make_rpm(world.deploy, "core2_64", "libncurses", mtime=4_000_000))  # ty: ignore[invalid-argument-type]
 
     world.run()
 
@@ -380,7 +380,7 @@ def test_dependency_rebuilt_in_this_run_does_not_make_the_map_stale(world: World
 def test_dependency_rewritten_in_this_run_is_not_counted_either(world: World) -> None:
     world.recipe("htop")
     _make_rpm(world.deploy, "core2_64", "libncurses", mtime=1_000_000)
-    world.during_build.append(lambda: _make_rpm(world.deploy, "core2_64", "libncurses", mtime=4_000_000))
+    world.during_build.append(lambda: _make_rpm(world.deploy, "core2_64", "libncurses", mtime=4_000_000))  # ty: ignore[invalid-argument-type]
 
     world.run()
 
@@ -434,24 +434,24 @@ def _real_shape_workspace(tmp_path: Path) -> SimpleNamespace:
 def test_find_recipe_reads_layers_from_bblayers_conf(tmp_path: Path) -> None:
     cfg = _real_shape_workspace(tmp_path)
 
-    found = refresh.find_recipe(cfg, "htop")  # type: ignore[arg-type]
+    found = refresh.find_recipe(cfg, "htop")  # ty: ignore[invalid-argument-type]
 
     assert found is not None
     assert found.layer == "meta-oe"  # the layer directory; the map records the repository
     assert found.path == cfg.workspace.resolve() / "meta-openembedded/meta-oe/recipes-support/htop/htop_3.5.0.bb"
     assert found.repo_path == (cfg.workspace / "meta-openembedded").resolve()
-    foo = refresh.find_recipe(cfg, "foo")  # type: ignore[arg-type]
+    foo = refresh.find_recipe(cfg, "foo")  # ty: ignore[invalid-argument-type]
     assert foo is not None
     assert foo.layer == "meta-avocado"
     assert foo.repo_path.name == "meta-avocado"
     assert foo.repo_path.parent.name == "wrynose"
-    assert refresh.find_recipe(cfg, "stray") is None  # type: ignore[arg-type]
-    assert refresh.find_recipe(cfg, "bash") is None  # type: ignore[arg-type]
+    assert refresh.find_recipe(cfg, "stray") is None  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipe(cfg, "bash") is None  # ty: ignore[invalid-argument-type]
 
 
 def test_layer_commit_is_the_layer_repository_head(tmp_path: Path) -> None:
     cfg = _real_shape_workspace(tmp_path)
-    found = refresh.find_recipe(cfg, "htop")  # type: ignore[arg-type]
+    found = refresh.find_recipe(cfg, "htop")  # ty: ignore[invalid-argument-type]
     assert found is not None
 
     commit = refresh._layer_commit(found, [])
@@ -464,7 +464,7 @@ def test_unknown_recipe_with_no_bblayers_conf_names_the_unbuilt_directory(world:
     world.cfg.bblayers_conf = world.workspace / "build-x" / "build" / "conf" / "bblayers.conf"
 
     with pytest.raises(refresh.RefreshFailedError, match=r"bblayers\.conf does not exist.*BAKAR_WORKTREE_BUILD_DIR"):
-        refresh.run_refresh(world.req, builder=world.builder, locate_recipe=lambda _c, _r: [])
+        refresh.run_refresh(world.req, builder=world.builder, locate_recipe=lambda _c, _r: [])  # ty: ignore[invalid-argument-type]
 
     assert world.build_calls == []
 
@@ -478,7 +478,7 @@ def test_delta_repositories_are_self_contained_after_a_refresh(world: World) -> 
     assert not (result.channel_dir / "_pkgs").exists(), "no pool outside the repository directories"
     assert not (repo / "repodata" / "pooled-primary.xml.gz").exists(), "the pooled metadata is replaced"
     # Rendered in the fresh sibling, then swapped into place.
-    assert [c.relative_to(world.req.delta_root.with_name("delta.new")) for c in world.createrepo_calls] == [  # type: ignore[attr-defined]
+    assert [c.relative_to(world.req.delta_root.with_name("delta.new")) for c in world.createrepo_calls] == [  # ty: ignore[missing-attribute]
         repo.relative_to(world.req.delta_root)
     ]
     primary = (repo / "repodata" / "primary.xml").read_text()
@@ -496,7 +496,7 @@ def test_snapshot_publish_makes_the_snapshot_copy_self_contained_too(world: Worl
 
     snap = result.channel_dir / "snapshots" / "snap-x" / "target" / "qemux86-64"
     assert (snap / "core2_64" / "htop-1.0-r0.1.core2_64.rpm").is_file()
-    assert any(c.parts[-4:] == ("snapshots", "snap-x", "target", "qemux86-64") for c in world.createrepo_calls)  # type: ignore[attr-defined]
+    assert any(c.parts[-4:] == ("snapshots", "snap-x", "target", "qemux86-64") for c in world.createrepo_calls)  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.skipif(
@@ -570,7 +570,7 @@ def test_entry_layer_is_the_layer_repository_name_not_the_layer_directory(world:
 
     (entry,) = refresh.run_refresh(
         world.req,
-        builder=world.builder,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
         locate_recipe=lambda _c, _r: [loc],
     ).entries
 
@@ -609,8 +609,8 @@ def test_target_only_recipe_leaves_no_sdk_directory(world: World, monkeypatch: p
     world.recipe("htop")
     real_sync = refresh.feed.sync
 
-    def sync_with_sdk(cfg: object, **kw: object) -> dict:
-        result = real_sync(cfg, **kw)  # type: ignore[arg-type]
+    def sync_with_sdk(cfg: object, **kw: Any) -> dict:
+        result = real_sync(cfg, **kw)  # ty: ignore[invalid-argument-type]
         chan = Path(str(result["channel_root"]))
         (chan / "sdk" / "qemux86-64" / "repodata").mkdir(parents=True)
         (chan / "sdk" / "qemux86-64" / "repodata" / "pooled-primary.xml.gz").write_bytes(b"pooled")
@@ -639,7 +639,10 @@ def test_recipe_in_several_layers_records_the_first_and_warns_naming_all(world: 
     locs = _two_layer_loc(world)
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: None
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: None,
     )
 
     (entry,) = result.entries
@@ -657,7 +660,10 @@ def test_recipe_in_several_layers_writes_a_null_layer_commit(world: World) -> No
     locs = _two_layer_loc(world)
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: None
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: None,
     )
 
     (entry,) = result.entries
@@ -675,7 +681,10 @@ def test_layers_of_one_repository_share_its_known_commit(world: World) -> None:
     ]
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: None
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: None,
     )
 
     (entry,) = result.entries
@@ -697,7 +706,10 @@ def test_warning_names_the_repository_it_writes(world: World) -> None:
     ]
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: None
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: None,
     )
 
     assert "recorded meta-openembedded" in result.warnings[0]
@@ -745,7 +757,7 @@ def test_scratch_directory_failure_refuses_and_keeps_the_previous_delta(
     before = _delta_files(world)
     assert before
 
-    def full_disk(**_kw: object) -> str:
+    def full_disk(**_kw: Any) -> str:
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(refresh.tempfile, "mkdtemp", full_disk)
@@ -812,7 +824,7 @@ def test_locate_runs_once_per_recipe(world: World) -> None:
         calls.append(recipe)
         return locs
 
-    refresh.run_refresh(world.req, builder=world.builder, locate_recipe=locate)  # type: ignore[arg-type]
+    refresh.run_refresh(world.req, builder=world.builder, locate_recipe=locate)  # ty: ignore[invalid-argument-type]
 
     assert calls == ["htop"]
 
@@ -836,7 +848,10 @@ def test_provider_resolved_to_the_second_layer_records_its_repository_and_commit
         return {"htop": locs[1].repo_path / "recipes" / "htop_1.0.bb"}
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=resolver
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=resolver,
     )
 
     (entry,) = result.entries
@@ -857,7 +872,7 @@ def test_provider_resolved_through_a_symlinked_repository_still_matches(world: W
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: {"htop": real_file},
     )
@@ -870,7 +885,10 @@ def test_provider_none_falls_back_to_the_first_layer_and_says_why(world: World) 
     locs = _provider_locs(world)
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: None
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: None,
     )
 
     (entry,) = result.entries
@@ -886,7 +904,10 @@ def test_provider_empty_or_unmatched_answer_keeps_todays_fallback(world: World, 
     locs = _provider_locs(world)
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: answer
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: answer,
     )
 
     (entry,) = result.entries
@@ -897,11 +918,14 @@ def test_provider_raising_falls_back_with_a_warning_and_the_refresh_succeeds(wor
     world.recipe("htop")
     locs = _provider_locs(world)
 
-    def boom(*_a: object) -> dict:
+    def boom(*_a: Any) -> dict:
         raise RuntimeError("kas shell exploded")
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=boom
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=boom,
     )
 
     (entry,) = result.entries
@@ -917,7 +941,7 @@ def test_provider_single_layer_recipe_never_calls_the_resolver(world: World) -> 
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *a: calls.append(a) or {},
     )
@@ -930,7 +954,7 @@ def test_provider_is_asked_once_for_only_the_ambiguous_recipes(world: World) -> 
     world.recipe("htop")
     world.recipe("nano")
     req = refresh.RefreshRequest(
-        **{
+        **{  # ty: ignore[invalid-argument-type]
             **{f.name: getattr(world.req, f.name) for f in refresh.dataclasses.fields(world.req)},
             "recipes": ("htop", "nano"),
         }
@@ -945,7 +969,7 @@ def test_provider_is_asked_once_for_only_the_ambiguous_recipes(world: World) -> 
 
     refresh.run_refresh(
         req,
-        builder=world.builder,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
         locate_recipe=lambda _c, r: two if r == "htop" else one,
         resolve_provider=resolver,
     )
@@ -963,7 +987,10 @@ def test_provider_same_repository_candidates_keep_the_known_commit(world: World)
     ]
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: None
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: None,
     )
 
     (entry,) = result.entries
@@ -986,7 +1013,10 @@ def test_same_repository_layers_do_not_trigger_the_bitbake_query(world: World) -
         return {}
 
     refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: same_repo, resolve_provider=resolver
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: same_repo,
+        resolve_provider=resolver,
     )
 
     assert calls == []
@@ -1001,7 +1031,7 @@ def test_layers_spanning_repositories_trigger_the_bitbake_query(world: World) ->
         calls.append(recipes)
         return {}
 
-    refresh.run_refresh(world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=resolver)
+    refresh.run_refresh(world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=resolver)  # ty: ignore[invalid-argument-type]
 
     assert calls == [["htop"]]
 
@@ -1013,7 +1043,10 @@ def test_unresolved_provider_warning_names_the_lookup_run(world: World) -> None:
     answer.run_id = "20261112T010203-42"
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: answer
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: answer,
     )
 
     (warning,) = result.warnings
@@ -1033,7 +1066,10 @@ def test_provider_shared_repository_with_unknown_commit_does_not_blame_ambiguity
     ]
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: None
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: None,
     )
 
     (entry,) = result.entries
@@ -1050,7 +1086,7 @@ def test_provider_resolved_repository_without_a_known_commit_does_not_claim_ambi
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: {"htop": locs[1].path},
     )
@@ -1080,7 +1116,10 @@ def test_unresolved_provider_warning_points_at_the_run_log(world: World, answer:
     locs = _provider_locs(world)
 
     result = refresh.run_refresh(
-        world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=lambda *_: answer
+        world.req,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        locate_recipe=lambda _c, _r: locs,
+        resolve_provider=lambda *_: answer,
     )
 
     (warning,) = result.warnings
@@ -1095,7 +1134,7 @@ def test_resolved_provider_warning_has_no_run_log_hint(world: World) -> None:
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,
+        builder=world.builder,  # ty: ignore[invalid-argument-type]
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: {"htop": locs[1].repo_path / "recipes" / "htop_1.0.bb"},
     )

@@ -12,6 +12,7 @@ from __future__ import annotations
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -628,7 +629,7 @@ def _syncable_refusal(tmp_path: Path, extra_overlays: list[Path] | None, main_pi
     """The refusal for a clean bitbake clone off the merged pin ``PIN``; the main file alone pins ``main_pin``."""
     cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
 
-    def read(_kas_yaml: Path, *, checkout: Path, extra_files: list[Path] | None = None, **_kw: object) -> dict:
+    def read(_kas_yaml: Path, *, checkout: Path, extra_files: list[Path] | None = None, **_kw: Any) -> dict:
         # The build merges its overlay stack; bakar sync reads the main file alone.
         pin = PIN if extra_files else main_pin
         return {"repos": {"bitbake": {"url": "https://example.invalid/bitbake.git", "commit": pin}}}
@@ -825,11 +826,11 @@ def test_layer_entry_is_classified_before_the_wrapper_is_written(
     wrapper = cfg.bsp_root / "avocado-wrapper.yml"
     seen: list[bool] = []
 
-    def read(*_a: object, **_k: object) -> dict:
+    def read(*_a: Any, **_k: Any) -> dict:
         seen.append(wrapper.exists())
         return LAYER_MERGED
 
-    def classify(*_a: object, **_k: object) -> list[RepoState]:
+    def classify(*_a: Any, **_k: Any) -> list[RepoState]:
         seen.append(wrapper.exists())
         return _layer_states(cfg.workspace)
 

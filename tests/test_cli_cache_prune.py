@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import types
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from typer.testing import CliRunner
@@ -63,7 +63,7 @@ def test_apply_removes_verified_items(dl_dir: Path) -> None:
 LINK_LINE = "bakar cache link-mirror --apply"
 
 
-def _config(monkeypatch: pytest.MonkeyPatch, **fields: object) -> None:
+def _config(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
     cfg = types.SimpleNamespace(**fields)
     monkeypatch.setattr(_state, "_load_user_config_safe", lambda: cfg)
 

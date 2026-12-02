@@ -15,6 +15,7 @@ exists for.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from bakar.steps import kas_graph_capture
 from bakar.steps.kas_build import GRAPH_ARTIFACTS, GRAPH_MARKER_NAME, graph_capture_command
@@ -99,7 +100,7 @@ def test_idle_wait_returns_immediately_when_the_cooker_is_already_quiet(monkeypa
     slept: list[float] = []
     monkeypatch.setattr(kas_build.time, "sleep", slept.append)
 
-    assert kas_graph_capture._wait_for_cooker_idle(tmp_path, _FakeLog()) is True
+    assert kas_graph_capture._wait_for_cooker_idle(tmp_path, _FakeLog()) is True  # ty: ignore[invalid-argument-type]
     assert slept == [], "a quiet cooker must not cost a single poll interval"
 
 
@@ -115,7 +116,7 @@ def test_idle_wait_returns_true_once_activity_stops(monkeypatch, tmp_path) -> No
     monkeypatch.setattr(kas_graph_capture, "_lock_holder_has_activity", lambda _d: next(calls))
     monkeypatch.setattr(kas_build.time, "sleep", lambda _s: None)
 
-    assert kas_graph_capture._wait_for_cooker_idle(tmp_path, _FakeLog()) is True
+    assert kas_graph_capture._wait_for_cooker_idle(tmp_path, _FakeLog()) is True  # ty: ignore[invalid-argument-type]
 
 
 def test_idle_wait_times_out_rather_than_blocking_teardown(monkeypatch, tmp_path) -> None:
@@ -130,7 +131,7 @@ def test_idle_wait_times_out_rather_than_blocking_teardown(monkeypatch, tmp_path
     monkeypatch.setattr(kas_build.time, "sleep", lambda _s: None)
     log = _FakeLog()
 
-    assert kas_graph_capture._wait_for_cooker_idle(tmp_path, log, timeout=0.0) is False
+    assert kas_graph_capture._wait_for_cooker_idle(tmp_path, log, timeout=0.0) is False  # ty: ignore[invalid-argument-type]
     assert any("still active" in w for w in log.warnings)
 
 
@@ -160,7 +161,7 @@ def test_explicit_ctx_target_wins_without_shelling_out(monkeypatch) -> None:
     monkeypatch.setattr(kas_build, "run_kas_subcommand", _fail)
     ctx = type("Ctx", (), {"target": "my-image"})()
 
-    assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) == "my-image"
+    assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) == "my-image"  # ty: ignore[invalid-argument-type]
 
 
 def test_resolve_capture_target_reads_the_kas_dump_yaml_round_trip(monkeypatch) -> None:
@@ -180,7 +181,7 @@ def test_resolve_capture_target_reads_the_kas_dump_yaml_round_trip(monkeypatch) 
     monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
     ctx = type("Ctx", (), {"target": None})()
 
-    assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) == "core-image-minimal"
+    assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) == "core-image-minimal"  # ty: ignore[invalid-argument-type]
 
 
 def test_resolve_capture_target_graphs_the_first_of_several_targets(monkeypatch) -> None:
@@ -198,7 +199,7 @@ def test_resolve_capture_target_graphs_the_first_of_several_targets(monkeypatch)
     ctx = type("Ctx", (), {"target": None})()
     log = _FakeLog()
 
-    assert kas_graph_capture._resolve_capture_target(ctx, log) == "image-a"
+    assert kas_graph_capture._resolve_capture_target(ctx, log) == "image-a"  # ty: ignore[invalid-argument-type]
     assert any("2 targets" in m and "image-a" in m for m in log.infos), log.infos
 
 
@@ -213,7 +214,7 @@ def test_resolve_capture_target_returns_none_for_an_empty_target_list(monkeypatc
     monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
     ctx = type("Ctx", (), {"target": None})()
 
-    assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) is None
+    assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) is None  # ty: ignore[invalid-argument-type]
 
 
 def test_resolve_capture_target_guards_a_non_dict_dump(monkeypatch) -> None:
@@ -228,7 +229,7 @@ def test_resolve_capture_target_guards_a_non_dict_dump(monkeypatch) -> None:
     monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
     ctx = type("Ctx", (), {"target": None})()
 
-    assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) is None
+    assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) is None  # ty: ignore[invalid-argument-type]
 
 
 def test_resolve_capture_target_labels_its_dump_call_with_a_distinct_step_name(monkeypatch) -> None:
@@ -250,7 +251,7 @@ def test_resolve_capture_target_labels_its_dump_call_with_a_distinct_step_name(m
     monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
     ctx = type("Ctx", (), {"target": None})()
 
-    kas_graph_capture._resolve_capture_target(ctx, _FakeLog())
+    kas_graph_capture._resolve_capture_target(ctx, _FakeLog())  # ty: ignore[invalid-argument-type]
 
     assert calls == ["graph_capture_kas_dump"]
 
@@ -289,7 +290,7 @@ def test_capture_opts_into_a_bound_and_its_own_process_group(monkeypatch, tmp_pa
 
     ctx, log = _capture_ctx(tmp_path)
     monkeypatch.setattr(kas_graph_capture, "_wait_for_cooker_idle", lambda *_a, **_k: True)
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
 
     def _fake_capture(_ctx, _cmd, capture):
         seen.update(timeout=capture.timeout, isolate_process_group=capture.isolate_process_group)

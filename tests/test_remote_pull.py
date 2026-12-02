@@ -10,6 +10,7 @@ import stat
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -507,7 +508,7 @@ class _Host:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
 
-    def desc(self, **changes: object) -> BuildDescription:
+    def desc(self, **changes: Any) -> BuildDescription:
         base = _desc([_described(rel, data) for rel, data in self.contents.items()])
         return dataclasses.replace(base, deploy_dir=str(self.deploy), **changes)
 
@@ -907,7 +908,7 @@ def test_an_interrupt_while_waiting_stops_and_reaps_the_child(monkeypatch: pytes
     class InterruptedOnce(real_popen):  # type: ignore[misc, valid-type]
         interrupted = False
 
-        def __init__(self, *args: object, **kwargs: object) -> None:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             started.append(self)
 

@@ -80,7 +80,7 @@ class Recorder:
             if argv[-3:] == ["config", "--get", "core.sshCommand"]:
                 return subprocess.CompletedProcess(argv, 0 if self.core_ssh_command else 1, self.core_ssh_command, "")
             self.calls.append(("push", argv))
-            self.push_env = kw.get("env")
+            self.push_env = kw.get("env")  # ty: ignore[missing-attribute]
             return subprocess.CompletedProcess(argv, self.push_rc)
 
         def untracked(checkout: Path) -> list[str]:
@@ -329,7 +329,7 @@ def test_push_bounds_ssh_when_user_sets_none(rec: Recorder, checkout: Path, monk
     monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
     monkeypatch.delenv("GIT_SSH", raising=False)
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    cmd = rec.push_env["GIT_SSH_COMMAND"]
+    cmd = rec.push_env["GIT_SSH_COMMAND"]  # ty: ignore[missing-attribute]
     for opt in ("BatchMode=yes", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=4"):
         assert opt in cmd
 
@@ -337,15 +337,15 @@ def test_push_bounds_ssh_when_user_sets_none(rec: Recorder, checkout: Path, monk
 def test_push_keeps_user_git_ssh_command(rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_SSH_COMMAND", "ssh -i mykey")
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    assert rec.push_env["GIT_SSH_COMMAND"] == "ssh -i mykey"
+    assert rec.push_env["GIT_SSH_COMMAND"] == "ssh -i mykey"  # ty: ignore[missing-attribute]
 
 
 def test_push_keeps_user_git_ssh(rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
     monkeypatch.setenv("GIT_SSH", "/usr/local/bin/my-ssh")
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    assert "GIT_SSH_COMMAND" not in rec.push_env
-    assert rec.push_env["GIT_SSH"] == "/usr/local/bin/my-ssh"
+    assert "GIT_SSH_COMMAND" not in rec.push_env  # ty: ignore[missing-attribute]
+    assert rec.push_env["GIT_SSH"] == "/usr/local/bin/my-ssh"  # ty: ignore[missing-attribute]
 
 
 def test_push_keeps_core_ssh_command(rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -353,7 +353,7 @@ def test_push_keeps_core_ssh_command(rec: Recorder, checkout: Path, monkeypatch:
     monkeypatch.delenv("GIT_SSH", raising=False)
     rec.core_ssh_command = "ssh -F /home/u/cfg\n"
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    assert "GIT_SSH_COMMAND" not in rec.push_env
+    assert "GIT_SSH_COMMAND" not in rec.push_env  # ty: ignore[missing-attribute]
 
 
 def test_ensure_script_gets_the_long_timeout(checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -367,7 +367,7 @@ def test_ensure_script_gets_the_long_timeout(checkout: Path, monkeypatch: pytest
 
     monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", capture)
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    assert rec.push_env is not None
+    assert rec.push_env is not None  # ty: ignore[missing-attribute]
     assert seen["timeout"] == remote_dispatch.DELIVERY_SCRIPT_TIMEOUT_SECONDS
     assert remote_dispatch.DELIVERY_SCRIPT_TIMEOUT_SECONDS > remote_dispatch.PROBE_TIMEOUT_SECONDS
 
@@ -1320,7 +1320,7 @@ def _host_build_dir(layer: Any, delivered: str, template: str | None = None) -> 
         branch=delivered,
         entry=Path(f"/srv/wt/{layer.name}/{delivered}/kas/machine/m.yml"),
     )
-    return config_mod.layer_build_dir_name(host, host.entry, template)
+    return config_mod.layer_build_dir_name(host, host.entry, template)  # ty: ignore[invalid-argument-type]
 
 
 def _planned_build_dir(capsys: pytest.CaptureFixture[str], workspace: Path) -> str:
@@ -1380,7 +1380,7 @@ def _host_resolved_build_dir(script: str, layer_name: str, delivered: str) -> st
         branch=delivered,
         entry=checkout / "kas" / "machine" / "m.yml",
     )
-    return config_mod.layer_build_dir_name(host, host.entry, template)
+    return config_mod.layer_build_dir_name(host, host.entry, template)  # ty: ignore[invalid-argument-type]
 
 
 def _layer_dispatch_build_dir(

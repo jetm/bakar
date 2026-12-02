@@ -56,7 +56,7 @@ def test_ulimits_merge_preserves_preexisting_keys(tmp_path: Path) -> None:
     backup = tmp_path / "daemon.json.bakar.bak"
     daemon.write_text(json.dumps({"bip": "172.30.0.1/24", "dns": ["1.1.1.1"]}))
 
-    _run_merge_script(docker.DockerUlimitsAction().operations()[0], daemon, backup)
+    _run_merge_script(docker.DockerUlimitsAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
 
     result = json.loads(daemon.read_text())
     assert result["bip"] == "172.30.0.1/24"
@@ -73,7 +73,7 @@ def test_storage_driver_merge_preserves_preexisting_keys(tmp_path: Path) -> None
     backup = tmp_path / "daemon.json.bakar.bak"
     daemon.write_text(json.dumps({"default-ulimits": {"nofile": {"Soft": 1024, "Hard": 2048}}}))
 
-    _run_merge_script(docker.DockerStorageDriverAction().operations()[0], daemon, backup)
+    _run_merge_script(docker.DockerStorageDriverAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
 
     result = json.loads(daemon.read_text())
     assert result["storage-driver"] == "overlay2"
@@ -85,7 +85,7 @@ def test_merge_creates_file_when_absent(tmp_path: Path) -> None:
     daemon = tmp_path / "daemon.json"
     backup = tmp_path / "daemon.json.bakar.bak"
 
-    _run_merge_script(docker.DockerUlimitsAction().operations()[0], daemon, backup)
+    _run_merge_script(docker.DockerUlimitsAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
 
     result = json.loads(daemon.read_text())
     assert result["default-ulimits"]["nofile"]["Soft"] == docker.NOFILE_SOFT
@@ -100,8 +100,8 @@ def test_second_merge_keeps_the_original_backup(tmp_path: Path) -> None:
     original = {"bip": "172.30.0.1/24"}
     daemon.write_text(json.dumps(original))
 
-    _run_merge_script(docker.DockerUlimitsAction().operations()[0], daemon, backup)
-    _run_merge_script(docker.DockerStorageDriverAction().operations()[0], daemon, backup)
+    _run_merge_script(docker.DockerUlimitsAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
+    _run_merge_script(docker.DockerStorageDriverAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
 
     # The backup is the pristine original, not the post-first-merge file.
     assert json.loads(backup.read_text()) == original

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -22,7 +23,7 @@ def _append(run: Path, rec: dict[str, object]) -> None:
         fh.write(json.dumps(rec) + "\n")
 
 
-def _failed_run(env: Path, **fail: object) -> Path:  # noqa: F811
+def _failed_run(env: Path, **fail: Any) -> Path:  # noqa: F811
     run = _run_dir(env)
     _append(run, {"ts": "2026-10-19T12:00:00Z", "event": "step_fail", "step": "kas_build", **fail})
     _append(run, {"event": "run_end", "exit_code": 2})
@@ -96,15 +97,15 @@ def test_kas_log_is_never_read(env: Path, monkeypatch: pytest.MonkeyPatch) -> No
     touched: list[str] = []
     real_read_text, real_open = Path.read_text, Path.open
 
-    def guarded_read_text(self: Path, *args: object, **kwargs: object) -> str:
+    def guarded_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
         if self.name == "kas.log":
             touched.append("read_text")
-        return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+        return real_read_text(self, *args, **kwargs)
 
-    def guarded_open(self: Path, *args: object, **kwargs: object) -> object:
+    def guarded_open(self: Path, *args: Any, **kwargs: Any) -> Any:
         if self.name == "kas.log":
             touched.append("open")
-        return real_open(self, *args, **kwargs)  # type: ignore[arg-type]
+        return real_open(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", guarded_read_text)
     monkeypatch.setattr(Path, "open", guarded_open)

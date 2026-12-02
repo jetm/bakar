@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.resources
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -60,7 +60,7 @@ class _Probe:
         self.states = states
         self.calls: list[list[Path]] = []
 
-    def __call__(self, dirs: Sequence[Path], **_kw: object) -> dict[Path, tuple[str, str]]:
+    def __call__(self, dirs: Sequence[Path], **_kw: Any) -> dict[Path, tuple[str, str]]:
         self.calls.append(list(dirs))
         return {d: (self.states.get(str(d), "ready"), "") for d in dirs}
 

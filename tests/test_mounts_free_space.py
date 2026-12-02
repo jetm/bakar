@@ -84,7 +84,7 @@ def test_failed_later_spawn_reaps_children_already_started(monkeypatch: pytest.M
         if started:
             raise OSError("cannot spawn")
         proc = real_popen(["sleep", "30"], **kw)
-        started.append(proc)
+        started.append(proc)  # ty: ignore[invalid-argument-type]
         return proc
 
     monkeypatch.setattr(mounts.subprocess, "Popen", flaky)

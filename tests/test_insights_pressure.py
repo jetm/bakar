@@ -54,7 +54,7 @@ def test_no_persisted_psi_samples_yields_explicit_unavailability() -> None:
 def test_missing_dimension_values_across_all_samples_also_signals_unavailable() -> None:
     samples = [{"time": 0}, {"time": 1}]
 
-    report = pressure_report(samples)
+    report = pressure_report(samples)  # ty: ignore[invalid-argument-type]
 
     assert report.available is False
     assert report.verdict == NO_DATA_MESSAGE

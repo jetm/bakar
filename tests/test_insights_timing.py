@@ -15,7 +15,7 @@ import json
 import math
 import re
 from dataclasses import fields
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -809,7 +809,7 @@ def test_normalize_retains_only_the_parallelism_knobs_from_the_variable_dump(
     """
     for name in ("BAKAR_BB_NUMBER_THREADS", "BB_NUMBER_THREADS", "BAKAR_PARALLEL_MAKE", "PARALLEL_MAKE"):
         monkeypatch.delenv(name, raising=False)
-    kept: dict[str, object] = {}
+    kept: dict[str, Any] = {}
     dump = {
         "BB_NUMBER_THREADS": {"v": "8", "history": ["x" * 64]},
         "IRRELEVANT_VARIABLE": {"v": "y", "history": ["y" * 64]},
@@ -1103,7 +1103,7 @@ def _write_capture(tmpdir: Path, records: list[dict]) -> None:
         (recipe_dir / rec["task"]).write_text(_TASK_FILE.format(**rec))
 
 
-def _churn_record(recipe: str, task: str, **over: object) -> dict:
+def _churn_record(recipe: str, task: str, **over: Any) -> dict:
     base = {
         "recipe": recipe,
         "task": task,

@@ -30,7 +30,7 @@ def esc(s: str | None) -> str:
     return (s or "").replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ").strip()[:80]
 
 
-def opt_lines(cmd: click.BaseCommand, seen_cmds: tuple[str, ...] = ()) -> list[str]:
+def opt_lines(cmd: click.Command, seen_cmds: tuple[str, ...] = ()) -> list[str]:
     """Yield `complete` lines for a command's options."""
     n = ""
     if seen_cmds:
@@ -56,7 +56,7 @@ def opt_lines(cmd: click.BaseCommand, seen_cmds: tuple[str, ...] = ()) -> list[s
     return result
 
 
-def gen(cmd: click.BaseCommand, seen: tuple[str, ...] = ()) -> list[str]:
+def gen(cmd: click.Command, seen: tuple[str, ...] = ()) -> list[str]:
     """Recursively generate completions for a command and all subcommands."""
     if not isinstance(cmd, click.Group):
         return opt_lines(cmd, seen)

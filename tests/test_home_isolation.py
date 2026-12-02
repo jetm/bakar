@@ -151,7 +151,7 @@ def _environment_reads() -> dict[str, str]:
             elif isinstance(node, ast.Subscript) and is_environ(node.value):
                 name = literal(node.slice)
             if name:
-                found.setdefault(name, f"{path.relative_to(src.parent.parent)}:{node.lineno}")
+                found.setdefault(name, f"{path.relative_to(src.parent.parent)}:{node.lineno}")  # ty: ignore[missing-attribute]
     return found
 
 

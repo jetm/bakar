@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -139,7 +140,7 @@ def test_fstab_nfs_entry_skips_commented_line() -> None:
 # --- classification is filesystem-I/O-free for the input path (Bug 2) ------
 
 
-def _boom(*args: object, **kwargs: object) -> None:
+def _boom(*args: Any, **kwargs: Any) -> None:
     raise AssertionError("must not touch the filesystem to classify the input path")
 
 
@@ -165,7 +166,7 @@ def test_is_path_on_nfs_never_stats_the_input_path(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(Path, "stat", _boom)
     monkeypatch.setattr(Path, "lstat", _boom)
 
-    def fake_read_text(self: Path, *args: object, **kwargs: object) -> str:
+    def fake_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
         if str(self) == "/proc/mounts":
             return "nas:/export /mnt/share nfs4 rw,hard 0 0\n"
         raise OSError("unexpected read")
@@ -436,7 +437,7 @@ def test_is_path_on_nfs_follows_a_real_symlink_to_nfs_target(tmp_path: Path, mon
     table = f"nas:/export {real_target} nfs4 rw,hard 0 0\n/dev/sda1 {tmp_path} ext4 rw 0 0\n"
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args: object, **kwargs: object) -> str:
+    def fake_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
         if str(self) == "/proc/mounts":
             return table
         return real_read_text(self, *args, **kwargs)
@@ -486,7 +487,7 @@ def test_is_path_on_nfs_follows_a_real_symlink_through_a_missing_subdirectory(
     table = f"nas:/export {real_target} nfs4 rw,hard 0 0\n/dev/sda1 {tmp_path} ext4 rw 0 0\n"
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args: object, **kwargs: object) -> str:
+    def fake_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
         if str(self) == "/proc/mounts":
             return table
         return real_read_text(self, *args, **kwargs)
@@ -542,7 +543,7 @@ def test_is_path_on_nfs_wedged_resolution_is_undetermined_not_local(
 
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args: object, **kwargs: object) -> str:
+    def fake_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
         if str(self) == "/proc/mounts":
             return "nas:/export /mnt/share nfs4 rw,hard 0 0\n"
         return real_read_text(self, *args, **kwargs)
@@ -662,7 +663,7 @@ def test_is_path_on_nfs_permission_denied_resolution_is_undetermined_not_local(
 
     real_read_text = Path.read_text
 
-    def fake_read_text(self: Path, *args: object, **kwargs: object) -> str:
+    def fake_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
         if str(self) == "/proc/mounts":
             return f"/dev/sda1 {tmp_path} ext4 rw 0 0\n"
         return real_read_text(self, *args, **kwargs)

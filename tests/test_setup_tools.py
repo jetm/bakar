@@ -12,6 +12,7 @@ global-config persistence).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from bakar.diagnostics import BuildtoolsToolchain
 from bakar.setup.actions import tools
@@ -184,7 +185,7 @@ def test_buildtools_persist_writes_build_key_to_global_config(tmp_path, monkeypa
 
 def test_buildtools_persist_targets_explicit_global_path_not_workspace(tmp_path, monkeypatch) -> None:
     """apply(path) writes the given global config file; never a workspace .bakar.toml."""
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def _fake_set_setting(key, value, path=None):
         captured["key"] = key
@@ -222,7 +223,7 @@ def test_buildtools_install_no_release_key_keeps_flat_default() -> None:
 
 
 def test_buildtools_install_is_satisfied_passes_release_key(monkeypatch) -> None:
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def _fake_detect(release_key=None):
         captured["release_key"] = release_key

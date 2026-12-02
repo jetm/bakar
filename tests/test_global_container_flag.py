@@ -7,7 +7,7 @@ import inspect
 import textwrap
 from dataclasses import replace
 from importlib import import_module
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import typer.main
@@ -108,12 +108,12 @@ def _registered_commands() -> dict[str, object]:
     """Top-level commands (and groups) as the CLI registers them, by name."""
     import bakar.cli  # noqa: F401 - registers every subcommand
 
-    return dict(typer.main.get_command(_state.app).commands)
+    return dict(typer.main.get_command(_state.app).commands)  # ty: ignore[missing-attribute]
 
 
 def _bare_calls(func: object) -> set[str]:
     """Bare names called in ``func``'s body."""
-    tree = ast.parse(textwrap.dedent(inspect.getsource(func)))  # type: ignore[arg-type]
+    tree = ast.parse(textwrap.dedent(inspect.getsource(func)))  # ty: ignore[invalid-argument-type]
     return {node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
 
 
@@ -134,11 +134,11 @@ def _calls_plain_resolve(callback: object) -> bool:
     return False
 
 
-def _plain_resolve_helper(request: ResolveRequest) -> object:
+def _plain_resolve_helper(request: ResolveRequest) -> Any:
     return resolve(request)
 
 
-def _delegating_callback(request: ResolveRequest) -> object:
+def _delegating_callback(request: ResolveRequest) -> Any:
     return _plain_resolve_helper(request)
 
 
@@ -175,7 +175,7 @@ def test_walked_commands_reach_the_helper_and_do_not_call_plain_resolve() -> Non
         assert module_name is not None, name
         module = import_module(module_name)
         assert hasattr(module, "resolve_global_config"), name
-        assert not _calls_plain_resolve(command.callback), f"{name} calls plain resolve()"
+        assert not _calls_plain_resolve(command.callback), f"{name} calls plain resolve()"  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.parametrize("command", sorted(_WALKED))
@@ -190,7 +190,7 @@ def test_kas_launching_command_honours_global_container(
     real = module.resolve_global_config
     seen: list[bool] = []
 
-    def recording(request: ResolveRequest) -> object:
+    def recording(request: ResolveRequest) -> Any:
         cfg = real(request)
         seen.append(cfg.host_mode)
         raise _StoppedError

@@ -55,7 +55,7 @@ def test_pass_for_listener_only_on_bind_host(tmp_path: Path, monkeypatch: pytest
         _write_state(tmp_path, port)
         monkeypatch.setattr(hashserv, "is_running", lambda _key: True)
 
-        result = check_hashserv(_cfg(tmp_path, "127.0.0.2"))
+        result = check_hashserv(_cfg(tmp_path, "127.0.0.2"))  # ty: ignore[invalid-argument-type]
     finally:
         sock.close()
 
@@ -70,7 +70,7 @@ def test_fail_when_daemon_dead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     _write_state(tmp_path, port)
     monkeypatch.setattr(hashserv, "is_running", lambda _key: True)
 
-    result = check_hashserv(_cfg(tmp_path, "127.0.0.2"))
+    result = check_hashserv(_cfg(tmp_path, "127.0.0.2"))  # ty: ignore[invalid-argument-type]
 
     assert result.status == Status.FAIL
     assert f"ws://127.0.0.2:{port}" in result.message
@@ -79,7 +79,7 @@ def test_fail_when_daemon_dead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 def test_fail_when_state_vanishes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hashserv, "is_running", lambda _key: True)
 
-    result = check_hashserv(_cfg(tmp_path, None))
+    result = check_hashserv(_cfg(tmp_path, None))  # ty: ignore[invalid-argument-type]
 
     assert result.status == Status.FAIL
     assert "vanished" in result.message

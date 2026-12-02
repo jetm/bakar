@@ -114,7 +114,7 @@ def test_encode_is_one_sorted_json_document() -> None:
 
 def test_dataclasses_are_frozen() -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
-        _desc().state = "failed"  # type: ignore[misc]
+        _desc().state = "failed"  # ty: ignore[invalid-assignment]
 
 
 def test_invalid_json_names_document() -> None:

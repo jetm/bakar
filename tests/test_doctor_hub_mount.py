@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bakar import diagnostics
 from bakar.diagnostics import Severity, Status, check_dl_mirror_paths_ready
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     import pytest
 
 
-def _cfg(**kw: object):
+def _cfg(**kw: Any):
     return make_build_config(workspace=Path("/nonexistent-ws"), **kw)
 
 

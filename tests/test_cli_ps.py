@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -75,7 +75,7 @@ def test_ps_runs_outside_any_workspace(runner: _CliRunner, tmp_path: Path, monke
     """
     _no_discovery(monkeypatch)
 
-    def _must_not_be_called(*_args: object, **_kwargs: object) -> None:
+    def _must_not_be_called(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("bakar ps must not perform workspace resolution")
 
     monkeypatch.setattr("bakar.commands._helpers._workspace_from_cwd", _must_not_be_called)
@@ -595,7 +595,7 @@ def test_ps_never_modifies_discovered_build_state(
     monkeypatch.setattr(ps_cmd.run_discovery, "enumerate_workspace_runs", enumerate_runs_mock)
 
     def _forbid(name: str):
-        def _raise(*_args: object, **_kwargs: object) -> None:
+        def _raise(*_args: Any, **_kwargs: Any) -> None:
             raise AssertionError(f"bakar ps must never call build_stop.{name}")
 
         return _raise
@@ -790,7 +790,7 @@ def _record_build_config(run_dir: Path, family: str, machine: str, mode: str = "
 def _host_candidate(tmp_path: Path, machine: str, family: str = "generic") -> RunCandidate:
     run_dir = tmp_path / "ws" / "build" / "runs" / "20260618-120000-111"
     run_dir.mkdir(parents=True, exist_ok=True)
-    root = RunRoot(bsp_root=tmp_path / "ws", family=family, resolve_workspace=tmp_path, resolve_family=family)
+    root = RunRoot(bsp_root=tmp_path / "ws", family=family, resolve_workspace=tmp_path, resolve_family=family)  # ty: ignore[invalid-argument-type]
     return RunCandidate(run_dir=run_dir, root=root, cfg=make_build_config(workspace=tmp_path / "ws", machine=machine))
 
 

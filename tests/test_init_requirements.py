@@ -69,7 +69,7 @@ def _result(name: str, status: Status, message: str = "msg", fix_hint: str | Non
     return CheckResult(name=name, severity=Severity.BLOCK, status=status, message=message, fix_hint=fix_hint)
 
 
-def _cfg(tmp_path: Path, **overrides: object) -> config.BuildConfig:
+def _cfg(tmp_path: Path, **overrides: Any) -> config.BuildConfig:
     cfg = config.resolve(config.ResolveRequest(workspace=tmp_path))
     return dataclasses.replace(cfg, **overrides)
 

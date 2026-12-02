@@ -16,7 +16,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -340,7 +340,7 @@ def test_bind_conflict_skips_unavailable_beside_free_address(monkeypatch: pytest
 
 @pytest.mark.unit
 def test_bind_conflict_unresolvable_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _raise(*_a: object, **_k: object) -> list[tuple]:
+    def _raise(*_a: Any, **_k: Any) -> list[tuple]:
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
 
     monkeypatch.setattr(central_service.socket, "getaddrinfo", _raise)

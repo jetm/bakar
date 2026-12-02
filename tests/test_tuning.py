@@ -162,7 +162,7 @@ def test_plan_is_frozen() -> None:
 
     assert dataclasses.is_dataclass(plan)
     with pytest.raises(dataclasses.FrozenInstanceError):
-        plan.parallel_make = 1  # type: ignore[misc]
+        plan.parallel_make = 1  # ty: ignore[invalid-assignment]
 
 
 def test_rationale_is_nonempty_string() -> None:

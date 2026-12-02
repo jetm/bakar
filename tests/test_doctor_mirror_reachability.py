@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -27,8 +27,8 @@ _CASES: tuple[tuple[Callable[[BuildConfig], diagnostics.CheckResult], str, str, 
 )
 
 
-def _cfg(**over: object) -> BuildConfig:
-    base: dict[str, object] = {
+def _cfg(**over: Any) -> BuildConfig:
+    base: dict[str, Any] = {
         "workspace": Path("/tmp"),
         "bsp_family": "nxp",
         "machine": "m",
@@ -53,9 +53,9 @@ def test_reachable_mirror_passes_naming_the_url(
         diagnostics.probes, "http_reachable", lambda url, timeout=3.0: seen.append((url, timeout)) or True
     )
     result = check(_cfg(**{field: "http://mirror.example/x"}))
-    assert result.name == name
-    assert result.status is Status.PASS
-    assert "http://mirror.example/x" in result.message
+    assert result.name == name  # ty: ignore[missing-attribute]
+    assert result.status is Status.PASS  # ty: ignore[missing-attribute]
+    assert "http://mirror.example/x" in result.message  # ty: ignore[missing-attribute]
     assert seen == [("http://mirror.example/x", 3.0)]
 
 
@@ -66,10 +66,10 @@ def test_unreachable_mirror_warns_with_doc_hint(
 ) -> None:
     monkeypatch.setattr(diagnostics.probes, "http_reachable", lambda url, timeout=3.0: False)
     result = check(_cfg(**{field: "http://mirror.example/x"}))
-    assert result.status is Status.FAIL
-    assert result.severity is Severity.WARN
-    assert "http://mirror.example/x" in result.message
-    assert result.fix_hint == f"docs/features/{doc}#what-your-host-needs"
+    assert result.status is Status.FAIL  # ty: ignore[missing-attribute]
+    assert result.severity is Severity.WARN  # ty: ignore[missing-attribute]
+    assert "http://mirror.example/x" in result.message  # ty: ignore[missing-attribute]
+    assert result.fix_hint == f"docs/features/{doc}#what-your-host-needs"  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.unit
@@ -84,19 +84,19 @@ def test_dl_mirror_warning_mentions_upstream_fallback(monkeypatch: pytest.Monkey
 def test_unset_url_skips_without_probing(
     monkeypatch: pytest.MonkeyPatch, check: Callable[..., object], name: str, field: str, doc: str
 ) -> None:
-    def boom(*_a: object, **_k: object) -> bool:
+    def boom(*_a: Any, **_k: Any) -> bool:
         raise AssertionError("probe must not run with no URL configured")
 
     monkeypatch.setattr(diagnostics.probes, "http_reachable", boom)
     for empty in ("", None):
         result = check(_cfg(**{field: empty}))
-        assert result.name == name
-        assert result.status is Status.SKIP
+        assert result.name == name  # ty: ignore[missing-attribute]
+        assert result.status is Status.SKIP  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.unit
 def test_raising_probe_in_run_all_reports_registered_names(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(*_a: object, **_k: object) -> bool:
+    def boom(*_a: Any, **_k: Any) -> bool:
         raise RuntimeError("probe exploded")
 
     monkeypatch.setattr(diagnostics.probes, "http_reachable", boom)
@@ -126,9 +126,9 @@ def test_mirror_userinfo_never_reaches_the_message(  # noqa: PLR0913 - stacked p
 ) -> None:
     monkeypatch.setattr(diagnostics.probes, "http_reachable", lambda url, timeout=3.0: reachable)
     result = check(_cfg(**{field: "https://user:s3cret@mirror.example/x"}))
-    assert "s3cret" not in result.message
-    assert "user:" not in result.message
-    assert "mirror.example/x" in result.message
+    assert "s3cret" not in result.message  # ty: ignore[missing-attribute]
+    assert "user:" not in result.message  # ty: ignore[missing-attribute]
+    assert "mirror.example/x" in result.message  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.unit
@@ -136,10 +136,10 @@ def test_mirror_userinfo_never_reaches_the_message(  # noqa: PLR0913 - stacked p
 def test_file_mirror_is_not_probed_and_not_a_warning(
     monkeypatch: pytest.MonkeyPatch, check: Callable[..., object], name: str, field: str, doc: str
 ) -> None:
-    def boom(*_a: object, **_k: object) -> bool:
+    def boom(*_a: Any, **_k: Any) -> bool:
         raise AssertionError("a file:// mirror has no server to probe")
 
     monkeypatch.setattr(diagnostics.probes, "http_reachable", boom)
     result = check(_cfg(**{field: "file:///mnt/nfs/sstate"}))
-    assert result.status is Status.PASS
-    assert "not probed" in result.message
+    assert result.status is Status.PASS  # ty: ignore[missing-attribute]
+    assert "not probed" in result.message  # ty: ignore[missing-attribute]

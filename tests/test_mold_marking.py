@@ -201,7 +201,7 @@ def test_an_instruction_pattern_at_an_unaligned_offset_is_not_code(tmp_path: Pat
 def test_files_that_are_not_little_endian_aarch64_executables_are_skipped(
     tmp_path: Path, label: str, kwargs: dict[str, int]
 ) -> None:
-    assert _inspect(tmp_path, _elf(text=_BTI_C, comment=_MOLD_COMMENT, **kwargs)) is None, label
+    assert _inspect(tmp_path, _elf(text=_BTI_C, comment=_MOLD_COMMENT, **kwargs)) is None, label  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.unit

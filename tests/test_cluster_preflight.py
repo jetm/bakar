@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -46,9 +47,9 @@ def _workspace(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _cfg(**over: object) -> BuildConfig:
+def _cfg(**over: Any) -> BuildConfig:
     """A minimal BuildConfig for calling a check function directly."""
-    base: dict[str, object] = {
+    base: dict[str, Any] = {
         "workspace": Path("/tmp"),
         "bsp_family": "nxp",
         "machine": "m",
@@ -151,7 +152,7 @@ def test_central_hashserv_unreachable_blocks(monkeypatch: pytest.MonkeyPatch) ->
 def test_central_hashserv_unset_warns_not_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """cluster on with no hashserv endpoint -> FAIL at WARN (surfaced, not blocking), no probe."""
 
-    def _boom(*_a: object, **_k: object) -> bool:
+    def _boom(*_a: Any, **_k: Any) -> bool:
         raise AssertionError("probed a central endpoint that was unset")
 
     monkeypatch.setattr("bakar.hashserv.central_listening", _boom)
@@ -164,7 +165,7 @@ def test_central_hashserv_unset_warns_not_blocks(monkeypatch: pytest.MonkeyPatch
 def test_central_hashserv_loopback_warns(monkeypatch: pytest.MonkeyPatch) -> None:
     """A loopback central endpoint -> WARN (valid on the hub, breaks when reused)."""
 
-    def _boom(*_a: object, **_k: object) -> bool:
+    def _boom(*_a: Any, **_k: Any) -> bool:
         raise AssertionError("probed a loopback endpoint")
 
     monkeypatch.setattr("bakar.hashserv.central_listening", _boom)
@@ -328,7 +329,7 @@ def test_shared_mount_local_ccache_warns_not_blocks(monkeypatch: pytest.MonkeyPa
 def test_central_hashserv_bracketed_ipv6_loopback_warns(monkeypatch: pytest.MonkeyPatch) -> None:
     """A bracketed IPv6 loopback central endpoint is caught as loopback (WARN, no probe)."""
 
-    def _boom(*_a: object, **_k: object) -> bool:
+    def _boom(*_a: Any, **_k: Any) -> bool:
         raise AssertionError("probed a bracketed IPv6 loopback endpoint")
 
     monkeypatch.setattr("bakar.hashserv.central_listening", _boom)

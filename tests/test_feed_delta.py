@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -125,7 +125,7 @@ _COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
 def _source(**over) -> dict[str, object]:
-    src: dict[str, object] = {
+    src: dict[str, Any] = {
         "host": "pc2",
         "run_id": "20261111-204408-533300",
         "pulled_at": "2026-11-12T10:15:00+00:00",

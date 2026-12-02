@@ -104,7 +104,7 @@ def test_success_returns_declared_pair_entries_and_observed_layers() -> None:
 
 def test_plan_is_frozen() -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
-        _plan().release = "x"  # type: ignore[misc]
+        _plan().release = "x"  # ty: ignore[invalid-assignment]
 
 
 @pytest.mark.parametrize(("state", "code"), [("failed", 2), ("running", None)])
@@ -259,7 +259,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     w = World(tmp_path)
     monkeypatch.setattr(refresh.feed_ops, "scripts_dir", lambda _y: tmp_path / "scripts")
 
-    def fake_sync(_cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: object) -> dict:
+    def fake_sync(_cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: Any) -> dict:
         chan = feed.channel_root(feed_root, release=publish.release, channel=publish.channel)
         staged = feed.channel_root(stage_root, release=publish.release, channel=publish.channel)
         for rpm in publish.deploy_dir.rglob("*.rpm"):
@@ -551,10 +551,10 @@ def test_preflight_refusal_stops_before_describe(world: World, host: Host) -> No
 def test_local_live_build_does_not_block_and_no_build_starts(
     world: World, host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def live(*_a: object, **_k: object) -> list:
+    def live(*_a: Any, **_k: Any) -> list:
         raise AssertionError("a remote refresh must not look at local builds")
 
-    def no_build(*_a: object, **_k: object) -> None:
+    def no_build(*_a: Any, **_k: Any) -> None:
         raise AssertionError("a remote refresh must not build")
 
     monkeypatch.setattr(run_discovery, "live_workspace_runs", live)
@@ -730,7 +730,7 @@ def test_host_declared_release_or_channel_that_is_not_one_directory_name_refused
 def test_ssh_describe_forwards_a_typed_release_only_when_given(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[str] = []
 
-    def fake_capture(_host: str, script: str, timeout: float) -> object:
+    def fake_capture(_host: str, script: str, timeout: float) -> Any:
         seen.append(script)
         raise RuntimeError("stop")
 

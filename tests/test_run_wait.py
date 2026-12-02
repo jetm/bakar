@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -15,8 +16,8 @@ from bakar.commands.status import StatusRecord
 pytestmark = pytest.mark.unit
 
 
-def _rec(state: str, **kw: object) -> StatusRecord:
-    base: dict[str, object] = {
+def _rec(state: str, **kw: Any) -> StatusRecord:
+    base: dict[str, Any] = {
         "run_id": "R1",
         "unit": None,
         "host": None,

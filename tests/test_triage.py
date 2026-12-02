@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -626,7 +626,7 @@ def test_read_failure_log_outside_workspace_is_not_opened(tmp_path: Path, monkey
     outside.parent.mkdir()
     outside.write_text("No space left on device\n")
 
-    def _boom(*args: object, **kwargs: object) -> list[str]:
+    def _boom(*args: Any, **kwargs: Any) -> list[str]:
         raise AssertionError("outside file must not be read")
 
     monkeypatch.setattr("bakar.triage.tail_lines", _boom)
@@ -720,4 +720,4 @@ def test_read_failure_log_result_is_frozen(tmp_path: Path) -> None:
     result = read_failure_log(None, tmp_path)
 
     with pytest.raises(dataclasses.FrozenInstanceError):
-        result.state = "read"  # type: ignore[misc]
+        result.state = "read"  # ty: ignore[invalid-assignment]

@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "src"
@@ -99,11 +100,11 @@ def seed_run(ws: Path, run_id: str, *recs: dict[str, object]) -> Path:
     return run_dir
 
 
-def step_fail(**extra: object) -> dict[str, object]:
+def step_fail(**extra: Any) -> dict[str, object]:
     return {"ts": "2026-10-19T12:00:05Z", "event": "step_fail", "step": "kas_build", "exit_code": 2, **extra}
 
 
-RUN_END_FAILED = {"ts": "2026-10-19T12:00:06Z", "event": "run_end", "exit_code": 2}
+RUN_END_FAILED: dict[str, object] = {"ts": "2026-10-19T12:00:06Z", "event": "run_end", "exit_code": 2}
 
 
 def write_stop_request(env: dict[str, str], run_dir: Path, *, force: bool = False) -> None:

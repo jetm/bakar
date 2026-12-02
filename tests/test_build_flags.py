@@ -25,7 +25,7 @@ prefix and never calls any sync or network function.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -88,7 +88,7 @@ def _run_dry(
     """Run ``run_build`` in dry-run mode, failing if a subprocess spawns."""
     cfg, kas_yaml, overlay = _prepare_workspace(tmp_path)
 
-    def _boom(*_args: object, **_kwargs: object) -> object:
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("subprocess.Popen must not be called on dry-run")
 
     monkeypatch.setattr(kas_build.subprocess, "Popen", _boom)

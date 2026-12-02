@@ -161,7 +161,7 @@ def test_open_size_bound_stops_decompression_early() -> None:
     compressed = lzma.compress(raw)
 
     with lzma.LZMAFile(io.BytesIO(compressed)) as inner:
-        reader = meta._BoundedReader(inner, limit=4096, href="p.xml.xz")
+        reader = meta._BoundedReader(inner, limit=4096, href="p.xml.xz")  # ty: ignore[invalid-argument-type]
         with pytest.raises(MetadataError):
             while reader.read(1 << 20):
                 pass

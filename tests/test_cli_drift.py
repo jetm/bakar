@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -333,7 +333,7 @@ def _meta_avocado_kas(tmp_path: Path) -> Path:
     return path
 
 
-def _patch_merged(repos: dict) -> object:
+def _patch_merged(repos: dict) -> Any:
     return patch("bakar.commands.drift.kas_pins.read_merged_config", return_value={"repos": repos})
 
 

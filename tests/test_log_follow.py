@@ -8,7 +8,7 @@ import signal
 import subprocess
 import sys
 import textwrap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -159,7 +159,7 @@ def test_tail_follow_returns_when_reader_closes(tmp_path: Path, content: bytes) 
 
 
 def test_silence_stdout_swallows_open_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(*_a: object, **_k: object) -> int:
+    def boom(*_a: Any, **_k: Any) -> int:
         raise OSError("no fds left")
 
     dup2_calls: list[tuple[int, int]] = []

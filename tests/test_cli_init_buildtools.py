@@ -34,7 +34,7 @@ class _Q:
     def __init__(self, answer: object) -> None:
         self._answer = answer
 
-    def ask(self) -> object:
+    def ask(self) -> Any:
         return self._answer
 
 
@@ -79,7 +79,7 @@ def _setup(
 
     def build(*_a: Any, **_k: Any) -> SetupPlan:
         rec.builds += 1
-        return SetupPlan(actions=[_Action("sysctl"), _Action("host-preflight"), _Action("host-preflight")])
+        return SetupPlan(actions=[_Action("sysctl"), _Action("host-preflight"), _Action("host-preflight")])  # ty: ignore[invalid-argument-type]
 
     def apply_plan(plan: SetupPlan, **kw: Any) -> None:
         rec.applied.append([a.check_name for a in plan.actions])

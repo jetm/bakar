@@ -17,7 +17,7 @@ import gzip
 import hashlib
 import json
 from compression import zstd
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -618,7 +618,7 @@ def test_a_symlinked_pool_entry_is_never_offered_for_deletion(feed: Path, tmp_pa
     assert not any(p.name == f"{digest}.rpm" for p in plan.orphan_pool)
 
 
-def _mark_mirror(repo_root: Path, **payload: object) -> None:
+def _mark_mirror(repo_root: Path, **payload: Any) -> None:
     (repo_root / ".bakar-mirror.json").write_text(json.dumps(payload), encoding="utf-8")
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -26,7 +26,7 @@ def test_exported_sstate_dir_records_both_paths_absolute(tmp_path: Path, monkeyp
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
     cfg = SimpleNamespace(resolved_tmpdir=tmp_path / "build" / "tmp", sstate_dir=None)
     with RunLogger(tmp_path / "runs") as log:
-        _record_build_paths(cfg, log)  # type: ignore[arg-type]
+        _record_build_paths(cfg, log)  # ty: ignore[invalid-argument-type]
         run_dir = log.run_dir
 
     recs = _events(run_dir, "build_paths")
@@ -41,7 +41,7 @@ def test_neither_env_nor_config_records_sstate_null(tmp_path: Path, monkeypatch:
     monkeypatch.delenv("SSTATE_DIR", raising=False)
     cfg = SimpleNamespace(resolved_tmpdir=tmp_path / "tmp", sstate_dir=None)
     with RunLogger(tmp_path / "runs") as log:
-        _record_build_paths(cfg, log)  # type: ignore[arg-type]
+        _record_build_paths(cfg, log)  # ty: ignore[invalid-argument-type]
         run_dir = log.run_dir
 
     recs = _events(run_dir, "build_paths")
@@ -64,7 +64,7 @@ def test_raising_resolved_tmpdir_records_warn_and_raises_nothing(
             raise RuntimeError("tmpdir boom")
 
     with RunLogger(tmp_path / "runs") as log:
-        _record_build_paths(_Cfg(), log)  # type: ignore[arg-type]
+        _record_build_paths(_Cfg(), log)  # ty: ignore[invalid-argument-type]
         run_dir = log.run_dir
 
     assert _events(run_dir, "build_paths") == []
@@ -84,7 +84,7 @@ def _spy_entry(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         order.append("record")
         raise _StopHereError
 
-    def spawn(*_a: object, **_k: object) -> None:
+    def spawn(*_a: Any, **_k: Any) -> None:
         order.append("spawn")
         raise _StopHereError
 
@@ -116,7 +116,7 @@ def _ctx(tmp_path: Path) -> SimpleNamespace:
 def test_run_build_records_paths_before_any_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     order = _spy_entry(monkeypatch)
     with pytest.raises(_StopHereError):
-        kas_build.run_build(_ctx(tmp_path))  # type: ignore[arg-type]
+        kas_build.run_build(_ctx(tmp_path))  # ty: ignore[invalid-argument-type]
     assert order == ["record"]
 
 
@@ -124,5 +124,5 @@ def test_run_build_records_paths_before_any_spawn(tmp_path: Path, monkeypatch: p
 def test_run_shell_live_records_paths_before_any_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     order = _spy_entry(monkeypatch)
     with pytest.raises(_StopHereError):
-        kas_build.run_shell_live(_ctx(tmp_path), "bitbake -e")  # type: ignore[arg-type]
+        kas_build.run_shell_live(_ctx(tmp_path), "bitbake -e")  # ty: ignore[invalid-argument-type]
     assert order == ["record"]

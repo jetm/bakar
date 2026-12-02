@@ -16,7 +16,7 @@ resolved run dir's ``parents[2]``.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -82,7 +82,7 @@ def test_report_finds_build_stem_run_over_generic_run(runner: _CliRunner, tmp_pa
 def test_report_derives_bsp_root_from_run_dir(runner: _CliRunner, tmp_path: Path) -> None:
     """``collect_layer_hashes`` sees a cfg rooted at the run dir's parents[2]."""
     ws = _two_run_workspace(tmp_path)
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def _capture(cfg: BuildConfig) -> list:
         captured["bsp_root"] = cfg.bsp_root

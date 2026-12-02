@@ -45,7 +45,7 @@ def _make_cfg(workspace: Path, family: str, manifest: str = "imx-6.12.49-2.2.0.x
     return BuildConfig(
         workspace=workspace,
         host_mode=False,
-        bsp_family=family,
+        bsp_family=family,  # ty: ignore[invalid-argument-type]
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",

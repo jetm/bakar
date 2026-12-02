@@ -54,12 +54,12 @@ def _initial_queues(order: list[str], workers: int) -> list[list[str]]:
             self.got.extend(idx)
 
     cfg = SimpleNamespace(getvalue=lambda name: [f"{workers}*popen"])
-    sched = WorkStealingScheduling(cfg, log=None)
+    sched = WorkStealingScheduling(cfg, log=None)  # ty: ignore[invalid-argument-type]
     nodes = [Node(i) for i in range(workers)]
     for node in nodes:
-        sched.add_node(node)
+        sched.add_node(node)  # ty: ignore[invalid-argument-type]
     for node in nodes:
-        sched.add_node_collection(node, order)
+        sched.add_node_collection(node, order)  # ty: ignore[invalid-argument-type]
     sched.schedule()
     return [[order[i] for i in node.got] for node in nodes]
 
@@ -186,7 +186,7 @@ def _listed_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[SimpleN
 def test_hook_warns_about_stale_ids_without_failing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     items = _listed_run(monkeypatch, tmp_path)
     with pytest.warns(pytest.PytestWarning, match="tests/a.py::gone"):
-        SlowestFirstDealing().pytest_collection_modifyitems(_config(tmp_path), items)  # type: ignore[arg-type]
+        SlowestFirstDealing().pytest_collection_modifyitems(_config(tmp_path), items)  # ty: ignore[invalid-argument-type]
     assert items[0].nodeid == "tests/a.py::t0"
     assert sorted(it.nodeid for it in items) == ["tests/a.py::t0", "tests/a.py::t1", "tests/a.py::t2"]
 
@@ -202,7 +202,7 @@ def test_hook_stays_silent_when_the_selection_was_narrowed(
     items = _listed_run(monkeypatch, tmp_path)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        SlowestFirstDealing().pytest_collection_modifyitems(_config(tmp_path, **narrowing), items)  # type: ignore[arg-type]
+        SlowestFirstDealing().pytest_collection_modifyitems(_config(tmp_path, **narrowing), items)  # ty: ignore[invalid-argument-type]
     assert items[0].nodeid == "tests/a.py::t0"
 
 
@@ -226,20 +226,20 @@ def test_selection_is_narrowed(
 def test_hook_is_a_no_op_outside_xdist(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     items = _items(["b", "a"])
-    SlowestFirstDealing().pytest_collection_modifyitems(SimpleNamespace(rootpath="."), items)  # type: ignore[arg-type]
+    SlowestFirstDealing().pytest_collection_modifyitems(SimpleNamespace(rootpath="."), items)  # ty: ignore[invalid-argument-type]
     assert [it.nodeid for it in items] == ["b", "a"]
 
 
 def test_dealing_plugin_is_registered_by_name_and_blocked_by_no_flag() -> None:
     manager = pluggy.PluginManager("pytest")
-    harness.pytest_configure(SimpleNamespace(pluginmanager=manager))  # type: ignore[arg-type]
+    harness.pytest_configure(SimpleNamespace(pluginmanager=manager))  # ty: ignore[invalid-argument-type]
     assert isinstance(manager.get_plugin("bakar_slowest_first"), SlowestFirstDealing)
     assert isinstance(manager.get_plugin("bakar_harness_gc"), harness.HarnessGcPause)
 
     # ``-p no:NAME`` blocks the name before registration, which is what makes it a switch.
     blocked = pluggy.PluginManager("pytest")
     blocked.set_blocked("bakar_slowest_first")
-    harness.pytest_configure(SimpleNamespace(pluginmanager=blocked))  # type: ignore[arg-type]
+    harness.pytest_configure(SimpleNamespace(pluginmanager=blocked))  # ty: ignore[invalid-argument-type]
     assert blocked.get_plugin("bakar_slowest_first") is None
     assert isinstance(blocked.get_plugin("bakar_harness_gc"), harness.HarnessGcPause)
 

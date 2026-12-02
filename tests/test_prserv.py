@@ -13,7 +13,7 @@ import os
 import socket
 import time
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -45,7 +45,7 @@ def _listening(monkeypatch: pytest.MonkeyPatch, value: bool) -> None:
 
 
 def _no_spawn(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _must_not_spawn(*_a: object, **_k: object) -> object:
+    def _must_not_spawn(*_a: Any, **_k: Any) -> Any:
         raise AssertionError("must not spawn")
 
     monkeypatch.setattr(prserv.subprocess, "Popen", _must_not_spawn)
@@ -137,7 +137,7 @@ def test_ensure_running_returns_addr_when_already_listening(tmp_path: Path, monk
     # for that unrelated subprocess call.
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
 
-    def _must_not_spawn(*_a: object, **_k: object) -> object:
+    def _must_not_spawn(*_a: Any, **_k: Any) -> Any:
         raise AssertionError("ensure_running must not spawn when already reachable")
 
     monkeypatch.setattr(prserv.subprocess, "Popen", _must_not_spawn)
@@ -151,7 +151,7 @@ def test_ensure_running_spawns_and_binds_cluster_host(tmp_path: Path, monkeypatc
     _create_binary(tmp_path)
     _own(monkeypatch, [])
     monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
     calls = {"n": 0}
 
     def _probe(addr: tuple[str, int], timeout: float) -> _FakeSocket:
@@ -164,7 +164,7 @@ def test_ensure_running_spawns_and_binds_cluster_host(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(central_service.socket, "create_connection", _probe)
 
-    def _fake_popen(args: list[str], **_k: object) -> object:
+    def _fake_popen(args: list[str], **_k: Any) -> Any:
         captured["args"] = args
         return object()
 
@@ -231,9 +231,9 @@ def test_ensure_running_closes_stderr_handle_when_popen_raises(tmp_path: Path, m
         raise OSError("down")
 
     monkeypatch.setattr(central_service.socket, "create_connection", _down)
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
 
-    def _boom(_args: list[str], **kwargs: object) -> object:
+    def _boom(_args: list[str], **kwargs: Any) -> Any:
         seen["fh"] = kwargs["stderr"]
         raise OSError("fork failed")
 
@@ -331,7 +331,7 @@ def test_neither_owned_nor_listening_spawns_and_cleans_pidfile(tmp_path: Path, m
     cleans = _recorded_pidfile_cleans(monkeypatch)
     spawned: list[list[str]] = []
 
-    def _popen(args: list[str], **_k: object) -> object:
+    def _popen(args: list[str], **_k: Any) -> Any:
         spawned.append(args)
         state["up"] = True
         return object()
@@ -550,7 +550,7 @@ def test_stop_uses_bitbake_stop_without_signal_when_pidfile_and_binary(
     kills = _daemon_world(monkeypatch, [11])
     runs: list[list[str]] = []
 
-    def _run(argv: list[str], **_k: object) -> None:
+    def _run(argv: list[str], **_k: Any) -> None:
         runs.append(argv)
         kills_before_stop.append(len(kills))
         kills.clear()
@@ -576,7 +576,7 @@ def test_stop_terminates_second_daemon_left_after_bitbake_stop(
     monkeypatch.setattr(prserv, "_STOP_DEADLINE_SECONDS", 0.2)
     order: list[str] = []
 
-    def _run(*_a: object, **_k: object) -> None:
+    def _run(*_a: Any, **_k: Any) -> None:
         order.append("stop")
 
     monkeypatch.setattr(prserv.subprocess, "run", _run)
@@ -812,7 +812,7 @@ def test_stop_ignores_pidfile_owned_by_other_uid(
     kills = _daemon_world(monkeypatch, [11])
     real_stat = type(_pidfile).stat
 
-    def _stat(self: Path, **kw: object) -> object:
+    def _stat(self: Path, **kw: Any) -> Any:
         result = real_stat(self, **kw)
         if self == _pidfile:
             return SimpleNamespace(st_uid=result.st_uid + 1)

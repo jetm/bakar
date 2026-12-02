@@ -40,7 +40,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
 from rich.markup import escape
@@ -1136,7 +1136,7 @@ def is_file_spy(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     seen: list[Path] = []
     real = Path.is_file
 
-    def recording(self: Path, *args: object, **kwargs: object) -> bool:
+    def recording(self: Path, *args: Any, **kwargs: Any) -> bool:
         seen.append(self)
         return real(self, *args, **kwargs)  # type: ignore[arg-type]
 
@@ -1264,7 +1264,7 @@ def test_symlink_out_of_a_permitted_root_is_refused(tmp_path: Path) -> None:
     assert refused is True
 
 
-def _crafted_reader(needed: tuple[str, ...], nodes: frozenset[str] = frozenset({"2.2.5"})) -> object:
+def _crafted_reader(needed: tuple[str, ...], nodes: frozenset[str] = frozenset({"2.2.5"})) -> Any:
     """A ``_read_elf`` stand-in declaring ``needed`` for every artifact.
 
     The default node set is not decoration. A real dynamically linked x86-64
@@ -1340,9 +1340,9 @@ def test_a_refused_candidate_never_reaches_the_filesystem(monkeypatch: pytest.Mo
     seen: list[str] = []
     real = os.path.realpath
 
-    def recording(path: object, *args: object, **kwargs: object) -> str:
+    def recording(path: object, *args: Any, **kwargs: Any) -> str:
         seen.append(str(path))
-        return real(path, *args, **kwargs)  # type: ignore[arg-type]
+        return real(path, *args, **kwargs)  # ty: ignore[no-matching-overload]
 
     monkeypatch.setattr(os.path, "realpath", recording)
 
@@ -2057,9 +2057,9 @@ def test_the_scan_never_resolves_a_dependency_a_second_time(monkeypatch: pytest.
     seen: list[str] = []
     real = os.path.realpath
 
-    def recording(path: object, *args: object, **kwargs: object) -> str:
+    def recording(path: object, *args: Any, **kwargs: Any) -> str:
         seen.append(str(path))
-        return real(path, *args, **kwargs)  # type: ignore[arg-type]
+        return real(path, *args, **kwargs)  # ty: ignore[no-matching-overload]
 
     # The host's real libc directory, not a hardcoded /usr/lib: a multiarch host
     # keeps libc under /usr/lib/<triplet>, where the literal would resolve to
@@ -2099,8 +2099,8 @@ def test_a_swap_after_confinement_never_reaches_the_reader(monkeypatch: pytest.M
     real = os.path.realpath
     resolutions: list[str] = []
 
-    def swapping(path: object, *args: object, **kwargs: object) -> str:
-        out = real(path, *args, **kwargs)  # type: ignore[arg-type]
+    def swapping(path: object, *args: Any, **kwargs: Any) -> str:
+        out = real(path, *args, **kwargs)  # ty: ignore[no-matching-overload]
         if out == settled:
             resolutions.append(out)
             if len(resolutions) > 1:

@@ -26,7 +26,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import typer
@@ -77,7 +77,7 @@ def log_stub(tmp_path: Path) -> SimpleNamespace:
 
 
 @pytest.fixture
-def kas_ctx(cfg, log_stub) -> object:
+def kas_ctx(cfg, log_stub) -> Any:
     """A context shaped like the one the build just ran with.
 
     The real type is used rather than a namespace: the report step derives its
@@ -91,7 +91,7 @@ def kas_ctx(cfg, log_stub) -> object:
 
 
 @pytest.fixture
-def cve_request(kas_ctx) -> object:
+def cve_request(kas_ctx) -> Any:
     """What ``--cve`` carries into ``_finish_build``: the context and its overlays."""
     return build_mod._CveRequest(kas_ctx=kas_ctx, extra_overlays=[])
 
@@ -111,7 +111,7 @@ def runs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, dict]]:
         return 0
 
     monkeypatch.setattr(build_mod.step_kas, "run_build", record)
-    return recorded
+    return recorded  # ty: ignore[invalid-explicit-return]
 
 
 def _contexts(recorded: list[tuple[KasBuildContext, dict]]) -> list[KasBuildContext]:

@@ -240,7 +240,7 @@ def test_an_explicit_feed_release_is_kept_and_only_the_channel_is_inferred(monke
 
     request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release="dev", channel=None)
 
-    assert (request.release, request.channel) == ("dev", "local")
+    assert (request.release, request.channel) == ("dev", "local")  # ty: ignore[missing-union-attribute]
 
 
 def test_a_build_with_no_codename_keeps_the_constant_feed_defaults(monkeypatch, cfg) -> None:
@@ -249,7 +249,7 @@ def test_a_build_with_no_codename_keeps_the_constant_feed_defaults(monkeypatch, 
 
     request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=None, channel=None)
 
-    assert (request.release, request.channel) == (feed_mod.DEFAULT_RELEASE, feed_mod.DEFAULT_CHANNEL)
+    assert (request.release, request.channel) == (feed_mod.DEFAULT_RELEASE, feed_mod.DEFAULT_CHANNEL)  # ty: ignore[missing-union-attribute]
 
 
 def test_blocking_preflight_refuses_before_the_build(monkeypatch, capsys, cfg) -> None:

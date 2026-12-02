@@ -17,7 +17,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -192,13 +192,13 @@ _COUNT_LABELS: dict[str, str] = {
 }
 
 
-def _render(**overrides: object) -> str:
+def _render(**overrides: Any) -> str:
     """Render one ``_SstateRender`` to a captured console and return the text."""
     buffer = io.StringIO()
     console = Console(file=buffer, width=200, no_color=True, highlight=False)
     fields = dict(_COUNT_VALUES)
     fields.update(overrides)
-    _render_sstate_lines(console, render=_SstateRender(**fields))
+    _render_sstate_lines(console, render=_SstateRender(**fields))  # ty: ignore[invalid-argument-type]
     return buffer.getvalue()
 
 
@@ -241,7 +241,7 @@ def _render_with_ansi(header_style: str) -> str:
     """Render with a colour-capable console so ``header_style`` is observable."""
     buffer = io.StringIO()
     console = Console(file=buffer, width=200, force_terminal=True, color_system="standard", highlight=False)
-    _render_sstate_lines(console, render=_SstateRender(**_COUNT_VALUES, header_style=header_style))
+    _render_sstate_lines(console, render=_SstateRender(**_COUNT_VALUES, header_style=header_style))  # ty: ignore[invalid-argument-type]
     return buffer.getvalue()
 
 

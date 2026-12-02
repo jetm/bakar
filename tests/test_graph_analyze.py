@@ -370,7 +370,7 @@ class TestAnalyze:
         assert result["package_count"] == 4
         assert result["blast_radius"] == 3
         assert result["cycle"] == []
-        assert result["longest_chain"][0].startswith("busybox.do_")
+        assert result["longest_chain"][0].startswith("busybox.do_")  # ty: ignore[not-subscriptable]
         assert "direct_deps" in result
         assert isinstance(result["direct_deps"], list)
 
@@ -380,7 +380,7 @@ class TestAnalyze:
         result = analyze(PN_CYCLE_TASK_DAG_DOT, "a\nb\n", "a")
         assert result["cycle"] == []
         assert result["longest_chain"] != []
-        assert all(".do_" in node for node in result["longest_chain"])
+        assert all(".do_" in node for node in result["longest_chain"])  # ty: ignore[not-iterable]
         # PN-level insights still read the PN-collapsed graph, bare recipe names.
         assert result["direct_deps"] == ["b"]
         assert result["blast_radius"] == 1
@@ -390,7 +390,7 @@ class TestAnalyze:
         """The falsifier: a real cycle must name task nodes, not bare recipes."""
         result = analyze(CYCLE_DOT, "a\nb\nc\n", "a")
         assert result["cycle"] != []
-        assert all(node.startswith(tuple("abc")) and ".do_" in node for node in result["cycle"])
+        assert all(node.startswith(tuple("abc")) and ".do_" in node for node in result["cycle"])  # ty: ignore[not-iterable]
 
     def test_depth_propagates(self, dot_text: str, buildlist_text: str) -> None:
         result = analyze(dot_text, buildlist_text, "busybox", depth=1)

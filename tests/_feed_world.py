@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bakar.commands import _feed_refresh as refresh
 
@@ -62,7 +62,7 @@ class World:
         )
         self.feed_root = tmp_path / "feed"
         self.req = refresh.RefreshRequest(
-            cfg=self.cfg,  # type: ignore[arg-type]
+            cfg=self.cfg,  # ty: ignore[invalid-argument-type]
             kas_yaml=tmp_path / "ws" / "meta-avocado" / "kas" / "m.yml",
             recipes=("htop",),
             feed_root=self.feed_root,
@@ -107,7 +107,7 @@ class World:
         d.mkdir(parents=True, exist_ok=True)
         (d / f"{pv}.do_package_write_rpm.{HASH}").write_text("")
 
-    def builder(self, targets: list[str], **kw: object) -> SimpleNamespace:
+    def builder(self, targets: list[str], **kw: Any) -> SimpleNamespace:
         self.events.append("build")
         self.build_calls.append(list(targets))
         self.build_workspaces.append(kw.get("workspace"))
@@ -115,5 +115,5 @@ class World:
             hook()
         return SimpleNamespace(exit_code=self.build_exit, run_id="run-1")
 
-    def run(self, req: refresh.RefreshRequest | None = None, **kw: object) -> refresh.RefreshResult:
-        return refresh.run_refresh(req or self.req, builder=self.builder, **kw)  # type: ignore[arg-type]
+    def run(self, req: refresh.RefreshRequest | None = None, **kw: Any) -> refresh.RefreshResult:
+        return refresh.run_refresh(req or self.req, builder=self.builder, **kw)  # ty: ignore[invalid-argument-type]

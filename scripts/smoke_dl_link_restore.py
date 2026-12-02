@@ -242,9 +242,9 @@ def main() -> int:
     args = parser.parse_args()
 
     sys.path.insert(0, str(args.bitbake_dir.expanduser().resolve() / "lib"))
-    import bb
-    import bb.data
-    import bb.fetch2
+    import bb  # ty: ignore[import-not-found]  # on sys.path only after --bitbake-dir is parsed
+    import bb.data  # ty: ignore[import-not-found]  # on sys.path only after --bitbake-dir is parsed
+    import bb.fetch2  # ty: ignore[import-not-found]  # on sys.path only after --bitbake-dir is parsed
 
     print(f"bitbake {bb.__version__} from {pathlib.Path(bb.__file__).parent}")
     SCRATCH_PARENT.mkdir(parents=True, exist_ok=True)

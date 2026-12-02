@@ -10,6 +10,7 @@ import io
 import json
 import subprocess
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -73,7 +74,7 @@ def _host_cfg(bsp_family: str = "generic") -> BuildConfig:
     """Build a BuildConfig with ``host_mode=True`` for host-build checks."""
     return BuildConfig(
         workspace=Path("/tmp/fake-workspace"),
-        bsp_family=bsp_family,  # type: ignore[arg-type]
+        bsp_family=bsp_family,  # ty: ignore[invalid-argument-type]
         machine="qemux86-64",
         distro="poky",
         image="core-image-minimal",
@@ -631,7 +632,7 @@ def test_check_bitbake_locks_unattributable(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=build_stop.LockRefusal(reason=reason)),
+        lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=build_stop.LockRefusal(reason=reason)),  # ty: ignore[invalid-argument-type]
     )
 
     result = check_bitbake_locks(cfg)
@@ -844,7 +845,7 @@ def test_check_sysctl_raised_floor_flips_borderline_to_fail(monkeypatch: pytest.
         "fs.inotify.max_user_watches": 524288,
         "vm.swappiness": 20,
     }
-    monkeypatch.setattr("bakar.diagnostics._read_sysctl", _sysctl_stub(live))
+    monkeypatch.setattr("bakar.diagnostics._read_sysctl", _sysctl_stub(live))  # ty: ignore[invalid-argument-type]
     assert check_sysctl(_cfg()).status is Status.PASS
 
     raised = dataclasses.replace(_cfg(), host_inotify_instances=8192)
@@ -861,7 +862,7 @@ def test_check_sysctl_raised_swappiness_ceiling_flips_to_fail(monkeypatch: pytes
         "fs.inotify.max_user_watches": 524288,
         "vm.swappiness": 15,
     }
-    monkeypatch.setattr("bakar.diagnostics._read_sysctl", _sysctl_stub(live))
+    monkeypatch.setattr("bakar.diagnostics._read_sysctl", _sysctl_stub(live))  # ty: ignore[invalid-argument-type]
     assert check_sysctl(_cfg()).status is Status.PASS
 
     lowered = dataclasses.replace(_cfg(), host_swappiness_max=10)
@@ -1114,7 +1115,7 @@ def test_check_kas_yaml_syntax_runs_in_the_workspace(monkeypatch: pytest.MonkeyP
     yaml_path = tmp_path / "kas.yml"
     yaml_path.write_text("header:\n  version: 14\n")
     cfg = _kas_yaml_cfg(yaml_path)
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def fake_run(*_args, **kwargs):  # type: ignore[no-untyped-def]
         captured["cwd"] = kwargs.get("cwd")
@@ -1138,7 +1139,7 @@ def test_check_kas_yaml_syntax_worktree_dumps_wrapper(
 ) -> None:  # type: ignore[no-untyped-def]
     layout = meta_avocado_worktree_layout
     cfg = _worktree_cfg(layout, layout.kas_yaml)
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def fake_run(argv, **kwargs):  # type: ignore[no-untyped-def]
         captured["argv"] = argv
@@ -1167,7 +1168,7 @@ def test_check_kas_yaml_syntax_main_checkout_dumps_kas_file(
     layout = meta_avocado_worktree_layout
     main_yaml = layout.main / "kas" / "machine" / "m.yml"
     cfg = _worktree_cfg(layout, main_yaml)
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def fake_run(argv, **_kwargs):  # type: ignore[no-untyped-def]
         captured["argv"] = argv
@@ -1318,9 +1319,9 @@ def test_check_kas_yaml_syntax_kas_missing(monkeypatch: pytest.MonkeyPatch, tmp_
     assert "kas binary not on host PATH" in result.message
 
 
-def _fs_cfg(workspace: Path, **overrides: object) -> BuildConfig:
+def _fs_cfg(workspace: Path, **overrides: Any) -> BuildConfig:
     """BuildConfig pinning ``workspace`` so ``cfg.workspace.resolve()`` is deterministic."""
-    base: dict[str, object] = {
+    base: dict[str, Any] = {
         "workspace": workspace,
         "bsp_family": "generic",
         "machine": "qemux86-64",
@@ -2639,7 +2640,7 @@ from bakar.diagnostics import (  # noqa: E402
 )
 
 
-def _cluster_cfg(tmp_path: Path, **over: object) -> BuildConfig:
+def _cluster_cfg(tmp_path: Path, **over: Any) -> BuildConfig:
     """BuildConfig with cluster mode on and ccache off, for shared-mount tests."""
     base = dataclasses.replace(_cfg(), cluster=True, ccache=False)
     return dataclasses.replace(base, **over)
@@ -2785,7 +2786,7 @@ def test_nfs_delegations_skips_when_locks_unreadable(tmp_path: Path, monkeypatch
 
     cfg = dataclasses.replace(_cfg(), workspace=tmp_path)
 
-    def _boom(self: Path, *_a: object, **_k: object) -> str:
+    def _boom(self: Path, *_a: Any, **_k: Any) -> str:
         raise OSError("no /proc/locks")
 
     monkeypatch.setattr(Path, "read_text", _boom)

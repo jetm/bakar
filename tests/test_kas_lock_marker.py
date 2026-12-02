@@ -9,7 +9,7 @@ import socket
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -66,10 +66,10 @@ def _break_read(monkeypatch: pytest.MonkeyPatch, marker: Path) -> None:
     real_text = Path.read_text
     real_bytes = Path.read_bytes
 
-    def fake_text(self: Path, *a: object, **k: object) -> str:
+    def fake_text(self: Path, *a: Any, **k: Any) -> str:
         if self == marker:
             raise PermissionError("denied")
-        return real_text(self, *a, **k)  # type: ignore[arg-type]
+        return real_text(self, *a, **k)
 
     def fake_bytes(self: Path) -> bytes:
         if self == marker:
@@ -575,10 +575,10 @@ def _lost_reply_link(monkeypatch: pytest.MonkeyPatch) -> None:
 def _failing_unlink_of(monkeypatch: pytest.MonkeyPatch, prefix: str) -> None:
     real = Path.unlink
 
-    def fake(self: Path, *a: object, **k: object) -> None:
+    def fake(self: Path, *a: Any, **k: Any) -> None:
         if self.name.startswith(prefix):
             raise OSError(errno.EIO, "unlink failed")
-        real(self, *a, **k)  # type: ignore[arg-type]
+        real(self, *a, **k)
 
     monkeypatch.setattr(Path, "unlink", fake)
 
@@ -605,10 +605,10 @@ def test_link_lost_reply_outcome_unprovable_is_refused_with_marker_named(
     _break_read(monkeypatch, marker)
     real_stat = os.stat
 
-    def stat(path: object, *a: object, **k: object) -> os.stat_result:
+    def stat(path: object, *a: Any, **k: Any) -> os.stat_result:
         if Path(str(path)).name.startswith(f".{marker.name}."):
             raise OSError(errno.EIO, "stat failed")
-        return real_stat(path, *a, **k)  # type: ignore[arg-type]
+        return real_stat(path, *a, **k)  # ty: ignore[invalid-argument-type]
 
     monkeypatch.setattr(os, "stat", stat)
     entered = False
@@ -1093,7 +1093,7 @@ def _tmpfiles(marker: Path) -> list[str]:
 
 
 def _raise_oserror(code: int) -> Callable[..., None]:
-    def fail(*_a: object, **_k: object) -> None:
+    def fail(*_a: Any, **_k: Any) -> None:
         raise OSError(code, os.strerror(code))
 
     return fail
@@ -1154,7 +1154,7 @@ def test_garbled_marker_replace_lost_reply_reads_back_and_proceeds(
     real_replace = os.replace
 
     def lost(src: object, dst: object) -> None:
-        real_replace(src, dst)
+        real_replace(src, dst)  # ty: ignore[invalid-argument-type]
         raise OSError(errno.EIO, "reply lost")
 
     monkeypatch.setattr(os, "replace", lost)
@@ -1567,7 +1567,7 @@ def test_a_recorded_runtime_that_is_not_docker_or_podman_is_never_run(
     meta.write_text('{"pgid": 1, "mode": "container", "runtime": "/tmp/x", "container_label": "bakar.run_id=x"}')
     argvs: list[object] = []
 
-    def spy(args: object, *_a: object, **_k: object) -> None:
+    def spy(args: object, *_a: Any, **_k: Any) -> None:
         argvs.append(args)
         raise OSError("not run")
 
@@ -1620,10 +1620,10 @@ def test_exit_unlink_failure_text_is_escaped_once(
     monkeypatch.setattr(log, "warn", lambda msg, **_f: warnings.append(msg))
     real = Path.unlink
 
-    def fake(self: Path, *a: object, **k: object) -> None:
+    def fake(self: Path, *a: Any, **k: Any) -> None:
         if self.name == marker.name:
             raise OSError("bad [/x]")
-        real(self, *a, **k)  # type: ignore[arg-type]
+        real(self, *a, **k)
 
     with lock_owner_marker(cfg, log):
         monkeypatch.setattr(Path, "unlink", fake)

@@ -96,7 +96,7 @@ def holder_factory(tmp_path: Path) -> Iterator[object]:
         if os.getpgid(child.pid) == child.pid:
             os.killpg(child.pid, signal.SIGTERM)
         child.wait(timeout=10)
-        fh.close()  # type: ignore[attr-defined]
+        fh.close()  # ty: ignore[missing-attribute]
 
 
 def test_dry_run_report_changes_nothing(dl: Path) -> None:

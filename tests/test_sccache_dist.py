@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import textwrap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -257,7 +257,7 @@ def _sccache_build_cfg(
     *,
     sccache_dist: bool = False,
     sccache_scheduler_url: str | None = None,
-) -> object:
+) -> Any:
     """Return a host-mode BuildConfig with the sccache knobs set."""
     from bakar.config import BuildConfig
 
@@ -381,7 +381,7 @@ def test_container_sccache_build_does_not_start_host_server(tmp_path: Path, monk
 # ---------------------------------------------------------------------------
 
 
-def _overlay_cfg(*, sccache_dist: bool = False, ccache: bool = True, host_mode: bool = False) -> object:
+def _overlay_cfg(*, sccache_dist: bool = False, ccache: bool = True, host_mode: bool = False) -> Any:
     """Return a minimal BuildConfig for the overlay helper tests."""
     from pathlib import Path
 
@@ -1247,7 +1247,7 @@ def _doctor_cfg(
     *,
     sccache_dist: bool = False,
     sccache_scheduler_url: str | None = None,
-) -> object:
+) -> Any:
     """Return a host-mode BuildConfig for the sccache doctor-check tests."""
     from pathlib import Path
 
@@ -1322,7 +1322,7 @@ def test_doctor_sccache_fails_when_scheduler_unreachable(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/sccache")
 
-    def _refuse(*args: object, **kwargs: object) -> object:
+    def _refuse(*args: Any, **kwargs: Any) -> Any:
         raise OSError("connection refused")
 
     monkeypatch.setattr(socket, "create_connection", _refuse)
@@ -1558,7 +1558,7 @@ def test_doctor_sccache_reports_capacity_container_mode(tmp_path: Path, monkeypa
 # ---------------------------------------------------------------------------
 
 
-def _container_sccache_cfg(workspace: Path, *, scheduler_url: str = "http://localhost:10600") -> object:
+def _container_sccache_cfg(workspace: Path, *, scheduler_url: str = "http://localhost:10600") -> Any:
     """A container-mode (host_mode=False) BuildConfig with sccache enabled."""
     from dataclasses import replace
 
@@ -1566,7 +1566,7 @@ def _container_sccache_cfg(workspace: Path, *, scheduler_url: str = "http://loca
     return replace(cfg, host_mode=False)  # type: ignore[arg-type]
 
 
-def _container_cfg_no_sccache(workspace: Path) -> object:
+def _container_cfg_no_sccache(workspace: Path) -> Any:
     """A container-mode BuildConfig with sccache and hashequiv both off.
 
     ``ccache=True`` so the falsifier guard below has a non-empty
@@ -1853,7 +1853,7 @@ def test_probe_cluster_surfaces_nonzero_exit_and_stderr(monkeypatch: pytest.Monk
 def test_probe_cluster_reports_sccache_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     from bakar import diagnostics
 
-    def _raise(*_a: object, **_k: object) -> None:
+    def _raise(*_a: Any, **_k: Any) -> None:
         raise FileNotFoundError("sccache")
 
     monkeypatch.setattr(diagnostics.subprocess, "run", _raise)
@@ -1872,9 +1872,9 @@ def test_probe_cluster_threads_scheduler_url_into_env(monkeypatch: pytest.Monkey
 
     from bakar import diagnostics
 
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
-    def _capture(*_a: object, **k: object) -> object:
+    def _capture(*_a: Any, **k: Any) -> Any:
         captured["env"] = k.get("env")
         return types.SimpleNamespace(
             stdout='{"SchedulerStatus":["http://x/",{"num_servers":1,"num_cpus":1,"in_progress":0}]}',

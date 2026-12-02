@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -92,11 +93,11 @@ def test_slow_git_read_does_not_misclassify_clean_repo(tmp_path: Path, monkeypat
     _, second = _make_repo(tmp_path / "meta-x")
     real_run = subprocess.run
 
-    def slow_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
+    def slow_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess:
         timeout = kwargs.get("timeout")
         if isinstance(timeout, int | float) and timeout <= 5:
             raise subprocess.TimeoutExpired(cmd="git", timeout=timeout)
-        return real_run(*args, **kwargs)  # ty: ignore[no-matching-overload]
+        return real_run(*args, **kwargs)
 
     monkeypatch.setattr("bakar.gitutil.subprocess.run", slow_run)
     (state,) = classify({"meta-x": _entry(second)}, tmp_path)
@@ -493,7 +494,7 @@ def test_paired_link_resolves_like_oe_buildenv(tmp_path: Path) -> None:
 
 
 def _blocker(name: str, *, head: str | None, clean: bool | None, kind: str = "side") -> RepoState:
-    return RepoState(name, Path("/ws") / name, PIN, kind, head=head, clean=clean, blocking="because")  # type: ignore[arg-type]
+    return RepoState(name, Path("/ws") / name, PIN, kind, head=head, clean=clean, blocking="because")  # ty: ignore[invalid-argument-type]
 
 
 def test_refusal_offers_sync_only_for_blockers_it_can_move() -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -19,9 +20,9 @@ def _snapshot(root: Path) -> list[str]:
     return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
 
 
-def _guards(tmp_path: Path, **over: object) -> None:
+def _guards(tmp_path: Path, **over: Any) -> None:
     feed_dir = tmp_path / "feed"
-    kwargs: dict[str, object] = {
+    kwargs: dict[str, Any] = {
         "workspace": tmp_path / "ws",
         "feed_root": feed_dir,
         "sync_stage_root": tmp_path / "feed-stage",
@@ -84,7 +85,7 @@ def test_delta_without_marker_passes(tmp_path: Path) -> None:
 def test_live_build_is_refused_and_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[Path] = []
 
-    def live(path: Path, **_k: object) -> list[object]:
+    def live(path: Path, **_k: Any) -> list[object]:
         seen.append(path)
         return [SimpleNamespace(run_dir=Path("/runs/abc"))]
 

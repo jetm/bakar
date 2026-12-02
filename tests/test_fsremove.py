@@ -11,7 +11,7 @@ many independent subtrees rather than one serial rmtree).
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -162,7 +162,7 @@ def test_parallel_rmtree_removes_without_eta_column(tmp_path: Path, monkeypatch:
     root = tmp_path / "build-x"
     _populate(root, dirs=3, files_per_dir=2)
 
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
     real_apply = fsremove.parallel_apply
 
     def _spy(items, fn, description, *, show_eta=True):
@@ -315,7 +315,7 @@ def test_parallel_rmtree_empty_root_under_readonly_parent_is_success(tmp_path: P
         parent.chmod(0o755)
 
 
-def _refuse(monkeypatch: pytest.MonkeyPatch, *, unlink: set[str] = frozenset(), rmdir: set[str] = frozenset()) -> None:
+def _refuse(monkeypatch: pytest.MonkeyPatch, *, unlink: set[str] = frozenset(), rmdir: set[str] = frozenset()) -> None:  # ty: ignore[invalid-parameter-default]
     """Make ``os.unlink``/``os.rmdir`` refuse the named basenames, as root too."""
     real_unlink, real_rmdir = os.unlink, os.rmdir
 

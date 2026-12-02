@@ -46,7 +46,7 @@ import urllib.parse
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 # escape() only encodes text for output; it never parses input, so it has no
 # defusedxml equivalent and no XXE surface regardless of what it is given.
@@ -56,7 +56,7 @@ from xml.sax.saxutils import escape
 import pytest
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
     from pathlib import Path
 
 COMMON_NS = "http://linux.duke.edu/metadata/common"
@@ -491,7 +491,7 @@ class _Httpd(ThreadingHTTPServer):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server: _Httpd
+    server: _Httpd  # ty: ignore[incompatible-mutable-override]
 
     def do_GET(self) -> None:
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
@@ -504,7 +504,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, format: str, *args: object) -> None:
+    def log_message(self, format: str, *args: Any) -> None:
         """Keep request lines out of the test output."""
 
 
@@ -538,7 +538,7 @@ class FeedServer:
 
 
 @contextlib.contextmanager
-def serve_feed(feed: UpstreamFeed) -> Iterator[FeedServer]:
+def serve_feed(feed: UpstreamFeed) -> Generator[FeedServer]:
     """Serve ``feed.root`` on ``127.0.0.1`` at an ephemeral port until exit."""
     httpd = _Httpd(feed)
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)

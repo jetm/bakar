@@ -668,7 +668,7 @@ def _registered_checks() -> set[str]:
     # bbsetup carries no BspModel, so run_all appends these two directly.
     registered |= {diagnostics.check_bbsetup_initialized, diagnostics.check_bbsetup_config_sources}
     registered |= set(diagnostics._POST_BUILD_CHECKS)
-    return {check.__name__ for check in registered}
+    return {check.__name__ for check in registered}  # ty: ignore[missing-attribute]
 
 
 def test_diagnostics_still_registers_every_check() -> None:

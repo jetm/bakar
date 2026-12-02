@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -27,7 +28,7 @@ class _FakeQueue:
     def __enter__(self) -> _FakeQueue:
         return self
 
-    def __exit__(self, *exc: object) -> None:
+    def __exit__(self, *exc: Any) -> None:
         return None
 
     def snapshot(self) -> SimpleNamespace:
@@ -40,7 +41,7 @@ def _push_env(monkeypatch: pytest.MonkeyPatch, *, active: bool, age: float | Non
     monkeypatch.setattr(cache_queue, "queue_exists", lambda: True)
 
 
-def _cfg(**kw: object):
+def _cfg(**kw: Any):
     return make_build_config(workspace=Path("/nonexistent-ws"), **kw)
 
 

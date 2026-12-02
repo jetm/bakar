@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -29,7 +29,7 @@ def test_failed_repo_sync_reports_error_and_records_step_fail(
     state = _state_needing_sync("nxp")
     monkeypatch.setattr("bakar.commands.sync.detect", lambda cfg: state)
 
-    def _boom(argv: list[str], **kwargs: object) -> None:
+    def _boom(argv: list[str], **kwargs: Any) -> None:
         raise subprocess.CalledProcessError(1, argv)
 
     with (

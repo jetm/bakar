@@ -20,7 +20,7 @@ def _record_gc(monkeypatch) -> list[str]:
 
 def test_pause_disables_during_collection_then_enables_and_freezes(monkeypatch):
     calls = _record_gc(monkeypatch)
-    hook = HarnessGcPause().pytest_collection(session=None)
+    hook = HarnessGcPause().pytest_collection(session=None)  # ty: ignore[invalid-argument-type]
     try:
         next(hook)
         assert calls == ["disable"]
@@ -35,7 +35,7 @@ def test_pause_disables_during_collection_then_enables_and_freezes(monkeypatch):
 
 def test_pause_restores_collector_when_collection_raises(monkeypatch):
     calls = _record_gc(monkeypatch)
-    hook = HarnessGcPause().pytest_collection(session=None)
+    hook = HarnessGcPause().pytest_collection(session=None)  # ty: ignore[invalid-argument-type]
     try:
         next(hook)
         with pytest.raises(RuntimeError):
