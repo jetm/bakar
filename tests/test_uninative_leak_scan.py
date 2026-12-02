@@ -152,7 +152,7 @@ def _leak_pair() -> _LeakPair | None:
         return None
 
     def _max_node(info: object) -> tuple[int, ...] | None:
-        parsed = _parsed_nodes(info.nodes)  # ty: ignore[unresolved-attribute]
+        parsed = _parsed_nodes(info.nodes)  # ty: ignore[missing-attribute]
         return max(parsed) if parsed else None
 
     candidates: list[tuple[int, str, Path]] = []

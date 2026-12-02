@@ -210,13 +210,13 @@ def test_parallel_rmtree_residue_memory_is_bounded(tmp_path: Path, monkeypatch: 
 
     assert result is not None
     _path, exc = result
-    sample = exc.residue_sample  # ty: ignore[unresolved-attribute]
+    sample = exc.residue_sample  # ty: ignore[missing-attribute]
     assert len(sample) <= fsremove.RESIDUE_SAMPLE_LIMIT
     assert all(e.__traceback__ is None for _p, e in sample)
-    assert exc.residue_count > fsremove.RESIDUE_SAMPLE_LIMIT  # ty: ignore[unresolved-attribute]
+    assert exc.residue_count > fsremove.RESIDUE_SAMPLE_LIMIT  # ty: ignore[missing-attribute]
     # The skeleton pass re-reported every entry; none is recorded twice.
     assert re_emitted == emitted
-    assert exc.residue_count == emitted  # ty: ignore[unresolved-attribute]
+    assert exc.residue_count == emitted  # ty: ignore[missing-attribute]
 
 
 def test_parallel_rmtree_empty_root_that_cannot_be_removed_is_success(
@@ -336,8 +336,8 @@ def _refuse(monkeypatch: pytest.MonkeyPatch, *, unlink: set[str] = frozenset(), 
 def _residue(result: tuple[Path, OSError] | None) -> tuple[int, list[str]]:
     assert result is not None
     exc = result[1]
-    sample = exc.residue_sample  # ty: ignore[unresolved-attribute]
-    return exc.residue_count, [p.name for p, _e in sample]  # ty: ignore[unresolved-attribute]
+    sample = exc.residue_sample  # ty: ignore[missing-attribute]
+    return exc.residue_count, [p.name for p, _e in sample]  # ty: ignore[missing-attribute]
 
 
 def test_parallel_rmtree_counts_one_deep_undeletable_file_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
