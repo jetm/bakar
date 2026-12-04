@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed `bakar feed refresh --recipe NAME` (local and `--from`) refusing a recipe that was built only as `nativesdk-NAME`, which a `BBCLASSEXTEND = "native nativesdk"` recipe such as `stone` is when its target form was never built. When no pkgdata exists under `NAME`, the refresh now reads `nativesdk-NAME` and publishes its `nativesdk-NAME*` packages from their own architecture directory; `recipe-map.json` and `delta.json` keep the recipe name `NAME` and list the `nativesdk-` package names. A recipe with its own pkgdata is unchanged
 - Fixed `bakar feed gc` suppressing pool reclamation for every channel when any repository under the feed root had zstd metadata, which `createrepo_c` and `avocado feed index` write by default. gc now reads a primary as gzip or zstd by its magic bytes. A zstd primary with a corrupt payload is reported as unreadable and still suppresses reclamation, as a corrupt gzip one does
 
 ## [0.43.0] - 2026-11-19

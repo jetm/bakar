@@ -813,3 +813,27 @@ def test_failed_or_running_run_with_a_newer_sibling_still_returns_its_state(
     doc = host.describe()
     assert doc.state in ("failed", "running")
     assert doc.files == ()
+
+
+def test_recipe_built_only_as_nativesdk_describes_the_nativesdk_files(host: Host) -> None:
+    packages = host.world.nativesdk_recipe("stone")
+    doc = host.describe("stone")
+    assert [e.recipe for e in doc.entries] == ["stone"]
+    assert list(doc.entries[0].packages) == packages
+    assert [f.path for f in doc.files if f.path.endswith(".rpm")] == [
+        "rpm/x86_64_avocadosdk/nativesdk-stone-2.6.0.git-r0.0.x86_64_avocadosdk.rpm",
+        "rpm/x86_64_avocadosdk/nativesdk-stone-dbg-2.6.0.git-r0.0.x86_64_avocadosdk.rpm",
+        "rpm/x86_64_avocadosdk/nativesdk-stone-dev-2.6.0.git-r0.0.x86_64_avocadosdk.rpm",
+    ]
+
+
+def test_recipe_with_target_pkgdata_describes_only_the_target_files(host: Host) -> None:
+    host.world.nativesdk_recipe("htop")
+    doc = host.describe("htop")
+    assert [f.path for f in doc.files if f.path.endswith(".rpm")] == ["rpm/core2_64/htop-1.0-r0.1.core2_64.rpm"]
+
+
+def test_recipe_with_neither_variant_is_refused_even_when_another_has_nativesdk(host: Host) -> None:
+    host.world.nativesdk_recipe("stone")
+    with pytest.raises(describe.DescribeError, match="holds no packages for ghost"):
+        host.describe("stone", "ghost")

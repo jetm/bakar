@@ -151,6 +151,12 @@ directory also receives two files:
 | `recipe-map.json` | One entry per recipe: its RPM package names, layer (the layer repository's directory name, e.g. `meta-openembedded`), layer commit, `epoch`, `pv`, `pr`, `srcrev`, machine, release and `task_hash` |
 | `delta.json` | The base release, channel and snapshot id the delta was built against (`base.snapshot_id` is `null` unless `--base-snapshot` was given), the recipes built, the build's run id and the delta path; a refresh that pulled a remote build adds a `source` record ([below](#pulling-a-remote-build---from)) |
 
+A recipe that was built only as `nativesdk-<recipe>` (a `BBCLASSEXTEND`
+recipe whose target form was never built) is published under its own name: with
+no pkgdata for `<recipe>`, the refresh reads the pkgdata of `nativesdk-<recipe>`,
+so `recipe-map.json` lists `<recipe>` with the `nativesdk-` package names. A
+recipe that has its own pkgdata never reads the variant.
+
 In `recipe-map.json`, `pr` is the RPM release as it appears in the package file
 name (the `PKGR` value in the runtime package data, for example `r0.1` with the
 PR-server suffix), not the recipe's own `PR`. `task_hash` is the bitbake

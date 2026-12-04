@@ -341,6 +341,8 @@ def _read_pkgdata(path: Path) -> dict[str, str]:
 class RecipePkgdata:
     packages: list[str]
     epoch: int
+    # The pkgdata name the packages were read under: the recipe, or ``nativesdk-<recipe>`` when only that was built.
+    built_as: str = ""
 
 
 def read_recipe_pkgdata(tmpdir: Path, recipe: str) -> RecipePkgdata:
@@ -351,25 +353,35 @@ def read_recipe_pkgdata(tmpdir: Path, recipe: str) -> RecipePkgdata:
     runtime file decides the RPM name. Without pkgdata the recipe's own name is
     the only name that can be assumed. The recipe file carries no layer or
     directory information, so neither is read here.
+
+    A BBCLASSEXTEND recipe built only as ``nativesdk-<recipe>`` has no pkgdata
+    under its own name; the ``nativesdk-<recipe>`` file is read instead, and its
+    package names already carry the prefix. A recipe with its own pkgdata never
+    looks at the variant.
     """
-    recipe_files = sorted(p for p in (tmpdir / "pkgdata").glob(f"*/{recipe}") if p.is_file())
+    pkgdata_dir = tmpdir / "pkgdata"
+    built_as = recipe
+    recipe_files = sorted(p for p in pkgdata_dir.glob(f"*/{built_as}") if p.is_file())
     if not recipe_files:
-        return RecipePkgdata(packages=[recipe], epoch=0)
+        built_as = f"nativesdk-{recipe}"
+        recipe_files = sorted(p for p in pkgdata_dir.glob(f"*/{built_as}") if p.is_file())
+    if not recipe_files:
+        return RecipePkgdata(packages=[recipe], epoch=0, built_as=recipe)
     data = _read_pkgdata(recipe_files[0])
     runtime = recipe_files[0].parent / "runtime"
     names: list[str] = []
     epoch = 0
-    for pkg in data.get("PACKAGES", "").split() or [recipe]:
+    for pkg in data.get("PACKAGES", "").split() or [built_as]:
         rt = runtime / pkg
         rpm_name = pkg
         if rt.is_file():
             rt_data = _read_pkgdata(rt)
             rpm_name = rt_data.get(f"PKG:{pkg}", pkg).strip() or pkg
-            if pkg == recipe and rt_data.get("PKGE", "").strip().isdigit():
+            if pkg == built_as and rt_data.get("PKGE", "").strip().isdigit():
                 epoch = int(rt_data["PKGE"])
         if rpm_name not in names:
             names.append(rpm_name)
-    return RecipePkgdata(packages=names, epoch=epoch)
+    return RecipePkgdata(packages=names, epoch=epoch, built_as=built_as)
 
 
 def _layer_commit(loc: RecipeLocation, hashes: list[layers.LayerHash]) -> str | None:
@@ -717,7 +729,7 @@ def build_entries(
             )
         except ValueError as exc:
             raise RefreshFailedError(f"{exc}; the previous delta is untouched") from exc
-        task_hash = feed_delta.read_task_hash(tmpdir / "stamps", recipe, probe.pv)
+        task_hash = feed_delta.read_task_hash(tmpdir / "stamps", pd.built_as or recipe, probe.pv)
         entries.append(dataclasses.replace(probe, task_hash=task_hash, srcrev=_srcrev_of(probe.pv)))
     return entries, tuple(warnings)
 

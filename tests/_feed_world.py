@@ -102,6 +102,28 @@ class World:
             make_rpm(self.deploy, "core2_64", rpm_name, version=version, mtime=2_000_000)
         os.utime(self.deploy / "avocado-repo.map", (3_000_000, 3_000_000))
 
+    def nativesdk_recipe(self, name: str, *, layer: str = "meta-oe", version: str = "2.6.0.git") -> list[str]:
+        """Build only ``nativesdk-<name>`` of a BBCLASSEXTEND recipe; return its RPM names.
+
+        The recipe file is ``<name>_1.0.bb`` (no ``nativesdk-`` file exists), the
+        pkgdata sits under ``nativesdk-<name>`` and the RPMs land in the
+        ``x86_64_avocadosdk`` arch directory, as for a recipe whose target form
+        was never built.
+        """
+        recipe_dir = self.workspace / "sources" / layer / "recipes" / name
+        recipe_dir.mkdir(parents=True, exist_ok=True)
+        (recipe_dir / f"{name}_1.0.bb").write_text("")
+        sdk = f"nativesdk-{name}"
+        packages = [sdk, f"{sdk}-dev", f"{sdk}-dbg"]
+        arch_dir = self.tmpdir / "pkgdata" / "x86_64-nativesdk"
+        (arch_dir / "runtime").mkdir(parents=True, exist_ok=True)
+        (arch_dir / sdk).write_text(f"PACKAGES: {' '.join(packages)}\n")
+        for pkg in packages:
+            (arch_dir / "runtime" / pkg).write_text(f"PKG:{pkg}: {pkg}\nPKGE: 0\n")
+            make_rpm(self.deploy, "x86_64_avocadosdk", pkg, version=version, release="r0.0", mtime=2_000_000)
+        os.utime(self.deploy / "avocado-repo.map", (3_000_000, 3_000_000))
+        return packages
+
     def stamp(self, recipe: str, pv: str = "1.0") -> None:
         d = self.tmpdir / "stamps" / "core2-64" / recipe
         d.mkdir(parents=True, exist_ok=True)

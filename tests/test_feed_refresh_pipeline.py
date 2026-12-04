@@ -1141,3 +1141,55 @@ def test_resolved_provider_warning_has_no_run_log_hint(world: World) -> None:
 
     (warning,) = result.warnings
     assert "bakar log" not in warning
+
+
+SDK_RPMS = [
+    "nativesdk-stone-2.6.0.git-r0.0.x86_64_avocadosdk.rpm",
+    "nativesdk-stone-dbg-2.6.0.git-r0.0.x86_64_avocadosdk.rpm",
+    "nativesdk-stone-dev-2.6.0.git-r0.0.x86_64_avocadosdk.rpm",
+]
+
+
+def test_recipe_built_only_as_nativesdk_publishes_the_nativesdk_packages(world: World) -> None:
+    packages = world.nativesdk_recipe("stone")
+    result = world.run(_with(world, recipes=("stone",)))
+    (entry,) = result.entries
+    assert entry.recipe == "stone"
+    assert entry.packages == packages == ["nativesdk-stone", "nativesdk-stone-dev", "nativesdk-stone-dbg"]
+    assert (entry.pv, entry.pr, entry.epoch) == ("2.6.0.git", "r0.0", 0)
+    assert _delta_rpms(world) == SDK_RPMS
+    recipe_map = json.loads(
+        (feed.channel_root(world.req.delta_root, release="2026", channel="edge") / "recipe-map.json").read_text()
+    )
+    assert [e["recipe"] for e in recipe_map["entries"]] == ["stone"]
+    assert recipe_map["entries"][0]["packages"] == packages
+    delta = json.loads(
+        (feed.channel_root(world.req.delta_root, release="2026", channel="edge") / "delta.json").read_text()
+    )
+    assert delta["built_recipes"] == ["stone"]
+
+
+def test_nativesdk_only_recipe_takes_its_task_hash_from_the_nativesdk_stamps(world: World) -> None:
+    world.nativesdk_recipe("stone")
+    stamp_dir = world.tmpdir / "stamps" / "x86_64-nativesdk" / "nativesdk-stone"
+    stamp_dir.mkdir(parents=True)
+    (stamp_dir / f"2.6.0.git.do_package_write_rpm.{HASH}").write_text("")
+    (entry,) = world.run(_with(world, recipes=("stone",))).entries
+    assert entry.task_hash == HASH
+
+
+def test_recipe_with_target_pkgdata_ignores_a_nativesdk_variant(world: World) -> None:
+    world.recipe("stone")
+    world.nativesdk_recipe("stone")
+    (entry,) = world.run(_with(world, recipes=("stone",))).entries
+    assert entry.packages == ["stone"]
+    assert _delta_rpms(world) == ["stone-1.0-r0.1.core2_64.rpm"]
+
+
+def test_recipe_with_neither_target_nor_nativesdk_pkgdata_still_refuses(world: World) -> None:
+    ghost_dir = world.workspace / "sources" / "meta-oe" / "recipes" / "ghost"
+    ghost_dir.mkdir(parents=True)
+    (ghost_dir / "ghost_1.0.bb").write_text("")
+    world.nativesdk_recipe("stone")
+    with pytest.raises(refresh.RefreshFailedError, match="no packages for ghost"):
+        world.run(_with(world, recipes=("stone", "ghost")))
