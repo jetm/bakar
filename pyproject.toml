@@ -186,6 +186,9 @@ unused-ignore-comment = "error"
 
 [tool.uv]
 package = true
+# Re-resolve ty to the newest release on every `uv lock`, so the type gate
+# tracks upstream instead of staying at whatever the last manual bump pinned.
+upgrade-package = ["ty"]
 
 [tool.uv.build-backend]
 module-name = "bakar"
