@@ -53,7 +53,7 @@ destructive happens.
 | `--channel` | `sync`, `refresh`, `mirror`, `index`, `status`, `gc` | Feed channel directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the channel the finished build declares in its distribution codename; `edge` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML |
 | `--base-release`, `--base-channel` | `refresh` only | Release and channel of the published feed the delta is built against; each defaults to the resolved `--release` / `--channel` |
 | `--base-snapshot` | `refresh` only | Snapshot id of the published feed the delta is built against, recorded in `delta.json`; `null` when omitted. It is never read from the local synced feed |
-| `--recipe` | `refresh` only | Recipe to build and publish into the delta (repeatable, at least one required) |
+| `--recipe` | `refresh` only | Recipe to build and publish into the delta (repeatable, at least one required); `mc:<multiconfig>:<recipe>` names a recipe built in an alternate BitBake multiconfig ([below](#recipes-in-an-alternate-multiconfig)) |
 | `--project` | `refresh` only | The avocado project directory the printed repository stanzas are relative to (required) |
 | `--serve` | `refresh` only | Serve the delta over HTTP after publishing |
 | `--advertise` | `refresh` only | Host printed in the served stanza; defaults to the bound address |
@@ -157,6 +157,23 @@ no pkgdata for `<recipe>`, the refresh reads the pkgdata of `nativesdk-<recipe>`
 so `recipe-map.json` lists `<recipe>` with the `nativesdk-` package names. A
 recipe that has its own pkgdata never reads the variant.
 
+### Recipes in an alternate multiconfig
+
+A recipe that an alternate BitBake multiconfig builds, such as the L4T kernel of
+a build that also carries a mainline one, is named `mc:<multiconfig>:<recipe>`,
+for example `--recipe mc:jetson-l4t:linux-noble-nvidia-tegra`. The local refresh
+passes that name to bitbake as its target. The refresh, local or `--from`, reads
+the recipe's pkgdata from `tmp-<multiconfig>`, the directory beside the
+primary `tmp` that the multiconfig files set as `TMPDIR`; the packages
+themselves come from the primary deploy tree, where the multiconfig build
+copies them. `recipe-map.json` records the bare recipe name, and `delta.json`
+lists the name as you typed it, prefix included.
+
+A plain recipe name always reads the primary multiconfig's pkgdata. When the
+primary and an alternate multiconfig both build a recipe of that name (each
+kernel's `nvidia-kernel-oot`, for example), the plain name publishes the
+primary one's packages without any warning; name the other with the `mc:` form.
+
 In `recipe-map.json`, `pr` is the RPM release as it appears in the package file
 name (the `PKGR` value in the runtime package data, for example `r0.1` with the
 PR-server suffix), not the recipe's own `PR`. `task_hash` is the bitbake
@@ -201,7 +218,12 @@ the host's description.
   to the stage root `feed sync` uses. A refresh would wipe the packages those
   hold.
 - A named recipe is in none of the configured layers, or the build produced no
-  packages for it.
+  packages for it. A plain name is looked up in the primary multiconfig only; a
+  recipe built in an alternate multiconfig must be named
+  `mc:<multiconfig>:<recipe>`.
+- A recipe named `mc:<multiconfig>:<recipe>` has no pkgdata in
+  `tmp-<multiconfig>`; the refusal names the multiconfig and the directory it
+  read. A name of that shape with an empty part is refused before the build.
 - `avocado-repo.map` in the deploy directory is older than packages already
   there that this refresh did not build, so a sync from it could omit them.
   Rebuild an image or the `avocado-complete` target to rewrite the map, then

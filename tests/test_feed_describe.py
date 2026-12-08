@@ -837,3 +837,20 @@ def test_recipe_with_neither_variant_is_refused_even_when_another_has_nativesdk(
     host.world.nativesdk_recipe("stone")
     with pytest.raises(describe.DescribeError, match="holds no packages for ghost"):
         host.describe("stone", "ghost")
+
+
+def test_multiconfig_recipe_describes_its_own_packages_from_the_shared_deploy(host: Host) -> None:
+    host.world.recipe("nvidia-kernel-oot", {"nvidia-kernel-oot": "kernel-module-oot-618"}, version="6.18.2")
+    host.world.mc_recipe("jetson-l4t", "nvidia-kernel-oot", {"nvidia-kernel-oot": "kernel-module-oot-l4t"})
+    doc = host.describe("mc:jetson-l4t:nvidia-kernel-oot")
+    assert [(e.recipe, list(e.packages)) for e in doc.entries] == [("nvidia-kernel-oot", ["kernel-module-oot-l4t"])]
+    assert [f.path for f in doc.files if f.path.endswith(".rpm")] == [
+        "rpm/core2_64/kernel-module-oot-l4t-6.8.12-r0.1.core2_64.rpm"
+    ]
+
+
+def test_multiconfig_recipe_without_pkgdata_is_refused_naming_the_multiconfig_and_path(host: Host) -> None:
+    missing = host.world.tmpdir.parent / "tmp-jetson-l4t" / "pkgdata"
+    with pytest.raises(describe.DescribeError) as exc:
+        host.describe("mc:jetson-l4t:linux-noble-nvidia-tegra")
+    assert str(exc.value) == f"multiconfig jetson-l4t has no package data at {missing}"

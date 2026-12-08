@@ -129,6 +129,10 @@ def test_recipe_without_entry_refused_naming_recipe() -> None:
     assert msg.endswith(TAIL)
 
 
+def test_multiconfig_recipe_matches_the_entry_of_its_bare_recipe_name() -> None:
+    assert _plan(recipes=["mc:jetson-l4t:hello"]).entries == (_entry(),)
+
+
 def test_recipe_without_package_file_refused_naming_recipe() -> None:
     msg = _refusal(_desc(files=(DescribedFile("rpm/core2_64/other-1.0-r0.rpm", 1, SHA),)))
     assert "recipe hello has no package file" in msg

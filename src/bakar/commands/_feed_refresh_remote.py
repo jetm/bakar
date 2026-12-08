@@ -34,6 +34,7 @@ from bakar.commands._feed_refresh import (
     publish_delta,
     refresh_lock,
     rpm_files,
+    split_multiconfig,
 )
 from bakar.feed_describe import LayerCommit
 from bakar.feed_pins import compare_pins, describe_refusal
@@ -119,7 +120,8 @@ def plan_remote_refresh(
     by_recipe = {e.recipe: e for e in desc.entries}
     chosen: list[RecipeEntry] = []
     for recipe in recipes:
-        entry = by_recipe.get(recipe)
+        # The host records an ``mc:<multiconfig>:<recipe>`` request under its bare recipe name.
+        entry = by_recipe.get(split_multiconfig(recipe)[1])
         if entry is None:
             raise _refuse(f"recipe {recipe} has no recipe-map entry in run {desc.run_id}")
         if not _has_package_file(desc, entry):

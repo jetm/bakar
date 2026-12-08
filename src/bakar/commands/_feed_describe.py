@@ -241,7 +241,7 @@ def _entries(
     resolve_provider: refresh.ResolveProvider,
 ) -> tuple[list[feed_delta.RecipeEntry], tuple[str, ...]]:
     """The entries a local refresh would write, computed by the code it uses."""
-    locations = {r: refresh.find_recipes(cfg, r) for r in recipes}
+    locations = {r: refresh.find_recipes(cfg, refresh.split_multiconfig(r)[1]) for r in recipes}
     unknown = [r for r, found in locations.items() if not found]
     if unknown:
         raise DescribeError(
@@ -438,6 +438,8 @@ def _files(
         rpms = refresh.rpm_files(rpm_dir)
     except OSError as exc:
         raise DescribeError(f"could not read the build output under {deploy_root}: {exc}") from exc
+    except refresh.RefreshFailedError as exc:
+        raise DescribeError(str(exc).removesuffix("; the previous delta is untouched")) from exc
     if stale:
         raise DescribeError(stale)
     missing = [r for r, pd in pkgdata.items() if not any(n in rpms for n in pd.packages)]

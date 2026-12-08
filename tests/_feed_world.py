@@ -124,6 +124,27 @@ class World:
         os.utime(self.deploy / "avocado-repo.map", (3_000_000, 3_000_000))
         return packages
 
+    def mc_recipe(self, mc: str, name: str, packages: dict[str, str], *, version: str = "6.8.12") -> Path:
+        """Build ``name`` in multiconfig ``mc``; return that multiconfig's tmpdir.
+
+        As a multiconfig with ``TMPDIR = "${TOPDIR}/tmp-<mc>"`` writes it: the
+        pkgdata sits in ``tmp-<mc>`` beside the primary tmpdir, and the RPMs are
+        in the shared primary deploy tree. The recipe file is created only when
+        missing, so the same recipe can also be built in the primary multiconfig.
+        """
+        recipe_dir = self.workspace / "sources" / "meta-oe" / "recipes" / name
+        recipe_dir.mkdir(parents=True, exist_ok=True)
+        (recipe_dir / f"{name}_1.0.bb").touch()
+        mc_tmpdir = self.tmpdir.parent / f"tmp-{mc}"
+        arch_dir = mc_tmpdir / "pkgdata" / "avocado-jetson"
+        (arch_dir / "runtime").mkdir(parents=True, exist_ok=True)
+        (arch_dir / name).write_text(f"PACKAGES: {' '.join(packages)}\n")
+        for pkg, rpm_name in packages.items():
+            (arch_dir / "runtime" / pkg).write_text(f"PKG:{pkg}: {rpm_name}\nPKGE: 0\n")
+            make_rpm(self.deploy, "core2_64", rpm_name, version=version, mtime=2_000_000)
+        os.utime(self.deploy / "avocado-repo.map", (3_000_000, 3_000_000))
+        return mc_tmpdir
+
     def stamp(self, recipe: str, pv: str = "1.0") -> None:
         d = self.tmpdir / "stamps" / "core2-64" / recipe
         d.mkdir(parents=True, exist_ok=True)

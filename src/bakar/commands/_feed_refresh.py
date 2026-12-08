@@ -345,6 +345,32 @@ class RecipePkgdata:
     built_as: str = ""
 
 
+def split_multiconfig(recipe: str) -> tuple[str | None, str]:
+    """Split ``mc:<multiconfig>:<recipe>`` into its multiconfig and bare recipe name.
+
+    A name without the ``mc:`` prefix belongs to the primary multiconfig, so its
+    multiconfig is None. A malformed ``mc:`` name is refused rather than read as
+    a recipe called ``mc``.
+    """
+    if not recipe.startswith("mc:"):
+        return None, recipe
+    parts = recipe.split(":", 2)
+    if len(parts) != 3 or not parts[1] or not parts[2]:
+        raise RefreshFailedError(f"recipe {recipe} is not of the form mc:<multiconfig>:<recipe>")
+    return parts[1], parts[2]
+
+
+def recipe_tmpdir(tmpdir: Path, recipe: str) -> Path:
+    """The TMPDIR the recipe was built in: ``tmpdir`` itself, or ``tmp-<multiconfig>`` beside it.
+
+    ``tmp-<multiconfig>`` is the convention the multiconfig files set (``TMPDIR =
+    "${TOPDIR}/tmp-<name>"``); bitbake is not asked, so a multiconfig with another
+    TMPDIR is reported missing by :func:`read_recipe_pkgdata` rather than guessed.
+    """
+    mc, _name = split_multiconfig(recipe)
+    return tmpdir if mc is None else tmpdir.parent / f"tmp-{mc}"
+
+
 def read_recipe_pkgdata(tmpdir: Path, recipe: str) -> RecipePkgdata:
     """Read a built recipe's RPM package names and epoch from ``pkgdata``.
 
@@ -358,15 +384,31 @@ def read_recipe_pkgdata(tmpdir: Path, recipe: str) -> RecipePkgdata:
     under its own name; the ``nativesdk-<recipe>`` file is read instead, and its
     package names already carry the prefix. A recipe with its own pkgdata never
     looks at the variant.
+
+    ``recipe`` may be ``mc:<multiconfig>:<recipe>``; its pkgdata is then read
+    from that multiconfig's TMPDIR (:func:`recipe_tmpdir`), and a missing tree or
+    recipe file is refused naming the multiconfig and the path, never assumed.
+    A plain name reads only the primary TMPDIR, even when an alternate
+    multiconfig built a recipe of the same name for another kernel: name that
+    one with the ``mc:`` form.
     """
-    pkgdata_dir = tmpdir / "pkgdata"
-    built_as = recipe
+    mc, name = split_multiconfig(recipe)
+    pkgdata_dir = recipe_tmpdir(tmpdir, recipe) / "pkgdata"
+    if mc is not None and not pkgdata_dir.is_dir():
+        raise RefreshFailedError(
+            f"multiconfig {mc} has no package data at {pkgdata_dir}; the previous delta is untouched"
+        )
+    built_as = name
     recipe_files = sorted(p for p in pkgdata_dir.glob(f"*/{built_as}") if p.is_file())
     if not recipe_files:
-        built_as = f"nativesdk-{recipe}"
+        built_as = f"nativesdk-{name}"
         recipe_files = sorted(p for p in pkgdata_dir.glob(f"*/{built_as}") if p.is_file())
     if not recipe_files:
-        return RecipePkgdata(packages=[recipe], epoch=0, built_as=recipe)
+        if mc is not None:
+            raise RefreshFailedError(
+                f"multiconfig {mc} has no package data for {name} under {pkgdata_dir}; the previous delta is untouched"
+            )
+        return RecipePkgdata(packages=[name], epoch=0, built_as=name)
     data = _read_pkgdata(recipe_files[0])
     runtime = recipe_files[0].parent / "runtime"
     names: list[str] = []
@@ -683,6 +725,8 @@ def build_entries(
                 "recorded the first layer of each"
             )
     for recipe in recipes:
+        # The recipe map records the recipe; the multiconfig only located its build output.
+        _mc, bare = split_multiconfig(recipe)
         pd = pkgdata[recipe]
         names = [n for n in pd.packages if n in rpms]
         files = [f for n in names for f in rpms[n]]
@@ -716,7 +760,7 @@ def build_entries(
             )
         try:
             probe = feed_delta.entry_from_package_files(
-                recipe=recipe,
+                recipe=bare,
                 package_files=files,
                 packages=names,
                 layer=layer,
@@ -729,7 +773,7 @@ def build_entries(
             )
         except ValueError as exc:
             raise RefreshFailedError(f"{exc}; the previous delta is untouched") from exc
-        task_hash = feed_delta.read_task_hash(tmpdir / "stamps", pd.built_as or recipe, probe.pv)
+        task_hash = feed_delta.read_task_hash(recipe_tmpdir(tmpdir, recipe) / "stamps", pd.built_as or bare, probe.pv)
         entries.append(dataclasses.replace(probe, task_hash=task_hash, srcrev=_srcrev_of(probe.pv)))
     return entries, tuple(warnings)
 
@@ -871,7 +915,7 @@ def run_refresh(
         scripts = feed_ops.scripts_dir(req.kas_yaml)
         if scripts is None:
             raise RefreshFailedError(f"meta-avocado scripts not found for {req.kas_yaml}; nothing was built")
-        locations = {r: locate_recipe(req.cfg, r) for r in recipes}
+        locations = {r: locate_recipe(req.cfg, split_multiconfig(r)[1]) for r in recipes}
         unknown = [r for r in recipes if not locations[r]]
         if unknown:
             conf = getattr(req.cfg, "bblayers_conf", None)

@@ -117,7 +117,13 @@ MetadataOnlyOption = Annotated[
 ]
 RecipeOption = Annotated[
     list[str] | None,
-    typer.Option("--recipe", help="Recipe to build and publish into the delta (repeatable, required)"),
+    typer.Option(
+        "--recipe",
+        help=(
+            "Recipe to build and publish into the delta (repeatable, required); "
+            "mc:<multiconfig>:<recipe> names one built in an alternate multiconfig"
+        ),
+    ),
 ]
 ProjectOption = Annotated[
     Path | None,
@@ -518,7 +524,10 @@ def describe(
     run_id: Annotated[str, typer.Argument(help="Run identifier printed as `remote run-id` by dispatch")],
     recipe: Annotated[
         list[str] | None,
-        typer.Option("--recipe", help="Recipe to describe (repeatable, required)"),
+        typer.Option(
+            "--recipe",
+            help="Recipe to describe (repeatable, required); mc:<multiconfig>:<recipe> for an alternate multiconfig",
+        ),
     ] = None,
     release: Annotated[
         str | None,

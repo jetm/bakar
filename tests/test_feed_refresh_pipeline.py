@@ -1193,3 +1193,77 @@ def test_recipe_with_neither_target_nor_nativesdk_pkgdata_still_refuses(world: W
     world.nativesdk_recipe("stone")
     with pytest.raises(refresh.RefreshFailedError, match="no packages for ghost"):
         world.run(_with(world, recipes=("stone", "ghost")))
+
+
+MC_OOT = "mc:jetson-l4t:nvidia-kernel-oot"
+L4T_RPM = "kernel-module-oot-l4t-6.8.12-r0.1.core2_64.rpm"
+PRIMARY_RPM = "kernel-module-oot-618-6.18.2-r0.1.core2_64.rpm"
+
+
+def _two_kernels(w: World) -> Path:
+    """``nvidia-kernel-oot`` built for the primary kernel and, under another package name, in jetson-l4t."""
+    w.recipe("nvidia-kernel-oot", {"nvidia-kernel-oot": "kernel-module-oot-618"}, version="6.18.2")
+    return w.mc_recipe("jetson-l4t", "nvidia-kernel-oot", {"nvidia-kernel-oot": "kernel-module-oot-l4t"})
+
+
+def _published(w: World, name: str) -> dict[str, Any]:
+    return json.loads((feed.channel_root(w.req.delta_root, release="2026", channel="edge") / name).read_text())
+
+
+def test_multiconfig_recipe_publishes_the_packages_of_its_own_tmpdir(world: World) -> None:
+    _two_kernels(world)
+    (entry,) = world.run(_with(world, recipes=(MC_OOT,))).entries
+    assert entry.packages == ["kernel-module-oot-l4t"]
+    assert _delta_rpms(world) == [L4T_RPM]
+    assert world.build_calls == [[MC_OOT]]
+
+
+def test_multiconfig_recipe_records_the_bare_recipe_name_and_the_requested_target(world: World) -> None:
+    _two_kernels(world)
+    world.run(_with(world, recipes=(MC_OOT,)))
+    assert [e["recipe"] for e in _published(world, "recipe-map.json")["entries"]] == ["nvidia-kernel-oot"]
+    assert _published(world, "delta.json")["built_recipes"] == [MC_OOT]
+
+
+def test_plain_recipe_name_still_resolves_from_the_primary_tmpdir(world: World) -> None:
+    _two_kernels(world)
+    (entry,) = world.run(_with(world, recipes=("nvidia-kernel-oot",))).entries
+    assert entry.packages == ["kernel-module-oot-618"]
+    assert _delta_rpms(world) == [PRIMARY_RPM]
+
+
+def test_multiconfig_recipe_takes_its_task_hash_from_the_multiconfig_stamps(world: World) -> None:
+    mc_tmpdir = _two_kernels(world)
+    stamp_dir = mc_tmpdir / "stamps" / "jetson" / "nvidia-kernel-oot"
+    stamp_dir.mkdir(parents=True)
+    (stamp_dir / f"6.8.12.do_package_write_rpm.{HASH}").write_text("")
+    (entry,) = world.run(_with(world, recipes=(MC_OOT,))).entries
+    assert entry.task_hash == HASH
+
+
+def test_multiconfig_without_a_tmpdir_is_refused_naming_it_and_the_path(world: World) -> None:
+    world.recipe("nvidia-kernel-oot")
+    missing = world.tmpdir.parent / "tmp-jetson-l4t" / "pkgdata"
+    with pytest.raises(refresh.RefreshFailedError) as exc:
+        world.run(_with(world, recipes=(MC_OOT,)))
+    assert f"multiconfig jetson-l4t has no package data at {missing}" in str(exc.value)
+    assert not feed.channel_root(world.req.delta_root, release="2026", channel="edge").exists()
+
+
+def test_multiconfig_without_pkgdata_for_the_recipe_is_refused_naming_it_and_the_path(world: World) -> None:
+    world.recipe("nvidia-kernel-oot")
+    mc_tmpdir = world.mc_recipe("jetson-l4t", "avocado-shm", {"avocado-shm": "avocado-shm"})
+    with pytest.raises(refresh.RefreshFailedError) as exc:
+        world.run(_with(world, recipes=(MC_OOT,)))
+    assert f"multiconfig jetson-l4t has no package data for nvidia-kernel-oot under {mc_tmpdir / 'pkgdata'}" in str(
+        exc.value
+    )
+
+
+@pytest.mark.parametrize("recipe", ["mc:jetson-l4t", "mc::nvidia-kernel-oot", "mc:jetson-l4t:"])
+def test_malformed_multiconfig_recipe_is_refused_before_the_build(world: World, recipe: str) -> None:
+    with pytest.raises(
+        refresh.RefreshFailedError, match=f"recipe {recipe} is not of the form mc:<multiconfig>:<recipe>"
+    ):
+        world.run(_with(world, recipes=(recipe,)))
+    assert world.build_calls == []
