@@ -343,6 +343,8 @@ class RecipePkgdata:
     epoch: int
     # The pkgdata name the packages were read under: the recipe, or ``nativesdk-<recipe>`` when only that was built.
     built_as: str = ""
+    # RPM name to the (version, release) its file must carry; filled for an ``mc:`` recipe only (pin_recipe_rpms).
+    versions: dict[str, tuple[str, str]] = dataclasses.field(default_factory=dict)
 
 
 def split_multiconfig(recipe: str) -> tuple[str | None, str]:
@@ -391,6 +393,11 @@ def read_recipe_pkgdata(tmpdir: Path, recipe: str) -> RecipePkgdata:
     A plain name reads only the primary TMPDIR, even when an alternate
     multiconfig built a recipe of the same name for another kernel: name that
     one with the ``mc:`` form.
+
+    For an ``mc:`` recipe each package's ``PKGV`` and ``PKGR`` are recorded too,
+    as the version and release its RPM file name carries (``package_rpm`` turns
+    a dash into ``+``), so :func:`pin_recipe_rpms` can pick that file when
+    another kernel multiconfig publishes the same unversioned package name.
     """
     mc, name = split_multiconfig(recipe)
     pkgdata_dir = recipe_tmpdir(tmpdir, recipe) / "pkgdata"
@@ -412,18 +419,30 @@ def read_recipe_pkgdata(tmpdir: Path, recipe: str) -> RecipePkgdata:
     data = _read_pkgdata(recipe_files[0])
     runtime = recipe_files[0].parent / "runtime"
     names: list[str] = []
+    versions: dict[str, tuple[str, str]] = {}
     epoch = 0
     for pkg in data.get("PACKAGES", "").split() or [built_as]:
         rt = runtime / pkg
         rpm_name = pkg
-        if rt.is_file():
-            rt_data = _read_pkgdata(rt)
+        rt_data = _read_pkgdata(rt) if rt.is_file() else {}
+        if rt_data:
             rpm_name = rt_data.get(f"PKG:{pkg}", pkg).strip() or pkg
             if pkg == built_as and rt_data.get("PKGE", "").strip().isdigit():
                 epoch = int(rt_data["PKGE"])
+        if mc is not None:
+            pkgv, pkgr = (
+                (rt_data.get(f"{var}:{pkg}") or rt_data.get(var, "")).strip().replace("-", "+")
+                for var in ("PKGV", "PKGR")
+            )
+            if not pkgv or not pkgr:
+                raise RefreshFailedError(
+                    f"multiconfig {mc} package data {rt} carries no PKGV and PKGR, so the RPM of {rpm_name} "
+                    "cannot be told from another kernel's; the previous delta is untouched"
+                )
+            versions[rpm_name] = (pkgv, pkgr)
         if rpm_name not in names:
             names.append(rpm_name)
-    return RecipePkgdata(packages=names, epoch=epoch, built_as=built_as)
+    return RecipePkgdata(packages=names, epoch=epoch, built_as=built_as, versions=versions)
 
 
 def _layer_commit(loc: RecipeLocation, hashes: list[layers.LayerHash]) -> str | None:
@@ -490,6 +509,57 @@ def rpm_files(deploy: Path) -> dict[str, list[str]]:
     for (name, _arch), (_key, filename) in sorted(best.items()):
         found.setdefault(name, []).append(filename)
     return found
+
+
+def pin_recipe_rpms(
+    deploy: Path, rpms: dict[str, list[str]], recipes: tuple[str, ...], pkgdata: dict[str, RecipePkgdata]
+) -> dict[str, list[str]]:
+    """``rpms`` with each ``mc:`` recipe's packages narrowed to the files of its own version-release.
+
+    Every kernel multiconfig publishes ``kernel``, ``kernel-dev`` and the other
+    unversioned names into the one merged deploy tree, so the newest file of
+    such a name can be another kernel's. An ``mc:`` recipe therefore takes the
+    file whose version and release equal its pkgdata's ``PKGV`` and ``PKGR``,
+    and is refused, naming the files found, when none does. A plain recipe keeps
+    the newest file, and with no ``mc:`` recipe ``rpms`` is returned as is. A
+    package with no RPM at all is left out, as for any recipe. Two recipes that
+    would publish different files under one name are refused.
+    """
+    if not any(pkgdata[r].versions for r in recipes):
+        return rpms
+    by_name: dict[str, list[tuple[str, str, str]]] = {}
+    for rpm in sorted(deploy.glob("*/*.rpm")):
+        try:
+            nevra = feed_delta.parse_nevra(rpm.name)
+        except ValueError:
+            continue
+        by_name.setdefault(nevra.name, []).append((nevra.version, nevra.release, rpm.name))
+    pinned = dict(rpms)
+    claims: dict[str, tuple[str, list[str]]] = {}
+    for recipe in recipes:
+        pd = pkgdata[recipe]
+        for name in pd.packages:
+            if name not in by_name:
+                continue
+            files = sorted(rpms[name])
+            if name in pd.versions:
+                version, release = pd.versions[name]
+                files = sorted(f for v, r, f in by_name[name] if (v, r) == (version, release))
+                if not files:
+                    found = ", ".join(f for _v, _r, f in by_name[name])
+                    raise RefreshFailedError(
+                        f"package {name} of {recipe} has no RPM at version-release {version}-{release}; "
+                        f"found {found}; the previous delta is untouched"
+                    )
+            owner, owned = claims.setdefault(name, (recipe, files))
+            if owned != files:
+                raise RefreshFailedError(
+                    f"package {name} is claimed by both {owner} and {recipe} with different files "
+                    f"({', '.join(owned)} and {', '.join(files)}); refresh them separately; "
+                    "the previous delta is untouched"
+                )
+            pinned[name] = files
+    return pinned
 
 
 def _rpm_snapshot(deploy: Path) -> dict[str, int]:
@@ -949,7 +1019,7 @@ def run_refresh(
             ) from exc
         if stale:
             raise RefreshFailedError(f"{stale}; the previous delta is untouched")
-        rpms = rpm_files(deploy)
+        rpms = pin_recipe_rpms(deploy, rpm_files(deploy), recipes, pkgdata)
         missing = [r for r, pd in pkgdata.items() if not any(n in rpms for n in pd.packages)]
         if missing:
             raise RefreshFailedError(

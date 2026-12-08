@@ -1267,3 +1267,66 @@ def test_malformed_multiconfig_recipe_is_refused_before_the_build(world: World, 
     ):
         world.run(_with(world, recipes=(recipe,)))
     assert world.build_calls == []
+
+
+# Every kernel multiconfig publishes these unversioned package names; only the version tells the kernels apart.
+KERNEL_PKGS = {p: p for p in ("kernel", "kernel-dev", "kernel-dbg", "kernel-vmlinux")}
+MC_L4T = "mc:jetson-l4t:linux-l4t"
+L4T_MODULE = "kernel-module-i2c-dev-6.8.12-l4t"
+
+
+def _shared_kernel_names(w: World) -> None:
+    """A stock 6.18 kernel in the primary multiconfig and an L4T 6.8.12 one in jetson-l4t, same package names."""
+    w.recipe("linux-stock", KERNEL_PKGS, version="6.18.52+git0+2184786cc3")
+    w.mc_recipe(
+        "jetson-l4t",
+        "linux-l4t",
+        {**KERNEL_PKGS, L4T_MODULE: L4T_MODULE, "kernel-devicetree-6.8.12-l4t": "kernel-devicetree-6.8.12-l4t"},
+        version="6.8.12",
+        release="r1.0",
+    )
+    # As on the real build: one package of the L4T kernel produced no RPM at all.
+    (w.deploy / "core2_64" / "kernel-devicetree-6.8.12-l4t-6.8.12-r1.0.core2_64.rpm").unlink()
+
+
+def test_multiconfig_recipe_takes_its_own_version_of_package_names_another_kernel_shares(world: World) -> None:
+    _shared_kernel_names(world)
+    (entry,) = world.run(_with(world, recipes=(MC_L4T,))).entries
+    assert (entry.pv, entry.pr) == ("6.8.12", "r1.0")
+    assert _delta_rpms(world) == sorted(f"{p}-6.8.12-r1.0.core2_64.rpm" for p in (*KERNEL_PKGS, L4T_MODULE))
+
+
+def test_primary_kernel_recipe_still_takes_its_own_newer_version(world: World) -> None:
+    _shared_kernel_names(world)
+    (entry,) = world.run(_with(world, recipes=("linux-stock",))).entries
+    assert (entry.pv, entry.pr) == ("6.18.52+git0+2184786cc3", "r0.1")
+    assert _delta_rpms(world) == sorted(f"{p}-6.18.52+git0+2184786cc3-r0.1.core2_64.rpm" for p in KERNEL_PKGS)
+
+
+def test_plain_recipe_still_takes_the_newest_file_of_a_shared_name(world: World) -> None:
+    # A plain name does not read pkgdata versions: an older own build loses to a newer same-named file, as before.
+    world.recipe("linux-old", KERNEL_PKGS, version="6.8.12")
+    for pkg in KERNEL_PKGS:
+        _make_rpm(world.deploy, "core2_64", pkg, version="6.18.52", mtime=2_000_000)
+    (entry,) = world.run(_with(world, recipes=("linux-old",))).entries
+    assert entry.pv == "6.18.52"
+
+
+def test_multiconfig_recipe_without_its_version_of_a_package_is_refused_naming_it(world: World) -> None:
+    _shared_kernel_names(world)
+    (world.deploy / "core2_64" / "kernel-6.8.12-r1.0.core2_64.rpm").unlink()
+    with pytest.raises(refresh.RefreshFailedError) as exc:
+        world.run(_with(world, recipes=(MC_L4T,)))
+    assert (
+        "package kernel of mc:jetson-l4t:linux-l4t has no RPM at version-release 6.8.12-r1.0; "
+        "found kernel-6.18.52+git0+2184786cc3-r0.1.core2_64.rpm"
+    ) in str(exc.value)
+    assert not feed.channel_root(world.req.delta_root, release="2026", channel="edge").exists()
+
+
+def test_two_recipes_claiming_different_files_of_one_package_name_are_refused(world: World) -> None:
+    _shared_kernel_names(world)
+    with pytest.raises(
+        refresh.RefreshFailedError, match="package kernel is claimed by both linux-stock and mc:jetson-l4t:linux-l4t"
+    ):
+        world.run(_with(world, recipes=("linux-stock", MC_L4T)))

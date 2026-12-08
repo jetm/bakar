@@ -169,6 +169,16 @@ themselves come from the primary deploy tree, where the multiconfig build
 copies them. `recipe-map.json` records the bare recipe name, and `delta.json`
 lists the name as you typed it, prefix included.
 
+Every kernel multiconfig publishes the unversioned package names `kernel`,
+`kernel-dev`, `kernel-dbg` and `kernel-vmlinux` into the one merged deploy
+tree, one file per kernel, so the newest file of such a name can belong to
+another kernel. A `mc:` recipe therefore takes, for each of its packages, the
+file whose version and release equal the `PKGV` and `PKGR` in its own pkgdata,
+not the newest file of that name. A package of the recipe that has no RPM at
+all is left out, as for any recipe. A plain recipe keeps the newest file: only
+the `mc:` form reads the pkgdata versions, so a refresh that works today
+publishes the same files.
+
 A plain recipe name always reads the primary multiconfig's pkgdata. When the
 primary and an alternate multiconfig both build a recipe of that name (each
 kernel's `nvidia-kernel-oot`, for example), the plain name publishes the
@@ -224,6 +234,13 @@ the host's description.
 - A recipe named `mc:<multiconfig>:<recipe>` has no pkgdata in
   `tmp-<multiconfig>`; the refusal names the multiconfig and the directory it
   read. A name of that shape with an empty part is refused before the build.
+- A package of a `mc:` recipe has RPMs in the deploy tree, but none at the
+  version-release its pkgdata records; the refusal names the package, the
+  expected version-release and the files it found. Pkgdata whose runtime file
+  carries no `PKGV` and `PKGR` is refused the same way.
+- Two named recipes would publish different files under one package name, such
+  as a plain kernel recipe and a `mc:` one in the same refresh; refresh them
+  separately.
 - `avocado-repo.map` in the deploy directory is older than packages already
   there that this refresh did not build, so a sync from it could omit them.
   Rebuild an image or the `avocado-complete` target to rewrite the map, then

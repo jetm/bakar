@@ -854,3 +854,15 @@ def test_multiconfig_recipe_without_pkgdata_is_refused_naming_the_multiconfig_an
     with pytest.raises(describe.DescribeError) as exc:
         host.describe("mc:jetson-l4t:linux-noble-nvidia-tegra")
     assert str(exc.value) == f"multiconfig jetson-l4t has no package data at {missing}"
+
+
+def test_multiconfig_recipe_describes_its_own_version_of_shared_package_names(host: Host) -> None:
+    kernel = {"kernel": "kernel", "kernel-dev": "kernel-dev"}
+    host.world.recipe("linux-stock", kernel, version="6.18.52")
+    host.world.mc_recipe("jetson-l4t", "linux-l4t", kernel, version="6.8.12", release="r1.0")
+    doc = host.describe("mc:jetson-l4t:linux-l4t")
+    assert [(e.pv, e.pr) for e in doc.entries] == [("6.8.12", "r1.0")]
+    assert [f.path for f in doc.files if f.path.endswith(".rpm")] == [
+        "rpm/core2_64/kernel-6.8.12-r1.0.core2_64.rpm",
+        "rpm/core2_64/kernel-dev-6.8.12-r1.0.core2_64.rpm",
+    ]

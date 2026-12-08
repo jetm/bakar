@@ -124,13 +124,17 @@ class World:
         os.utime(self.deploy / "avocado-repo.map", (3_000_000, 3_000_000))
         return packages
 
-    def mc_recipe(self, mc: str, name: str, packages: dict[str, str], *, version: str = "6.8.12") -> Path:
+    def mc_recipe(
+        self, mc: str, name: str, packages: dict[str, str], *, version: str = "6.8.12", release: str = "r0.1"
+    ) -> Path:
         """Build ``name`` in multiconfig ``mc``; return that multiconfig's tmpdir.
 
         As a multiconfig with ``TMPDIR = "${TOPDIR}/tmp-<mc>"`` writes it: the
         pkgdata sits in ``tmp-<mc>`` beside the primary tmpdir, and the RPMs are
-        in the shared primary deploy tree. The recipe file is created only when
-        missing, so the same recipe can also be built in the primary multiconfig.
+        in the shared primary deploy tree. Each runtime file carries ``PKGV`` and
+        ``PKGR``, as oe-core's ``emit_pkgdata`` writes them. The recipe file is
+        created only when missing, so the same recipe can also be built in the
+        primary multiconfig.
         """
         recipe_dir = self.workspace / "sources" / "meta-oe" / "recipes" / name
         recipe_dir.mkdir(parents=True, exist_ok=True)
@@ -140,8 +144,10 @@ class World:
         (arch_dir / "runtime").mkdir(parents=True, exist_ok=True)
         (arch_dir / name).write_text(f"PACKAGES: {' '.join(packages)}\n")
         for pkg, rpm_name in packages.items():
-            (arch_dir / "runtime" / pkg).write_text(f"PKG:{pkg}: {rpm_name}\nPKGE: 0\n")
-            make_rpm(self.deploy, "core2_64", rpm_name, version=version, mtime=2_000_000)
+            (arch_dir / "runtime" / pkg).write_text(
+                f"PN: {name}\nPKGV: {version}\nPKGR: {release}\nPKG:{pkg}: {rpm_name}\nPKGE: 0\n"
+            )
+            make_rpm(self.deploy, "core2_64", rpm_name, version=version, release=release, mtime=2_000_000)
         os.utime(self.deploy / "avocado-repo.map", (3_000_000, 3_000_000))
         return mc_tmpdir
 

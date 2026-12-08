@@ -435,7 +435,7 @@ def _files(
         pkgdata = {r: refresh.read_recipe_pkgdata(tmpdir, r) for r in recipes}
         own_names = frozenset(n for pd in pkgdata.values() for n in pd.packages)
         stale = refresh.stale_map_message(rpm_dir, own_names, _before_run(rpm_dir, run_start))
-        rpms = refresh.rpm_files(rpm_dir)
+        rpms = refresh.pin_recipe_rpms(rpm_dir, refresh.rpm_files(rpm_dir), recipes, pkgdata)
     except OSError as exc:
         raise DescribeError(f"could not read the build output under {deploy_root}: {exc}") from exc
     except refresh.RefreshFailedError as exc:
