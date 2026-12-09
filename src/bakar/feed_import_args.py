@@ -19,6 +19,7 @@ _REPO_ROOT = "target"
 _REPO_SUFFIX = "-ext"
 _REPO_FORM = f"{_REPO_ROOT}/<machine>{_REPO_SUFFIX}"
 _LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 class ImportRefused(Exception):  # noqa: N818 - the name is the import's specified error type
@@ -36,6 +37,20 @@ def validate_repo(repo: str) -> str:
     if len(segments) != 2 or segments[0] != _REPO_ROOT or not segments[1].endswith(_REPO_SUFFIX) or not machine:
         raise ImportRefused(f"repository path {repo!r} is not of the accepted form {_REPO_FORM}")
     return repo
+
+
+def validate_segment(value: str, *, what: str) -> str:
+    """Return ``value`` when it is one safe directory name, such as a release or a channel.
+
+    Both are joined onto the feed root, so a ``/``, an absolute path or a ``..`` would
+    send the import outside it.
+    """
+    if not _SEGMENT_RE.fullmatch(value):
+        raise ImportRefused(
+            f"{what} {value!r} must be one directory name starting with a letter or digit "
+            "and holding only letters, digits, '.', '_' and '-'"
+        )
+    return value
 
 
 def resolve_label(source_dir: Path, label: str | None) -> str:

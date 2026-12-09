@@ -100,6 +100,8 @@ def test_refusals_leave_feed_root_untouched(tmp_path, render) -> None:
         _request(tmp_path, good.path, repo="target/bad"),
         _request(tmp_path, good.path, label="bad label!"),
         _request(tmp_path, good.path, stage_root=tmp_path / "feed" / "stage"),
+        _request(tmp_path, good.path, release="../.."),
+        _request(tmp_path, good.path, channel=str(tmp_path / "elsewhere")),
         _request(tmp_path, stray.path),
         _request(tmp_path, corrupt.path),
     ]

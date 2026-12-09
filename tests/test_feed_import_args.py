@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from bakar.feed_import_args import ImportRefused, resolve_label, validate_repo
+from bakar.feed_import_args import ImportRefused, resolve_label, validate_repo, validate_segment
 
 
 def test_validate_repo_accepts_target_machine_ext() -> None:
@@ -46,6 +46,17 @@ def test_resolve_label_names_the_real_directory_for_dot_and_dotdot(
     assert resolve_label(Path("."), None) == "rpm-set"
     assert resolve_label(Path("../rpm-set/."), None) == "rpm-set"
     assert resolve_label(here / "..", None) == tmp_path.name
+
+
+@pytest.mark.parametrize("value", ["2026", "private", "next-1.2", "a_b"])
+def test_validate_segment_accepts_one_directory_name(value: str) -> None:
+    assert validate_segment(value, what="channel") == value
+
+
+@pytest.mark.parametrize("value", ["", ".", "..", "../..", "/tmp/x", "a/b", "a\\b", "a\x00b", ".hidden", "a b"])
+def test_validate_segment_refuses_anything_that_could_leave_the_feed_root(value: str) -> None:
+    with pytest.raises(ImportRefused, match="release"):
+        validate_segment(value, what="release")
 
 
 @pytest.mark.parametrize("label", ["", "a" * 65, "a b", "a/b"])

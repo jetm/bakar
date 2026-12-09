@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bakar import feed, feed_retention
-from bakar.feed_import_args import ImportRefused, resolve_label, validate_repo
+from bakar.feed_import_args import ImportRefused, resolve_label, validate_repo, validate_segment
 from bakar.feed_import_guard import check_ownership, write_marker
 from bakar.feed_import_source import read_listing, scan_source, stage_rpms
 
@@ -62,7 +62,9 @@ def import_directory(request: ImportRequest) -> ImportResult:
     label = resolve_label(request.source_dir, request.label)
     if _is_inside(request.stage_root, request.feed_root):
         raise ImportRefused(f"stage root {request.stage_root} is inside the feed root {request.feed_root}")
-    channel_dir = feed.channel_root(request.feed_root, release=request.release, channel=request.channel)
+    release = validate_segment(request.release, what="release")
+    channel = validate_segment(request.channel, what="channel")
+    channel_dir = feed.channel_root(request.feed_root, release=release, channel=channel)
     check_ownership(channel_dir, repo)
     listing = read_listing(request.source_dir)
     scan_source(request.source_dir, listing)
