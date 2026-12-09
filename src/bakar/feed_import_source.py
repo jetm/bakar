@@ -9,8 +9,11 @@ an :class:`~bakar.feed_import_args.ImportRefused` naming the directory or RPM.
 from __future__ import annotations
 
 import io
+import os
+import re
 import stat
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bakar import feed_mirror_meta
@@ -18,12 +21,15 @@ from bakar.feed_import_args import ImportRefused
 from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Sequence
 
 REPOMD_MAX_BYTES = 16 * 1024 * 1024
 PRIMARY_MAX_BYTES = 64 * 1024 * 1024
 _LISTING_CHECKSUM = "sha256"
 _RPM_SUFFIX = ".rpm"
+SUMS_NAME = "SHA256SUMS"
+SUMS_MAX_BYTES = 1024 * 1024
+_SUMS_LINE = re.compile(r"([0-9a-fA-F]{64}) [ *](.+)")
 _FORBIDDEN_HREF_CHARS = ("/", "\\", "\x00", ":")
 
 
@@ -104,3 +110,69 @@ def read_listing(source_dir: Path) -> tuple[ListedRpm, ...]:
     if not listed:
         raise ImportRefused(f"{source_dir}: the primary listing names no packages")
     return tuple(listed)
+
+
+def _is_rpm_name(name: str) -> bool:
+    return name.lower().endswith(_RPM_SUFFIX)
+
+
+def _scan_tree(source_dir: Path, listed: set[str]) -> None:
+    """Refuse a symlinked ``.rpm`` anywhere, and any ``.rpm`` file that is not a listed top-level name."""
+    for dirpath, dirnames, filenames in os.walk(source_dir, followlinks=False):
+        here = Path(dirpath)
+        for name in dirnames:
+            if _is_rpm_name(name) and (here / name).is_symlink():
+                raise ImportRefused(f"{source_dir}: {(here / name).relative_to(source_dir)} is a symbolic link")
+        for name in filenames:
+            if not _is_rpm_name(name):
+                continue
+            path = here / name
+            rel = path.relative_to(source_dir)
+            if path.is_symlink():
+                raise ImportRefused(f"{source_dir}: {rel} is a symbolic link")
+            if here != source_dir or name not in listed:
+                raise ImportRefused(f"{source_dir}: {rel} is an rpm the package listing does not name")
+
+
+def _check_listed_files(source_dir: Path, listing: Sequence[ListedRpm]) -> None:
+    for rpm in listing:
+        try:
+            info = os.lstat(source_dir / rpm.name)
+        except OSError as exc:
+            raise ImportRefused(f"{source_dir}: cannot read {rpm.name}: {exc.strerror or exc}") from None
+        if stat.S_ISLNK(info.st_mode):
+            raise ImportRefused(f"{source_dir}: {rpm.name} is a symbolic link")
+        if not stat.S_ISREG(info.st_mode):
+            raise ImportRefused(f"{source_dir}: {rpm.name} is not a regular file")
+
+
+def _check_sums(source_dir: Path, listing: Sequence[ListedRpm]) -> None:
+    """Cross-check ``SHA256SUMS`` against the listed digests without hashing any file."""
+    path = source_dir / SUMS_NAME
+    if not os.path.lexists(path):
+        return
+    data = _read_regular(path, limit=SUMS_MAX_BYTES, what=SUMS_NAME, source_dir=source_dir)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ImportRefused(f"{source_dir}: {SUMS_NAME} is not valid UTF-8") from None
+    by_name = {rpm.name: rpm for rpm in listing}
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        match = _SUMS_LINE.fullmatch(line)
+        if match is None:
+            raise ImportRefused(f"{source_dir}: {SUMS_NAME} line {number} is malformed: {line!r}")
+        digest, name = match.group(1).lower(), match.group(2)
+        rpm = by_name.get(name)
+        if rpm is None:
+            raise ImportRefused(f"{source_dir}: {SUMS_NAME} line {number} names {name!r}, which is not a listed rpm")
+        if digest != rpm.sha256:
+            raise ImportRefused(f"{source_dir}: {SUMS_NAME} digest for {name} differs from the package listing")
+
+
+def scan_source(source_dir: Path, listing: Sequence[ListedRpm]) -> None:
+    """Refuse a source tree holding unlisted or symlinked RPMs, or a ``SHA256SUMS`` that contradicts the listing."""
+    _scan_tree(source_dir, {rpm.name for rpm in listing})
+    _check_listed_files(source_dir, listing)
+    _check_sums(source_dir, listing)
