@@ -1,0 +1,47 @@
+"""Argument checks and the single error type for ``bakar feed import``.
+
+Every import module raises :class:`ImportRefused` for an expected failure, so the
+command can print one line and exit without a traceback. The repository path
+reuses the mirror's confinement checks and only adds the form an import accepts.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from bakar.feed_mirror_paths import UnsafePathError, validate_repo_path
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_REPO_ROOT = "target"
+_REPO_SUFFIX = "-ext"
+_REPO_FORM = f"{_REPO_ROOT}/<machine>{_REPO_SUFFIX}"
+_LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+class ImportRefused(Exception):  # noqa: N818 - the name is the import's specified error type
+    """An import cannot proceed; the message is the one-line reason."""
+
+
+def validate_repo(repo: str) -> str:
+    """Return ``repo`` when it is a safe path of the form ``target/<machine>-ext``."""
+    try:
+        validate_repo_path(repo, origin="operator")
+    except UnsafePathError as exc:
+        raise ImportRefused(str(exc)) from exc
+    segments = repo.split("/")
+    machine = segments[1][: -len(_REPO_SUFFIX)] if len(segments) == 2 else ""
+    if len(segments) != 2 or segments[0] != _REPO_ROOT or not segments[1].endswith(_REPO_SUFFIX) or not machine:
+        raise ImportRefused(f"repository path {repo!r} is not of the accepted form {_REPO_FORM}")
+    return repo
+
+
+def resolve_label(source_dir: Path, label: str | None) -> str:
+    """Return ``label``, or the source directory's name when none was given."""
+    # Resolved so `.`, `..` and a trailing slash name the real directory, not an empty or `..` label.
+    value = source_dir.resolve().name if label is None else label
+    if not _LABEL_RE.fullmatch(value):
+        raise ImportRefused(f"label {value!r} must be 1-64 characters from A-Z a-z 0-9 . _ -; pass a label option")
+    return value
