@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-09
+
+### Added
+
+- Added `mc:<name>:<recipe>` support to `bakar feed refresh` (local and `--from`) for recipes built in an alternate BitBake multiconfig. The refresh reads that recipe's package names and stamps from `tmp-<name>` beside the primary TMPDIR, and still takes the RPMs from the primary deploy tree. A missing multiconfig tree or recipe file is refused with an error naming the multiconfig and the directory. `recipe-map.json` uses the bare recipe name, and `delta.json` keeps the `mc:` form so the record shows which multiconfig was published. A plain recipe name still reads the primary multiconfig
+- Made `mc:` refreshes pick each package's RPM by the recipe's own version-release instead of the newest file with that name, so a kernel from an alternate multiconfig no longer publishes another kernel's files from the shared deploy tree. When a package has files but none at the expected version-release, the refresh is refused naming the package, the expected version-release and what it found. Two recipes in one refresh that would publish different files under the same package name are also refused. Plain recipes still publish the newest file
+
 ### Fixed
 
 - Fixed `bakar feed refresh --recipe NAME` (local and `--from`) refusing a recipe that was built only as `nativesdk-NAME`, which a `BBCLASSEXTEND = "native nativesdk"` recipe such as `stone` is when its target form was never built. When no pkgdata exists under `NAME`, the refresh now reads `nativesdk-NAME` and publishes its `nativesdk-NAME*` packages from their own architecture directory; `recipe-map.json` and `delta.json` keep the recipe name `NAME` and list the `nativesdk-` package names. A recipe with its own pkgdata is unchanged
@@ -1189,7 +1196,8 @@ repos in the `bbsetup` kas translation now emit only the SHA, omitting the branc
 - `bakar triage` post-mortem with keyed failure-pattern suggestions.
 - Vendor config layer at `~/.config/bakar/vendors.toml` for custom board families.
 
-[Unreleased]: https://github.com/jetm/bakar/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/jetm/bakar/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/jetm/bakar/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/jetm/bakar/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/jetm/bakar/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/jetm/bakar/compare/v0.40.0...v0.41.0
