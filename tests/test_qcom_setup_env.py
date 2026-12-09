@@ -28,6 +28,7 @@ from bakar.config import (
     DEFAULT_QCOM_REPO_URL,
     BuildConfig,
 )
+from bakar.observability import RunLogger
 from bakar.steps import qcom_setup_env as qcom_setup_env_step
 
 if TYPE_CHECKING:
@@ -77,7 +78,7 @@ class _Recorder:
         return str(argv[2])
 
 
-class _FakeLogger:
+class _FakeLogger(RunLogger):
     def __init__(self) -> None:
         self.events: list[tuple[str, str, dict]] = []
 
@@ -138,7 +139,7 @@ def test_qcom_setup_env_sources_buildtools_before_setup_environment(
     recorder = _Recorder(side_effect=_drop_bblayers(cfg))
     monkeypatch.setattr(qcom_setup_env_step.subprocess, "run", recorder)
 
-    qcom_setup_env_step.run(cfg, log)  # ty: ignore[invalid-argument-type]
+    qcom_setup_env_step.run(cfg, log)
 
     assert len(recorder.calls) == 1, f"expected one subprocess.run call, got {recorder.calls!r}"
     cmd = recorder.bash_command
@@ -166,7 +167,7 @@ def test_qcom_setup_env_absent_buildtools_proceeds_without_sourcing(
     recorder = _Recorder(side_effect=_drop_bblayers(cfg))
     monkeypatch.setattr(qcom_setup_env_step.subprocess, "run", recorder)
 
-    qcom_setup_env_step.run(cfg, log)  # ty: ignore[invalid-argument-type]
+    qcom_setup_env_step.run(cfg, log)
 
     assert len(recorder.calls) == 1
     cmd = recorder.bash_command
@@ -199,7 +200,7 @@ def test_qcom_setup_env_runtimeerror_checks_build_distro_location(
     monkeypatch.setattr(qcom_setup_env_step.subprocess, "run", recorder)
 
     with pytest.raises(RuntimeError) as exc_info:
-        qcom_setup_env_step.run(cfg, log)  # ty: ignore[invalid-argument-type]
+        qcom_setup_env_step.run(cfg, log)
 
     assert "bblayers.conf" in str(exc_info.value)
     assert str(cfg.bblayers_conf).endswith("build-qcom-wayland/conf/bblayers.conf")

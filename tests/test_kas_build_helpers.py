@@ -610,15 +610,15 @@ def test_clear_stale_bitbake_locks_live_bitbake_pid_leaves_lock(tmp_path: Path) 
     real_read_bytes = type(lock).read_bytes
     real_exists = type(lock).exists
 
-    def fake_exists(self: object) -> bool:
+    def fake_exists(self: Path) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # ty: ignore[invalid-argument-type]
+        return real_exists(self)
 
-    def fake_read_bytes(self: object) -> bytes:
+    def fake_read_bytes(self: Path) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
+        return real_read_bytes(self)
 
     # Activity beyond the bare server PID (a worker) - genuine held-locally.
     active_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234, 1235}))
@@ -650,15 +650,15 @@ def test_clear_stale_bitbake_locks_live_non_bitbake_pid_removes_lock(tmp_path: P
     real_read_bytes = type(lock).read_bytes
     real_exists = type(lock).exists
 
-    def fake_exists(self: object) -> bool:
+    def fake_exists(self: Path) -> bool:
         if str(self) == "/proc/4321/cmdline":
             return True
-        return real_exists(self)  # ty: ignore[invalid-argument-type]
+        return real_exists(self)
 
-    def fake_read_bytes(self: object) -> bytes:
+    def fake_read_bytes(self: Path) -> bytes:
         if str(self) == "/proc/4321/cmdline":
             return b"vim\x00/etc/hosts\x00"
-        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
+        return real_read_bytes(self)
 
     with (
         patch("bakar.steps.kas_build.os.kill", return_value=None),
@@ -789,15 +789,15 @@ def test_clear_stale_bitbake_locks_local_marker_live_pid_refuses_held_locally(
     real_read_bytes = type(lock).read_bytes
     real_exists = type(lock).exists
 
-    def fake_exists(self: object) -> bool:
+    def fake_exists(self: Path) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # ty: ignore[invalid-argument-type]
+        return real_exists(self)
 
-    def fake_read_bytes(self: object) -> bytes:
+    def fake_read_bytes(self: Path) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
+        return real_read_bytes(self)
 
     # Activity beyond the bare server PID (a worker) - genuine held-locally.
     active_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234, 1235}))
@@ -836,15 +836,15 @@ def test_clear_stale_bitbake_locks_local_marker_idle_pid_not_refused(
     real_read_bytes = type(lock).read_bytes
     real_exists = type(lock).exists
 
-    def fake_exists(self: object) -> bool:
+    def fake_exists(self: Path) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # ty: ignore[invalid-argument-type]
+        return real_exists(self)
 
-    def fake_read_bytes(self: object) -> bytes:
+    def fake_read_bytes(self: Path) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
+        return real_read_bytes(self)
 
     # Only the bare server PID - no worker/client descendants.
     idle_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234}))
@@ -897,15 +897,15 @@ def test_clear_stale_bitbake_locks_no_marker_lock_present_live_bitbake_confirmed
     real_read_bytes = type(lock).read_bytes
     real_exists = type(lock).exists
 
-    def fake_exists(self: object) -> bool:
+    def fake_exists(self: Path) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # ty: ignore[invalid-argument-type]
+        return real_exists(self)
 
-    def fake_read_bytes(self: object) -> bytes:
+    def fake_read_bytes(self: Path) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
+        return real_read_bytes(self)
 
     # Activity beyond the bare server PID (a worker) - genuine held-locally.
     active_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234, 1235}))
@@ -941,15 +941,15 @@ def test_clear_stale_bitbake_locks_no_marker_lock_present_idle_bitbake_confirmed
     real_read_bytes = type(lock).read_bytes
     real_exists = type(lock).exists
 
-    def fake_exists(self: object) -> bool:
+    def fake_exists(self: Path) -> bool:
         if str(self) == "/proc/1234/cmdline":
             return True
-        return real_exists(self)  # ty: ignore[invalid-argument-type]
+        return real_exists(self)
 
-    def fake_read_bytes(self: object) -> bytes:
+    def fake_read_bytes(self: Path) -> bytes:
         if str(self) == "/proc/1234/cmdline":
             return b"bitbake-server\x00--server-only\x00"
-        return real_read_bytes(self)  # ty: ignore[invalid-argument-type]
+        return real_read_bytes(self)
 
     # Only the bare server PID - no worker/client descendants.
     idle_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234}))

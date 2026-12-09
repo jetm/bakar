@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 
-def _result(tmp_path: Path, repos: tuple[str, ...] = ("target/qemux86-64", "sdk/qemux86-64")) -> SimpleNamespace:
+def _result(tmp_path: Path, repos: tuple[str, ...] = ("target/qemux86-64", "sdk/qemux86-64")) -> Any:
     channel_dir = tmp_path / "delta" / "2026" / "edge"
     for root in repos:
         rpm = channel_dir / root / "Packages" / "htop-3.5.0-r0.1.core2_64.rpm"
@@ -26,7 +26,7 @@ def _result(tmp_path: Path, repos: tuple[str, ...] = ("target/qemux86-64", "sdk/
     return SimpleNamespace(channel_dir=channel_dir, sync={"repos": list(repos)}, recipes=("htop",))
 
 
-def _req(tmp_path: Path) -> SimpleNamespace:
+def _req(tmp_path: Path) -> Any:
     return SimpleNamespace(delta_root=tmp_path / "delta", release="2026", channel="edge")
 
 
@@ -72,7 +72,7 @@ def test_defaults_are_loopback_8080(tmp_path: Path) -> None:
 
 
 def test_stanza_on_stdout_commands_and_notes_on_stderr(tmp_path: Path, spy: Spy, capsys: pytest.CaptureFixture) -> None:
-    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path))  # ty: ignore[invalid-argument-type]
+    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path))
     cap = capsys.readouterr()
     assert rc == 0
     assert cap.out.startswith("repos:\n")
@@ -91,20 +91,20 @@ def test_empty_repository_is_not_listed(tmp_path: Path, spy: Spy, capsys: pytest
     res = _result(tmp_path, repos=("target/qemux86-64",))
     (tmp_path / "delta" / "2026" / "edge" / "sdk" / "qemux86-64").mkdir(parents=True)
     res.sync["repos"].append("sdk/qemux86-64")
-    out.present_refresh(_req(tmp_path), res, _opts(tmp_path))  # ty: ignore[invalid-argument-type]
+    out.present_refresh(_req(tmp_path), res, _opts(tmp_path))
     cap = capsys.readouterr()
     assert "bakar-delta-sdk-qemux86-64" not in cap.out
     assert "bakar-delta-target-qemux86-64" in cap.out
 
 
 def test_no_serve_option_starts_no_server(tmp_path: Path, spy: Spy) -> None:
-    out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path))  # ty: ignore[invalid-argument-type]
+    out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path))
     assert spy.serve_calls == []
 
 
 def test_serve_binds_requested_address(tmp_path: Path, spy: Spy, capsys: pytest.CaptureFixture) -> None:
     opts = _opts(tmp_path, serve=True, bind="127.0.0.2", port=9191)
-    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), opts)  # ty: ignore[invalid-argument-type]
+    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), opts)
     assert rc == 0
     assert spy.serve_calls == [(tmp_path / "delta", 9191, "127.0.0.2")]
     cap = capsys.readouterr()
@@ -112,13 +112,13 @@ def test_serve_binds_requested_address(tmp_path: Path, spy: Spy, capsys: pytest.
 
 
 def test_serve_defaults_bind_loopback_8080(tmp_path: Path, spy: Spy) -> None:
-    out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path, serve=True))  # ty: ignore[invalid-argument-type]
+    out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path, serve=True))
     assert spy.serve_calls == [(tmp_path / "delta", 8080, "127.0.0.1")]
 
 
 def test_advertise_overrides_url_host_not_bind(tmp_path: Path, spy: Spy, capsys: pytest.CaptureFixture) -> None:
     opts = _opts(tmp_path, serve=True, advertise="192.0.2.7")
-    out.present_refresh(_req(tmp_path), _result(tmp_path), opts)  # ty: ignore[invalid-argument-type]
+    out.present_refresh(_req(tmp_path), _result(tmp_path), opts)
     cap = capsys.readouterr()
     assert spy.serve_calls[0][2] == "127.0.0.1"
     assert "url: http://192.0.2.7:8080/2026/edge/target/qemux86-64" in cap.out
@@ -131,7 +131,7 @@ def test_serve_failure_exits_nonzero_and_advertises_nothing(
 ) -> None:
     s = Spy(pid=None)
     monkeypatch.setattr(out, "start_serving", s.start_serving)
-    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path, serve=True))  # ty: ignore[invalid-argument-type]
+    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path, serve=True))
     cap = capsys.readouterr()
     assert rc == 1
     assert "url:" not in cap.out
@@ -151,19 +151,19 @@ def test_check_port_refuses_taken_port_only_when_serving(tmp_path: Path, monkeyp
 
 def test_ipv6_advertise_is_bracketed(tmp_path: Path, spy: Spy, capsys: pytest.CaptureFixture) -> None:
     opts = _opts(tmp_path, serve=True, bind="::1")
-    out.present_refresh(_req(tmp_path), _result(tmp_path), opts)  # ty: ignore[invalid-argument-type]
+    out.present_refresh(_req(tmp_path), _result(tmp_path), opts)
     assert "url: http://[::1]:8080/2026/edge/target/qemux86-64" in capsys.readouterr().out
 
 
 def test_ipv6_advertise_literal_is_bracketed(tmp_path: Path, spy: Spy, capsys: pytest.CaptureFixture) -> None:
     opts = _opts(tmp_path, serve=True, advertise="2001:db8::7")
-    out.present_refresh(_req(tmp_path), _result(tmp_path), opts)  # ty: ignore[invalid-argument-type]
+    out.present_refresh(_req(tmp_path), _result(tmp_path), opts)
     assert "url: http://[2001:db8::7]:8080/2026/edge/target/qemux86-64" in capsys.readouterr().out
 
 
 def test_hostname_advertise_is_not_bracketed(tmp_path: Path, spy: Spy, capsys: pytest.CaptureFixture) -> None:
     opts = _opts(tmp_path, serve=True, advertise="builder.example")
-    out.present_refresh(_req(tmp_path), _result(tmp_path), opts)  # ty: ignore[invalid-argument-type]
+    out.present_refresh(_req(tmp_path), _result(tmp_path), opts)
     assert "url: http://builder.example:8080/2026/edge/target/qemux86-64" in capsys.readouterr().out
 
 
@@ -171,7 +171,7 @@ def test_host_port_advertise_is_rejected_before_serving(
     tmp_path: Path, spy: Spy, capsys: pytest.CaptureFixture
 ) -> None:
     opts = _opts(tmp_path, serve=True, advertise="myhost:9000")
-    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), opts)  # ty: ignore[invalid-argument-type]
+    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), opts)
     cap = capsys.readouterr()
     assert rc == 1
     assert spy.serve_calls == []
@@ -182,7 +182,7 @@ def test_host_port_advertise_is_rejected_before_serving(
 def test_run_avocado_off_runs_nothing(tmp_path: Path, spy: Spy, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[Path] = []
     monkeypatch.setattr(out, "run_avocado_commands", lambda p: calls.append(p) or AvocadoRunResult(ok=True))
-    out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path))  # ty: ignore[invalid-argument-type]
+    out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path))
     assert calls == []
 
 
@@ -190,7 +190,7 @@ def test_run_avocado_runs_in_project_dir(tmp_path: Path, spy: Spy, monkeypatch: 
     calls: list[Path] = []
     monkeypatch.setattr(out, "run_avocado_commands", lambda p: calls.append(p) or AvocadoRunResult(ok=True))
     opts = _opts(tmp_path, run_avocado=True)
-    assert out.present_refresh(_req(tmp_path), _result(tmp_path), opts) == 0  # ty: ignore[invalid-argument-type]
+    assert out.present_refresh(_req(tmp_path), _result(tmp_path), opts) == 0
     assert calls == [opts.project_dir]
 
 
@@ -200,7 +200,7 @@ def test_run_avocado_failure_names_command(
     monkeypatch.setattr(
         out, "run_avocado_commands", lambda p: AvocadoRunResult(ok=False, failed_command="install", returncode=3)
     )
-    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path, run_avocado=True))  # ty: ignore[invalid-argument-type]
+    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path, run_avocado=True))
     assert rc == 1
     assert "avocado install" in capsys.readouterr().err
 
@@ -213,7 +213,7 @@ def test_run_avocado_timeout_is_reported(
         "run_avocado_commands",
         lambda p: AvocadoRunResult(ok=False, failed_command="build", returncode=-15, timed_out=True),
     )
-    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path, run_avocado=True))  # ty: ignore[invalid-argument-type]
+    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path, run_avocado=True))
     assert rc == 1
     assert "timed out" in capsys.readouterr().err
 
@@ -224,7 +224,7 @@ def test_serve_failure_skips_avocado_run(tmp_path: Path, monkeypatch: pytest.Mon
     calls: list[Path] = []
     monkeypatch.setattr(out, "run_avocado_commands", lambda p: calls.append(p) or AvocadoRunResult(ok=True))
     opts = _opts(tmp_path, serve=True, run_avocado=True)
-    assert out.present_refresh(_req(tmp_path), _result(tmp_path), opts) == 1  # ty: ignore[invalid-argument-type]
+    assert out.present_refresh(_req(tmp_path), _result(tmp_path), opts) == 1
     assert calls == []
 
 
@@ -266,7 +266,7 @@ def test_preflight_clean_does_not_block(tmp_path: Path, monkeypatch: pytest.Monk
     assert out.preflight_blocks(scripts=tmp_path, roots=None, release="2026", channel="edge") is False
 
 
-def _pooled_result(tmp_path: Path, repos: tuple[str, ...], *, packages: int = 5) -> SimpleNamespace:
+def _pooled_result(tmp_path: Path, repos: tuple[str, ...], *, packages: int = 5) -> Any:
     """The shape ``render-pool-local`` publishes: repodata only, RPMs in ``_pkgs``."""
     import gzip
 
@@ -320,7 +320,7 @@ def test_pooled_delta_prints_stanza_and_commands_and_skips_empty_roots(
 ) -> None:
     result = _pooled_result(tmp_path, ("target/qemux86-64", "empty/none"))
 
-    rc = out.present_refresh(_req(tmp_path), result, _opts(tmp_path))  # ty: ignore[invalid-argument-type]
+    rc = out.present_refresh(_req(tmp_path), result, _opts(tmp_path))
 
     cap = capsys.readouterr()
     assert rc == 0
@@ -333,7 +333,7 @@ def test_pooled_delta_prints_stanza_and_commands_and_skips_empty_roots(
 def test_target_roots_list_the_ext_and_initramfs_stages_and_sdk_roots_only_sdk(
     tmp_path: Path, spy: Spy, capsys: pytest.CaptureFixture
 ) -> None:
-    out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path))  # ty: ignore[invalid-argument-type]
+    out.present_refresh(_req(tmp_path), _result(tmp_path), _opts(tmp_path))
     stanza = capsys.readouterr().out
 
     assert "path: ../delta/2026/edge/target/qemux86-64\n    stages: [rootfs, runtime, ext, initramfs]\n" in stanza

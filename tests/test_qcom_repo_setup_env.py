@@ -24,6 +24,7 @@ from bakar.config import (
     DEFAULT_QCOM_REPO_URL,
     BuildConfig,
 )
+from bakar.observability import RunLogger
 from bakar.steps import qcom_setup_env as qcom_setup_env_step
 from bakar.steps import repo as repo_step
 
@@ -94,7 +95,7 @@ class _Recorder:
         return flat
 
 
-class _FakeLogger:
+class _FakeLogger(RunLogger):
     def __init__(self) -> None:
         self.events: list[tuple[str, str, dict]] = []
 
@@ -130,7 +131,7 @@ def test_qcom_repo_init_omits_config_name(
     recorder = _Recorder(returncode=0)
     monkeypatch.setattr(repo_step.subprocess, "run", recorder)
 
-    repo_step.init_and_sync(cfg, log, force_init=True)  # ty: ignore[invalid-argument-type]
+    repo_step.init_and_sync(cfg, log, force_init=True)
 
     argv_subcmds = [call[0][0][1] for call in recorder.calls]
     assert argv_subcmds == ["init", "sync"], f"unexpected subcommand order: {argv_subcmds!r}"
@@ -155,7 +156,7 @@ def test_qcom_repo_uses_qcom_subdir(
     recorder = _Recorder(returncode=0)
     monkeypatch.setattr(repo_step.subprocess, "run", recorder)
 
-    repo_step.init_and_sync(cfg, log, force_init=False)  # ty: ignore[invalid-argument-type]
+    repo_step.init_and_sync(cfg, log, force_init=False)
 
     # Only sync fires (`.repo/` exists, no force); it must run under qcom/.
     assert len(recorder.calls) == 1, f"expected sync-only, got {recorder.calls!r}"
@@ -180,7 +181,7 @@ def test_qcom_repo_sync_wipes_existing_build_conf(
     recorder = _Recorder(returncode=0)
     monkeypatch.setattr(repo_step.subprocess, "run", recorder)
 
-    repo_step.init_and_sync(cfg, log, force_init=False)  # ty: ignore[invalid-argument-type]
+    repo_step.init_and_sync(cfg, log, force_init=False)
 
     assert not build_conf.exists(), "expected qcom build/conf/ wiped, but it survived"
 
@@ -198,7 +199,7 @@ def test_nxp_repo_init_still_includes_config_name(
     recorder = _Recorder(returncode=0)
     monkeypatch.setattr(repo_step.subprocess, "run", recorder)
 
-    repo_step.init_and_sync(cfg, log, force_init=True)  # ty: ignore[invalid-argument-type]
+    repo_step.init_and_sync(cfg, log, force_init=True)
 
     init_argv = recorder.calls[0][0][0]
     assert "--config-name" in init_argv, f"NXP init must keep --config-name: {init_argv!r}"
@@ -226,7 +227,7 @@ def test_qcom_setup_env_missing_script_raises_filenotfound(
     monkeypatch.setattr(qcom_setup_env_step.subprocess, "run", recorder)
 
     with pytest.raises(FileNotFoundError) as exc_info:
-        qcom_setup_env_step.run(cfg, log)  # ty: ignore[invalid-argument-type]
+        qcom_setup_env_step.run(cfg, log)
 
     assert "setup-environment" in str(exc_info.value), (
         f"FileNotFoundError should reference the missing script, got: {exc_info.value!s}"
@@ -259,7 +260,7 @@ def test_qcom_setup_env_success_sets_qli_env(
     recorder = _Recorder(side_effect=_drop_bblayers, returncode=0)
     monkeypatch.setattr(qcom_setup_env_step.subprocess, "run", recorder)
 
-    qcom_setup_env_step.run(cfg, log)  # ty: ignore[invalid-argument-type]
+    qcom_setup_env_step.run(cfg, log)
 
     assert len(recorder.calls) == 1, f"expected exactly one subprocess.run call, got {len(recorder.calls)}"
     argv = recorder.calls[0][0][0]
@@ -292,7 +293,7 @@ def test_qcom_setup_env_missing_bblayers_after_success_raises_runtimeerror(
     monkeypatch.setattr(qcom_setup_env_step.subprocess, "run", recorder)
 
     with pytest.raises(RuntimeError) as exc_info:
-        qcom_setup_env_step.run(cfg, log)  # ty: ignore[invalid-argument-type]
+        qcom_setup_env_step.run(cfg, log)
 
     assert "bblayers.conf" in str(exc_info.value), (
         f"RuntimeError should reference bblayers.conf, got: {exc_info.value!s}"

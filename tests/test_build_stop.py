@@ -1442,7 +1442,7 @@ def test_stop_container_wait_ctx_sets_only_the_none_field_passed(
     assert field in none_fields, f"{field} is not a None-defaulting field of _WaitCtx"
     assert neighbour in none_fields, f"{neighbour} is not a None-defaulting field of _WaitCtx"
 
-    values = {
+    values: dict[str, Any] = {
         "run_dir": _make_run_dir(tmp_path),
         "console_out": Console(record=True, width=100),
     }
@@ -1451,7 +1451,7 @@ def test_stop_container_wait_ctx_sets_only_the_none_field_passed(
     build_stop._stop_container(
         "podman",
         "cid123",
-        build_stop._ContainerStopPlan(force=False, term_secs=7, **{field: values[field]}),  # ty: ignore[invalid-argument-type]
+        build_stop._ContainerStopPlan(force=False, term_secs=7, **{field: values[field]}),
     )
 
     assert len(captured) == 1, f"expected one ctx, got {len(captured)}"

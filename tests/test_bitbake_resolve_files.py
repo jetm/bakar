@@ -172,15 +172,17 @@ def test_command_shape():
     assert "-r" in runner.command
     assert "FILE" in runner.command
     assert "bitbake-getvar" in runner.command
-    assert runner.capture.env_overrides == {"SHELL": "/bin/bash"}  # ty: ignore[missing-union-attribute]
-    assert runner.capture.isolate_process_group is True  # ty: ignore[missing-union-attribute]
-    assert runner.capture.timeout == GRAPH_CAPTURE_TIMEOUT_S  # ty: ignore[missing-union-attribute]
+    assert runner.capture is not None
+    assert runner.capture.env_overrides == {"SHELL": "/bin/bash"}
+    assert runner.capture.isolate_process_group is True
+    assert runner.capture.timeout == GRAPH_CAPTURE_TIMEOUT_S
 
 
 def test_command_does_not_discard_stderr():
     runner = FakeRunner("")
     _call(runner)
-    assert "/dev/null" not in runner.command  # ty: ignore[unsupported-operator]
+    assert runner.command is not None
+    assert "/dev/null" not in runner.command
 
 
 def _stub_runner(tmp_path, script_body: str):

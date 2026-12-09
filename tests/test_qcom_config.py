@@ -27,6 +27,8 @@ from bakar.config import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from bakar.vendor_config import BspFamily
+
 pytestmark = pytest.mark.unit
 
 
@@ -83,9 +85,9 @@ def test_resolve_qcom_build_dir_name_is_build_distro(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("family", ["nxp", "ti", "generic"])
-def test_resolve_non_qcom_build_dir_name_is_build(tmp_path: Path, family: str) -> None:
+def test_resolve_non_qcom_build_dir_name_is_build(tmp_path: Path, family: BspFamily) -> None:
     (tmp_path / family).mkdir(exist_ok=True)
-    cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family=family))  # ty: ignore[invalid-argument-type]
+    cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family=family))
     assert cfg.build_dir_name == "build"
 
 

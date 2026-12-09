@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import socket
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 
-def _cfg(state_key: Path, bind_host: str | None) -> SimpleNamespace:
+def _cfg(state_key: Path, bind_host: str | None) -> Any:
     return SimpleNamespace(
         use_hashequiv=True,
         hashserv_state_key=state_key,
@@ -55,7 +55,7 @@ def test_pass_for_listener_only_on_bind_host(tmp_path: Path, monkeypatch: pytest
         _write_state(tmp_path, port)
         monkeypatch.setattr(hashserv, "is_running", lambda _key: True)
 
-        result = check_hashserv(_cfg(tmp_path, "127.0.0.2"))  # ty: ignore[invalid-argument-type]
+        result = check_hashserv(_cfg(tmp_path, "127.0.0.2"))
     finally:
         sock.close()
 
@@ -70,7 +70,7 @@ def test_fail_when_daemon_dead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     _write_state(tmp_path, port)
     monkeypatch.setattr(hashserv, "is_running", lambda _key: True)
 
-    result = check_hashserv(_cfg(tmp_path, "127.0.0.2"))  # ty: ignore[invalid-argument-type]
+    result = check_hashserv(_cfg(tmp_path, "127.0.0.2"))
 
     assert result.status == Status.FAIL
     assert f"ws://127.0.0.2:{port}" in result.message
@@ -79,7 +79,7 @@ def test_fail_when_daemon_dead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 def test_fail_when_state_vanishes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hashserv, "is_running", lambda _key: True)
 
-    result = check_hashserv(_cfg(tmp_path, None))  # ty: ignore[invalid-argument-type]
+    result = check_hashserv(_cfg(tmp_path, None))
 
     assert result.status == Status.FAIL
     assert "vanished" in result.message

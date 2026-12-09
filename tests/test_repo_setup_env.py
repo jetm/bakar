@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from bakar.config import BuildConfig
+from bakar.observability import RunLogger
 from bakar.steps import repo as repo_step
 from bakar.steps import setup_env as setup_env_step
 
@@ -80,7 +81,7 @@ class _Recorder:
         return flat
 
 
-class _FakeLogger:
+class _FakeLogger(RunLogger):
     """Minimal stand-in for :class:`bakar.observability.RunLogger`.
 
     The step modules call ``log.step_start`` and ``log.step_ok``; the
@@ -127,7 +128,7 @@ def test_repo_force_init_runs_init_and_sync(
     recorder = _Recorder(returncode=0)
     monkeypatch.setattr(repo_step.subprocess, "run", recorder)
 
-    repo_step.init_and_sync(cfg, log, force_init=True)  # ty: ignore[invalid-argument-type]
+    repo_step.init_and_sync(cfg, log, force_init=True)
 
     tokens = recorder.argv_tokens
     assert "repo" in tokens, f"expected `repo` in recorded argv, got {tokens!r}"
@@ -162,7 +163,7 @@ def test_repo_existing_dir_without_force_skips_init(
     recorder = _Recorder(returncode=0)
     monkeypatch.setattr(repo_step.subprocess, "run", recorder)
 
-    repo_step.init_and_sync(cfg, log, force_init=False)  # ty: ignore[invalid-argument-type]
+    repo_step.init_and_sync(cfg, log, force_init=False)
 
     assert len(recorder.calls) == 1, (
         f"expected exactly one subprocess.run call (sync only), got {len(recorder.calls)}: {recorder.calls!r}"
@@ -191,7 +192,7 @@ def test_repo_missing_dir_runs_init(
     recorder = _Recorder(returncode=0)
     monkeypatch.setattr(repo_step.subprocess, "run", recorder)
 
-    repo_step.init_and_sync(cfg, log, force_init=False)  # ty: ignore[invalid-argument-type]
+    repo_step.init_and_sync(cfg, log, force_init=False)
 
     argv_subcmds = [call[0][0][1] for call in recorder.calls]
     assert argv_subcmds == ["init", "sync"], f"unexpected subcommand order: {argv_subcmds!r}"
@@ -221,7 +222,7 @@ def test_repo_sync_wipes_existing_build_conf(
     recorder = _Recorder(returncode=0)
     monkeypatch.setattr(repo_step.subprocess, "run", recorder)
 
-    repo_step.init_and_sync(cfg, log, force_init=False)  # ty: ignore[invalid-argument-type]
+    repo_step.init_and_sync(cfg, log, force_init=False)
 
     survivors = sorted(build_conf.iterdir()) if build_conf.exists() else "(absent)"
     assert not build_conf.exists(), f"expected build/conf/ wiped, but it survived: {survivors!r}"
@@ -254,7 +255,7 @@ def test_setup_env_missing_script_raises_filenotfound(
     monkeypatch.setattr(setup_env_step.subprocess, "run", recorder)
 
     with pytest.raises(FileNotFoundError) as exc_info:
-        setup_env_step.run(cfg, log)  # ty: ignore[invalid-argument-type]
+        setup_env_step.run(cfg, log)
 
     # The script path should appear in the message so the operator can act on it.
     assert "var-setup-release.sh" in str(exc_info.value), (
@@ -292,7 +293,7 @@ def test_setup_env_success_when_bblayers_written(
     monkeypatch.setattr(setup_env_step.subprocess, "run", recorder)
 
     # Should not raise.
-    setup_env_step.run(cfg, log)  # ty: ignore[invalid-argument-type]
+    setup_env_step.run(cfg, log)
 
     assert len(recorder.calls) == 1, f"expected exactly one subprocess.run call, got {len(recorder.calls)}"
     # The script invocation goes through bash; verify the dispatched argv
@@ -329,7 +330,7 @@ def test_setup_env_missing_bblayers_after_success_raises_runtimeerror(
     monkeypatch.setattr(setup_env_step.subprocess, "run", recorder)
 
     with pytest.raises(RuntimeError) as exc_info:
-        setup_env_step.run(cfg, log)  # ty: ignore[invalid-argument-type]
+        setup_env_step.run(cfg, log)
 
     assert "bblayers.conf" in str(exc_info.value), (
         f"RuntimeError should reference bblayers.conf, got: {exc_info.value!s}"

@@ -196,9 +196,9 @@ def _render(**overrides: Any) -> str:
     """Render one ``_SstateRender`` to a captured console and return the text."""
     buffer = io.StringIO()
     console = Console(file=buffer, width=200, no_color=True, highlight=False)
-    fields = dict(_COUNT_VALUES)
+    fields: dict[str, Any] = dict(_COUNT_VALUES)
     fields.update(overrides)
-    _render_sstate_lines(console, render=_SstateRender(**fields))  # ty: ignore[invalid-argument-type]
+    _render_sstate_lines(console, render=_SstateRender(**fields))
     return buffer.getvalue()
 
 

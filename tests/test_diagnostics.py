@@ -10,7 +10,7 @@ import io
 import json
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -48,6 +48,9 @@ from bakar.diagnostics import (
 )
 from bakar.probes import _build_daemon_report_from_stats
 
+if TYPE_CHECKING:
+    from bakar.vendor_config import BspFamily
+
 pytestmark = pytest.mark.unit
 
 
@@ -70,11 +73,11 @@ def _mock_run(stdout: str, returncode: int = 0):
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr="")
 
 
-def _host_cfg(bsp_family: str = "generic") -> BuildConfig:
+def _host_cfg(bsp_family: BspFamily = "generic") -> BuildConfig:
     """Build a BuildConfig with ``host_mode=True`` for host-build checks."""
     return BuildConfig(
         workspace=Path("/tmp/fake-workspace"),
-        bsp_family=bsp_family,  # ty: ignore[invalid-argument-type]
+        bsp_family=bsp_family,
         machine="qemux86-64",
         distro="poky",
         image="core-image-minimal",

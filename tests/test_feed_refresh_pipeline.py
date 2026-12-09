@@ -40,8 +40,8 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
 
     def fake_sync(_cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: Any) -> dict:
         w.events.append("sync")
-        w.head_only = publish.head_only  # ty: ignore[missing-attribute]
-        w.view_files = sorted(str(p.relative_to(publish.deploy_dir)) for p in publish.deploy_dir.rglob("*.rpm"))  # ty: ignore[missing-attribute]
+        w.head_only = publish.head_only
+        w.view_files = sorted(str(p.relative_to(publish.deploy_dir)) for p in publish.deploy_dir.rglob("*.rpm"))
         chan = feed.channel_root(feed_root, release=publish.release, channel=publish.channel)
         staged = feed.channel_root(stage_root, release=publish.release, channel=publish.channel)
         # Like the real sync: RPMs are staged per repo root, the delta gets the
@@ -63,12 +63,12 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
 
     def fake_createrepo(repo: Path) -> None:
         """Stand-in for createrepo_c: a primary whose hrefs are relative to ``repo``."""
-        w.createrepo_calls.append(repo)  # ty: ignore[missing-attribute]
+        w.createrepo_calls.append(repo)
         hrefs = "".join(f'<location href="{p.relative_to(repo)}"/>' for p in sorted(repo.rglob("*.rpm")))
         (repo / "repodata").mkdir(exist_ok=True)
         (repo / "repodata" / "primary.xml").write_text(hrefs)
 
-    w.createrepo_calls = []  # ty: ignore[missing-attribute]
+    w.createrepo_calls = []
     monkeypatch.setattr(refresh.feed, "sync", fake_sync)
     monkeypatch.setattr(refresh, "_createrepo", fake_createrepo)
     return w
@@ -102,7 +102,7 @@ def test_only_named_recipes_are_staged(world: World) -> None:
 
     world.run()
 
-    assert world.view_files == ["core2_64/htop-1.0-r0.1.core2_64.rpm"]  # ty: ignore[missing-attribute]
+    assert world.view_files == ["core2_64/htop-1.0-r0.1.core2_64.rpm"]
     assert world.build_calls == [["htop"]]
 
 
@@ -125,7 +125,7 @@ def test_unknown_recipe_fails_before_build_and_names_it(world: World) -> None:
     with pytest.raises(refresh.RefreshFailedError, match="nosuch"):
         refresh.run_refresh(
             _with(world, recipes=("htop", "nosuch")),
-            builder=world.builder,  # ty: ignore[invalid-argument-type]
+            builder=world.builder,
         )
     assert world.build_calls == []
     assert not world.req.delta_root.exists()
@@ -163,10 +163,10 @@ def test_guard_refusal_happens_before_build(world: World) -> None:
 def test_default_publish_is_head_only_and_snapshot_option_mints(world: World) -> None:
     world.recipe("htop")
     assert world.run().sync["snapshot"] is None
-    assert world.head_only is True  # ty: ignore[missing-attribute]
+    assert world.head_only is True
     result = world.run(_with(world, snapshot=True))
     assert result.sync["snapshot"] == "snap-x"
-    assert world.head_only is False  # ty: ignore[missing-attribute]
+    assert world.head_only is False
 
 
 def test_manifests_record_entry_and_base(world: World) -> None:
@@ -352,7 +352,7 @@ def test_pr_bump_publishes_only_the_newest_build_of_a_package(world: World) -> N
 
     result = world.run()
 
-    assert world.view_files == ["core2_64/htop-1.0-r1.1.core2_64.rpm"]  # ty: ignore[missing-attribute]
+    assert world.view_files == ["core2_64/htop-1.0-r1.1.core2_64.rpm"]
     assert _delta_rpms(world) == ["htop-1.0-r1.1.core2_64.rpm"]
     (entry,) = result.entries
     assert (entry.pv, entry.pr) == ("1.0", "r1.1")
@@ -464,7 +464,7 @@ def test_unknown_recipe_with_no_bblayers_conf_names_the_unbuilt_directory(world:
     world.cfg.bblayers_conf = world.workspace / "build-x" / "build" / "conf" / "bblayers.conf"
 
     with pytest.raises(refresh.RefreshFailedError, match=r"bblayers\.conf does not exist.*BAKAR_WORKTREE_BUILD_DIR"):
-        refresh.run_refresh(world.req, builder=world.builder, locate_recipe=lambda _c, _r: [])  # ty: ignore[invalid-argument-type]
+        refresh.run_refresh(world.req, builder=world.builder, locate_recipe=lambda _c, _r: [])
 
     assert world.build_calls == []
 
@@ -478,7 +478,7 @@ def test_delta_repositories_are_self_contained_after_a_refresh(world: World) -> 
     assert not (result.channel_dir / "_pkgs").exists(), "no pool outside the repository directories"
     assert not (repo / "repodata" / "pooled-primary.xml.gz").exists(), "the pooled metadata is replaced"
     # Rendered in the fresh sibling, then swapped into place.
-    assert [c.relative_to(world.req.delta_root.with_name("delta.new")) for c in world.createrepo_calls] == [  # ty: ignore[missing-attribute]
+    assert [c.relative_to(world.req.delta_root.with_name("delta.new")) for c in world.createrepo_calls] == [
         repo.relative_to(world.req.delta_root)
     ]
     primary = (repo / "repodata" / "primary.xml").read_text()
@@ -496,7 +496,7 @@ def test_snapshot_publish_makes_the_snapshot_copy_self_contained_too(world: Worl
 
     snap = result.channel_dir / "snapshots" / "snap-x" / "target" / "qemux86-64"
     assert (snap / "core2_64" / "htop-1.0-r0.1.core2_64.rpm").is_file()
-    assert any(c.parts[-4:] == ("snapshots", "snap-x", "target", "qemux86-64") for c in world.createrepo_calls)  # ty: ignore[missing-attribute]
+    assert any(c.parts[-4:] == ("snapshots", "snap-x", "target", "qemux86-64") for c in world.createrepo_calls)
 
 
 @pytest.mark.skipif(
@@ -570,7 +570,7 @@ def test_entry_layer_is_the_layer_repository_name_not_the_layer_directory(world:
 
     (entry,) = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: [loc],
     ).entries
 
@@ -640,7 +640,7 @@ def test_recipe_in_several_layers_records_the_first_and_warns_naming_all(world: 
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: None,
     )
@@ -661,7 +661,7 @@ def test_recipe_in_several_layers_writes_a_null_layer_commit(world: World) -> No
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: None,
     )
@@ -682,7 +682,7 @@ def test_layers_of_one_repository_share_its_known_commit(world: World) -> None:
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: None,
     )
@@ -707,7 +707,7 @@ def test_warning_names_the_repository_it_writes(world: World) -> None:
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: None,
     )
@@ -824,7 +824,7 @@ def test_locate_runs_once_per_recipe(world: World) -> None:
         calls.append(recipe)
         return locs
 
-    refresh.run_refresh(world.req, builder=world.builder, locate_recipe=locate)  # ty: ignore[invalid-argument-type]
+    refresh.run_refresh(world.req, builder=world.builder, locate_recipe=locate)
 
     assert calls == ["htop"]
 
@@ -849,7 +849,7 @@ def test_provider_resolved_to_the_second_layer_records_its_repository_and_commit
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=resolver,
     )
@@ -872,7 +872,7 @@ def test_provider_resolved_through_a_symlinked_repository_still_matches(world: W
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: {"htop": real_file},
     )
@@ -886,7 +886,7 @@ def test_provider_none_falls_back_to_the_first_layer_and_says_why(world: World) 
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: None,
     )
@@ -905,7 +905,7 @@ def test_provider_empty_or_unmatched_answer_keeps_todays_fallback(world: World, 
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: answer,
     )
@@ -923,7 +923,7 @@ def test_provider_raising_falls_back_with_a_warning_and_the_refresh_succeeds(wor
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=boom,
     )
@@ -941,7 +941,7 @@ def test_provider_single_layer_recipe_never_calls_the_resolver(world: World) -> 
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *a: calls.append(a) or {},
     )
@@ -969,7 +969,7 @@ def test_provider_is_asked_once_for_only_the_ambiguous_recipes(world: World) -> 
 
     refresh.run_refresh(
         req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, r: two if r == "htop" else one,
         resolve_provider=resolver,
     )
@@ -988,7 +988,7 @@ def test_provider_same_repository_candidates_keep_the_known_commit(world: World)
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: None,
     )
@@ -1014,7 +1014,7 @@ def test_same_repository_layers_do_not_trigger_the_bitbake_query(world: World) -
 
     refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: same_repo,
         resolve_provider=resolver,
     )
@@ -1031,7 +1031,7 @@ def test_layers_spanning_repositories_trigger_the_bitbake_query(world: World) ->
         calls.append(recipes)
         return {}
 
-    refresh.run_refresh(world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=resolver)  # ty: ignore[invalid-argument-type]
+    refresh.run_refresh(world.req, builder=world.builder, locate_recipe=lambda _c, _r: locs, resolve_provider=resolver)
 
     assert calls == [["htop"]]
 
@@ -1044,7 +1044,7 @@ def test_unresolved_provider_warning_names_the_lookup_run(world: World) -> None:
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: answer,
     )
@@ -1067,7 +1067,7 @@ def test_provider_shared_repository_with_unknown_commit_does_not_blame_ambiguity
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: None,
     )
@@ -1086,7 +1086,7 @@ def test_provider_resolved_repository_without_a_known_commit_does_not_claim_ambi
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: {"htop": locs[1].path},
     )
@@ -1117,7 +1117,7 @@ def test_unresolved_provider_warning_points_at_the_run_log(world: World, answer:
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: answer,
     )
@@ -1134,7 +1134,7 @@ def test_resolved_provider_warning_has_no_run_log_hint(world: World) -> None:
 
     result = refresh.run_refresh(
         world.req,
-        builder=world.builder,  # ty: ignore[invalid-argument-type]
+        builder=world.builder,
         locate_recipe=lambda _c, _r: locs,
         resolve_provider=lambda *_: {"htop": locs[1].repo_path / "recipes" / "htop_1.0.bb"},
     )

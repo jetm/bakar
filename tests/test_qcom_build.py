@@ -26,6 +26,7 @@ from bakar.config import (
     DEFAULT_QCOM_REPO_URL,
     BuildConfig,
 )
+from bakar.observability import RunLogger
 from bakar.steps import qcom_build as qcom_build_step
 
 if TYPE_CHECKING:
@@ -92,10 +93,14 @@ class _PopenRecorder:
         return self.calls[0][1]["env"]
 
 
-class _FakeLogger:
+class _FakeLogger(RunLogger):
     def __init__(self, run_dir: Path) -> None:
-        self.run_dir = run_dir
+        self._run_dir = run_dir
         self.events: list[tuple[str, str, dict]] = []
+
+    @property
+    def run_dir(self) -> Path:
+        return self._run_dir
 
     def step_start(self, step: str, **fields: Any) -> None:
         self.events.append(("step_start", step, fields))
@@ -138,7 +143,7 @@ def test_qcom_build_single_bash_invocation(tmp_path: Path, monkeypatch: pytest.M
     recorder = _PopenRecorder(returncode=0)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
 
     assert rc == 0
     assert len(recorder.calls) == 1, f"expected one Popen call, got {recorder.calls!r}"
@@ -171,7 +176,7 @@ def test_qcom_build_emits_monitor_artifacts(tmp_path: Path, monkeypatch: pytest.
     recorder = _PopenRecorder(returncode=0)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+    qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
 
     assert recorder.env["BB_DEFAULT_EVENTLOG"] == str(run_dir / "bitbake_eventlog.json")
     # The stream target is kas.log (bakar's conventional build-log name), not
@@ -200,7 +205,7 @@ def test_qcom_build_streams_to_stderr_not_stdout(
     recorder = _PopenRecorder(returncode=0, output_lines=("NOTE: Executing Tasks\n",))
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+    qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
 
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -225,7 +230,7 @@ def test_qcom_build_sources_buildtools_first(tmp_path: Path, monkeypatch: pytest
     recorder = _PopenRecorder(returncode=0)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+    qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
 
     cmd = recorder.bash_command
     assert str(env_script) in cmd, f"env script not sourced: {cmd!r}"
@@ -242,7 +247,7 @@ def test_qcom_build_keep_going_adds_k(tmp_path: Path, monkeypatch: pytest.Monkey
     recorder = _PopenRecorder(returncode=0)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    qcom_build_step.run(cfg, log, target="qcom-multimedia-image", keep_going=True)  # ty: ignore[invalid-argument-type]
+    qcom_build_step.run(cfg, log, target="qcom-multimedia-image", keep_going=True)
 
     assert "bitbake -k qcom-multimedia-image" in recorder.bash_command
 
@@ -255,7 +260,7 @@ def test_qcom_build_dry_run_skips_bitbake(tmp_path: Path, monkeypatch: pytest.Mo
     recorder = _PopenRecorder(returncode=0)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image", dry_run=True)  # ty: ignore[invalid-argument-type]
+    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image", dry_run=True)
 
     assert rc == 0
     assert len(recorder.calls) == 0, f"dry-run must not invoke Popen: {recorder.calls!r}"
@@ -269,7 +274,7 @@ def test_qcom_build_returns_nonzero_rc(tmp_path: Path, monkeypatch: pytest.Monke
     recorder = _PopenRecorder(returncode=2)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
 
     assert rc == 2
     assert any(ev[0] == "step_fail" for ev in log.events), f"expected step_fail, got {log.events!r}"
@@ -291,7 +296,7 @@ def test_qcom_build_wraps_in_systemd_scope(tmp_path: Path, monkeypatch: pytest.M
     recorder = _PopenRecorder(returncode=0)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+    qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
 
     argv = recorder.calls[0][0]
     assert argv[0] == "systemd-run", f"build not wrapped in a systemd scope: {argv!r}"
@@ -341,7 +346,7 @@ def test_qcom_build_writes_the_marker_around_the_stream(tmp_path: Path, monkeypa
 
     monkeypatch.setattr(qcom_build_step, "_stream_build", fake_stream)
 
-    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
 
     assert rc == 0
     assert seen == [socket.gethostname()]
@@ -363,7 +368,7 @@ def test_qcom_build_refuses_on_a_peer_held_lock_without_starting_bitbake(
     recorder = _PopenRecorder(returncode=0)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
 
     assert rc == 1
     assert recorder.calls == [], "bitbake must not start while a peer holds the marker"
@@ -389,7 +394,7 @@ def test_qcom_build_refuses_when_the_marker_claim_finds_a_peer(tmp_path: Path, m
     recorder = _PopenRecorder(returncode=0)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
-    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
 
     assert rc == 1
     assert recorder.calls == []
@@ -407,7 +412,7 @@ def test_qcom_build_dry_run_takes_no_gate_or_marker(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(qcom_build_step, "clear_stale_bitbake_locks", gate)
     monkeypatch.setattr(qcom_build_step, "lock_owner_marker", gate)
 
-    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image", dry_run=True)  # ty: ignore[invalid-argument-type]
+    rc = qcom_build_step.run(cfg, log, target="qcom-multimedia-image", dry_run=True)
 
     assert rc == 0
     gate.assert_not_called()
@@ -506,7 +511,7 @@ def test_qcom_build_unexpected_oserror_records_step_fail(tmp_path: Path, monkeyp
 
     monkeypatch.setattr(qcom_build_step, "clear_stale_bitbake_locks", boom)
     with pytest.raises(OSError, match="EIO"):
-        qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+        qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
     fails = [ev for ev in log.events if ev[0] == "step_fail"]
     assert len(fails) == 1
     assert fails[0][2]["exit_code"] == 1
@@ -525,6 +530,6 @@ def test_qcom_build_unexpected_oserror_text_is_escaped_once(tmp_path: Path, monk
 
     monkeypatch.setattr(qcom_build_step, "clear_stale_bitbake_locks", boom)
     with pytest.raises(OSError, match="bad"):
-        qcom_build_step.run(cfg, log, target="qcom-multimedia-image")  # ty: ignore[invalid-argument-type]
+        qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
     reason = next(ev for ev in log.events if ev[0] == "step_fail")[2]["reason"]
     assert Text.from_markup(reason).plain == "unexpected OSError: bad [/x]"

@@ -97,7 +97,7 @@ def _spy_entry(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return order
 
 
-def _ctx(tmp_path: Path) -> SimpleNamespace:
+def _ctx(tmp_path: Path) -> Any:
     cfg = SimpleNamespace(sstate_mirrors_source="none", bsp_root=tmp_path, host_mode=True)
     return SimpleNamespace(
         cfg=cfg,
@@ -116,7 +116,7 @@ def _ctx(tmp_path: Path) -> SimpleNamespace:
 def test_run_build_records_paths_before_any_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     order = _spy_entry(monkeypatch)
     with pytest.raises(_StopHereError):
-        kas_build.run_build(_ctx(tmp_path))  # ty: ignore[invalid-argument-type]
+        kas_build.run_build(_ctx(tmp_path))
     assert order == ["record"]
 
 
@@ -124,5 +124,5 @@ def test_run_build_records_paths_before_any_spawn(tmp_path: Path, monkeypatch: p
 def test_run_shell_live_records_paths_before_any_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     order = _spy_entry(monkeypatch)
     with pytest.raises(_StopHereError):
-        kas_build.run_shell_live(_ctx(tmp_path), "bitbake -e")  # ty: ignore[invalid-argument-type]
+        kas_build.run_shell_live(_ctx(tmp_path), "bitbake -e")
     assert order == ["record"]

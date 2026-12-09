@@ -31,6 +31,7 @@ class Recorder:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.calls: list[tuple[str, Any]] = []
+        self.push_env: Any = None
         self.preflight: tuple[bool, str | None] = (True, "bakar 1.0")
         self.local_version: str | None = "bakar 1.0"
         self.workspace_error: str | None = None
@@ -80,7 +81,7 @@ class Recorder:
             if argv[-3:] == ["config", "--get", "core.sshCommand"]:
                 return subprocess.CompletedProcess(argv, 0 if self.core_ssh_command else 1, self.core_ssh_command, "")
             self.calls.append(("push", argv))
-            self.push_env = kw.get("env")  # ty: ignore[missing-attribute]
+            self.push_env = kw.get("env")
             return subprocess.CompletedProcess(argv, self.push_rc)
 
         def untracked(checkout: Path) -> list[str]:
@@ -329,7 +330,7 @@ def test_push_bounds_ssh_when_user_sets_none(rec: Recorder, checkout: Path, monk
     monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
     monkeypatch.delenv("GIT_SSH", raising=False)
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    cmd = rec.push_env["GIT_SSH_COMMAND"]  # ty: ignore[missing-attribute]
+    cmd = rec.push_env["GIT_SSH_COMMAND"]
     for opt in ("BatchMode=yes", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=4"):
         assert opt in cmd
 
@@ -337,15 +338,15 @@ def test_push_bounds_ssh_when_user_sets_none(rec: Recorder, checkout: Path, monk
 def test_push_keeps_user_git_ssh_command(rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_SSH_COMMAND", "ssh -i mykey")
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    assert rec.push_env["GIT_SSH_COMMAND"] == "ssh -i mykey"  # ty: ignore[missing-attribute]
+    assert rec.push_env["GIT_SSH_COMMAND"] == "ssh -i mykey"
 
 
 def test_push_keeps_user_git_ssh(rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
     monkeypatch.setenv("GIT_SSH", "/usr/local/bin/my-ssh")
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    assert "GIT_SSH_COMMAND" not in rec.push_env  # ty: ignore[missing-attribute]
-    assert rec.push_env["GIT_SSH"] == "/usr/local/bin/my-ssh"  # ty: ignore[missing-attribute]
+    assert "GIT_SSH_COMMAND" not in rec.push_env
+    assert rec.push_env["GIT_SSH"] == "/usr/local/bin/my-ssh"
 
 
 def test_push_keeps_core_ssh_command(rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -353,7 +354,7 @@ def test_push_keeps_core_ssh_command(rec: Recorder, checkout: Path, monkeypatch:
     monkeypatch.delenv("GIT_SSH", raising=False)
     rec.core_ssh_command = "ssh -F /home/u/cfg\n"
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    assert "GIT_SSH_COMMAND" not in rec.push_env  # ty: ignore[missing-attribute]
+    assert "GIT_SSH_COMMAND" not in rec.push_env
 
 
 def test_ensure_script_gets_the_long_timeout(checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -367,7 +368,7 @@ def test_ensure_script_gets_the_long_timeout(checkout: Path, monkeypatch: pytest
 
     monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", capture)
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    assert rec.push_env is not None  # ty: ignore[missing-attribute]
+    assert rec.push_env is not None
     assert seen["timeout"] == remote_dispatch.DELIVERY_SCRIPT_TIMEOUT_SECONDS
     assert remote_dispatch.DELIVERY_SCRIPT_TIMEOUT_SECONDS > remote_dispatch.PROBE_TIMEOUT_SECONDS
 

@@ -117,7 +117,8 @@ def test_sync_second_run_is_noop(fx: _Fixture) -> None:
 
 def test_sync_treats_an_uppercase_pin_like_its_lowercase_form(fx: _Fixture) -> None:
     e = fx.entry("alpha")
-    shouted = PinnedRepo(e.name, e.url, e.pin.upper(), e.path, None)  # ty: ignore[missing-union-attribute]
+    assert e.pin is not None
+    shouted = PinnedRepo(e.name, e.url, e.pin.upper(), e.path, None)
     _, _, _, first = fx.run([shouted])
     _, _, _, second = fx.run([shouted])
     assert [r.status for r in first.rows] == ["MOVED"]
@@ -574,7 +575,8 @@ def test_sync_ignores_git_status_stderr(fx: _Fixture, tmp_path: Path, monkeypatc
 def test_sync_records_the_branch_when_a_tag_shares_its_name(fx: _Fixture) -> None:
     e = fx.entry("alpha")
     old = _git(e.path, "rev-parse", "HEAD")
-    _git(e.path, "tag", "main", e.pin)  # ty: ignore[invalid-argument-type]
+    assert e.pin is not None
+    _git(e.path, "tag", "main", e.pin)
     _, _, _, synced = fx.run([e])
     assert synced.rows[0].branch == "main"
     assert synced.revert_path is not None
@@ -589,7 +591,8 @@ def test_revert_accepts_an_uppercase_recorded_head(fx: _Fixture) -> None:
     e = fx.entry("alpha")
     old = _git(e.path, "rev-parse", "HEAD")
     fx.run([e])
-    _, _, report = _revert(fx, [f"alpha\t{e.path}\t{old.upper()}\tmain\t{e.pin.upper()}"])  # ty: ignore[missing-union-attribute]
+    assert e.pin is not None
+    _, _, report = _revert(fx, [f"alpha\t{e.path}\t{old.upper()}\tmain\t{e.pin.upper()}"])
     assert [(n, s) for n, s, _ in report.rows] == [(1, "RESTORED")]
     assert _git(e.path, "rev-parse", "HEAD") == old
 

@@ -46,6 +46,9 @@ class World:
 
     def __init__(self, tmp_path: Path) -> None:
         self.tmp = tmp_path
+        self.head_only: bool | None = None
+        self.view_files: list[str] = []
+        self.createrepo_calls: list[Path] = []
         self.tmpdir = tmp_path / "tmpdir"
         self.deploy = self.tmpdir / "deploy" / "rpm"
         self.deploy.mkdir(parents=True)
@@ -156,7 +159,7 @@ class World:
         d.mkdir(parents=True, exist_ok=True)
         (d / f"{pv}.do_package_write_rpm.{HASH}").write_text("")
 
-    def builder(self, targets: list[str], **kw: Any) -> SimpleNamespace:
+    def builder(self, targets: list[str], **kw: Any) -> Any:
         self.events.append("build")
         self.build_calls.append(list(targets))
         self.build_workspaces.append(kw.get("workspace"))
@@ -165,4 +168,4 @@ class World:
         return SimpleNamespace(exit_code=self.build_exit, run_id="run-1")
 
     def run(self, req: refresh.RefreshRequest | None = None, **kw: Any) -> refresh.RefreshResult:
-        return refresh.run_refresh(req or self.req, builder=self.builder, **kw)  # ty: ignore[invalid-argument-type]
+        return refresh.run_refresh(req or self.req, builder=self.builder, **kw)

@@ -20,7 +20,7 @@ def _events(run_dir: Path, name: str) -> list[dict[str, object]]:
     return [r for r in iter_run_events(run_dir / "events.jsonl") if r.get("event") == name]
 
 
-def _cfg(tmp_path: Path, **over: Any) -> SimpleNamespace:
+def _cfg(tmp_path: Path, **over: Any) -> Any:
     base: dict[str, Any] = {
         "bsp_family": "nxp",
         "machine": "imx93-var-som",
@@ -34,7 +34,7 @@ def _cfg(tmp_path: Path, **over: Any) -> SimpleNamespace:
 @pytest.mark.unit
 def test_host_mode_records_machine_mode_and_null_mount(tmp_path: Path) -> None:
     with RunLogger(tmp_path / "runs") as log:
-        _record_build_config(_cfg(tmp_path), log)  # ty: ignore[invalid-argument-type]
+        _record_build_config(_cfg(tmp_path), log)
         run_dir = log.run_dir
 
     recs = _events(run_dir, "build_config")
@@ -48,7 +48,7 @@ def test_host_mode_records_machine_mode_and_null_mount(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_container_mode_records_kas_work_dir(tmp_path: Path) -> None:
     with RunLogger(tmp_path / "runs") as log:
-        _record_build_config(_cfg(tmp_path, host_mode=False, bsp_family="ti"), log)  # ty: ignore[invalid-argument-type]
+        _record_build_config(_cfg(tmp_path, host_mode=False, bsp_family="ti"), log)
         run_dir = log.run_dir
 
     recs = _events(run_dir, "build_config")
@@ -60,7 +60,7 @@ def test_container_mode_records_kas_work_dir(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_generic_machine_is_recorded_as_unknown_and_other_family_generic(tmp_path: Path) -> None:
     with RunLogger(tmp_path / "runs") as log:
-        _record_build_config(_cfg(tmp_path, machine="generic", bsp_family="bbsetup"), log)  # ty: ignore[invalid-argument-type]
+        _record_build_config(_cfg(tmp_path, machine="generic", bsp_family="bbsetup"), log)
         run_dir = log.run_dir
 
     recs = _events(run_dir, "build_config")
@@ -72,7 +72,7 @@ def test_generic_machine_is_recorded_as_unknown_and_other_family_generic(tmp_pat
 def test_raising_writer_becomes_one_warn(tmp_path: Path) -> None:
     log = MagicMock()
     log.build_config.side_effect = RuntimeError("writer boom")
-    _record_build_config(_cfg(tmp_path), log)  # ty: ignore[invalid-argument-type]
+    _record_build_config(_cfg(tmp_path), log)
     log.warn.assert_called_once()
     assert "writer boom" in log.warn.call_args.args[0]
 
@@ -102,7 +102,7 @@ def _spy_entry(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return order
 
 
-def _ctx(tmp_path: Path) -> SimpleNamespace:
+def _ctx(tmp_path: Path) -> Any:
     cfg = SimpleNamespace(
         sstate_mirrors_source="none", bsp_root=tmp_path, host_mode=True, measurements_dir=tmp_path / "m"
     )
@@ -123,7 +123,7 @@ def _ctx(tmp_path: Path) -> SimpleNamespace:
 def test_run_build_records_config_once_before_kas_arg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     order = _spy_entry(monkeypatch)
     with pytest.raises(_StopHereError):
-        kas_build.run_build(_ctx(tmp_path))  # ty: ignore[invalid-argument-type]
+        kas_build.run_build(_ctx(tmp_path))
     assert order == ["config", "after"]
 
 
@@ -131,5 +131,5 @@ def test_run_build_records_config_once_before_kas_arg(tmp_path: Path, monkeypatc
 def test_run_shell_live_records_config_once_before_kas_arg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     order = _spy_entry(monkeypatch)
     with pytest.raises(_StopHereError):
-        kas_build.run_shell_live(_ctx(tmp_path), "bitbake -e")  # ty: ignore[invalid-argument-type]
+        kas_build.run_shell_live(_ctx(tmp_path), "bitbake -e")
     assert order == ["config", "after"]

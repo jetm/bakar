@@ -14,7 +14,7 @@ import importlib.util
 import struct
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -199,9 +199,9 @@ def test_an_instruction_pattern_at_an_unaligned_offset_is_not_code(tmp_path: Pat
     ],
 )
 def test_files_that_are_not_little_endian_aarch64_executables_are_skipped(
-    tmp_path: Path, label: str, kwargs: dict[str, int]
+    tmp_path: Path, label: str, kwargs: dict[str, Any]
 ) -> None:
-    assert _inspect(tmp_path, _elf(text=_BTI_C, comment=_MOLD_COMMENT, **kwargs)) is None, label  # ty: ignore[invalid-argument-type]
+    assert _inspect(tmp_path, _elf(text=_BTI_C, comment=_MOLD_COMMENT, **kwargs)) is None, label
 
 
 @pytest.mark.unit

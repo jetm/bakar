@@ -21,6 +21,8 @@ from bakar.diagnostics import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from bakar.diagnostics import CheckResult
+
 _CASES: tuple[tuple[Callable[[BuildConfig], diagnostics.CheckResult], str, str, str], ...] = (
     (check_sstate_mirror_reachable, "sstate-mirror-reachable", "sstate_mirror_url", "sstate-mirror.md"),
     (check_dl_mirror_reachable, "dl-mirror-reachable", "dl_mirror_url", "dl-mirror.md"),
@@ -46,30 +48,30 @@ def _cfg(**over: Any) -> BuildConfig:
 @pytest.mark.unit
 @pytest.mark.parametrize(("check", "name", "field", "doc"), _CASES)
 def test_reachable_mirror_passes_naming_the_url(
-    monkeypatch: pytest.MonkeyPatch, check: Callable[..., object], name: str, field: str, doc: str
+    monkeypatch: pytest.MonkeyPatch, check: Callable[..., CheckResult], name: str, field: str, doc: str
 ) -> None:
     seen: list[tuple[str, float]] = []
     monkeypatch.setattr(
         diagnostics.probes, "http_reachable", lambda url, timeout=3.0: seen.append((url, timeout)) or True
     )
     result = check(_cfg(**{field: "http://mirror.example/x"}))
-    assert result.name == name  # ty: ignore[missing-attribute]
-    assert result.status is Status.PASS  # ty: ignore[missing-attribute]
-    assert "http://mirror.example/x" in result.message  # ty: ignore[missing-attribute]
+    assert result.name == name
+    assert result.status is Status.PASS
+    assert "http://mirror.example/x" in result.message
     assert seen == [("http://mirror.example/x", 3.0)]
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize(("check", "name", "field", "doc"), _CASES)
 def test_unreachable_mirror_warns_with_doc_hint(
-    monkeypatch: pytest.MonkeyPatch, check: Callable[..., object], name: str, field: str, doc: str
+    monkeypatch: pytest.MonkeyPatch, check: Callable[..., CheckResult], name: str, field: str, doc: str
 ) -> None:
     monkeypatch.setattr(diagnostics.probes, "http_reachable", lambda url, timeout=3.0: False)
     result = check(_cfg(**{field: "http://mirror.example/x"}))
-    assert result.status is Status.FAIL  # ty: ignore[missing-attribute]
-    assert result.severity is Severity.WARN  # ty: ignore[missing-attribute]
-    assert "http://mirror.example/x" in result.message  # ty: ignore[missing-attribute]
-    assert result.fix_hint == f"docs/features/{doc}#what-your-host-needs"  # ty: ignore[missing-attribute]
+    assert result.status is Status.FAIL
+    assert result.severity is Severity.WARN
+    assert "http://mirror.example/x" in result.message
+    assert result.fix_hint == f"docs/features/{doc}#what-your-host-needs"
 
 
 @pytest.mark.unit
@@ -82,7 +84,7 @@ def test_dl_mirror_warning_mentions_upstream_fallback(monkeypatch: pytest.Monkey
 @pytest.mark.unit
 @pytest.mark.parametrize(("check", "name", "field", "doc"), _CASES)
 def test_unset_url_skips_without_probing(
-    monkeypatch: pytest.MonkeyPatch, check: Callable[..., object], name: str, field: str, doc: str
+    monkeypatch: pytest.MonkeyPatch, check: Callable[..., CheckResult], name: str, field: str, doc: str
 ) -> None:
     def boom(*_a: Any, **_k: Any) -> bool:
         raise AssertionError("probe must not run with no URL configured")
@@ -90,8 +92,8 @@ def test_unset_url_skips_without_probing(
     monkeypatch.setattr(diagnostics.probes, "http_reachable", boom)
     for empty in ("", None):
         result = check(_cfg(**{field: empty}))
-        assert result.name == name  # ty: ignore[missing-attribute]
-        assert result.status is Status.SKIP  # ty: ignore[missing-attribute]
+        assert result.name == name
+        assert result.status is Status.SKIP
 
 
 @pytest.mark.unit
@@ -118,7 +120,7 @@ def test_both_checks_are_in_caches_and_storage_group() -> None:
 @pytest.mark.parametrize("reachable", [True, False])
 def test_mirror_userinfo_never_reaches_the_message(  # noqa: PLR0913 - stacked parametrize axes
     monkeypatch: pytest.MonkeyPatch,
-    check: Callable[..., object],
+    check: Callable[..., CheckResult],
     name: str,
     field: str,
     doc: str,
@@ -126,20 +128,20 @@ def test_mirror_userinfo_never_reaches_the_message(  # noqa: PLR0913 - stacked p
 ) -> None:
     monkeypatch.setattr(diagnostics.probes, "http_reachable", lambda url, timeout=3.0: reachable)
     result = check(_cfg(**{field: "https://user:s3cret@mirror.example/x"}))
-    assert "s3cret" not in result.message  # ty: ignore[missing-attribute]
-    assert "user:" not in result.message  # ty: ignore[missing-attribute]
-    assert "mirror.example/x" in result.message  # ty: ignore[missing-attribute]
+    assert "s3cret" not in result.message
+    assert "user:" not in result.message
+    assert "mirror.example/x" in result.message
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize(("check", "name", "field", "doc"), _CASES)
 def test_file_mirror_is_not_probed_and_not_a_warning(
-    monkeypatch: pytest.MonkeyPatch, check: Callable[..., object], name: str, field: str, doc: str
+    monkeypatch: pytest.MonkeyPatch, check: Callable[..., CheckResult], name: str, field: str, doc: str
 ) -> None:
     def boom(*_a: Any, **_k: Any) -> bool:
         raise AssertionError("a file:// mirror has no server to probe")
 
     monkeypatch.setattr(diagnostics.probes, "http_reachable", boom)
     result = check(_cfg(**{field: "file:///mnt/nfs/sstate"}))
-    assert result.status is Status.PASS  # ty: ignore[missing-attribute]
-    assert "not probed" in result.message  # ty: ignore[missing-attribute]
+    assert result.status is Status.PASS
+    assert "not probed" in result.message

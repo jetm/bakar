@@ -2593,7 +2593,8 @@ def test_detached_dispatch_refuses_a_host_without_user_units(
     assert f"{HOST} cannot create a user unit" in cap.err
     assert "run without --detach" in cap.err
     assert "BAKAR_DISPATCH_NO_UNIT" not in cap.err
-    assert fake_sp.last_proc.stdin.buffer.endswith("exit 97")  # ty: ignore[missing-union-attribute]
+    assert fake_sp.last_proc is not None
+    assert fake_sp.last_proc.stdin.buffer.endswith("exit 97")
 
 
 def test_plan_prints_workspace_line_first(capsys: pytest.CaptureFixture[str]) -> None:

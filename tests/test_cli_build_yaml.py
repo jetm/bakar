@@ -9,6 +9,7 @@ plan, which require a real workspace.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -20,13 +21,16 @@ from bakar.steps.kas_build import (
     materialize_overlay,
 )
 
+if TYPE_CHECKING:
+    from bakar.vendor_config import BspFamily
+
 pytestmark = pytest.mark.unit
 
 
-def _cfg_at(workspace: Path, *, family: str = "nxp") -> BuildConfig:
+def _cfg_at(workspace: Path, *, family: BspFamily = "nxp") -> BuildConfig:
     return BuildConfig(
         workspace=workspace,
-        bsp_family=family,  # ty: ignore[invalid-argument-type]
+        bsp_family=family,
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",

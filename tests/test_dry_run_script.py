@@ -28,13 +28,15 @@ from bakar.steps.kas_build import KasBuildArgs, generate_dry_run_script
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from bakar.vendor_config import BspFamily
+
 pytestmark = pytest.mark.unit
 
 _HAS_BASH = shutil.which("bash") is not None
 _needs_bash = pytest.mark.skipif(not _HAS_BASH, reason="bash not available")
 
 
-def _make_cfg(workspace: Path, family: str, manifest: str = "imx-6.12.49-2.2.0.xml") -> BuildConfig:
+def _make_cfg(workspace: Path, family: BspFamily, manifest: str = "imx-6.12.49-2.2.0.xml") -> BuildConfig:
     """Construct a minimal container-mode BuildConfig for ``family``.
 
     The family-dispatch cases below assert the ``kas-container`` spelling of
@@ -45,7 +47,7 @@ def _make_cfg(workspace: Path, family: str, manifest: str = "imx-6.12.49-2.2.0.x
     return BuildConfig(
         workspace=workspace,
         host_mode=False,
-        bsp_family=family,  # ty: ignore[invalid-argument-type]
+        bsp_family=family,
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
         image="core-image-minimal",
@@ -56,7 +58,9 @@ def _make_cfg(workspace: Path, family: str, manifest: str = "imx-6.12.49-2.2.0.x
     )
 
 
-def _prepare(workspace: Path, family: str, manifest: str = "imx-6.12.49-2.2.0.xml") -> tuple[BuildConfig, Path, Path]:
+def _prepare(
+    workspace: Path, family: BspFamily, manifest: str = "imx-6.12.49-2.2.0.xml"
+) -> tuple[BuildConfig, Path, Path]:
     """Build a cfg plus a kas YAML inside bsp_root and an overlay source."""
     cfg = _make_cfg(workspace, family, manifest)
     cfg.bsp_root.mkdir(parents=True, exist_ok=True)
@@ -193,7 +197,7 @@ def test_dollar_in_env_values_is_literal(tmp_path: Path, monkeypatch: pytest.Mon
 
 @_needs_bash
 @pytest.mark.parametrize("family", ["nxp", "ti", "bbsetup", "generic"])
-def test_script_passes_bash_n(tmp_path: Path, family: str) -> None:
+def test_script_passes_bash_n(tmp_path: Path, family: BspFamily) -> None:
     """The generated script is syntactically valid for every family."""
     manifest = "processor-sdk-config_var1.txt" if family == "ti" else "imx-6.12.49-2.2.0.xml"
     cfg, kas_yaml, overlay = _prepare(tmp_path, family, manifest)

@@ -588,7 +588,8 @@ def _assert_neutralized(output: str) -> None:
 def test_insights_natives_neutralizes_reason_group_reason(
     runner: _CliRunner, nxp_workspace: Path, insights_run_dir: Path, monkeypatch: pytest.MonkeyPatch, bucket: str
 ) -> None:
-    _fake_natives(monkeypatch, NativesReport(rebuilt_recipes=1, **{bucket: (ReasonGroup(_HOSTILE, 1, ("r",)),)}))  # ty: ignore[invalid-argument-type]
+    groups: dict[str, Any] = {bucket: (ReasonGroup(_HOSTILE, 1, ("r",)),)}
+    _fake_natives(monkeypatch, NativesReport(rebuilt_recipes=1, **groups))
     result = runner.invoke(app, ["insights", "--natives", "--workspace", str(nxp_workspace)])
     assert result.exit_code == 0, result.output
     _assert_neutralized(result.output)

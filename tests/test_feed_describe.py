@@ -417,7 +417,7 @@ def local_refresh(host: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
     def run(*recipes: str) -> tuple[refresh.RefreshResult, list[dict[str, object]]]:
         req = dataclasses.replace(w.req, recipes=recipes or ("htop",))
-        result = refresh.run_refresh(req, builder=w.builder, resolve_provider=host.resolve_provider)  # ty: ignore[invalid-argument-type]
+        result = refresh.run_refresh(req, builder=w.builder, resolve_provider=host.resolve_provider)
         chan = feed.channel_root(req.delta_root, release=req.release, channel=req.channel)
         return result, json.loads((chan / "recipe-map.json").read_text())["entries"]
 

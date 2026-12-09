@@ -14,6 +14,7 @@ from bakar.steps.repo_reuse import (
     RepoFacts,
     RepoReuseError,
     RepoState,
+    RepoStateKind,
     blocking,
     classify,
     classify_facts,
@@ -493,8 +494,8 @@ def test_paired_link_resolves_like_oe_buildenv(tmp_path: Path) -> None:
     assert os.path.realpath(core.side_path / ".." / "bitbake") == os.path.realpath(tmp_path / "bitbake")
 
 
-def _blocker(name: str, *, head: str | None, clean: bool | None, kind: str = "side") -> RepoState:
-    return RepoState(name, Path("/ws") / name, PIN, kind, head=head, clean=clean, blocking="because")  # ty: ignore[invalid-argument-type]
+def _blocker(name: str, *, head: str | None, clean: bool | None, kind: RepoStateKind = "side") -> RepoState:
+    return RepoState(name, Path("/ws") / name, PIN, kind, head=head, clean=clean, blocking="because")
 
 
 def test_refusal_offers_sync_only_for_blockers_it_can_move() -> None:
