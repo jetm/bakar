@@ -1,0 +1,66 @@
+"""Ownership guard for ``bakar feed import``.
+
+An import writes into a channel directory only when every repository in it was
+created by an import, so it never interleaves with a synced or mirrored tree.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from bakar.feed import MIRROR_MARKER
+from bakar.feed_import_args import ImportRefused
+
+IMPORT_MARKER = ".bakar-import.json"
+
+_REPODATA = "repodata"
+_REPOMD = "repomd.xml"
+_POINTER = "snapshots-latest.json"
+
+
+def _find_repositories(channel_dir: Path) -> list[Path]:
+    """Return every repository under ``channel_dir`` without following symlinks."""
+    repos: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(channel_dir):
+        dirnames[:] = [d for d in dirnames if d != "_pkgs"]
+        here = Path(dirpath)
+        if here.name == _REPODATA and _REPOMD in filenames:
+            repos.append(here.parent)
+        elif _POINTER in filenames:
+            repos.append(here)
+    return repos
+
+
+def check_ownership(channel_dir: Path, repo: str) -> None:
+    """Refuse a channel that holds a repository this import did not create.
+
+    Read-only. A missing ``channel_dir`` passes. Every repository other than
+    ``channel_dir/<repo>`` must carry :data:`IMPORT_MARKER`; the target, when it
+    already holds metadata or a snapshot pointer, must carry it and must not
+    carry the mirror marker.
+    """
+    if not channel_dir.exists():
+        return
+    target = channel_dir / repo
+    for found in _find_repositories(channel_dir):
+        if found == target:
+            continue
+        if (found / IMPORT_MARKER).is_file():
+            continue
+        if (found / MIRROR_MARKER).is_file():
+            origin = "created by `bakar feed mirror`"
+        else:
+            origin = "populated by `bakar feed sync`"
+        raise ImportRefused(
+            f"{found} holds feed metadata an import did not create, so the channel was not created by an import "
+            f"(it was {origin}); choose another channel or remove {found}"
+        )
+
+    has_metadata = (target / _REPODATA / _REPOMD).is_file() or (target / _POINTER).is_file()
+    if not has_metadata:
+        return
+    if not (target / IMPORT_MARKER).is_file() or (target / MIRROR_MARKER).is_file():
+        raise ImportRefused(
+            f"repository {repo!r} has feed metadata an import did not create; choose another channel or remove {target}"
+        )
