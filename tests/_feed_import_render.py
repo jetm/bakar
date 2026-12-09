@@ -8,12 +8,10 @@ generation are never removed.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import shutil
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from pathlib import Path
 
 REPOMD = (
     '<?xml version="1.0"?>\n<repomd xmlns="http://linux.duke.edu/metadata/repo"><revision>{rev}</revision></repomd>\n'
@@ -42,4 +40,13 @@ class FakeRender:
         repodata = channel_root / subpath / "repodata"
         repodata.mkdir(parents=True, exist_ok=True)
         rev = hashlib.sha256("".join(digests).encode()).hexdigest()[:12]
-        (repodata / "repomd.xml").write_text(REPOMD.format(rev=rev))
+        # Like the real renderer: a new primary per package set, the previous one left on disk.
+        up = "../" * (len(Path(subpath).parts))
+        locations = "".join(f'<location href="{up}_pkgs/{sha[:2]}/{sha}.rpm"/>' for sha in digests)
+        primary = gzip.compress(f"<metadata>{locations}</metadata>".encode(), mtime=0)
+        primary_name = f"{hashlib.sha256(primary).hexdigest()}-primary.xml.gz"
+        (repodata / primary_name).write_bytes(primary)
+        index = REPOMD.format(rev=rev).replace(
+            "</repomd>", f'<data type="primary"><location href="repodata/{primary_name}"/></data></repomd>'
+        )
+        (repodata / "repomd.xml").write_text(index)

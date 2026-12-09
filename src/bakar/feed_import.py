@@ -10,12 +10,13 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from bakar import feed
+from bakar import feed, feed_retention
 from bakar.feed_import_args import ImportRefused, resolve_label, validate_repo
 from bakar.feed_import_guard import check_ownership, write_marker
 from bakar.feed_import_source import read_listing, scan_source, stage_rpms
 
 _POOL = "_pkgs"
+_GC_KEEP = 3  # the --keep default of `bakar feed gc`
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -79,6 +80,8 @@ def import_directory(request: ImportRequest) -> ImportResult:
                 f"{Path(str(exc.cmd[0])).name} exited with status {exc.returncode}; "
                 f"repository {repo!r} still serves its previous package set"
             ) from None
+    # Report only: the default retention window `bakar feed gc` uses. Nothing is removed here.
+    plan = feed_retention.plan_retention(channel_dir, feed_root=request.feed_root, keep=_GC_KEEP)
     return ImportResult(
         feed_root=request.feed_root,
         channel_dir=channel_dir,
@@ -86,6 +89,8 @@ def import_directory(request: ImportRequest) -> ImportResult:
         label=label,
         packages=len(listing),
         newly_pooled=newly_pooled,
+        stale_metadata=len(plan.stale_metadata),
+        orphan_pool=len(plan.orphan_pool),
     )
 
 
