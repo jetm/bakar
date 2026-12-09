@@ -142,6 +142,33 @@ def test_render_failure_names_script_and_keeps_previous_metadata(tmp_path, rende
     assert not any((tmp_path / "stage").iterdir())
 
 
+def test_render_timeout_is_refused_and_the_render_is_given_a_bound(tmp_path, render, monkeypatch) -> None:
+    src = build_source(tmp_path / "s1", ("a",))
+    import_directory(_request(tmp_path, src.path))
+    assert render.calls[0]["timeout"] == feed_import._RENDER_TIMEOUT_S
+
+    def hang(**_kw: object) -> None:
+        raise subprocess.TimeoutExpired(["/x/render-repo.sh"], feed_import._RENDER_TIMEOUT_S)
+
+    monkeypatch.setattr(feed_import.feed, "render_repo", hang)
+    second = build_source(tmp_path / "s2", ("b",))
+    with pytest.raises(ImportRefused, match=r"render-repo\.sh timed out after \d+ seconds.*previous package set"):
+        import_directory(_request(tmp_path, second.path))
+    assert not any((tmp_path / "stage").iterdir())
+
+
+def test_check_arguments_writes_nothing_and_matches_the_run(tmp_path) -> None:
+    src = build_source(tmp_path / "s1", ("a",))
+    repo, label, channel_dir = feed_import.check_arguments(_request(tmp_path, src.path))
+    assert (repo, label) == (REPO, "lbl")
+    assert channel_dir == channel_root(tmp_path / "feed", release="r1", channel="dev")
+    assert not (tmp_path / "feed").exists()
+    assert not (tmp_path / "stage").exists()
+    for bad in ({"repo": "target/bad"}, {"release": "../.."}, {"stage_root": tmp_path / "feed" / "stage"}):
+        with pytest.raises(ImportRefused):
+            feed_import.check_arguments(_request(tmp_path, src.path, **bad))
+
+
 def test_three_sources_three_repos(tmp_path, render) -> None:
     sources = [
         ("target/a-ext", ("a1", "a2", "a3", "a4")),

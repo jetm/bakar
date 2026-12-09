@@ -192,8 +192,12 @@ def _copy_hashed(source: Path, dest: Path, rpm: ListedRpm, source_dir: Path) -> 
     hasher = hashlib.sha256()
     try:
         with os.fdopen(fd, "rb") as src:
-            if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+            info = os.fstat(src.fileno())
+            if not stat.S_ISREG(info.st_mode):
                 raise ImportRefused(f"{source_dir}: {rpm.name} is not a regular file")
+            # Refused before the copy, so an oversized or endless file never fills the stage disk.
+            if info.st_size != rpm.size:
+                raise ImportRefused(f"{source_dir}: {rpm.name} is {info.st_size} bytes, the listing says {rpm.size}")
             with dest.open("wb") as out:
                 while chunk := src.read(_COPY_CHUNK):
                     hasher.update(chunk)

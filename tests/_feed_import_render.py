@@ -25,8 +25,12 @@ class FakeRender:
         self.calls: list[dict[str, Path | str]] = []
         self.before_render = None
 
-    def __call__(self, *, scripts: Path, staged: Path, channel_root: Path, subpath: str) -> None:
-        self.calls.append({"scripts": scripts, "staged": staged, "channel_root": channel_root, "subpath": subpath})
+    def __call__(
+        self, *, scripts: Path, staged: Path, channel_root: Path, subpath: str, timeout: float | None = None
+    ) -> None:
+        self.calls.append(
+            {"scripts": scripts, "staged": staged, "channel_root": channel_root, "subpath": subpath, "timeout": timeout}
+        )
         if self.before_render is not None:
             self.before_render(channel_root / subpath)
         digests = []

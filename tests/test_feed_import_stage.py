@@ -46,6 +46,20 @@ def test_digest_mismatch_refused_and_cleaned(tmp_path: Path) -> None:
     assert list(parent.iterdir()) == []
 
 
+def test_size_mismatch_refused_before_anything_is_copied(tmp_path: Path) -> None:
+    src = build_source(tmp_path)
+    listing = read_listing(src.path)
+    name = next(iter(src.rpms))
+    target = src.path / name
+    target.write_bytes(target.read_bytes() + b"padding")
+    parent = tmp_path / "stage"
+    with pytest.raises(ImportRefused) as err, stage_rpms(src.path, listing, parent):
+        pytest.fail("must raise before yielding")
+    assert name in str(err.value)
+    assert "bytes, the listing says" in str(err.value)
+    assert list(parent.iterdir()) == []
+
+
 def test_symlink_replaced_after_listing_refused(tmp_path: Path) -> None:
     src = build_source(tmp_path)
     listing = read_listing(src.path)

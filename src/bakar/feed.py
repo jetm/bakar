@@ -291,12 +291,15 @@ def stage_build(
     return stage_root / release / channel
 
 
-def render_repo(*, scripts: Path, staged: Path, channel_root: Path, subpath: str) -> None:
+def render_repo(*, scripts: Path, staged: Path, channel_root: Path, subpath: str, timeout: float | None = None) -> None:
     """Render one repository's metadata from its staged tree.
 
     A repository is rendered from its OWN staged subtree. Handing the renderer
     the whole stage root would make every repository contain every other
     repository's packages.
+
+    ``timeout`` (seconds) is passed to the subprocess only when given, so a caller
+    that sets none runs the script exactly as before.
     """
     subprocess.run(
         [
@@ -309,6 +312,7 @@ def render_repo(*, scripts: Path, staged: Path, channel_root: Path, subpath: str
             subpath,
         ],
         check=True,
+        **({} if timeout is None else {"timeout": timeout}),
     )
 
 

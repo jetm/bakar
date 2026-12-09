@@ -678,6 +678,8 @@ def import_(
         label=label,
     )
     try:
+        # Before the lock: taking it creates the feed root, and a mistyped option must not do that.
+        feed_import.check_arguments(request)
         with _locked(feed_root):
             result = feed_import.import_directory(request)
     except (feed_import_args.ImportRefused, OSError) as exc:

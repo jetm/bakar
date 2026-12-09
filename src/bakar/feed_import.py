@@ -17,6 +17,7 @@ from bakar.feed_import_source import read_listing, scan_source, stage_rpms
 
 _POOL = "_pkgs"
 _GC_KEEP = 3  # the --keep default of `bakar feed gc`
+_RENDER_TIMEOUT_S = 1800
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -53,10 +54,11 @@ def _is_inside(path: Path, parent: Path) -> bool:
     return resolved == root or root in resolved.parents
 
 
-def import_directory(request: ImportRequest) -> ImportResult:
-    """Import ``request.source_dir`` into ``<channel>/<repo>`` and return what was published.
+def check_arguments(request: ImportRequest) -> tuple[str, str, Path]:
+    """Validate everything about ``request`` that needs no filesystem state, and return it resolved.
 
-    The caller holds the feed lock; this function does not take it.
+    Returns ``(repo, label, channel_dir)``. It writes nothing, so the command runs it before taking
+    the feed lock: a mistyped option is refused without creating the feed root or its lock file.
     """
     repo = validate_repo(request.repo)
     label = resolve_label(request.source_dir, request.label)
@@ -64,7 +66,15 @@ def import_directory(request: ImportRequest) -> ImportResult:
         raise ImportRefused(f"stage root {request.stage_root} is inside the feed root {request.feed_root}")
     release = validate_segment(request.release, what="release")
     channel = validate_segment(request.channel, what="channel")
-    channel_dir = feed.channel_root(request.feed_root, release=release, channel=channel)
+    return repo, label, feed.channel_root(request.feed_root, release=release, channel=channel)
+
+
+def import_directory(request: ImportRequest) -> ImportResult:
+    """Import ``request.source_dir`` into ``<channel>/<repo>`` and return what was published.
+
+    The caller holds the feed lock; this function does not take it.
+    """
+    repo, label, channel_dir = check_arguments(request)
     check_ownership(channel_dir, repo)
     listing = read_listing(request.source_dir)
     scan_source(request.source_dir, listing)
@@ -76,10 +86,25 @@ def import_directory(request: ImportRequest) -> ImportResult:
         # The marker lands first so an interruption never leaves metadata without one.
         write_marker(repo_dir, label=label, rpms={rpm.name: rpm.sha256 for rpm in listing})
         try:
-            feed.render_repo(scripts=request.scripts, staged=staged, channel_root=channel_dir, subpath=repo)
+            # devtool-debt: a fixed ceiling on the render, so a hung script cannot hold the feed lock for ever.
+            # Ceiling: sets that render in minutes (the three real sets took seconds). Upgrade trigger: a set
+            # whose render legitimately takes over 30 minutes. A timeout kills the script only; a createrepo_c
+            # it started finishes writing into the script's own temporary directory.
+            feed.render_repo(
+                scripts=request.scripts,
+                staged=staged,
+                channel_root=channel_dir,
+                subpath=repo,
+                timeout=_RENDER_TIMEOUT_S,
+            )
         except subprocess.CalledProcessError as exc:
             raise ImportRefused(
                 f"{Path(str(exc.cmd[0])).name} exited with status {exc.returncode}; "
+                f"repository {repo!r} still serves its previous package set"
+            ) from None
+        except subprocess.TimeoutExpired as exc:
+            raise ImportRefused(
+                f"{Path(str(exc.cmd[0])).name} timed out after {_RENDER_TIMEOUT_S} seconds; "
                 f"repository {repo!r} still serves its previous package set"
             ) from None
     # Report only: the default retention window `bakar feed gc` uses. Nothing is removed here.

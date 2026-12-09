@@ -70,7 +70,7 @@ def _result(cfg, **over) -> feed_import.ImportResult:
     values = {
         "feed_root": root,
         "channel_dir": root / "2024" / "edge",
-        "repo": "sdk/all",
+        "repo": "target/m-ext",
         "label": "x",
         "packages": 3,
         "newly_pooled": 2,
@@ -80,7 +80,7 @@ def _result(cfg, **over) -> feed_import.ImportResult:
 
 
 def _args(source: Path, scripts: Path | None, *extra: str) -> list[str]:
-    out = ["feed", "import", str(source), "--release", "r", "--channel", "c", "--repo", "sdk/all"]
+    out = ["feed", "import", str(source), "--release", "r", "--channel", "c", "--repo", "target/m-ext"]
     if scripts is not None:
         out += ["--scripts", str(scripts)]
     return [*out, *extra]
@@ -178,7 +178,7 @@ def test_success_output_and_packed_request(cli: CliRunner, cfg, source: Path, sc
 
     assert result.exit_code == 0, result.output
     out = " ".join(result.output.split())
-    assert "repository: sdk/all (3 package(s))" in out
+    assert "repository: target/m-ext (3 package(s))" in out
     assert "imported: 3, newly pooled: 2" in out
     assert "stale: 1 metadata file(s), 4 pool RPM(s) (bakar feed gc removes them)" in out
     assert "bakar applies no access control" in out
@@ -187,7 +187,7 @@ def test_success_output_and_packed_request(cli: CliRunner, cfg, source: Path, sc
         source_dir=source,
         release="r",
         channel="c",
-        repo="sdk/all",
+        repo="target/m-ext",
         feed_root=feed_mod.resolve_feed_root(cfg),
         stage_root=feed_mod.resolve_stage_root(cfg),
         scripts=scripts,
@@ -219,6 +219,20 @@ def test_refusal_exits_1_with_reason(cli: CliRunner, cfg, source: Path, scripts:
 
     assert result.exit_code == 1
     assert "feed import failed: no RPMs found" in result.output
+
+
+def test_a_bad_option_is_refused_before_the_lock_creates_the_feed_root(
+    cli: CliRunner, cfg, source: Path, scripts: Path, tmp_path: Path
+) -> None:
+    library = mock.Mock()
+    args = _args(source, scripts)
+    args[args.index("--repo") + 1] = "sdk/all"
+    result = _run(cli, cfg, args, library=library)
+
+    assert result.exit_code == 1
+    assert "target/<machine>-ext" in result.output
+    library.assert_not_called()
+    assert not (tmp_path / "feed").exists()
 
 
 def test_refusal_quoting_markup_is_printed_literally(cli: CliRunner, cfg, source: Path, scripts: Path) -> None:
