@@ -6,11 +6,17 @@ created by an import, so it never interleaves with a synced or mirrored tree.
 
 from __future__ import annotations
 
+import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from bakar.feed import MIRROR_MARKER
 from bakar.feed_import_args import ImportRefused
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 IMPORT_MARKER = ".bakar-import.json"
 
@@ -64,3 +70,27 @@ def check_ownership(channel_dir: Path, repo: str) -> None:
         raise ImportRefused(
             f"repository {repo!r} has feed metadata an import did not create; choose another channel or remove {target}"
         )
+
+
+def write_marker(repo_dir: Path, *, label: str, rpms: Mapping[str, str], now: datetime | None = None) -> Path:
+    """Write :data:`IMPORT_MARKER` into ``repo_dir`` atomically and return its path.
+
+    ``rpms`` maps file name to sha256. The payload carries only the label, the
+    UTC import time and the sorted file list, never a source path.
+    """
+    stamp = (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = {
+        "kind": "import",
+        "label": label,
+        "imported": stamp,
+        "rpms": [{"file": name, "sha256": rpms[name]} for name in sorted(rpms)],
+    }
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    dest = repo_dir / IMPORT_MARKER
+    part = dest.with_name(dest.name + ".part")
+    try:
+        part.write_text(json.dumps(payload, sort_keys=True) + "\n")
+        os.replace(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
+    return dest
