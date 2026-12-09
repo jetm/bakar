@@ -36,6 +36,8 @@ import typer
 from bakar import feed as feed_mod
 from bakar import (
     feed_describe,
+    feed_import,
+    feed_import_args,
     feed_index,
     feed_lock,
     feed_mirror,
@@ -53,7 +55,7 @@ from bakar.diagnostics import Status, markup_safe
 from bakar.fmt import fmt_bytes_iec
 
 feed_app = typer.Typer(
-    help="Manage the local package feed (doctor/sync/refresh/mirror/index/serve/stop/status/gc).",
+    help="Manage the local package feed (doctor/sync/refresh/mirror/import/index/serve/stop/status/gc).",
     no_args_is_help=True,
 )
 
@@ -602,6 +604,86 @@ def mirror(
     if workspace is not None:
         next_cmd += f" -w {workspace}"
     console.print(f"next: {next_cmd}")
+
+
+ImportSourceArgument = Annotated[
+    Path,
+    typer.Argument(exists=True, file_okay=False, help="Directory holding the RPMs to import"),
+]
+ImportReleaseOption = Annotated[str, typer.Option("--release", help="Feed release directory (required)")]
+ImportChannelOption = Annotated[str, typer.Option("--channel", help="Feed channel directory (required)")]
+ImportRepoOption = Annotated[str, typer.Option("--repo", help="Repository path to import into, e.g. sdk/all")]
+ImportScriptsOption = Annotated[
+    Path | None,
+    typer.Option("--scripts", help="meta-avocado scripts directory; alternative to a kas YAML"),
+]
+ImportLabelOption = Annotated[str | None, typer.Option("--label", help="Label recorded for this import")]
+
+
+def _import_scripts(kas_yaml: Path | None, scripts: Path | None) -> Path | None:
+    """The scripts directory from exactly one of the kas YAML or ``--scripts``."""
+    if (kas_yaml is None) == (scripts is None):
+        console.print("pass exactly one of the kas YAML argument or --scripts, not neither and not both")
+        raise typer.Exit(code=2)
+    return scripts if scripts is not None else feed_ops.scripts_dir(cast("Path", kas_yaml))
+
+
+def _import_preflight(roots: feed_mod.FeedRoots, scripts: Path | None) -> None:
+    """Check the host and scripts an import needs; it needs no finished build."""
+    results = feed_preflight.preflight(roots=roots, build=feed_preflight.PreflightBuild(scripts=scripts))
+    if scripts is None:
+        results.extend(feed_preflight.check_scripts(None))
+    if _report_preflight(results):
+        raise typer.Exit(code=1)
+
+
+def _print_import_result(result: feed_import.ImportResult) -> None:
+    console.print(f"feed: {result.feed_root}")
+    console.print(f"channel: {result.channel_dir}")
+    console.print(f"repository: {result.repo} ({result.packages} package(s))")
+    console.print(f"imported: {result.packages}, newly pooled: {result.newly_pooled}")
+    console.print(
+        f"stale: {result.stale_metadata} metadata file(s), {result.orphan_pool} pool RPM(s) "
+        "(bakar feed gc removes them)"
+    )
+    console.print("note: bakar applies no access control; anyone who can reach this feed's URL can fetch these RPMs")
+
+
+@feed_app.command("import")
+def import_(
+    source_dir: ImportSourceArgument,
+    release: ImportReleaseOption,
+    channel: ImportChannelOption,
+    repo: ImportRepoOption,
+    kas_yaml: OptionalKasYaml = None,
+    scripts: ImportScriptsOption = None,
+    label: ImportLabelOption = None,
+    workspace: WorkspaceOption = None,
+) -> None:
+    """Import a directory of RPMs into one repository of the local feed."""
+    scripts_path = _import_scripts(kas_yaml, scripts)
+    cfg = _resolve_daemon_cfg(workspace, kas_yaml)
+    feed_root = feed_mod.resolve_feed_root(cfg)
+    stage_root = feed_mod.resolve_stage_root(cfg)
+    _import_preflight(feed_mod.FeedRoots(feed_root=feed_root, stage_root=stage_root), scripts_path)
+
+    request = feed_import.ImportRequest(
+        source_dir=source_dir,
+        release=release,
+        channel=channel,
+        repo=repo,
+        feed_root=feed_root,
+        stage_root=stage_root,
+        scripts=cast("Path", scripts_path),
+        label=label,
+    )
+    try:
+        with _locked(feed_root):
+            result = feed_import.import_directory(request)
+    except (feed_import_args.ImportRefused, OSError) as exc:
+        console.print(f"feed import failed: {exc}")
+        raise typer.Exit(code=1) from exc
+    _print_import_result(result)
 
 
 @feed_app.command("index")
