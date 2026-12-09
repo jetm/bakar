@@ -8,10 +8,14 @@ an :class:`~bakar.feed_import_args.ImportRefused` naming the directory or RPM.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import re
+import shutil
 import stat
+import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -21,7 +25,7 @@ from bakar.feed_import_args import ImportRefused
 from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
 
 REPOMD_MAX_BYTES = 16 * 1024 * 1024
 PRIMARY_MAX_BYTES = 64 * 1024 * 1024
@@ -30,6 +34,7 @@ _RPM_SUFFIX = ".rpm"
 SUMS_NAME = "SHA256SUMS"
 SUMS_MAX_BYTES = 1024 * 1024
 _SUMS_LINE = re.compile(r"([0-9a-fA-F]{64}) [ *](.+)")
+_COPY_CHUNK = 1024 * 1024
 _FORBIDDEN_HREF_CHARS = ("/", "\\", "\x00", ":")
 
 
@@ -176,3 +181,39 @@ def scan_source(source_dir: Path, listing: Sequence[ListedRpm]) -> None:
     _scan_tree(source_dir, {rpm.name for rpm in listing})
     _check_listed_files(source_dir, listing)
     _check_sums(source_dir, listing)
+
+
+def _copy_hashed(source: Path, dest: Path, rpm: ListedRpm, source_dir: Path) -> None:
+    """Copy one listed RPM to ``dest``, hashing the very bytes written, and refuse a digest mismatch."""
+    try:
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise ImportRefused(f"{source_dir}: cannot read {rpm.name}: {exc.strerror or exc}") from None
+    hasher = hashlib.sha256()
+    try:
+        with os.fdopen(fd, "rb") as src:
+            if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                raise ImportRefused(f"{source_dir}: {rpm.name} is not a regular file")
+            with dest.open("wb") as out:
+                while chunk := src.read(_COPY_CHUNK):
+                    hasher.update(chunk)
+                    out.write(chunk)
+    except OSError as exc:
+        raise ImportRefused(f"{source_dir}: cannot read {rpm.name}: {exc.strerror or exc}") from None
+    if hasher.hexdigest() != rpm.sha256:
+        raise ImportRefused(f"{source_dir}: {rpm.name} sha256 is {hasher.hexdigest()}, the listing says {rpm.sha256}")
+
+
+@contextmanager
+def stage_rpms(source_dir: Path, listing: Sequence[ListedRpm], stage_parent: Path) -> Generator[Path]:
+    """Copy every listed RPM into a fresh staging directory, verified, and remove it on exit."""
+    stage_parent.mkdir(parents=True, exist_ok=True)
+    stage_dir = Path(tempfile.mkdtemp(prefix="import-", dir=stage_parent))
+    try:
+        # devtool-debt: each RPM is copied once here and once into the pool. Ceiling: sets under about 1 GiB.
+        # Upgrade trigger: a set larger than 1 GiB or a disk-full failure during an import.
+        for rpm in listing:
+            _copy_hashed(source_dir / rpm.name, stage_dir / rpm.name, rpm, source_dir)
+        yield stage_dir
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
