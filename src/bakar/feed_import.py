@@ -1,0 +1,93 @@
+"""Run one ``bakar feed import``: validate, stage, then render a single repository.
+
+Everything that can fail runs before the first directory is created under the
+feed root, so a refused import leaves the feed untouched.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from bakar import feed
+from bakar.feed_import_args import ImportRefused, resolve_label, validate_repo
+from bakar.feed_import_guard import check_ownership, write_marker
+from bakar.feed_import_source import read_listing, scan_source, stage_rpms
+
+_POOL = "_pkgs"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ImportRequest:
+    """Inputs of one import."""
+
+    source_dir: Path
+    release: str
+    channel: str
+    repo: str
+    feed_root: Path
+    stage_root: Path
+    scripts: Path
+    label: str | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ImportResult:
+    """What one import published."""
+
+    feed_root: Path
+    channel_dir: Path
+    repo: str
+    label: str
+    packages: int
+    newly_pooled: int
+    stale_metadata: int = 0
+    orphan_pool: int = 0
+
+
+def _is_inside(path: Path, parent: Path) -> bool:
+    resolved = path.resolve()
+    root = parent.resolve()
+    return resolved == root or root in resolved.parents
+
+
+def import_directory(request: ImportRequest) -> ImportResult:
+    """Import ``request.source_dir`` into ``<channel>/<repo>`` and return what was published.
+
+    The caller holds the feed lock; this function does not take it.
+    """
+    repo = validate_repo(request.repo)
+    label = resolve_label(request.source_dir, request.label)
+    if _is_inside(request.stage_root, request.feed_root):
+        raise ImportRefused(f"stage root {request.stage_root} is inside the feed root {request.feed_root}")
+    channel_dir = feed.channel_root(request.feed_root, release=request.release, channel=request.channel)
+    check_ownership(channel_dir, repo)
+    listing = read_listing(request.source_dir)
+    scan_source(request.source_dir, listing)
+
+    with stage_rpms(request.source_dir, listing, stage_parent=request.stage_root) as staged:
+        newly_pooled = len({rpm.sha256 for rpm in listing if not _pooled(channel_dir, rpm.sha256)})
+        repo_dir = channel_dir / repo
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        # The marker lands first so an interruption never leaves metadata without one.
+        write_marker(repo_dir, label=label, rpms={rpm.name: rpm.sha256 for rpm in listing})
+        try:
+            feed.render_repo(scripts=request.scripts, staged=staged, channel_root=channel_dir, subpath=repo)
+        except subprocess.CalledProcessError as exc:
+            raise ImportRefused(
+                f"{Path(str(exc.cmd[0])).name} exited with status {exc.returncode}; "
+                f"repository {repo!r} still serves its previous package set"
+            ) from None
+    return ImportResult(
+        feed_root=request.feed_root,
+        channel_dir=channel_dir,
+        repo=repo,
+        label=label,
+        packages=len(listing),
+        newly_pooled=newly_pooled,
+    )
+
+
+def _pooled(channel_dir: Path, sha256: str) -> bool:
+    return (channel_dir / _POOL / sha256[:2] / f"{sha256}.rpm").exists()
