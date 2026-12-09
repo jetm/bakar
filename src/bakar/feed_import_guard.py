@@ -63,10 +63,13 @@ def check_ownership(channel_dir: Path, repo: str) -> None:
             f"(it was {origin}); choose another channel or remove {found}"
         )
 
+    # Before the metadata test: an interrupted `feed mirror` leaves a marker and no metadata.
+    if (target / MIRROR_MARKER).is_file():
+        raise ImportRefused(
+            f"repository {repo!r} was created by `bakar feed mirror`; choose another channel or remove {target}"
+        )
     has_metadata = (target / _REPODATA / _REPOMD).is_file() or (target / _POINTER).is_file()
-    if not has_metadata:
-        return
-    if not (target / IMPORT_MARKER).is_file() or (target / MIRROR_MARKER).is_file():
+    if has_metadata and not (target / IMPORT_MARKER).is_file():
         raise ImportRefused(
             f"repository {repo!r} has feed metadata an import did not create; choose another channel or remove {target}"
         )

@@ -221,6 +221,15 @@ def test_refusal_exits_1_with_reason(cli: CliRunner, cfg, source: Path, scripts:
     assert "feed import failed: no RPMs found" in result.output
 
 
+def test_refusal_quoting_markup_is_printed_literally(cli: CliRunner, cfg, source: Path, scripts: Path) -> None:
+    # An RPM name or a SHA256SUMS line from the untrusted source can look like Rich markup.
+    library = mock.Mock(side_effect=feed_import_args.ImportRefused("bad line [/x] in SHA256SUMS"))
+    result = _run(cli, cfg, _args(source, scripts), library=library)
+
+    assert result.exit_code == 1
+    assert "feed import failed: bad line [/x] in SHA256SUMS" in result.output
+
+
 _HOLDER = """
 import sys, time
 from pathlib import Path

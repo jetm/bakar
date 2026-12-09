@@ -612,7 +612,7 @@ ImportSourceArgument = Annotated[
 ]
 ImportReleaseOption = Annotated[str, typer.Option("--release", help="Feed release directory (required)")]
 ImportChannelOption = Annotated[str, typer.Option("--channel", help="Feed channel directory (required)")]
-ImportRepoOption = Annotated[str, typer.Option("--repo", help="Repository path to import into, e.g. sdk/all")]
+ImportRepoOption = Annotated[str, typer.Option("--repo", help="Repository path to import into: target/<machine>-ext")]
 ImportScriptsOption = Annotated[
     Path | None,
     typer.Option("--scripts", help="meta-avocado scripts directory; alternative to a kas YAML"),
@@ -638,8 +638,8 @@ def _import_preflight(roots: feed_mod.FeedRoots, scripts: Path | None) -> None:
 
 
 def _print_import_result(result: feed_import.ImportResult) -> None:
-    console.print(f"feed: {result.feed_root}")
-    console.print(f"channel: {result.channel_dir}")
+    console.print(f"feed: {result.feed_root}", markup=False, soft_wrap=True)
+    console.print(f"channel: {result.channel_dir}", markup=False, soft_wrap=True)
     console.print(f"repository: {result.repo} ({result.packages} package(s))")
     console.print(f"imported: {result.packages}, newly pooled: {result.newly_pooled}")
     console.print(
@@ -681,7 +681,8 @@ def import_(
         with _locked(feed_root):
             result = feed_import.import_directory(request)
     except (feed_import_args.ImportRefused, OSError) as exc:
-        console.print(f"feed import failed: {exc}")
+        # markup=False: the reason can quote an RPM name or a SHA256SUMS line from the untrusted source.
+        console.print(f"feed import failed: {exc}", markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from exc
     _print_import_result(result)
 

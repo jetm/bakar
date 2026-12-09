@@ -61,7 +61,16 @@ def test_target_with_metadata_and_no_marker_refused(tmp_path: Path) -> None:
 def test_target_with_mirror_marker_refused(tmp_path: Path) -> None:
     repo = _repo(tmp_path, TARGET, IMPORT_MARKER)
     (repo / MIRROR_MARKER).write_text("{}")
-    with pytest.raises(ImportRefused, match="choose another channel or remove"):
+    with pytest.raises(ImportRefused, match="bakar feed mirror"):
+        check_ownership(tmp_path, TARGET)
+
+
+def test_target_with_only_a_mirror_marker_is_refused(tmp_path: Path) -> None:
+    # An interrupted `feed mirror` leaves its marker and no metadata.
+    repo = tmp_path / TARGET
+    repo.mkdir(parents=True)
+    (repo / MIRROR_MARKER).write_text("{}")
+    with pytest.raises(ImportRefused, match="bakar feed mirror"):
         check_ownership(tmp_path, TARGET)
 
 
