@@ -3,7 +3,8 @@
 Manage the local package feed: stage a finished build's RPMs, render the
 per-machine repositories, build chosen recipes and publish only their packages
 as a delta, derive the index a client reads, serve the tree over HTTP, mirror a
-published feed for offline use, and prune what accumulates. Nine verbs over one
+published feed for offline use, import externally built RPMs, and prune what
+accumulates. Ten verbs over one
 feed root, in the same shape as `bakar prserv` - the
 workspace is resolved per verb via `--workspace`/`-w` or by walking up from
 the current directory.
@@ -15,6 +16,7 @@ bakar feed doctor [KAS_YAML] [OPTIONS]
 bakar feed sync    KAS_YAML  [OPTIONS]
 bakar feed refresh KAS_YAML --recipe RECIPE... --project DIR [OPTIONS]
 bakar feed mirror  SOURCE_URL [--target MACHINE]... [--repo PATH]... [--metadata-only] [OPTIONS]
+bakar feed import SOURCE_DIR [KAS_YAML] --release REL --channel CHAN --repo target/MACHINE-ext [--scripts DIR] [--label TEXT] [OPTIONS]
 bakar feed index  [KAS_YAML] [OPTIONS]
 bakar feed serve  [KAS_YAML] [OPTIONS]
 bakar feed stop   [KAS_YAML] [OPTIONS]
@@ -38,6 +40,7 @@ destructive happens.
 | `bakar feed sync` | Stage a finished build and render every repository it declares |
 | `bakar feed refresh` | Build the named recipes and publish only their packages as a delta feed |
 | `bakar feed mirror` | Copy repositories of a published feed into the local feed, or only their metadata |
+| `bakar feed import` | Import a directory of externally built RPMs into one `target/<machine>-ext` repository |
 | `bakar feed index` | Write `targets.json` from what the channel has actually rendered |
 | `bakar feed serve` | Serve the feed root over HTTP in the background |
 | `bakar feed stop` | Stop the feed's static server |
@@ -48,9 +51,9 @@ destructive happens.
 
 | Flag | Applies to | Description |
 |------|------------|-------------|
-| `--workspace`, `-w` | all nine | Workspace root; auto-detected if omitted |
-| `--release` | `sync`, `refresh`, `mirror`, `index`, `status`, `gc` | Feed release directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the release the finished build declares in its distribution codename; `2024` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML |
-| `--channel` | `sync`, `refresh`, `mirror`, `index`, `status`, `gc` | Feed channel directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the channel the finished build declares in its distribution codename; `edge` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML |
+| `--workspace`, `-w` | all ten | Workspace root; auto-detected if omitted |
+| `--release` | `sync`, `refresh`, `mirror`, `import`, `index`, `status`, `gc` | Feed release directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the release the finished build declares in its distribution codename; `2024` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it |
+| `--channel` | `sync`, `refresh`, `mirror`, `import`, `index`, `status`, `gc` | Feed channel directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the channel the finished build declares in its distribution codename; `edge` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it |
 | `--base-release`, `--base-channel` | `refresh` only | Release and channel of the published feed the delta is built against; each defaults to the resolved `--release` / `--channel` |
 | `--base-snapshot` | `refresh` only | Snapshot id of the published feed the delta is built against, recorded in `delta.json`; `null` when omitted. It is never read from the local synced feed |
 | `--recipe` | `refresh` only | Recipe to build and publish into the delta (repeatable, at least one required); `mc:<multiconfig>:<recipe>` names a recipe built in an alternate BitBake multiconfig ([below](#recipes-in-an-alternate-multiconfig)) |
@@ -65,7 +68,9 @@ destructive happens.
 | `--yes`, `-y` | `refresh` only (with `--from`) | Accept a bakar version mismatch between this machine and the host |
 | `--metadata-only` | `mirror` only | Mirror repository metadata and no package files |
 | `--target` | `mirror` only | Machine name to resolve through the source's `targets.json` (repeatable) |
-| `--repo` | `mirror` only | Repository path to mirror directly, e.g. `sdk/all` (repeatable) |
+| `--repo` | `mirror`, `import` | Repository path to mirror directly, e.g. `sdk/all` (repeatable). For `import` it is required, takes one value and must be `target/<machine>-ext` |
+| `--scripts` | `import` only | A meta-avocado scripts directory, the alternative to a kas YAML; pass exactly one of the two |
+| `--label` | `import` only | Label recorded in the repository's import marker |
 | `--port` | `serve`, `status`, `refresh` (with `--serve`) | Port the static server binds (default: `8080`) |
 | `--bind` | `serve`, `refresh` (with `--serve`) | Interface to bind (default: `127.0.0.1`, which keeps the feed off the network) |
 | `--keep` | `gc` | Snapshots to retain by age, minimum `1` (default: `3`) |
@@ -533,6 +538,57 @@ bakar feed serve --bind 0.0.0.0 -w ~/avocado-lab
 `mirror` and `serve` need only Python - neither touches a layer checkout or a
 build tool. `bakar feed doctor`'s `createrepo_c` check applies to `sync`, which
 this workflow never runs.
+
+## Importing externally built RPMs
+
+`bakar feed import SOURCE_DIR` publishes RPMs that something other than a bakar
+build produced into one repository of the local feed. It needs a directory that
+holds rpm-md metadata (`repodata/`) and the RPMs that metadata lists. It needs
+no finished build, so it takes either a kas YAML or `--scripts` (a meta-avocado
+scripts directory), exactly one of the two. `--release`, `--channel` and `--repo`
+are required and have no defaults.
+
+**Validation.** Before it writes anything the command refuses a source directory
+that holds an RPM the metadata does not list, a symlink, a file whose location
+is not a bare file name, a checksum that is not `sha256`, or a file whose digest
+differs from the metadata. It also refuses a channel that holds any repository
+it did not create, such as one that `sync` or `mirror` wrote.
+
+**Repository form.** `--repo` must be `target/<machine>-ext`, for example
+`target/qemux86-64-ext`. The command writes the head repository only: it mints no
+snapshot, writes no `snapshots-latest.json` pointer, and does not change
+`targets.json`. A channel that holds only `-ext` repositories therefore yields an
+empty `targets.json` from `bakar feed index`, which is expected.
+
+**Use a dedicated channel.** Import into a channel of its own, for example
+`private`. The import cannot share a channel with `sync` or `mirror`
+repositories: it refuses a channel with a repository it did not create, so a channel that
+`sync` or `mirror` already wrote to cannot take an import.
+
+**Pooled layout.** The RPMs land in the channel's `_pkgs` pool and the repository
+points at them, as a `sync` repository does. The marker `.bakar-import.json`
+sits beside `repodata/` and records the kind, the label, the import time (UTC)
+and each RPM's file name and sha256. It never records a host path.
+
+**Re-imports and stale files.** The command prints the imported count, the newly
+pooled count and the stale metadata and pool RPM counts. It never deletes the
+stale files; `bakar feed gc` does.
+
+**Reaching the repository.** avocado disables an `-ext` repository in sdk,
+runtime and ext installs. A client therefore names the repository with an
+explicit base URL, for example `http://HOST:8080/<release>/<channel>/target/<machine>-ext/`,
+not the built-in extension route, and it does so even when its other
+repositories are pinned to a snapshot. Its base repositories still come from
+its distro feed.
+
+**Access control.** bakar applies none. Anyone who can reach the feed's URL can
+fetch these RPMs, so share the feed only inside a trusted local network. The
+command ends its output with a note saying so.
+
+```bash
+bakar feed import ./external-rpms kas/qemux86-64.yml \
+  --release 2024 --channel private --repo target/qemux86-64-ext --label vendor-drop
+```
 
 ## bakar feed index
 

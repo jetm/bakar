@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added `bakar feed import SOURCE_DIR`, which publishes a directory of externally built RPMs and their rpm-md metadata into one `target/<machine>-ext` repository of the local feed, from a kas YAML or `--scripts` (a meta-avocado scripts directory), with required `--release`, `--channel` and `--repo` and an optional `--label`. It refuses an unlisted RPM, a symlink, a location that is not a bare file name, a non-sha256 checksum, a digest mismatch, and a channel holding a repository it did not create, so it needs a channel of its own. It writes the head repository only, with the RPMs pooled and a `.bakar-import.json` marker recording the kind, label, UTC import time and each RPM's file name and sha256; it mints no snapshot, leaves `targets.json` alone, and leaves stale files for `bakar feed gc`. bakar applies no access control, so share such a feed only inside a trusted local network
+
 ## [0.44.0] - 2026-12-09
 
 ### Added
