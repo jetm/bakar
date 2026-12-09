@@ -270,6 +270,7 @@ def test_never_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for states in ({}, {str(m): "missing"}, {str(m): "unresponsive"}):
         _ready(monkeypatch, states)
         for make in cases:
+            # Value comes from a helper typed `object`; BuildConfig is declared.
             assert check_dl_mirror_links(make()).severity != Severity.BLOCK  # ty: ignore[invalid-argument-type]
 
 

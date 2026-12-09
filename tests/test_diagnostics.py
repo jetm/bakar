@@ -635,6 +635,7 @@ def test_check_bitbake_locks_unattributable(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
+        # Parametrized str passed where a Literal is declared.
         lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=build_stop.LockRefusal(reason=reason)),  # ty: ignore[invalid-argument-type]
     )
 
@@ -848,6 +849,7 @@ def test_check_sysctl_raised_floor_flips_borderline_to_fail(monkeypatch: pytest.
         "fs.inotify.max_user_watches": 524288,
         "vm.swappiness": 20,
     }
+    # dict[str, int] is passed where dict[str, int | None] is declared.
     monkeypatch.setattr("bakar.diagnostics._read_sysctl", _sysctl_stub(live))  # ty: ignore[invalid-argument-type]
     assert check_sysctl(_cfg()).status is Status.PASS
 
@@ -865,6 +867,7 @@ def test_check_sysctl_raised_swappiness_ceiling_flips_to_fail(monkeypatch: pytes
         "fs.inotify.max_user_watches": 524288,
         "vm.swappiness": 15,
     }
+    # dict[str, int] is passed where dict[str, int | None] is declared.
     monkeypatch.setattr("bakar.diagnostics._read_sysctl", _sysctl_stub(live))  # ty: ignore[invalid-argument-type]
     assert check_sysctl(_cfg()).status is Status.PASS
 

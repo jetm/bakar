@@ -739,12 +739,14 @@ class ClickTreeCache:
         import typer.testing
 
         self._original = typer.testing._get_command
+        # Patches a library attribute by assignment.
         typer.testing._get_command = self._get_command  # ty: ignore[invalid-assignment]
 
     def pytest_unconfigure(self, config: pytest.Config) -> None:
         import typer.testing
 
         if self._original is not None:
+            # Patches a library attribute by assignment.
             typer.testing._get_command = self._original  # ty: ignore[invalid-assignment]
             self._original = None
         self._trees.clear()

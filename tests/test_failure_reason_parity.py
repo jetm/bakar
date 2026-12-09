@@ -79,22 +79,27 @@ RUN_ERROR = {"event": "run_error", "exit_code": 2}
 
 
 def _stopped_with_error(env: Path) -> Path:
+    # dict[str, str | int] is passed where dict[str, object] is declared.
     return _build(env, _step_fail(reason="exit_code=2", error=ERROR_LINE), RUN_ERROR, stopped=True)  # ty: ignore[invalid-argument-type]
 
 
 def _error_line(env: Path) -> Path:
+    # dict[str, str | int] is passed where dict[str, object] is declared.
     return _build(env, _step_fail(reason="exit_code=2", error=ERROR_LINE), RUN_ERROR)  # ty: ignore[invalid-argument-type]
 
 
 def _reason_only(env: Path) -> Path:
+    # dict[str, str | int] is passed where dict[str, object] is declared.
     return _build(env, _step_fail(reason="exit_code=2"), RUN_ERROR)  # ty: ignore[invalid-argument-type]
 
 
 def _no_step_fail_stopped(env: Path) -> Path:
+    # dict[str, str | int] is passed where dict[str, object] is declared.
     return _build(env, RUN_ERROR, stopped=True)  # ty: ignore[invalid-argument-type]
 
 
 def _structured(env: Path) -> Path:
+    # dict[str, str | int] is passed where dict[str, object] is declared.
     run = _build(env, _step_fail(reason="exit_code=2", error=ERROR_LINE), RUN_ERROR, stopped=True)  # ty: ignore[invalid-argument-type]
     (run / "bitbake-events.json").write_text(
         json.dumps(

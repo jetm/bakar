@@ -1241,6 +1241,7 @@ def test_ensure_running_refuses_unadoptable_daemon(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, object], reason: str
 ) -> None:
     """A found daemon that cannot be adopted: None, no state files, log names pid, reason, stop verb."""
+    # Heterogeneous dict splatted into a typed call.
     hashserv_mod = _adoption_setup(tmp_path, monkeypatch, **kwargs)  # ty: ignore[invalid-argument-type]
 
     assert hashserv_mod.ensure_running(tmp_path, binary_root=tmp_path) is None

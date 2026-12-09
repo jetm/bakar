@@ -337,6 +337,7 @@ def test_keep_in_use_until_exit_outlives_the_front_end(tmp_path: Path) -> None:
 
 def test_keep_in_use_until_exit_is_a_noop_without_a_hold(tmp_path: Path) -> None:
     with patch("bakar.steps.repo_reuse.subprocess.Popen") as popen:
+        # _FakeProc stands in for Popen[Unknown].
         repo_reuse.keep_in_use_until_exit(tmp_path, _FakeProc())  # ty: ignore[invalid-argument-type]
     popen.assert_not_called()
 

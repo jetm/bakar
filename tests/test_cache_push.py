@@ -194,6 +194,7 @@ def _hub(monkeypatch: pytest.MonkeyPatch, answers: dict[str, int | None]) -> lis
 def _counting_runner(calls: list[list[str]]):
     def run(argv, **kw):
         list_file = next(a for a in argv if a.startswith("--files-from=")).split("=", 1)[1]
+        # list[bytes] is passed where list[str] is declared.
         calls.append(Path(list_file).read_bytes().split(b"\0")[:-1])  # ty: ignore[invalid-argument-type]
         return subprocess.CompletedProcess(argv, 0, "", "")
 

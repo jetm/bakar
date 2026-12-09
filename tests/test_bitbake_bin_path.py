@@ -125,6 +125,7 @@ def test_host_mode_path_orders_bitbake_then_buildtools(tmp_path: Path, monkeypat
     # No bakar venv prepend in the default case: bitbake bin leads, the SDK
     # toolbin (carrying the SDK python and gcc) sits ahead of /usr/bin.
     assert parts[0] == bb_bin, parts
+    # The list's inferred element type is LiteralString; the argument is a str.
     assert parts.index(bb_bin) < parts.index(str(toolbin))  # ty: ignore[invalid-argument-type]
     assert parts.index(str(toolbin)) < parts.index("/usr/bin")  # ty: ignore[invalid-argument-type]
     assert passthrough["BB_PYTHON3"] == str(toolbin / "python3")

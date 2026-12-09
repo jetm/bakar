@@ -114,6 +114,7 @@ def test_encode_is_one_sorted_json_document() -> None:
 
 def test_dataclasses_are_frozen() -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
+        # Negative test: assigning to a read-only attribute is the assertion.
         _desc().state = "failed"  # ty: ignore[invalid-assignment]
 
 

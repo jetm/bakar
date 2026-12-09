@@ -1173,6 +1173,7 @@ def test_graceful_wait_frozen_running_set_flips_to_spinner() -> None:
             liveness=_liveness_from([build_stop._ALIVE, build_stop._ALIVE, build_stop._DEAD]),
             escalate=lambda: None,
             target_desc="PGID 4242",
+            # SimpleNamespace stands in for Path | None.
             run_dir=SimpleNamespace(),  # ty: ignore[invalid-argument-type]
             console_out=out,
             sleep=lambda _s: None,
@@ -1474,6 +1475,7 @@ def test_stop_running_proc_host_sends_single_nonblocking_sigint(
     proc = SimpleNamespace(pid=999)
     cfg = SimpleNamespace(host_mode=True)
     log = SimpleNamespace(run_id="20260101-000000")
+    # SimpleNamespace stands in for Popen[Unknown].
     build_stop.stop_running_proc(proc, cfg, log)  # ty: ignore[invalid-argument-type]
 
     assert calls == [(999, signal.SIGINT)]
@@ -1978,6 +1980,7 @@ def test_stop_build_sends_zero_signals_on_any_refusal(
         build_stop,
         "lock_mutation_guard",
         lambda _cfg: build_stop.LockRefusal(
+            # Parametrized str passed where a Literal is declared.
             reason=reason,  # ty: ignore[invalid-argument-type]
             host="peer-host" if reason == "peer-held" else None,
             marker=marker,

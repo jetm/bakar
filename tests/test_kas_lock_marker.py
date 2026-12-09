@@ -608,6 +608,7 @@ def test_link_lost_reply_outcome_unprovable_is_refused_with_marker_named(
     def stat(path: object, *a: Any, **k: Any) -> os.stat_result:
         if Path(str(path)).name.startswith(f".{marker.name}."):
             raise OSError(errno.EIO, "stat failed")
+        # Heterogeneous dict splatted into a typed call.
         return real_stat(path, *a, **k)  # ty: ignore[invalid-argument-type]
 
     monkeypatch.setattr(os, "stat", stat)
@@ -1154,6 +1155,7 @@ def test_garbled_marker_replace_lost_reply_reads_back_and_proceeds(
     real_replace = os.replace
 
     def lost(src: object, dst: object) -> None:
+        # Value comes from a helper typed `object`; str | bytes | PathLike[str] | PathLik... is declared.
         real_replace(src, dst)  # ty: ignore[invalid-argument-type]
         raise OSError(errno.EIO, "reply lost")
 

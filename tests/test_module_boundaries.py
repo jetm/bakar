@@ -668,6 +668,7 @@ def _registered_checks() -> set[str]:
     # bbsetup carries no BspModel, so run_all appends these two directly.
     registered |= {diagnostics.check_bbsetup_initialized, diagnostics.check_bbsetup_config_sources}
     registered |= set(diagnostics._POST_BUILD_CHECKS)
+    # Callable types do not declare __name__; these are plain functions.
     return {check.__name__ for check in registered}  # ty: ignore[missing-attribute]
 
 

@@ -108,11 +108,13 @@ def _registered_commands() -> dict[str, object]:
     """Top-level commands (and groups) as the CLI registers them, by name."""
     import bakar.cli  # noqa: F401 - registers every subcommand
 
+    # get_command is typed click.Command; the app is a Group at runtime.
     return dict(typer.main.get_command(_state.app).commands)  # ty: ignore[missing-attribute]
 
 
 def _bare_calls(func: object) -> set[str]:
     """Bare names called in ``func``'s body."""
+    # Value comes from a helper typed `object`; ModuleType | type[Any] | ((...) -> An... is declared.
     tree = ast.parse(textwrap.dedent(inspect.getsource(func)))  # ty: ignore[invalid-argument-type]
     return {node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
 
@@ -175,6 +177,7 @@ def test_walked_commands_reach_the_helper_and_do_not_call_plain_resolve() -> Non
         assert module_name is not None, name
         module = import_module(module_name)
         assert hasattr(module, "resolve_global_config"), name
+        # Value comes from a helper or capture typed `object`.
         assert not _calls_plain_resolve(command.callback), f"{name} calls plain resolve()"  # ty: ignore[missing-attribute]
 
 

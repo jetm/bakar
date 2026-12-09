@@ -72,4 +72,5 @@ def test_operations_are_frozen() -> None:
     """The operation primitives are immutable value objects."""
     cmd = RunCommand(argv=["docker", "pull", "img"], needs_root=False)
     with pytest.raises(FrozenInstanceError):
+        # Negative test: assigning to a read-only attribute is the assertion.
         cmd.needs_root = True  # ty: ignore[invalid-assignment]

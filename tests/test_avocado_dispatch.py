@@ -1321,6 +1321,7 @@ def _host_build_dir(layer: Any, delivered: str, template: str | None = None) -> 
         branch=delivered,
         entry=Path(f"/srv/wt/{layer.name}/{delivered}/kas/machine/m.yml"),
     )
+    # Path | None is not narrowed before it reaches Path.
     return config_mod.layer_build_dir_name(host, host.entry, template)  # ty: ignore[invalid-argument-type]
 
 
@@ -1381,6 +1382,7 @@ def _host_resolved_build_dir(script: str, layer_name: str, delivered: str) -> st
         branch=delivered,
         entry=checkout / "kas" / "machine" / "m.yml",
     )
+    # Path | None is not narrowed before it reaches Path.
     return config_mod.layer_build_dir_name(host, host.entry, template)  # ty: ignore[invalid-argument-type]
 
 

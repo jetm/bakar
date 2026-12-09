@@ -491,6 +491,7 @@ class _Httpd(ThreadingHTTPServer):
 
 
 class _Handler(BaseHTTPRequestHandler):
+    # The handler narrows HTTPServer.server to the test's own server class.
     server: _Httpd  # ty: ignore[incompatible-mutable-override]
 
     def do_GET(self) -> None:

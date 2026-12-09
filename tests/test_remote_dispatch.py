@@ -571,6 +571,7 @@ class FakeSubprocess:
         self.run_kwargs.append(kwargs)
         if self.run_times_out and argv[0] == "ssh":
             self.run_inputs.append(kwargs.get("input"))
+            # kwargs.get('timeout') is Optional; TimeoutExpired declares float.
             raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))  # ty: ignore[invalid-argument-type]
         stdin_script = kwargs.get("input")
         self.run_inputs.append(stdin_script)
@@ -2386,6 +2387,7 @@ def test_dispatch_does_not_forward_a_local_detach_unit(
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "--on", HOST]),
         rd.DispatchFlags(sccache_dist=False, assume_yes=True),
     )
+    # last_proc is `_FakeProc | None`; the dispatch call above sets it.
     script = fake_sp.last_proc.stdin.buffer  # ty: ignore[missing-union-attribute]
     assert "BAKAR_OTHER=1" in script
     assert "bakar-detach-20260101" not in script

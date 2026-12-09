@@ -21,6 +21,7 @@ from bakar import feed, feed_describe, run_discovery
 from bakar.commands import _app as app_state
 from bakar.commands import _feed_describe as describe
 from bakar.commands import _feed_refresh as refresh
+from bakar.commands._feed_describe import DescribeDeps
 from tests._feed_world import HASH, World, make_rpm
 
 RUN_ID = "20260101-120000-4242"
@@ -118,9 +119,10 @@ class Host:
     def resolve_provider(self, _cfg: object, _kas: Path, recipes: list[str]) -> None:
         self.provider_calls.append(list(recipes))
 
-    def deps(self) -> describe.DescribeDeps:  # ty: ignore[missing-attribute]
-        return describe.DescribeDeps(
+    def deps(self) -> DescribeDeps:
+        return DescribeDeps(
             run_dir_for_run=self.lookup,
+            # The bound-method test double's signature differs from the declared callable type.
             lock_probe=self.probe,  # ty: ignore[invalid-argument-type]
             resolve_cfg=self.resolve_cfg,
             resolve_provider=self.resolve_provider,
@@ -762,6 +764,7 @@ def test_default_provider_runs_nothing_and_warns_that_bitbake_was_not_asked(
     monkeypatch.setattr(subprocess, "Popen", only_git(real_popen))
     monkeypatch.setattr(bitbake_cmd, "resolve_recipe_files", forbidden)
     host.world.recipe("htop", layer="meta-extra")
+    # The bound-method test double's signature differs from the declared callable type.
     deps = describe.DescribeDeps(run_dir_for_run=host.lookup, lock_probe=host.probe, resolve_cfg=host.resolve_cfg)  # ty: ignore[invalid-argument-type]
 
     doc = describe.describe_build(RUN_ID, ("htop",), deps=deps)

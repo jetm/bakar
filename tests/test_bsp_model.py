@@ -176,6 +176,7 @@ def test_get_model_ti() -> None:
 
 def test_get_model_unknown_raises() -> None:
     with pytest.raises(ValueError, match="Unknown BSP family"):
+        # Negative test: an unsupported family is the input.
         get_model("openbsd")  # ty: ignore[invalid-argument-type]
 
 

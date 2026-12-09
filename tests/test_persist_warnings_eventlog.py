@@ -29,6 +29,7 @@ def test_native_ledger_failure_is_a_warn_record_without_terminal_event(
     monkeypatch.setattr(kas_build.native_ledger, "stamp_roots", lambda *a, **k: [])
     cfg = SimpleNamespace(resolved_tmpdir=tmp_path, bsp_root=tmp_path, build_dir_name="build")
     with RunLogger(runs_dir=tmp_path / "runs") as log:
+        # SimpleNamespace stands in for BuildConfig.
         kas_build._capture_native_ledger(cfg, log, {"tasks": []}, tmp_path / "sstate")  # ty: ignore[invalid-argument-type]
         events = _events(log)
 

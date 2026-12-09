@@ -93,6 +93,7 @@ def test_remove_tree_report_returns_false_and_prints_the_leftover_without_exitin
     target = tmp_path / "tree"
     stuck = target / "stuck"
     err = OSError("busy")
+    # fsremove attaches residue_count/residue_sample to the OSError it raises.
     err.residue_count = 3  # ty: ignore[missing-attribute]
     monkeypatch.setattr("bakar.fsremove.parallel_rmtree", lambda root, description="": (stuck, err))
 

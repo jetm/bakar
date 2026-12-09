@@ -98,6 +98,7 @@ def _make_layer(base: Path, dep: _Dep, *, with_layers: bool) -> Path:
         "repos": {"layer": {"layers": {"meta-x": None}} if with_layers else None},
     }
     (repo / "kas" / "entry-nourl.yml").write_text(yaml.safe_dump(doc))
+    # doc is inferred as a nested dict of None values; the test assigns a dict[str, str].
     doc["repos"]["meta-avocado"] = {"url": dep.url, "branch": "main", "commit": dep.c1}  # ty: ignore[invalid-assignment]
     (repo / "kas" / "entry.yml").write_text(yaml.safe_dump(doc))
     _git(repo, "add", "kas")

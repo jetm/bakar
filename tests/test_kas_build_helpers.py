@@ -1750,6 +1750,7 @@ def test_autocalibrate_psi_disabled_is_noop(tmp_path: Path) -> None:
     log = _FakeLog()
     config_file = tmp_path / "config.toml"
 
+    # _FakeLog stands in for RunLogger.
     assert _autocalibrate_psi(cfg, {"cpu": 40.0}, log, config_file) == {}  # ty: ignore[invalid-argument-type]
     assert not config_file.exists()
     assert log.messages == []
@@ -1761,6 +1762,7 @@ def test_autocalibrate_psi_writes_and_reports(tmp_path: Path) -> None:
     log = _FakeLog()
     config_file = tmp_path / "config.toml"
 
+    # _FakeLog stands in for RunLogger.
     changes = _autocalibrate_psi(cfg, {"cpu": 40.0, "io": 10.0, "memory": 5.0}, log, config_file)  # ty: ignore[invalid-argument-type]
 
     assert set(changes) == {"cpu", "io", "memory"}
@@ -1774,6 +1776,7 @@ def test_autocalibrate_psi_no_peaks_is_noop(tmp_path: Path) -> None:
     log = _FakeLog()
     config_file = tmp_path / "config.toml"
 
+    # _FakeLog stands in for RunLogger.
     assert _autocalibrate_psi(cfg, {}, log, config_file) == {}  # ty: ignore[invalid-argument-type]
     assert not config_file.exists()
 
@@ -2485,6 +2488,7 @@ class _FakeStepLog:
 def test_finish_step_run_shell_rc_zero_emits_step_ok_with_exit_code() -> None:
     log = _FakeStepLog()
 
+    # _FakeStepLog stands in for RunLogger.
     _finish_step(log, "kas_shell", 0)  # ty: ignore[invalid-argument-type]
 
     assert log.calls == [("step_ok", "kas_shell", {"exit_code": 0})]
@@ -2497,6 +2501,7 @@ def test_finish_step_run_shell_nonzero_rc_emits_step_fail_with_reason_and_exit_c
     """
     log = _FakeStepLog()
 
+    # _FakeStepLog stands in for RunLogger.
     _finish_step(log, "kas_shell_capture", rc)  # ty: ignore[invalid-argument-type]
 
     assert log.calls == [

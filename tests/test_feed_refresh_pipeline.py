@@ -137,6 +137,7 @@ def test_find_recipe_matches_exact_and_versioned_names(tmp_path: Path) -> None:
     (rdir / "htop_3.5.0.bb").write_text("")
     (tmp_path / "ws" / "layers" / "meta-oe" / "recipes-support" / "nano.bb").write_text("")
     cfg = SimpleNamespace(workspace=tmp_path / "ws", bsp_root=tmp_path / "ws")
+    # SimpleNamespace stands in for BuildConfig.
     assert refresh.find_recipe(cfg, "htop") is not None  # ty: ignore[invalid-argument-type]
     assert refresh.find_recipe(cfg, "nano") is not None  # ty: ignore[invalid-argument-type]
     assert refresh.find_recipe(cfg, "ht") is None  # ty: ignore[invalid-argument-type]
@@ -270,11 +271,13 @@ def test_find_recipe_follows_a_symlinked_layer_and_skips_tmp(tmp_path: Path) -> 
     (build / "tmp" / "work" / "inside-tmp.bb").write_text("")
     cfg = SimpleNamespace(workspace=ws, bsp_root=build)
 
+    # SimpleNamespace stands in for BuildConfig.
     found = refresh.find_recipe(cfg, "foo")  # ty: ignore[invalid-argument-type]
 
     assert found is not None
     assert found.layer == "meta-avocado"
     assert found.path.name == "foo_1.0.bb"
+    # SimpleNamespace stands in for BuildConfig.
     assert refresh.find_recipe(cfg, "foo") is not None  # ty: ignore[invalid-argument-type]
     assert refresh.find_recipe(cfg, "inside-tmp") is None  # ty: ignore[invalid-argument-type]
 
@@ -370,6 +373,7 @@ def test_release_comparison_is_numeric_per_segment(world: World) -> None:
 def test_dependency_rebuilt_in_this_run_does_not_make_the_map_stale(world: World) -> None:
     """A runtime dependency rebuilt by this build is newer than the map; it was not stale before."""
     world.recipe("htop")
+    # () -> Path is passed where () -> None is declared.
     world.during_build.append(lambda: _make_rpm(world.deploy, "core2_64", "libncurses", mtime=4_000_000))  # ty: ignore[invalid-argument-type]
 
     world.run()
@@ -380,6 +384,7 @@ def test_dependency_rebuilt_in_this_run_does_not_make_the_map_stale(world: World
 def test_dependency_rewritten_in_this_run_is_not_counted_either(world: World) -> None:
     world.recipe("htop")
     _make_rpm(world.deploy, "core2_64", "libncurses", mtime=1_000_000)
+    # () -> Path is passed where () -> None is declared.
     world.during_build.append(lambda: _make_rpm(world.deploy, "core2_64", "libncurses", mtime=4_000_000))  # ty: ignore[invalid-argument-type]
 
     world.run()
@@ -434,23 +439,27 @@ def _real_shape_workspace(tmp_path: Path) -> SimpleNamespace:
 def test_find_recipe_reads_layers_from_bblayers_conf(tmp_path: Path) -> None:
     cfg = _real_shape_workspace(tmp_path)
 
+    # SimpleNamespace stands in for BuildConfig.
     found = refresh.find_recipe(cfg, "htop")  # ty: ignore[invalid-argument-type]
 
     assert found is not None
     assert found.layer == "meta-oe"  # the layer directory; the map records the repository
     assert found.path == cfg.workspace.resolve() / "meta-openembedded/meta-oe/recipes-support/htop/htop_3.5.0.bb"
     assert found.repo_path == (cfg.workspace / "meta-openembedded").resolve()
+    # SimpleNamespace stands in for BuildConfig.
     foo = refresh.find_recipe(cfg, "foo")  # ty: ignore[invalid-argument-type]
     assert foo is not None
     assert foo.layer == "meta-avocado"
     assert foo.repo_path.name == "meta-avocado"
     assert foo.repo_path.parent.name == "wrynose"
+    # SimpleNamespace stands in for BuildConfig.
     assert refresh.find_recipe(cfg, "stray") is None  # ty: ignore[invalid-argument-type]
     assert refresh.find_recipe(cfg, "bash") is None  # ty: ignore[invalid-argument-type]
 
 
 def test_layer_commit_is_the_layer_repository_head(tmp_path: Path) -> None:
     cfg = _real_shape_workspace(tmp_path)
+    # SimpleNamespace stands in for BuildConfig.
     found = refresh.find_recipe(cfg, "htop")  # ty: ignore[invalid-argument-type]
     assert found is not None
 
@@ -610,6 +619,7 @@ def test_target_only_recipe_leaves_no_sdk_directory(world: World, monkeypatch: p
     real_sync = refresh.feed.sync
 
     def sync_with_sdk(cfg: object, **kw: Any) -> dict:
+        # Heterogeneous dict splatted into a typed call.
         result = real_sync(cfg, **kw)  # ty: ignore[invalid-argument-type]
         chan = Path(str(result["channel_root"]))
         (chan / "sdk" / "qemux86-64" / "repodata").mkdir(parents=True)
@@ -954,6 +964,7 @@ def test_provider_is_asked_once_for_only_the_ambiguous_recipes(world: World) -> 
     world.recipe("htop")
     world.recipe("nano")
     req = refresh.RefreshRequest(
+        # Heterogeneous dict splatted into a typed call.
         **{  # ty: ignore[invalid-argument-type]
             **{f.name: getattr(world.req, f.name) for f in refresh.dataclasses.fields(world.req)},
             "recipes": ("htop", "nano"),

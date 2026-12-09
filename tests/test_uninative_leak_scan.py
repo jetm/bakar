@@ -152,6 +152,7 @@ def _leak_pair() -> _LeakPair | None:
         return None
 
     def _max_node(info: object) -> tuple[int, ...] | None:
+        # Value comes from a helper or capture typed `object`.
         parsed = _parsed_nodes(info.nodes)  # ty: ignore[missing-attribute]
         return max(parsed) if parsed else None
 
@@ -1342,6 +1343,7 @@ def test_a_refused_candidate_never_reaches_the_filesystem(monkeypatch: pytest.Mo
 
     def recording(path: object, *args: Any, **kwargs: Any) -> str:
         seen.append(str(path))
+        # The wrapped os.path.realpath is forwarded *args/**kwargs that no overload matches.
         return real(path, *args, **kwargs)  # ty: ignore[no-matching-overload]
 
     monkeypatch.setattr(os.path, "realpath", recording)
@@ -2059,6 +2061,7 @@ def test_the_scan_never_resolves_a_dependency_a_second_time(monkeypatch: pytest.
 
     def recording(path: object, *args: Any, **kwargs: Any) -> str:
         seen.append(str(path))
+        # The wrapped os.path.realpath is forwarded *args/**kwargs that no overload matches.
         return real(path, *args, **kwargs)  # ty: ignore[no-matching-overload]
 
     # The host's real libc directory, not a hardcoded /usr/lib: a multiarch host
@@ -2100,6 +2103,7 @@ def test_a_swap_after_confinement_never_reaches_the_reader(monkeypatch: pytest.M
     resolutions: list[str] = []
 
     def swapping(path: object, *args: Any, **kwargs: Any) -> str:
+        # The wrapped os.path.realpath is forwarded *args/**kwargs that no overload matches.
         out = real(path, *args, **kwargs)  # ty: ignore[no-matching-overload]
         if out == settled:
             resolutions.append(out)

@@ -299,6 +299,7 @@ def test_abort_at_checklist_leaves_scaffold_only(env: SimpleNamespace) -> None:
 
 def _run_aborting(env: SimpleNamespace):
     original = questionary.checkbox
+    # Patches a library attribute by assignment.
     questionary.checkbox = lambda _m, choices: _Q(None)  # ty: ignore[invalid-assignment]
     try:
         return _run(env.ws)

@@ -20,6 +20,7 @@ def _record_gc(monkeypatch) -> list[str]:
 
 def test_pause_disables_during_collection_then_enables_and_freezes(monkeypatch):
     calls = _record_gc(monkeypatch)
+    # None is passed where Session is declared.
     hook = HarnessGcPause().pytest_collection(session=None)  # ty: ignore[invalid-argument-type]
     try:
         next(hook)
@@ -35,6 +36,7 @@ def test_pause_disables_during_collection_then_enables_and_freezes(monkeypatch):
 
 def test_pause_restores_collector_when_collection_raises(monkeypatch):
     calls = _record_gc(monkeypatch)
+    # None is passed where Session is declared.
     hook = HarnessGcPause().pytest_collection(session=None)  # ty: ignore[invalid-argument-type]
     try:
         next(hook)

@@ -210,12 +210,15 @@ def test_parallel_rmtree_residue_memory_is_bounded(tmp_path: Path, monkeypatch: 
 
     assert result is not None
     _path, exc = result
+    # fsremove attaches residue_count/residue_sample to the OSError it raises.
     sample = exc.residue_sample  # ty: ignore[missing-attribute]
     assert len(sample) <= fsremove.RESIDUE_SAMPLE_LIMIT
     assert all(e.__traceback__ is None for _p, e in sample)
+    # fsremove attaches residue_count/residue_sample to the OSError it raises.
     assert exc.residue_count > fsremove.RESIDUE_SAMPLE_LIMIT  # ty: ignore[missing-attribute]
     # The skeleton pass re-reported every entry; none is recorded twice.
     assert re_emitted == emitted
+    # fsremove attaches residue_count/residue_sample to the OSError it raises.
     assert exc.residue_count == emitted  # ty: ignore[missing-attribute]
 
 
@@ -315,6 +318,7 @@ def test_parallel_rmtree_empty_root_under_readonly_parent_is_success(tmp_path: P
         parent.chmod(0o755)
 
 
+# frozenset() default for a set[str] parameter.
 def _refuse(monkeypatch: pytest.MonkeyPatch, *, unlink: set[str] = frozenset(), rmdir: set[str] = frozenset()) -> None:  # ty: ignore[invalid-parameter-default]
     """Make ``os.unlink``/``os.rmdir`` refuse the named basenames, as root too."""
     real_unlink, real_rmdir = os.unlink, os.rmdir
@@ -336,6 +340,7 @@ def _refuse(monkeypatch: pytest.MonkeyPatch, *, unlink: set[str] = frozenset(), 
 def _residue(result: tuple[Path, OSError] | None) -> tuple[int, list[str]]:
     assert result is not None
     exc = result[1]
+    # fsremove attaches residue_count/residue_sample to the OSError it raises.
     sample = exc.residue_sample  # ty: ignore[missing-attribute]
     return exc.residue_count, [p.name for p, _e in sample]  # ty: ignore[missing-attribute]
 

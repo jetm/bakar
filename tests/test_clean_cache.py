@@ -104,6 +104,7 @@ def test_stage_and_delete_staging_dir_is_inside_sstate_root(tmp_path: Path) -> N
     import bakar.commands.clean_cache as cc_mod
 
     original = cc_mod.os.rename
+    # Patches a library attribute by assignment.
     cc_mod.os.rename = capturing_rename  # ty: ignore[invalid-assignment]
     try:
         _stage_and_delete([p], sstate)

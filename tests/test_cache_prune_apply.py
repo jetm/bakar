@@ -96,6 +96,7 @@ def holder_factory(tmp_path: Path) -> Iterator[object]:
         if os.getpgid(child.pid) == child.pid:
             os.killpg(child.pid, signal.SIGTERM)
         child.wait(timeout=10)
+        # Value comes from a helper or capture typed `object`.
         fh.close()  # ty: ignore[missing-attribute]
 
 

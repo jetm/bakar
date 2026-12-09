@@ -21,7 +21,7 @@ from bakar.setup.actions.sysctl import SysctlAction
 from tests.conftest import make_host_profile
 
 if TYPE_CHECKING:
-    from bakar.setup.actions.base import Operation  # ty: ignore[missing-module-member]
+    from bakar.setup.actions.base import WriteFile
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ class _RootAction:
     def is_satisfied(self, _profile: object) -> bool:
         return False
 
-    def operations(self) -> list[Operation]:
+    def operations(self) -> list[RunCommand | WriteFile]:
         return [RunCommand(argv=["true"], needs_root=True)]
 
 
@@ -56,7 +56,7 @@ class _ExtraAction:
     def is_satisfied(self, _profile: object) -> bool:
         return False
 
-    def operations(self) -> list[Operation]:
+    def operations(self) -> list[RunCommand | WriteFile]:
         return []
 
 

@@ -56,6 +56,7 @@ def test_ulimits_merge_preserves_preexisting_keys(tmp_path: Path) -> None:
     backup = tmp_path / "daemon.json.bakar.bak"
     daemon.write_text(json.dumps({"bip": "172.30.0.1/24", "dns": ["1.1.1.1"]}))
 
+    # operations()[0] is RunCommand | WriteFile; the merge script takes the RunCommand.
     _run_merge_script(docker.DockerUlimitsAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
 
     result = json.loads(daemon.read_text())
@@ -73,6 +74,7 @@ def test_storage_driver_merge_preserves_preexisting_keys(tmp_path: Path) -> None
     backup = tmp_path / "daemon.json.bakar.bak"
     daemon.write_text(json.dumps({"default-ulimits": {"nofile": {"Soft": 1024, "Hard": 2048}}}))
 
+    # operations()[0] is RunCommand | WriteFile; the merge script takes the RunCommand.
     _run_merge_script(docker.DockerStorageDriverAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
 
     result = json.loads(daemon.read_text())
@@ -85,6 +87,7 @@ def test_merge_creates_file_when_absent(tmp_path: Path) -> None:
     daemon = tmp_path / "daemon.json"
     backup = tmp_path / "daemon.json.bakar.bak"
 
+    # operations()[0] is RunCommand | WriteFile; the merge script takes the RunCommand.
     _run_merge_script(docker.DockerUlimitsAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
 
     result = json.loads(daemon.read_text())
@@ -100,6 +103,7 @@ def test_second_merge_keeps_the_original_backup(tmp_path: Path) -> None:
     original = {"bip": "172.30.0.1/24"}
     daemon.write_text(json.dumps(original))
 
+    # operations()[0] is RunCommand | WriteFile; the merge script takes the RunCommand.
     _run_merge_script(docker.DockerUlimitsAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
     _run_merge_script(docker.DockerStorageDriverAction().operations()[0], daemon, backup)  # ty: ignore[invalid-argument-type]
 

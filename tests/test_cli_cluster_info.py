@@ -44,6 +44,7 @@ def _stub_build_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
 def _reachable(servers: object = None) -> ClusterReport:
     return ClusterReport(
         reachable=True,
+        # Value comes from a helper typed `object`; list[Unknown] | None is declared.
         capacity=ClusterCapacity(num_servers=2, num_cpus=64, in_progress=7, servers=servers),  # ty: ignore[invalid-argument-type]
     )
 

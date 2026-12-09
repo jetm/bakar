@@ -790,6 +790,7 @@ def _record_build_config(run_dir: Path, family: str, machine: str, mode: str = "
 def _host_candidate(tmp_path: Path, machine: str, family: str = "generic") -> RunCandidate:
     run_dir = tmp_path / "ws" / "build" / "runs" / "20260618-120000-111"
     run_dir.mkdir(parents=True, exist_ok=True)
+    # Parametrized str passed where a Literal is declared.
     root = RunRoot(bsp_root=tmp_path / "ws", family=family, resolve_workspace=tmp_path, resolve_family=family)  # ty: ignore[invalid-argument-type]
     return RunCandidate(run_dir=run_dir, root=root, cfg=make_build_config(workspace=tmp_path / "ws", machine=machine))
 

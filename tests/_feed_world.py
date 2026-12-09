@@ -65,6 +65,7 @@ class World:
         )
         self.feed_root = tmp_path / "feed"
         self.req = refresh.RefreshRequest(
+            # SimpleNamespace stands in for BuildConfig.
             cfg=self.cfg,  # ty: ignore[invalid-argument-type]
             kas_yaml=tmp_path / "ws" / "meta-avocado" / "kas" / "m.yml",
             recipes=("htop",),

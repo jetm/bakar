@@ -44,6 +44,7 @@ def _cfg(
         kas_yaml_override=kas_yaml if kas_yaml is not None else root / "my.yml",
         host_mode=host_mode,
         mold=mold,
+        # Parametrized str passed where a Literal is declared.
         mold_mode=mold_mode,  # ty: ignore[invalid-argument-type]
     )
 

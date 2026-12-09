@@ -720,4 +720,5 @@ def test_read_failure_log_result_is_frozen(tmp_path: Path) -> None:
     result = read_failure_log(None, tmp_path)
 
     with pytest.raises(dataclasses.FrozenInstanceError):
+        # Negative test: assigning to a read-only attribute is the assertion.
         result.state = "read"  # ty: ignore[invalid-assignment]

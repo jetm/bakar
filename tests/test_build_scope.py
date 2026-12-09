@@ -559,6 +559,7 @@ def test_pty_ctx_has_no_two_fields_sharing_type_and_default() -> None:
 
     groups: dict[tuple[str, object], list[str]] = {}
     for f in fields:
+        # Field.type is declared str | type; under PEP 563 it is the source string.
         groups.setdefault((f.type, f.default), []).append(f.name)  # ty: ignore[no-matching-overload]
     collisions = {key: names for key, names in groups.items() if len(names) > 1}
     assert not collisions, f"same-typed, same-defaulted _PtyCtx fields need a one-at-a-time test: {collisions}"

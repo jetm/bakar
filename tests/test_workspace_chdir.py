@@ -36,6 +36,7 @@ _GENERIC_YAML = "header:\n  version: 21\nmachine: qemux86-64\ndistro: nodistro\n
 
 
 @pytest.fixture(autouse=True)
+# Fixture generator annotated -> None.
 def _stub_doctor_checks() -> None:  # ty: ignore[invalid-generator-return-type]
     """Stub doctor's ``run_all`` so build stays host-independent (real checks BLOCK)."""
     from unittest.mock import patch

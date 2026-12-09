@@ -30,6 +30,7 @@ def _workspace(tmp_path: Path) -> Path:
 
 def _runner() -> CliRunner:
     try:
+        # click < 8.2 takes mix_stderr; newer click raises TypeError, handled below.
         return CliRunner(mix_stderr=False)  # ty: ignore[unknown-argument]
     except TypeError:
         return CliRunner()

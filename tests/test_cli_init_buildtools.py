@@ -79,6 +79,7 @@ def _setup(
 
     def build(*_a: Any, **_k: Any) -> SetupPlan:
         rec.builds += 1
+        # list[_Action] is passed where list[Action] is declared.
         return SetupPlan(actions=[_Action("sysctl"), _Action("host-preflight"), _Action("host-preflight")])  # ty: ignore[invalid-argument-type]
 
     def apply_plan(plan: SetupPlan, **kw: Any) -> None:

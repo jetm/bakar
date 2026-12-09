@@ -104,6 +104,7 @@ def test_success_returns_declared_pair_entries_and_observed_layers() -> None:
 
 def test_plan_is_frozen() -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
+        # Negative test: assigning to a read-only attribute is the assertion.
         _plan().release = "x"  # ty: ignore[invalid-assignment]
 
 

@@ -887,6 +887,7 @@ def test_recent_kas_errors_split_multibyte_first_line_reads_each_byte_once(tmp_p
             read_bytes += len(chunk)
             return chunk
 
+    # The base class is computed at runtime with type().
     class _CountingPath(type(kas_log)):  # ty: ignore[unsupported-base]
         def open(self, *_a, **_kw):
             return _CountingReader(io.FileIO(str(self), "rb"))

@@ -19,10 +19,12 @@ HOST = {
 
 
 def _measure(build, sstate, **_kw):
+    # The fake keeps its call log as a function attribute.
     _measure.calls.append((build, sstate))  # ty: ignore[missing-attribute]
     return dict(HOST)
 
 
+# The fake keeps its call log as a function attribute.
 _measure.calls = []  # ty: ignore[missing-attribute]
 
 
@@ -31,6 +33,7 @@ def _detail(tmp_path: Path, **kw):
     if rd is not None:
         rd.mkdir(parents=True, exist_ok=True)
     args = {"state": "running", "progress": None, "has_eventlog": True, "unit_log": None} | kw
+    # Heterogeneous dict splatted into a typed call.
     return sd.build_detail(run_dir=rd, now=NOW, measure=_measure, **args)  # ty: ignore[invalid-argument-type]
 
 
@@ -178,8 +181,10 @@ def test_last_line_does_not_read_whole_file(tmp_path, monkeypatch):
 
 
 def test_host_fallback_uses_runs_parent(tmp_path):
+    # The fake keeps its call log as a function attribute.
     _measure.calls.clear()  # ty: ignore[missing-attribute]
     d = _detail(tmp_path, progress=_running())
+    # The fake keeps its call log as a function attribute.
     assert _measure.calls == [(tmp_path / "build", None)]  # ty: ignore[missing-attribute]
     assert d["disk_free_gb"] == HOST["disk_free_gb"]
     assert d["mem_available_mb"] == 2048
@@ -187,14 +192,18 @@ def test_host_fallback_uses_runs_parent(tmp_path):
 
 def test_host_uses_recorded_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(sd.observability, "last_build_paths", lambda rd: (Path("/t"), Path("/s")))
+    # The fake keeps its call log as a function attribute.
     _measure.calls.clear()  # ty: ignore[missing-attribute]
     _detail(tmp_path, progress=_running())
+    # The fake keeps its call log as a function attribute.
     assert _measure.calls == [(Path("/t"), Path("/s"))]  # ty: ignore[missing-attribute]
 
 
 def test_host_without_run_dir_measures_none(tmp_path):
+    # The fake keeps its call log as a function attribute.
     _measure.calls.clear()  # ty: ignore[missing-attribute]
     d = _detail(tmp_path, run_dir=None)
+    # The fake keeps its call log as a function attribute.
     assert _measure.calls == [(None, None)]  # ty: ignore[missing-attribute]
     assert d["last_line"] is None
 

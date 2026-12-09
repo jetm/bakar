@@ -257,6 +257,7 @@ def _install_spy_cache_touching(monkeypatch: pytest.MonkeyPatch, names: list[str
     # back to the raw (and identical, since every spy shares the closure's
     # inner function) "_spy" __name__ instead of the intended check name.
     patched_check_name = dict(diagnostics._CHECK_NAME)
+    # The spy functions are not the key type _CHECK_NAME declares.
     patched_check_name.update(name_by_spy)  # ty: ignore[no-matching-overload]
     monkeypatch.setattr(diagnostics, "_CHECK_NAME", patched_check_name)
     monkeypatch.setattr(diagnostics, "_CACHE_TOUCHING_CHECKS", tuple(spies))

@@ -113,6 +113,7 @@ def test_scope_off_sets_false() -> None:
 def test_defaults_immutable() -> None:
     f = feature_by_id("ccache")
     with pytest.raises(TypeError):
+        # Negative test: assigning to a read-only attribute is the assertion.
         f.off["x"] = None  # ty: ignore[invalid-assignment]
 
 

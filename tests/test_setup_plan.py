@@ -204,6 +204,7 @@ def test_container_image_action_gets_cfg_image(monkeypatch: pytest.MonkeyPatch) 
     """The docker-pull action is constructed with cfg.container_image."""
     _patch_results(monkeypatch, [_fail("container-image")])
     cfg = SimpleNamespace(kas_container_image="example/image:9.9")
+    # SimpleNamespace stands in for BuildConfig | None.
     result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
     pulls = [a for a in result.actions if isinstance(a, DockerPullAction)]
     assert len(pulls) == 1
@@ -368,6 +369,7 @@ def test_host_preflight_in_container_mode_adds_nothing(monkeypatch: pytest.Monke
     monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: False)
     monkeypatch.setattr(BuildtoolsConfigPersistAction, "is_satisfied", lambda _self, _p: False)
     cfg = SimpleNamespace(kas_container_image="img:1", host_mode=False, workspace=_workspace_with_installer(tmp_path))
+    # SimpleNamespace stands in for BuildConfig | None.
     result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
     present = _types(result.actions)
     assert BuildtoolsInstallAction not in present

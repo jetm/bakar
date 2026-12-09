@@ -1311,6 +1311,7 @@ def test_getvar_ctx_carries_every_flag_unchanged(
     for field, want in expected.items():
         assert getattr(ctx, field) == want, f"_GetvarCtx.{field}: expected {want!r}, got {getattr(ctx, field)!r}"
     # Guards against a field being added to the dataclass but left unasserted.
+    # dataclasses.fields() needs a dataclass; the value is typed `object`.
     assert {f.name for f in dataclasses.fields(ctx)} == set(expected)  # ty: ignore[invalid-argument-type]
 
 

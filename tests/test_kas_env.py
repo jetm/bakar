@@ -138,6 +138,7 @@ def test_partial_pressure_keys_omit_unset_dimensions(tmp_path: Path, monkeypatch
 def test_fractional_pressure_percent_converts_to_integer_us(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fractional avg10 percent threshold converts to a whole us/s value."""
     monkeypatch.delenv("BB_PRESSURE_MAX_MEMORY", raising=False)
+    # The test passes 20.5 to a parameter declared int | None.
     cfg = _make_tuning_cfg(tmp_path, pressure_max_memory=20.5)  # ty: ignore[invalid-argument-type]
 
     env = _build_env(cfg)

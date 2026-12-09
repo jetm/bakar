@@ -69,6 +69,7 @@ def test_build_fail_error_matrix() -> None:
 def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, line: str | None, outcome: _PtyOutcome) -> list[dict]:
     def _fake_pty(pty_ctx: object) -> _PtyOutcome:
         if line is not None:
+            # Value comes from a helper or capture typed `object`.
             pty_ctx.ui.process_line(line)  # ty: ignore[missing-attribute]
         return outcome
 

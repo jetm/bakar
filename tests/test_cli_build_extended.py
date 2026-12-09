@@ -452,6 +452,7 @@ def test_sbom_with_the_publication_filter_reaches_the_build_context(
 
     assert result.exit_code == 0, result.output
     assert len(captured) == 1
+    # Value comes from a helper or capture typed `object`.
     assert captured[0][1].sbom is not None  # ty: ignore[missing-attribute]
 
 
@@ -464,6 +465,7 @@ def test_cve_flag_reaches_the_build_context(
 
     assert result.exit_code == 0, result.output
     assert len(captured) == 1
+    # Value comes from a helper or capture typed `object`.
     assert captured[0][1].cve is True  # ty: ignore[missing-attribute]
 
 
@@ -489,6 +491,7 @@ def test_feed_release_and_channel_reach_the_build_context(
 
     assert result.exit_code == 0, result.output
     assert len(captured) == 1
+    # Value comes from a helper or capture typed `object`.
     feed = captured[0][1].feed  # ty: ignore[missing-attribute]
     assert feed is not None
     assert (feed.release, feed.channel) == ("wrynose", "nightly")

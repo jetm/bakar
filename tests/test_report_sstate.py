@@ -241,6 +241,7 @@ def _render_with_ansi(header_style: str) -> str:
     """Render with a colour-capable console so ``header_style`` is observable."""
     buffer = io.StringIO()
     console = Console(file=buffer, width=200, force_terminal=True, color_system="standard", highlight=False)
+    # Heterogeneous dict splatted into a typed call.
     _render_sstate_lines(console, render=_SstateRender(**_COUNT_VALUES, header_style=header_style))  # ty: ignore[invalid-argument-type]
     return buffer.getvalue()
 

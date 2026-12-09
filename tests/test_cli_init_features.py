@@ -357,6 +357,7 @@ def test_plan_lines_print_literally_with_brackets(monkeypatch: pytest.MonkeyPatc
             return []
 
     with console.capture() as captured:
+        # list[_Action] is passed where list[Action] is declared.
         _print_plan(SetupPlan(actions=[_Action()], advisories=[]))  # ty: ignore[invalid-argument-type]
     assert "[fd00::1]:8686" in captured.get()
     assert "[/] literally" in captured.get()

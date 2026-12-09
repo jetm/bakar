@@ -93,6 +93,7 @@ def test_lock_guard_refusal_leaves_no_record_and_no_signal(tmp_path: Path, monke
     monkeypatch.setattr(build_stop, "lock_mutation_guard", lambda _cfg: object())
     monkeypatch.setattr(build_stop, "_say_stop_refusal", lambda _refusal: None)
 
+    # Value comes from a helper typed `object`; BuildConfig | None is declared.
     assert build_stop.stop_run(run_dir, cfg=object()) is False  # ty: ignore[invalid-argument-type]
 
     assert calls == []

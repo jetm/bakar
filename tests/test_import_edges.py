@@ -84,6 +84,7 @@ def _imported_files(source: str, importer: str) -> list[tuple[int, str]]:
                 continue
             path = _module_file(name)
             if path is not None:
+                # ast.walk yields ast.AST, which does not declare lineno.
                 found.append((node.lineno, path))  # ty: ignore[missing-attribute]
     return found
 

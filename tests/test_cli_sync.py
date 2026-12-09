@@ -50,6 +50,7 @@ def _state_needing_sync(family: str) -> WorkspaceState:
     in ``sync.py`` is skipped.
     """
     return WorkspaceState(
+        # Parametrized str passed where a Literal is declared.
         bsp_family=family,  # ty: ignore[invalid-argument-type]
         repo_initialized=False,
         sources_populated=False,
@@ -412,6 +413,7 @@ def test_sync_ctx_carries_every_flag_unchanged(
     for field, want in expected.items():
         assert getattr(ctx, field) == want, f"_SyncCtx.{field}: expected {want!r}, got {getattr(ctx, field)!r}"
     # Guards against a field being added to the dataclass but left unasserted.
+    # dataclasses.fields() needs a dataclass; the value is typed `object`.
     assert {f.name for f in dataclasses.fields(ctx)} == set(expected)  # ty: ignore[invalid-argument-type]
 
 

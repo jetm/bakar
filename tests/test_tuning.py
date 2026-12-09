@@ -162,6 +162,7 @@ def test_plan_is_frozen() -> None:
 
     assert dataclasses.is_dataclass(plan)
     with pytest.raises(dataclasses.FrozenInstanceError):
+        # Negative test: assigning to a read-only attribute is the assertion.
         plan.parallel_make = 1  # ty: ignore[invalid-assignment]
 
 

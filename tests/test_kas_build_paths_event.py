@@ -26,6 +26,7 @@ def test_exported_sstate_dir_records_both_paths_absolute(tmp_path: Path, monkeyp
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
     cfg = SimpleNamespace(resolved_tmpdir=tmp_path / "build" / "tmp", sstate_dir=None)
     with RunLogger(tmp_path / "runs") as log:
+        # SimpleNamespace stands in for BuildConfig.
         _record_build_paths(cfg, log)  # ty: ignore[invalid-argument-type]
         run_dir = log.run_dir
 
@@ -41,6 +42,7 @@ def test_neither_env_nor_config_records_sstate_null(tmp_path: Path, monkeypatch:
     monkeypatch.delenv("SSTATE_DIR", raising=False)
     cfg = SimpleNamespace(resolved_tmpdir=tmp_path / "tmp", sstate_dir=None)
     with RunLogger(tmp_path / "runs") as log:
+        # SimpleNamespace stands in for BuildConfig.
         _record_build_paths(cfg, log)  # ty: ignore[invalid-argument-type]
         run_dir = log.run_dir
 
@@ -64,6 +66,7 @@ def test_raising_resolved_tmpdir_records_warn_and_raises_nothing(
             raise RuntimeError("tmpdir boom")
 
     with RunLogger(tmp_path / "runs") as log:
+        # _Cfg stands in for BuildConfig.
         _record_build_paths(_Cfg(), log)  # ty: ignore[invalid-argument-type]
         run_dir = log.run_dir
 

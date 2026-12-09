@@ -19,6 +19,7 @@ def _serve(status: int):
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+        # BaseHTTPRequestHandler.log_message takes (format, *args); this handler discards both.
         def log_message(self, *args):  # ty: ignore[incompatible-method-override]
             pass
 
@@ -86,6 +87,7 @@ def test_redirect_is_not_followed_and_counts_as_reachable():
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+        # BaseHTTPRequestHandler.log_message takes (format, *args); this handler discards both.
         def log_message(self, *args):  # ty: ignore[incompatible-method-override]
             pass
 

@@ -111,6 +111,7 @@ def runs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, dict]]:
         return 0
 
     monkeypatch.setattr(build_mod.step_kas, "run_build", record)
+    # list invariance: list[tuple[KasBuildContext, dict]] is not list[tuple[object, dict]].
     return recorded  # ty: ignore[invalid-explicit-return]
 
 

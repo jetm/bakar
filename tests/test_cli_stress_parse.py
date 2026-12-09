@@ -114,6 +114,7 @@ def _patch_steps(
         "bakar.commands.stress_parse.step_stress_parse.run",
         return_value=summary,
     )
+    # patch() returns _patch_pass_arg here; the annotation says MagicMock.
     return override_patcher, kas_patcher, stress_patcher  # ty: ignore[invalid-explicit-return]
 
 

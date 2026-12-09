@@ -235,6 +235,7 @@ def test_apply_snapshot_sets_request_field(tmp_path: Path) -> None:
     class Req:
         snapshot: bool = False
 
+    # Req stands in for RefreshRequest.
     assert out.apply_snapshot(Req(), _opts(tmp_path, snapshot=True)).snapshot is True  # ty: ignore[invalid-argument-type]
     assert out.apply_snapshot(Req(), _opts(tmp_path)).snapshot is False  # ty: ignore[invalid-argument-type]
 

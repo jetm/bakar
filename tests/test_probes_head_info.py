@@ -20,6 +20,7 @@ def _serve(status: int, length: str | None):
                 self.send_header("Content-Length", length)
             self.end_headers()
 
+        # BaseHTTPRequestHandler.log_message takes (format, *args); this handler discards both.
         def log_message(self, *args):  # ty: ignore[incompatible-method-override]
             pass
 

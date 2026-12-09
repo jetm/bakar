@@ -89,6 +89,7 @@ def test_layer_repo_is_frozen(tmp_path: Path) -> None:
     found = layer_repo_of(_entry(_repo(tmp_path / "meta-board")))
     assert isinstance(found, LayerRepo)
     with pytest.raises(AttributeError):
+        # Negative test: assigning to a read-only attribute is the assertion.
         found.name = "x"  # ty: ignore[invalid-assignment]
 
 

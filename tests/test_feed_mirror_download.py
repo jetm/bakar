@@ -324,6 +324,7 @@ def test_redirect_request_refuses_every_redirect() -> None:
 
 def test_opener_installs_the_no_redirect_handler() -> None:
     """Every request made through the module opener goes through the redirect refusal."""
+    # typeshed does not declare OpenerDirector.handlers.
     assert any(isinstance(h, feed_mirror._NoRedirectHandler) for h in feed_mirror._OPENER.handlers)  # ty: ignore[missing-attribute]
 
 

@@ -1693,6 +1693,7 @@ def test_run_option_unmatched_id_peer_held_refusal_names_marker(
         bsp_root=workspace / "ti", family="ti", resolve_workspace=workspace, resolve_family="ti"
     )
     marker = workspace / "ti" / "build" / ".bakar-build-owner"
+    # Parametrized str passed where a Literal is declared.
     refusal = stop_cmd.build_stop.LockRefusal(reason=reason, host="pc2", marker=marker)  # ty: ignore[invalid-argument-type]
     skipped_root = run_discovery.SkippedRoot(root=ti_root, refusal=refusal)
     monkeypatch.setattr(
@@ -2026,6 +2027,7 @@ def test_print_skipped_root_prints_bracketed_names_verbatim(
         resolve_workspace=tmp_path,
         resolve_family="ti",
     )
+    # Parametrized str passed where a Literal is declared.
     refusal = stop_cmd.build_stop.LockRefusal(reason=reason, host="pc[/x]")  # ty: ignore[invalid-argument-type]
     stop_cmd._print_skipped_root(run_discovery.SkippedRoot(root=root, refusal=refusal))
     out = buf.getvalue()

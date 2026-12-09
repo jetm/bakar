@@ -43,6 +43,7 @@ def _stub(bin_dir: Path, log: Path, *, fail_on: str | None = None) -> None:
 def _calls(log: Path) -> list[tuple[str, str]]:
     if not log.exists():
         return []
+    # tuple(line.split(' ', 1)) is tuple[str, ...]; the annotation says a pair.
     return [tuple(line.split(" ", 1)) for line in log.read_text().splitlines()]  # ty: ignore[invalid-explicit-return]
 
 
@@ -58,6 +59,7 @@ def test_only_wrapper_spawns_avocado() -> None:
         if path == WRAPPER:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        # ast.walk yields ast.AST, which does not declare lineno.
         offenders += [f"{path.relative_to(SRC_ROOT)}:{n.lineno}" for n in ast.walk(tree) if _holds_avocado_literal(n)]  # ty: ignore[missing-attribute]
     assert offenders == []
     wrapper_tree = ast.parse(WRAPPER.read_text(encoding="utf-8"))

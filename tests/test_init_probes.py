@@ -275,9 +275,11 @@ def test_psi_kernel_probe_follows_the_proc_pressure_read(monkeypatch: pytest.Mon
     from bakar import diagnostics
 
     monkeypatch.setattr(diagnostics, "_read_psi_avg10", lambda _resource: 0.5)
+    # None is passed where BuildConfig is declared.
     met, reason = PROBES["psi-kernel"](None, {}, {})  # ty: ignore[invalid-argument-type]
     assert met is True
     monkeypatch.setattr(diagnostics, "_read_psi_avg10", lambda _resource: None)
+    # None is passed where BuildConfig is declared.
     met, reason = PROBES["psi-kernel"](None, {}, {})  # ty: ignore[invalid-argument-type]
     assert met is False
     assert "/proc/pressure/cpu" in reason
