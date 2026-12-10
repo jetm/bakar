@@ -128,8 +128,8 @@ def _event_failure(run_dir: Path) -> dict[str, str | None] | None:
     """The reason a run failed before any task ran, from structured events only.
 
     The first ``step_fail`` names the step and its recorded text (``error``,
-    else ``reason``); with none, the terminal ``run_error`` supplies its
-    ``error_type`` as the step and its ``error`` text.
+    else ``reason``); with none, the terminal error's exception type stands in
+    for the step and its text is the error.
     """
     run_error: dict[str, Any] | None = None
     for rec in iter_run_events(run_dir / "events.jsonl"):
@@ -143,8 +143,9 @@ def _event_failure(run_dir: Path) -> dict[str, str | None] | None:
             }
         if event == "run_error":
             run_error = rec
-    if run_error is not None and (step := _text(run_error.get("error_type"))):
-        return {"recipe": None, "task": None, "step": step, "error": _text(run_error.get("error"))}
+    if run_error is not None and (pair := observability.run_error_failure(run_error)) is not None:
+        step, error = pair
+        return {"recipe": None, "task": None, "step": step, "error": error}
     return None
 
 
