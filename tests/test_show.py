@@ -1,7 +1,7 @@
 """Tests for the ``bakar show`` command.
 
 Drives the command through the Typer ``CliRunner``, monkeypatching
-``collect_layer_hashes``, ``discover_source_repos``, and ``_tuning_extra_overlays``
+``collect_layer_hashes``, ``discover_source_repos``, and ``bakar.commands._overlays._tuning_extra_overlays``
 so no real git work or filesystem access happens.
 
 Importing ``bakar.commands.show`` registers the command on the shared ``app``
@@ -67,7 +67,7 @@ def test_show_text_sections_present(
     """Text output contains all five section headers."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: sample_layer_hashes)
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: sample_sources)
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace)])
 
@@ -87,7 +87,7 @@ def test_show_text_config_fields(
     """Config section contains machine, distro, image, bsp_family."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: [])
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: [])
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace)])
 
@@ -107,7 +107,7 @@ def test_show_text_layer_rows(
     """Layers section shows each layer's repo name and short hash."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: sample_layer_hashes)
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: [])
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace)])
 
@@ -127,7 +127,7 @@ def test_show_text_sources_rows(
     """Sources section shows each source repo name."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: [])
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: sample_sources)
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace)])
 
@@ -144,7 +144,7 @@ def test_show_empty_workspace_exits_0(
     """An un-built workspace (no layers, no sources) still exits 0."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: [])
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: [])
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace)])
 
@@ -170,7 +170,7 @@ def test_show_json_valid_and_keys_present(
     """``--json`` output parses as JSON and carries the required top-level keys."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: sample_layer_hashes)
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: sample_sources)
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace), "--json"])
 
@@ -191,7 +191,7 @@ def test_show_json_config_subkeys(
     """The ``config`` key in JSON output contains the expected subkeys."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: [])
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: [])
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace), "--json"])
 
@@ -214,7 +214,7 @@ def test_show_json_layers_populated(
     """The ``layers`` JSON key lists all layer entries when present."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: sample_layer_hashes)
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: [])
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace), "--json"])
 
@@ -234,7 +234,7 @@ def test_show_json_command_is_string(
     """The ``command`` JSON key is a non-empty string."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: [])
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: [])
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace), "--json"])
 
@@ -257,7 +257,7 @@ def test_show_format_md_section_headings(
     """``--format md`` uses ``## Heading`` style for each section."""
     monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: [])
     monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: [])
-    monkeypatch.setattr(show_module, "_tuning_extra_overlays", lambda cfg: [])
+    monkeypatch.setattr("bakar.commands._overlays._tuning_extra_overlays", lambda cfg: [])
 
     result = runner.invoke(app, ["show", "--workspace", str(nxp_workspace), "--format", "md"])
 
@@ -286,3 +286,74 @@ def test_show_no_workspace_exits_2(
     result = runner.invoke(app, ["show"])
 
     assert result.exit_code == 2, result.output
+
+
+# ---------------------------------------------------------------------------
+# Colon-joined kas stack and output streams
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def stack_yamls(tmp_path: Path) -> tuple[Path, Path]:
+    machine = tmp_path / "machine.yml"
+    machine.write_text("header:\n  version: 14\nmachine: imx8mp-var-dart\n", encoding="utf-8")
+    overlay = tmp_path / "overlay.yml"
+    overlay.write_text("header:\n  version: 14\n", encoding="utf-8")
+    return machine, overlay
+
+
+def test_show_stack_overlay_listed_ahead_of_tuning_overlays(
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    stack_yamls: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bakar.user_config import UserConfig
+
+    machine, overlay = stack_yamls
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(ccache=False))
+    monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: [])
+    monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: [])
+
+    result = runner.invoke(app, ["show", f"{machine}:{overlay}", "--workspace", str(nxp_workspace), "--json"])
+
+    assert result.exit_code == 0, result.stderr
+    doc = json.loads(result.stdout)
+    overlays = doc["overlays"]
+    assert overlays[1] == "overlay.yml"
+    assert any(name.startswith("bakar-tuning-") for name in overlays[2:])
+    assert ".bakar/overlays/overlay.yml" in doc["command"]
+
+
+def test_show_stack_missing_segment_exits_2_naming_it(
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    stack_yamls: tuple[Path, Path],
+    tmp_path: Path,
+) -> None:
+    machine, _overlay = stack_yamls
+    missing = tmp_path / "missing-overlay.yml"
+
+    result = runner.invoke(app, ["show", f"{machine}:{missing}", "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 2
+    assert "missing-overlay.yml" in " ".join(result.output.split())
+
+
+def test_show_text_report_is_on_stderr_and_json_on_stdout(
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(show_module, "collect_layer_hashes", lambda cfg: [])
+    monkeypatch.setattr(show_module, "discover_source_repos", lambda cfg: [])
+    base = ["show", "--workspace", str(nxp_workspace)]
+
+    text = runner.invoke(app, base)
+    as_json = runner.invoke(app, [*base, "--json"])
+
+    assert text.exit_code == 0, text.stderr
+    assert text.stdout == ""
+    assert "Config:" in text.stderr
+    assert as_json.exit_code == 0, as_json.stderr
+    assert "config" in json.loads(as_json.stdout)
