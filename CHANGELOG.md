@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING** Changed the repository reuse policy to refuse a build when a repository it would freeze, or whose existing side checkout it would reuse, carries a kas `patches:` entry, instead of skipping the patch without a message. The refusal names a recipe or bbappend in the layer and, for a local build, `BAKAR_REPO_POLICY=kas`; `bakar drift` reports such a repository as drifted at its pin and `bakar sync <kas>` ends incomplete naming it.
 - Changed `bakar graph --format dot` to print only the graph on stdout, with the kas startup lines on stderr
 - Changed `bakar bitbake --task listtasks` to print its task names on stdout, with the heading on stderr
 - Changed the `--on` refusals to name the command typed

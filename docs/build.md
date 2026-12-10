@@ -603,6 +603,22 @@ HEAD fails the build, naming the path. A repository with a `url:` but no
 branch tip. Under `reuse` the "does not contain commit" retry with
 `--skip repos_checkout` is not attempted, so the original kas error stands.
 
+kas applies a `patches:` entry only where it may run version control, which the
+policy denies it on a clone it freezes with `url: null`. A repository with a
+`url`, a `commit:` pin and at least one non-empty patch entry therefore blocks
+the build, before kas runs, when its clone is frozen or an existing side checkout
+of it is reused; the refusal line says it "carries kas patches that the reuse
+policy would leave unapplied". A null or empty entry does not count. A missing
+clone and a new side checkout are left to kas, which clones and patches them on
+the first run; after that the patched clone or side checkout stands past its pin,
+so later builds take a side checkout or are refused by the existing not-at-its-pin
+blocker. The ways out are to move the patches into a recipe or bbappend in the
+layer or, for a local build, to set `BAKAR_REPO_POLICY=kas`; a build dispatched
+with `--on` always runs under the reuse policy. The pre-dispatch check reads only
+the entry kas file, so a patch that an overlay adds is refused by the host's own
+build after the delivery. `bakar drift` and `bakar sync` treat it like any other
+refused clone (see [drift.md](drift.md) and [sync.md](sync.md)).
+
 `bitbake` and `openembedded-core` normally never take a side checkout, because
 the build puts `<workspace>/bitbake/bin` first on `PATH` and oe-core finds
 bitbake as a sibling. The exception is host mode, the default: when `bitbake`
@@ -1089,8 +1105,9 @@ When at least one blocker is a clean clone off a full 40-hex pin, it prints the
 `bakar sync` line that moves the clean clones to their pins (see
 [sync.md](sync.md)); the line is shell-quoted, so it can be pasted as is.
 Blockers `bakar sync` leaves alone (a dirty clone, a dirty side checkout, an
-entry with no usable pin, and a pin that is abbreviated or a SHA-256 commit id,
-which sync never moves to) are named on a
+entry with no usable pin, a pin that is abbreviated or a SHA-256 commit id,
+which sync never moves to, and a repository whose kas patches the policy would
+leave unapplied) are named on a
 `bakar sync leaves these alone, so fix them by hand:` line, and when every
 blocker is of that kind there is no `bakar sync` line at all. Repositories that
 would take a side checkout are listed on a final `Using side checkouts:` line.
@@ -1159,6 +1176,7 @@ release workspace's own kas file.
 | `--clean cannot be combined with --on` | `--clean` would delete a build directory on the remote (exit 2) | build with `--on`, or run `bakar build --clean` on that host |
 | `...: a build is running in the delivered worktree's build directory` | a `bitbake.lock` in any build directory of the workspace is held (script exit 7) | wait for the build, or `bakar stop --on <host>` |
 | `N repositories block this build:` (or `1 repository blocks this build:`) with a per-repository `<repo> (<path>): <reason>; HEAD ..., pin ..., ..., pin commit ...` line, ending in `Move the clean clones to their pins with: bakar sync <kas> -w <workspace>` when sync can move at least one blocker (a clean clone off a full 40-hex pin), and `bakar sync leaves these alone, so fix them by hand: <names>` for the others | the build runs under `reuse` and a pinned repository cannot be served; the reasons are `no commit pin` (kas would move the shared clone to a branch tip), `commit pin is not a hexadecimal commit id`, `off its pin or has local changes` (for `bitbake`, or for `openembedded-core` when `bitbake` is not clean at its pin or the build runs in container mode), and `side checkout <path> has local changes or is not at its pin; inspect it by hand, bakar never modifies it` | pin the repository to a commit, move the clean clones with the `bakar sync` line, or inspect the named path by hand |
+| `<repo> (<path>): carries kas patches that the reuse policy would leave unapplied; ...` | a repository with a kas patch entry would be frozen, or an existing side checkout of it reused, so kas would skip the patch | move the patches into a recipe or bbappend in the layer; a local build can set `BAKAR_REPO_POLICY=kas` instead |
 | `<path> already exists and does not resolve to <path>; bakar never replaces it` | the `bitbake` link beside a paired `openembedded-core` side checkout points somewhere else | inspect it by hand |
 | `gave up after waiting Ns for <workspace>/.bakar/repos-in-use.lock: a bakar sync still holds it` | a `bakar sync` held the whole-run lock exclusively for 20 minutes | wait for the sync, then re-run |
 
