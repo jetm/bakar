@@ -274,8 +274,41 @@ def test_listtasks_pretty_prints_task_names(runner: _CliRunner, nxp_workspace: P
 
     assert result.exit_code == 0, result.output
     assert capture_calls[0]["command"] == "bitbake -c listtasks busybox"
-    assert "do_compile" in result.output
-    assert "do_install" in result.output
+    assert result.stdout.splitlines() == ["do_compile", "do_install", "do_fetch"]
+    assert f"Tasks for {_TARGET}:" in result.stderr
+    assert "Tasks for" not in result.stdout
+
+
+@pytest.mark.unit
+def test_listtasks_without_tasks_prints_none_on_stderr_only(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """No parsed task name leaves stdout empty and notes ``(none)`` on stderr."""
+    fake = _make_fake_capture("NOTE: nothing here\n", 0, [])
+
+    with patch("bakar.commands.bitbake.run_shell_capture", fake):
+        result = runner.invoke(
+            app,
+            ["bitbake", _TARGET, "-c", "listtasks", "--manifest", _MANIFEST, "--workspace", str(nxp_workspace)],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""
+    assert "(none)" in result.stderr
+
+
+@pytest.mark.unit
+def test_listtasks_failed_capture_exits_with_its_status(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """A non-zero capture keeps its failure line and exits with the capture's status."""
+    fake = _make_fake_capture("", 7, [])
+
+    with patch("bakar.commands.bitbake.run_shell_capture", fake):
+        result = runner.invoke(
+            app,
+            ["bitbake", _TARGET, "-c", "listtasks", "--manifest", _MANIFEST, "--workspace", str(nxp_workspace)],
+        )
+
+    assert result.exit_code == 7, result.output
+    assert "failed (exit 7)" in result.stderr
+    assert result.stdout == ""
 
 
 # ---------------------------------------------------------------------------

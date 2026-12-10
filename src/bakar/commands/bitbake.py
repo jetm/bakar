@@ -334,9 +334,9 @@ def _run_task(
             console.print(f"[bold]Tasks for {target}:[/]", highlight=False)
             if tasks:
                 for t in tasks:
-                    console.print(f"  {t}", highlight=False)
+                    typer.echo(t)
             else:
-                console.print("  (none)", highlight=False)
+                console.print("(none)", highlight=False)
             raise typer.Exit(code=0)
 
         rc = run_shell_live(kas_ctx, command)
