@@ -89,6 +89,9 @@ def select(names: Iterable[str]) -> FeedSelection:
         # Checked here, not in split_recipe_name: only the overlay writes names into a bitbake assignment.
         for word in (recipe,) if mc is None else (mc, recipe):
             _check_word(word, name)
+        # BitBake refuses a multiconfig name that starts with a digit when it parses the configuration.
+        if mc is not None and mc[0].isdigit():
+            raise FeedReadyError(f"multiconfig {mc!r} in {name!r} cannot start with a digit; BitBake refuses it")
         # Waiting on the narrowed recipe from inside its own narrowing would make its do_compile depend on its do_build.
         if recipe == TARGET:
             raise FeedReadyError(

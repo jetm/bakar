@@ -140,5 +140,19 @@ def test_ordinary_recipe_names_are_accepted(name: str) -> None:
     assert select([name]).names == (name,)
 
 
+def test_multiconfig_starting_with_a_digit_is_refused_naming_it() -> None:
+    from bakar.feed_ready import select
+
+    with pytest.raises(FeedReadyError, match=r"multiconfig '1board'.*cannot start with a digit"):
+        select(["mc:1board:linux"])
+
+
+@pytest.mark.parametrize("name", ["7zip", "mc:foo_bar.v+1:linux", "mc:board1:7zip"])
+def test_digit_leading_recipe_and_symbol_multiconfig_names_are_accepted(name: str) -> None:
+    from bakar.feed_ready import select
+
+    assert select([name]).names == (name,)
+
+
 def test_split_recipe_name_itself_stays_permissive_for_refresh() -> None:
     assert split_recipe_name("it's odd") == (None, "it's odd")
