@@ -23,6 +23,10 @@ printed:
 | **Sources** | cloned source repos discovered in the workspace |
 | **Command** | exact `kas-container build` invocation a `bakar build` run would execute |
 
+When `KAS_YAML` is a colon-joined stack of kas files, the Overlays section, the
+JSON `overlays` list and the printed command include the overlays of the stack.
+The text report is a diagnostic on stderr; `--json` goes to stdout.
+
 Layers and Sources appear empty when the workspace has not been synced yet.
 Run `bakar sync` (or `bakar build`) first to populate them.
 
@@ -100,6 +104,10 @@ they show what is synced there.
 - **Limit.** The picture resolves against the snapshot you deliver, so the
   Config and Overlays sections reflect your local kas files, not whatever the
   host last built.
+- **Kas stack.** `KAS_YAML` may be a colon-joined stack of kas files (the
+  machine file first, then overlays). The kas file may be typed positionally or
+  as `-f FILE.yml`; typing both exits 2. `--manifest=FILE.yml` and `-fFILE.yml`
+  are refused with one line naming the accepted forms.
 
 ## Examples
 

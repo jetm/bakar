@@ -69,7 +69,9 @@ what the layer provides.
 
 Priority is read from the local `layer.conf` first, then overridden with the
 authoritative value from `bitbake-layers show-layers` when the container run
-succeeds.
+succeeds. When the container capture fails, the command prints why on stderr,
+still prints the report built from the layer configuration files, and exits with
+the capture's status instead of 0.
 
 **Container-backed:** requires a synced workspace and a working kas-container
 image. Run `bakar sync` (or `bakar build`) before using this sub-verb.
@@ -145,6 +147,9 @@ Project-level build summary: effective MACHINE, DISTRO, DISTRO_CODENAME,
 BB_NUMBER_THREADS, PARALLEL_MAKE, SOURCE_MIRROR_URL, SSTATE_MIRRORS, and the
 hashserv URL. Values are resolved by running `bitbake-getvar` for each variable
 inside kas-container.
+
+When the container capture fails, `layers status` prints the failure on stderr
+and exits with the capture's status. It prints no status block.
 
 **Container-backed:** requires a synced workspace and a working kas-container
 image. Run `bakar sync` (or `bakar build`) before using this sub-verb.
@@ -244,9 +249,16 @@ bakar layers status meta-avocado/kas/machine/qemux86-64.yml --on pc2
   the host. A refusal while delivering the snapshot (for example untracked key material, the
   untracked-size cap, a failed workspace check, blocked pins) exits 1 and names
   its reason. Otherwise the exit status is the host command's own, passed through
-  unchanged. A missing bakar on the host, or one with a different base version,
+  unchanged. This is a breaking change: a failed container capture on the host
+  now ends the command with the capture's status instead of 0. A missing bakar
+  on the host, or one with a different base version,
   is a failed preflight (exit 2); a build of the same version with a different
   content hash prints a warning and continues.
+- **Kas stack.** `KAS_YAML` may be a colon-joined stack of kas files (the
+  machine file first, then overlays); the sub-verbs report on the whole stack.
+  The kas file may be typed positionally or as `-f FILE.yml`; typing both exits
+  2. `--manifest=FILE.yml` and `-fFILE.yml` are refused with one line naming the
+  accepted forms.
 - **Refusals (exit 2).** `-w` with `--on`, no `KAS_YAML` (the message shows
   `bakar layers inspect KAS --on HOST` or `bakar layers status KAS --on HOST`),
   a kas file that does not exist, and a kas file that is not a meta-avocado
