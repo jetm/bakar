@@ -42,6 +42,7 @@ class Recorder:
         self.capability_rc = 0
         self.capability_stderr = ""
         self.untracked: list[str] = []
+        self.held_back_seen: list[tuple[str, list[str]]] = []
         self.stream: tuple[int, list[str], bool] | type[BaseException] = (0, ["ok\n"], True)
         self.ensure_script = ""
         self.capability_script = ""
@@ -69,13 +70,16 @@ class Recorder:
             self.calls.append(("delivered_name", (checkout, worktree)))
             return "feature-x"
 
-        def snapshot(checkout: Path, *, cap_mb: int) -> tuple[str, bool]:
+        def snapshot(checkout: Path, *, cap_mb: int, held_back: Any = ()) -> tuple[str, bool]:
             self.calls.append(("snapshot", (checkout, cap_mb)))
+            self.held_back_seen.append(("snapshot", list(held_back)))
             return COMMIT, self.snapshot
 
-        def preview(checkout: Path, *, cap_mb: int) -> layer_delivery.SnapshotPreview:
+        def preview(checkout: Path, *, cap_mb: int, held_back: Any = ()) -> layer_delivery.SnapshotPreview:
             self.calls.append(("snapshot_preview", (checkout, cap_mb)))
-            return layer_delivery.SnapshotPreview(head=COMMIT, dirty=self.snapshot, untracked=self.untracked)
+            self.held_back_seen.append(("snapshot_preview", list(held_back)))
+            carried = [p for p in self.untracked if p not in set(held_back)]
+            return layer_delivery.SnapshotPreview(head=COMMIT, dirty=self.snapshot, untracked=carried)
 
         def run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
             if argv[-3:] == ["config", "--get", "core.sshCommand"]:
@@ -85,7 +89,8 @@ class Recorder:
             return subprocess.CompletedProcess(argv, self.push_rc)
 
         def untracked(checkout: Path) -> list[str]:
-            self.calls.append(("untracked", checkout))
+            # Not in `calls`: a meta-avocado delivery lists the untracked files before the
+            # snapshot to compute the hold-back, so the call order stays the pinned one.
             return self.untracked
 
         def capture(host: str, script: str, **_kw: Any) -> subprocess.CompletedProcess[str]:
@@ -537,7 +542,6 @@ def test_plan_names_no_untracked_paths_without_a_snapshot(
     rec.untracked = ["never-shown"]
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
     assert "untracked" not in capsys.readouterr().err
-    assert "untracked" not in rec.names()
 
 
 def test_interrupted_stream_returns_130(
@@ -592,7 +596,7 @@ def test_unusable_name_exits_2_before_any_remote_write(
 def test_snapshot_failure_exits_1_before_any_ssh(
     rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def too_big(_checkout: Path, *, cap_mb: int) -> tuple[str, bool]:
+    def too_big(_checkout: Path, *, cap_mb: int, held_back: Any = ()) -> tuple[str, bool]:
         raise layer_delivery.DeliveryError("untracked files exceed the cap")
 
     monkeypatch.setattr(layer_delivery, "snapshot_commit", too_big)
@@ -1543,3 +1547,68 @@ def test_layer_plan_and_scripts_are_non_destructive(lrec: LayerRec, layer: Any, 
     assert not {"--force", "-f", "--delete", "--prune", "--mirror", "--force-with-lease"} & set(push)
     for script in (lrec.repo_script, lrec.rec.ensure_script):
         assert not re.search(r"\brm\b|worktree (remove|prune)|--force|git gc|branch -[dD]", script)
+
+
+def _write_kas(path: Path, text: str = "header: {version: 14}\n") -> None:
+    path.write_text(text)
+
+
+def test_referenced_untracked_overlay_is_carried_and_unreferenced_kas_file_is_held_back(
+    rec: Recorder, checkout: Path
+) -> None:
+    _write_kas(checkout / "kas" / "overlay.yml")
+    _write_kas(checkout / "kas" / "stray.yml")
+    rec.snapshot = True
+    rec.untracked = ["kas/overlay.yml", "kas/stray.yml", "recipes/new.bb"]
+    rc = _dispatch(checkout, "kas/machine/m.yml:kas/overlay.yml", ["build", "kas/machine/m.yml:kas/overlay.yml"])
+    assert rc == 0
+    assert rec.held_back_seen == [("snapshot", ["kas/stray.yml"])]
+
+
+def test_overlay_included_by_a_named_file_is_not_held_back(rec: Recorder, checkout: Path) -> None:
+    _write_kas(checkout / "kas" / "machine" / "m.yml", "header: {version: 14, includes: [kas/inc.yml]}\n")
+    _write_kas(checkout / "kas" / "inc.yml")
+    rec.snapshot = True
+    rec.untracked = ["kas/inc.yml"]
+    assert _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"]) == 0
+    assert rec.held_back_seen == [("snapshot", [])]
+
+
+def test_dry_run_previews_with_the_same_hold_back(rec: Recorder, checkout: Path) -> None:
+    _write_kas(checkout / "kas" / "stray.yml")
+    rec.snapshot = True
+    rec.untracked = ["kas/stray.yml", "notes.txt"]
+    assert _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"], dry_run=True) == 0
+    assert rec.held_back_seen == [("snapshot_preview", ["kas/stray.yml"])]
+    assert "snapshot" not in rec.names()
+
+
+def test_layer_delivery_passes_no_hold_back(rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write_kas(checkout / "kas" / "stray.yml")
+    rec.snapshot = True
+    rec.untracked = ["kas/stray.yml"]
+    request = ad.AvocadoDispatchRequest(
+        workspace=WORKSPACE,
+        checkout=checkout,
+        worktree=None,
+        kas_yaml=checkout / "kas" / "machine" / "m.yml",
+        kas_arg="kas/machine/m.yml",
+        local_args=["build", "kas/machine/m.yml"],
+        release="scarthgap",
+        worktree_root=None,
+        build_dir_template=None,
+        cap_mb=64,
+        invoking_cwd=checkout,
+        checkout_label=ad._LAYER_LABEL,
+    )
+    seen: list[int] = []
+
+    # A layer delivery must call the snapshot functions without the keyword.
+    def strict(_checkout: Path, *, cap_mb: int) -> tuple[str, bool]:
+        seen.append(cap_mb)
+        raise layer_delivery.DeliveryError("stop after the snapshot call")
+
+    monkeypatch.setattr(layer_delivery, "snapshot_commit", strict)
+    flags = remote_dispatch.DispatchFlags(sccache_dist=False, assume_yes=False)
+    assert ad._deliver(HOST, request, flags, ad._meta_avocado_target) == 1
+    assert seen == [64]
