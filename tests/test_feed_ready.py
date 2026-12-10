@@ -58,6 +58,17 @@ def test_overlay_per_selection_kind() -> None:
     assert 'AVOCADO_MULTIKERNEL_MC_RECIPES:pn-avocado-distro = ""' in first
 
 
+def test_overlay_writes_multiconfig_pairs_and_empty_addon_feeds() -> None:
+    import yaml
+
+    from bakar.feed_ready import overlay_text, select
+
+    sel = select(["mc:jetson-l4t:linux-noble-nvidia-tegra", "htop"])
+    lines = yaml.safe_load(overlay_text(sel))["local_conf_header"]["bakar-feed-ready"].splitlines()
+    assert 'AVOCADO_MULTIKERNEL_MC_RECIPES:pn-avocado-distro = "jetson-l4t:linux-noble-nvidia-tegra"' in lines
+    assert 'AVOCADO_ADDON_FEEDS:pn-avocado-distro = ""' in lines
+
+
 def test_select_empty_refused() -> None:
     from bakar.feed_ready import select
 
