@@ -150,6 +150,7 @@ def _read_file(path: Path, *, label: str) -> bytes:
         try:
             if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
                 raise ComposeError(f"{label}: {path} is not a regular file")
+            os.set_blocking(fh.fileno(), True)  # O_NONBLOCK was only for the open; a read must not return short
             return fh.read()
         except OSError as exc:
             raise ComposeError(f"{label}: cannot read {path}: {exc.strerror or exc}") from None

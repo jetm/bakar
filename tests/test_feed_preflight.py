@@ -170,6 +170,8 @@ def test_a_deploy_dir_without_a_repo_map_is_a_different_failure(deploy: Path) ->
     assert result.name == "avocado-repo.map"
     assert "avocado-distro" in (result.fix_hint or "")
     assert "--feed-recipe" in (result.fix_hint or "")
+    # A sync would stage the partial deploy tree of a feed-ready build as the whole feed head.
+    assert "bakar feed refresh" in (result.fix_hint or "")
 
 
 def test_a_complete_build_passes(deploy: Path) -> None:

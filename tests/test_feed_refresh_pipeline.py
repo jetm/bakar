@@ -1368,7 +1368,7 @@ def test_probe_codename_is_used_without_testdata(world: World) -> None:
     result = world.run()
 
     assert (result.release, result.channel) == ("2027", "stable")
-    assert any("DISTRO_CODENAME" in n for n in result.notes)
+    assert result.notes == ("the build's DISTRO_CODENAME is 2027/stable",)
     assert result.channel_dir == feed.channel_root(world.req.delta_root, release="2027", channel="stable")
 
 
@@ -1432,6 +1432,8 @@ def test_typed_channel_publishes_with_a_warning_and_a_matching_delta_path(world:
 
     assert (result.release, result.channel) == ("2027", "beta")
     assert any("consumers must name" in w for w in result.warnings)
+    # The note credits the codename only with what it supplied, and says the typed channel replaced its own.
+    assert result.notes == ("the build's DISTRO_CODENAME is 2027/stable; the typed channel replaces its channel",)
     chan = feed.channel_root(world.req.delta_root, release="2027", channel="beta")
     assert result.channel_dir == chan
     delta = json.loads((chan / "delta.json").read_text())

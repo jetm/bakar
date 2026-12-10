@@ -1120,10 +1120,11 @@ def run_refresh(
                 base_channel=requested_base_channel or channel,
             )
             if from_codename[0] is not None:
-                typed = requested_release is not None or requested_channel is not None
+                # A typed release that differs was refused above, so only a typed channel can replace a part.
+                typed_channel = requested_channel is not None and requested_channel != from_codename[1]
                 notes = (
                     f"the build's DISTRO_CODENAME is {from_codename[0]}/{from_codename[1]}"
-                    + ("; a typed release or channel replaces its part" if typed else ""),
+                    + ("; the typed channel replaces its channel" if typed_channel else ""),
                 )
         if (req.release, req.channel) != guarded:
             for root in (req.delta_root, req.work_root):

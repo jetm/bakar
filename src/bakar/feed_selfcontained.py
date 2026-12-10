@@ -52,8 +52,10 @@ def _run_createrepo(repo_dir: Path, pkglist: Path, timeout: float) -> None:
             child.wait()
             raise
         if child.returncode != 0:
-            out.seek(0)
-            tail = out.read()[-_OUTPUT_TAIL_BYTES:].decode("utf-8", "replace")
+            # Only the tail is read: the tool can print one warning line per package.
+            out.seek(0, os.SEEK_END)
+            out.seek(max(0, out.tell() - _OUTPUT_TAIL_BYTES))
+            tail = out.read().decode("utf-8", "replace")
             raise subprocess.CalledProcessError(child.returncode, cmd, output=tail)
 
 
