@@ -270,10 +270,10 @@ The `--from` refresh applies the same rule to the pair its host build declares
   so `bakar feed mirror` created it. A refresh would replace another publisher's
   metadata; choose another feed root or remove the mirrored repository.
 - The probe reports a codename that cannot give a publish pair: a `--release` you
-  typed that differs from the declared one, or a build that declares no release
-  or channel while you typed only one of the two. The refusal names the missing
-  half, or says `pass both --release and --channel`, and it comes before
-  bitbake starts.
+  typed that differs from the declared one, or a build that declares no usable
+  release or channel while you typed less than both options. The refusal names
+  each missing option (`request one with --release and --channel` when neither
+  was typed) and comes before bitbake starts, so it costs no build.
 - The pair decided from the codename differs from the one the refresh was set up
   with, and a repository under the delta or work channel directory of the new
   pair carries `.bakar-mirror.json`, or a stage root of the new pair resolves to
@@ -460,9 +460,9 @@ stays separate per release. A `--channel` you typed that disagrees is kept, with
 a warning that consumers must name this delta's path. A release or channel you
 left out is taken from the build, and the local defaults are not held against
 the build. When the run records no usable codename (null or empty) and you typed
-less than both `--release` and `--channel`, the refresh is refused naming both
-options; one typed option is not enough, so type both to publish. A pair taken from the codename has its provenance printed
-as a note, not a warning. The printed stanzas and the `--serve` URL use the pair
+less than both `--release` and `--channel`, the refresh is refused naming each
+missing option; one typed option is not enough, so type both to publish. A pair
+taken from the codename has its provenance printed as a note, not a warning. The printed stanzas and the `--serve` URL use the pair
 the delta was published under, and the `base` in `delta.json` is the
 `--base-release`/`--base-channel` you typed, else that same pair.
 

@@ -1421,6 +1421,19 @@ def test_both_typed_options_satisfy_an_unusable_codename(world: World) -> None:
     assert (result.release, result.channel) == ("2027", "stable")
 
 
+def test_the_post_build_backstop_refuses_when_a_builder_skips_pair_check(world: World) -> None:
+    # build_targets always calls pair_check; the backstop covers a builder that does not.
+    world.recipe("htop")
+
+    def skipping_builder(targets: list[str], **kw: Any) -> Any:
+        return SimpleNamespace(exit_code=0, run_id="run-1", codename=None, refusal=None)
+
+    with pytest.raises(refresh.RefreshFailedError, match=r"request one with --channel.*previous delta is untouched"):
+        refresh.run_refresh(world.req, builder=skipping_builder, requested_release="2027")
+
+    assert not world.req.delta_root.exists()
+
+
 def test_stale_testdata_does_not_block_a_build_for_a_newer_release(world: World) -> None:
     # A narrowed build never rebuilds images, so testdata may be left from an older full build
     # of another release; the fresh probe codename decides, after the build.

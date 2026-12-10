@@ -84,7 +84,7 @@ they show what is synced there.
   is stopped: the host command may keep running and keep holding the shared build
   lock until it ends.
 - **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
-  the host. A refusal while delivering the snapshot (untracked key material, the
+  the host. A refusal while delivering the snapshot (for example untracked key material, the
   untracked-size cap, a failed workspace check, blocked pins) exits 1 and names
   its reason. Otherwise the exit status is the host command's own, passed through
   unchanged. A missing bakar on the host, or one with a different base version,
