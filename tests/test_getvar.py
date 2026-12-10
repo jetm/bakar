@@ -1406,3 +1406,22 @@ def test_getvar_undeletable_socket_prints_refusal_and_exits_1(
     assert "Permission denied" in flat
     assert "Traceback" not in result.output
     assert calls == []
+
+
+@pytest.mark.unit
+def test_getvar_leaves_no_run_directory_in_build_dir(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """A query runs in an ephemeral run dir: nothing new appears under the build directory's runs/."""
+    seen: list[Path] = []
+
+    def fake(kas_ctx: object, command: str, capture: object) -> int:
+        seen.append(capture.stdout_path.parent)  # type: ignore[attr-defined]
+        capture.stdout_path.write_text(_GETVAR_OUTPUT)  # type: ignore[attr-defined]
+        return 0
+
+    with patch("bakar.commands.getvar.run_shell_capture", fake):
+        result = runner.invoke(app, ["getvar", _VAR, "--manifest", _MANIFEST, "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 0, result.output
+    assert len(seen) == 1
+    assert not seen[0].exists()
+    assert not any(nxp_workspace.glob("**/runs/*")), list(nxp_workspace.glob("**/runs/*"))

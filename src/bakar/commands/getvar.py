@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import tempfile
 from dataclasses import dataclass
 
 # Runtime, not TYPE_CHECKING-guarded: ``_GetvarCtx`` annotates a field with
@@ -302,9 +303,10 @@ def _getvar_impl(ctx: _GetvarCtx) -> None:
         console.print(f"[red]{_lock_refusal_message(lock_outcome.refusal)}[/]")
         raise typer.Exit(1)
 
-    cfg.runs_dir.mkdir(parents=True, exist_ok=True)
-
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
+    # getvar is not a build: an ephemeral run dir keeps it out of the build
+    # directory's runs/, so `report`, `triage` and `feed refresh --from` never
+    # see it as the newest run. Its log files are discarded with the dir.
+    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
         kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=extra_overlays)
 
         if ctx.history:
