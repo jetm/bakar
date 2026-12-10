@@ -203,7 +203,8 @@ def describe_build(
     # A narrowed build never rebuilds images, so testdata may be left from an older full build.
     declared_release, channel = feed_consolidate.release_channel_of(ready["codename"] if ready else None)
     from_codename = declared_release is not None
-    if declared_release is None:
+    # A feed-ready build with no usable codename leaves the pair undeclared for the caller's refusal.
+    if declared_release is None and not (ready and not ready["codename"]):
         declared_release, channel = feed_consolidate.declared_release_channel(deploy_root)
     entries, warnings = _entries(
         cfg,

@@ -1097,8 +1097,16 @@ def run_refresh(
             ) from exc
         guarded = (req.release, req.channel)
         from_codename = feed_consolidate.release_channel_of(result.codename)
+        if not result.codename and requested_release is None and requested_channel is None:
+            # The build was feed-ready, so image test data may be left from an older full build; do not read it.
+            raise RefreshFailedError(
+                "the build recorded no usable DISTRO_CODENAME, so it names no release or channel; "
+                "pass --release or --channel; the previous delta is untouched"
+            )
         declared_release, declared_channel = (
-            from_codename if from_codename[0] is not None else feed_consolidate.declared_release_channel(deploy.parent)
+            from_codename
+            if from_codename[0] is not None or not result.codename
+            else feed_consolidate.declared_release_channel(deploy.parent)
         )
         pair_release, pair_channel, pair_warnings = resolve_publish_pair(
             declared_release, declared_channel, requested_release, requested_channel

@@ -25,6 +25,7 @@ pytestmark = pytest.mark.unit
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     w = World(tmp_path)
+    w.codename = "2026/edge"
 
     def fake_live(path: Path, **_k: Any) -> list:
         w.guard_workspaces.append(path)
@@ -179,7 +180,7 @@ def test_manifests_record_entry_and_base(world: World) -> None:
 
     chan = result.channel_dir
     delta = json.loads((chan / feed_delta.DELTA_NAME).read_text())
-    assert delta["base"] == {"release": "2025", "channel": "stable", "snapshot_id": "snap-1"}
+    assert delta["base"] == {"release": "2026", "channel": "edge", "snapshot_id": "snap-1"}
     assert delta["built_recipes"] == ["htop"]
     assert delta["bakar_run_id"] == "run-1"
     assert delta["delta_path"] == str(chan)
@@ -1380,13 +1381,27 @@ def test_probe_codename_wins_over_stale_testdata(world: World) -> None:
     assert world.run().release == "2027"
 
 
-def test_nothing_declared_keeps_the_defaults_and_says_so(world: World) -> None:
+@pytest.mark.parametrize("codename", [None, ""])
+def test_an_unusable_codename_is_refused_without_reading_testdata(world: World, codename: str | None) -> None:
     world.recipe("htop")
+    _declare(world, "2025/stable")
+    world.codename = codename
 
-    result = world.run()
+    with pytest.raises(refresh.RefreshFailedError, match=r"--release or --channel.*previous delta is untouched"):
+        world.run()
 
-    assert (result.release, result.channel) == ("2026", "edge")
-    assert result.notes
+    assert not world.req.delta_root.exists()
+
+
+@pytest.mark.parametrize("typed", [{"requested_release": "2027"}, {"requested_channel": "stable"}])
+def test_a_typed_value_satisfies_the_unusable_codename_refusal(world: World, typed: dict[str, str]) -> None:
+    world.recipe("htop")
+    _declare(world, "2025/other")
+    world.codename = None
+
+    result = world.run(**typed)
+
+    assert (result.release, result.channel) != ("2025", "other")
 
 
 def test_stale_testdata_does_not_block_a_build_for_a_newer_release(world: World) -> None:

@@ -392,6 +392,7 @@ def test_describing_writes_nothing_under_the_host_tree_or_the_run_registry(host:
 def local_refresh(host: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Run the real local ``run_refresh`` on the host's tree; return the result and the entries it wrote."""
     w = host.world
+    w.codename = "2026/edge"  # the pair the host's test data declares
     monkeypatch.setattr(run_discovery, "live_workspace_runs", lambda _p, **_k: [])
     monkeypatch.setattr(refresh.feed_ops, "scripts_dir", lambda _y: tmp_path / "scripts")
 
@@ -910,6 +911,16 @@ def test_record_codename_wins_over_stale_testdata(host: Host) -> None:
     _feed_ready(host, ["htop"], "2026-wrynose/local")
     doc = host.describe()
     assert (doc.release, doc.channel) == ("2026-wrynose", "local")
+
+
+@pytest.mark.parametrize("codename", [None, ""])
+def test_record_with_an_unusable_codename_leaves_the_pair_undeclared_despite_testdata(
+    host: Host, codename: str | None
+) -> None:
+    # The caller's refusal names --release and --channel; leftover testdata must not answer for them.
+    _feed_ready(host, ["htop"], codename)
+    doc = host.describe()
+    assert (doc.release, doc.channel) == ("", "")
 
 
 def test_the_codename_source_is_named_in_the_description_notes(host: Host) -> None:
