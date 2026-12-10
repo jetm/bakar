@@ -1,0 +1,102 @@
+"""Tests for bakar.feed_selfcontained: the shared self-contained repository writer."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from bakar import feed_selfcontained
+from bakar.feed_selfcontained import SelfContainedError, write_repository
+
+
+def _fake_run(calls: list[tuple[Path, list[str]]]):
+    def run(repo_dir: Path, pkglist: Path, timeout: float) -> None:
+        calls.append((repo_dir, pkglist.read_text().splitlines()))
+        (repo_dir / "repodata").mkdir()
+        (repo_dir / "repodata" / "repomd.xml").write_text("new")
+
+    return run
+
+
+def _src(tmp_path: Path, name: str, text: str = "rpm") -> Path:
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(exist_ok=True)
+    p = src_dir / name
+    p.write_text(text)
+    return p
+
+
+def test_flat_landing_and_pkglist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[Path, list[str]]] = []
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", _fake_run(calls))
+    stray = _src(tmp_path, "stray-1.rpm")
+    a, b = _src(tmp_path, "a-1.rpm"), _src(tmp_path, "b-1.rpm")
+    repo = tmp_path / "repo"
+    write_repository(repo, {"a-1.rpm": a, "b-1.rpm": b}, files={"OWNER": "bakar\n"})
+    assert sorted(p.name for p in repo.iterdir()) == ["OWNER", "a-1.rpm", "b-1.rpm", "repodata"]
+    assert (repo / "OWNER").read_text() == "bakar\n"
+    assert calls[0][1] == ["a-1.rpm", "b-1.rpm"]
+    assert stray.name not in calls[0][1]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["repo", "src"]
+
+
+def test_link_failure_becomes_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", _fake_run([]))
+
+    def boom(*_a: object, **_k: object) -> None:
+        raise OSError("cross-device")
+
+    monkeypatch.setattr(os, "link", boom)
+    a = _src(tmp_path, "a-1.rpm", "payload")
+    repo = tmp_path / "repo"
+    write_repository(repo, {"a-1.rpm": a})
+    assert (repo / "a-1.rpm").read_text() == "payload"
+    assert (repo / "a-1.rpm").stat().st_ino != a.stat().st_ino
+
+
+def test_swap_replaces_existing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", _fake_run([]))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "old-1.rpm").write_text("old")
+    write_repository(repo, {"a-1.rpm": _src(tmp_path, "a-1.rpm")})
+    assert sorted(p.name for p in repo.iterdir()) == ["a-1.rpm", "repodata"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["repo", "src"]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [subprocess.CalledProcessError(2, ["createrepo_c"]), subprocess.TimeoutExpired(["createrepo_c"], 5)],
+)
+def test_failure_leaves_previous_untouched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exc: Exception) -> None:
+    def fail(repo_dir: Path, pkglist: Path, timeout: float) -> None:
+        raise exc
+
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", fail)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "keep-1.rpm").write_text("keep")
+    with pytest.raises(SelfContainedError):
+        write_repository(repo, {"keep-1.rpm": _src(tmp_path, "keep-1.rpm", "changed")})
+    assert (repo / "keep-1.rpm").read_text() == "keep"
+    assert [p.name for p in repo.iterdir()] == ["keep-1.rpm"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["repo", "src"]
+
+
+def test_stale_new_removed_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", _fake_run([]))
+    stale = tmp_path / ".repo.new"
+    (stale / "repodata").mkdir(parents=True)
+    (stale / "leftover.rpm").write_text("x")
+    repo = tmp_path / "repo"
+    write_repository(repo, {"a-1.rpm": _src(tmp_path, "a-1.rpm")})
+    assert sorted(p.name for p in repo.iterdir()) == ["a-1.rpm", "repodata"]
+    assert not stale.exists()
+
+
+def test_unusable_repo_dir_refused() -> None:
+    with pytest.raises(SelfContainedError):
+        write_repository(Path("/"), {})

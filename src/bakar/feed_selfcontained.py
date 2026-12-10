@@ -1,0 +1,109 @@
+"""Shared writer of self-contained package repositories.
+
+A self-contained repository holds its RPMs flat beside the ``repodata`` that
+indexes them. It is built whole in a sibling directory and swapped in only after
+``createrepo_c`` succeeds, so a failed or killed run leaves the previous
+repository untouched, and a rebuilt RPM that reuses a file name never replaces a
+file the previous metadata still checksums.
+
+Callers decide ownership before calling. Nothing outside ``repo_dir``,
+``.<name>.new``, ``.<name>.old`` and ``.<name>.pkglist`` beside it is touched.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+from typing import TYPE_CHECKING
+
+from bakar.feed_filter import link_or_copy
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from pathlib import Path
+
+CREATEREPO_TIMEOUT = 1800.0
+
+
+class SelfContainedError(Exception):
+    """A self-contained repository could not be written; the message is one line."""
+
+
+def _run_createrepo(repo_dir: Path, pkglist: Path, timeout: float) -> None:
+    """Index ``repo_dir`` with ``createrepo_c``, listing exactly the files in ``pkglist``.
+
+    The child leads its own process group so a timeout kills it and its helpers,
+    and only that group.
+    """
+    cmd = ["createrepo_c", "--general-compress-type", "gz", "--pkglist", str(pkglist), str(repo_dir)]
+    with tempfile.TemporaryFile() as out:
+        child = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                if os.getpgid(child.pid) == child.pid:
+                    os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+            raise
+        if child.returncode != 0:
+            raise subprocess.CalledProcessError(child.returncode, cmd)
+
+
+def write_repository(
+    repo_dir: Path,
+    rpms: Mapping[str, Path],
+    *,
+    files: Mapping[str, str] | None = None,
+    timeout: float = CREATEREPO_TIMEOUT,
+) -> None:
+    """Replace ``repo_dir`` with a repository holding exactly ``rpms`` plus ``files``.
+
+    ``rpms`` maps the landed file name to its source; ``files`` maps a file name
+    to text written beside them (the callers' ownership markers). Raises
+    ``SelfContainedError`` and leaves ``repo_dir`` as it was on any failure.
+    """
+    name = repo_dir.name
+    if not name or name in {".", ".."} or repo_dir.parent == repo_dir:
+        raise SelfContainedError(f"cannot write a repository at {repo_dir}: it has no usable name or parent")
+    parent = repo_dir.parent
+    new = parent / f".{name}.new"
+    old = parent / f".{name}.old"
+    pkglist = parent / f".{name}.pkglist"
+    for stale in (new, old):
+        shutil.rmtree(stale, ignore_errors=True)
+    pkglist.unlink(missing_ok=True)
+    try:
+        new.mkdir(parents=True)
+        for rpm_name, source in rpms.items():
+            link_or_copy(source, new / rpm_name)
+        for file_name, text in (files or {}).items():
+            (new / file_name).write_text(text)
+        pkglist.write_text("".join(f"{n}\n" for n in rpms))
+        _run_createrepo(new, pkglist, timeout)
+        if repo_dir.exists():
+            repo_dir.rename(old)
+        new.rename(repo_dir)
+    except subprocess.CalledProcessError as exc:
+        _cleanup(new, pkglist)
+        raise SelfContainedError(f"{exc.cmd[0]} exited with status {exc.returncode}") from exc
+    except subprocess.TimeoutExpired as exc:
+        _cleanup(new, pkglist)
+        raise SelfContainedError(f"createrepo_c timed out after {exc.timeout:g}s") from exc
+    except OSError as exc:
+        if old.exists() and not repo_dir.exists():
+            old.rename(repo_dir)
+        _cleanup(new, pkglist)
+        raise SelfContainedError(f"cannot write {repo_dir}: {exc}") from exc
+    pkglist.unlink(missing_ok=True)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def _cleanup(new: Path, pkglist: Path) -> None:
+    """Drop the half-built directory and the list file after a failed build."""
+    shutil.rmtree(new, ignore_errors=True)
+    pkglist.unlink(missing_ok=True)

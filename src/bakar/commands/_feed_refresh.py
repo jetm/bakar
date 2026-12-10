@@ -683,7 +683,7 @@ def make_repos_self_contained(channel_dir: Path, stage_channel: Path, sync: dict
                 dest = repo / rpm.relative_to(staged)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.unlink(missing_ok=True)
-                feed_filter._link_or_copy(rpm, dest)
+                feed_filter.link_or_copy(rpm, dest)
             _createrepo(repo)
         if rpms:
             kept_roots.append(root)

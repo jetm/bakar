@@ -39,7 +39,7 @@ def map_writers_hint(recipes: Iterable[str] = ()) -> str:
     )
 
 
-def _link_or_copy(src: Path, dst: Path) -> None:
+def link_or_copy(src: Path, dst: Path) -> None:
     """Hardlink ``src`` to ``dst``, copying when the link is impossible.
 
     A copy is the fallback for a view on a different filesystem than the deploy
@@ -71,7 +71,7 @@ def build_filtered_view(deploy_dir: Path, view_dir: Path, only_packages: set[str
             except ValueError:
                 continue
             if name in only_packages:
-                _link_or_copy(rpm, target / rpm.name)
+                link_or_copy(rpm, target / rpm.name)
     view_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(repo_map, view_dir / REPO_MAP_NAME)
     return view_dir
