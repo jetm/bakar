@@ -55,7 +55,7 @@ def _run(cli: CliRunner, cfg, args: list[str], *, compose=None, public=None, ove
         mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
         mock.patch("bakar.commands.feed.feed_compose.compose", compose or mock.Mock()),
         mock.patch("bakar.commands.feed.feed_shadow.fetch_public", public or mock.Mock(return_value=[])),
-        mock.patch("bakar.commands.feed.feed_compose_source._primary_entries", return_value=overlay or []),
+        mock.patch("bakar.commands.feed.feed_compose_source.primary_entries", return_value=overlay or []),
     ):
         return cli.invoke(app, args)
 

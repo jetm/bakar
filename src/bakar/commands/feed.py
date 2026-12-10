@@ -772,7 +772,7 @@ def _compose_shadow(
 ) -> bool:
     """Print the shadow report; return whether it found a hidden package or was skipped."""
     try:
-        overlay = feed_compose_source._primary_entries(result.overlay_dir, name)
+        overlay = feed_compose_source.primary_entries(result.overlay_dir, name)
         public = feed_shadow.fetch_public(against, release, channel, (target,))
         report = feed_shadow.shadow_report(overlay, public)
     except (feed_shadow.ShadowSkipped, feed_compose.ComposeError) as exc:

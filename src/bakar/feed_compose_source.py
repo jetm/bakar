@@ -174,7 +174,8 @@ def _wanted(machines: Iterable[str]) -> frozenset[str]:
     return frozenset(wanted)
 
 
-def _primary_entries(repo_dir: Path, repo: str) -> list[PrimaryEntry]:
+def primary_entries(repo_dir: Path, repo: str) -> list[PrimaryEntry]:
+    """Read one repository's primary listing, refusing a symlinked or unreadable one."""
     repodata = repo_dir / _REPODATA
     if _is_link(repodata):
         raise ComposeError(f"repository {repo!r}: {repodata} is a symlink")
@@ -247,7 +248,7 @@ def read_source(channel_dir: Path, machines: Iterable[str] = ()) -> list[SourceP
         if wanted is not None and repo not in wanted:
             continue
         repos += 1
-        for entry in _primary_entries(repo_dir, repo):
+        for entry in primary_entries(repo_dir, repo):
             path = _package_path(channel_dir, entry, repo)
             key = (entry.name, entry.version, entry.release, entry.arch)
             package = SourcePackage(
