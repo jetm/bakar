@@ -523,3 +523,76 @@ def test_show_recipes_with_no_recipe_block_returns_empty_fields() -> None:
     parsed = _parse_show_recipes("=== Available recipes: ===\n")
 
     assert parsed == {"layer": "", "version": "", "recipe_file": "", "bbappends": ""}
+
+
+# --- colon-joined kas stack --------------------------------------------------
+
+
+@pytest.fixture
+def stack_yamls(tmp_path: Path) -> tuple[Path, Path]:
+    machine = tmp_path / "machine.yml"
+    machine.write_text("header:\n  version: 14\nmachine: imx8mp-var-dart\n", encoding="utf-8")
+    overlay = tmp_path / "bringup.yml"
+    overlay.write_text("header:\n  version: 14\n", encoding="utf-8")
+    return machine, overlay
+
+
+def _recording_capture(payloads: list[tuple[str, int]], calls: list[dict]):
+    payload_iter = iter(payloads)
+
+    def fake_capture(ctx, command, capture):
+        text, rc = next(payload_iter)
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text(text)
+        calls.append({"command": command, "extra_overlays": list(ctx.extra_overlays)})
+        return rc
+
+    return fake_capture
+
+
+def test_stack_overlay_lands_ahead_of_tuning_overlays(
+    runner: _CliRunner, nxp_workspace: Path, stack_yamls: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bakar.user_config import UserConfig
+
+    machine, overlay = stack_yamls
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(ccache=False))
+    calls: list[dict] = []
+
+    with patch("bakar.commands.inspect.run_shell_capture", _recording_capture(list(_DEFAULT_PAYLOADS), calls)):
+        result = runner.invoke(app, ["inspect", _RECIPE, f"{machine}:{overlay}", "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 0, result.output
+    extras = calls[0]["extra_overlays"]
+    assert extras[0].resolve() == overlay.resolve()
+    assert any(o.name.startswith("bakar-tuning-") for o in extras[1:])
+
+
+def test_stack_missing_segment_exits_2_without_capture(
+    runner: _CliRunner, nxp_workspace: Path, stack_yamls: tuple[Path, Path], tmp_path: Path
+) -> None:
+    machine, _overlay = stack_yamls
+    missing = tmp_path / "missing-overlay.yml"
+    calls: list[dict] = []
+
+    with patch("bakar.commands.inspect.run_shell_capture", _recording_capture(list(_DEFAULT_PAYLOADS), calls)):
+        result = runner.invoke(app, ["inspect", _RECIPE, f"{machine}:{missing}", "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 2
+    assert "missing-overlay.yml" in " ".join(result.output.split())
+    assert calls == []
+
+
+def test_text_report_is_on_stderr_and_json_on_stdout(runner: _CliRunner, nxp_workspace: Path) -> None:
+    base = ["inspect", _RECIPE, "--manifest", _MANIFEST, "--workspace", str(nxp_workspace)]
+
+    with patch("bakar.commands.inspect.run_shell_capture", _make_fake_capture(list(_DEFAULT_PAYLOADS), [])):
+        text = runner.invoke(app, base)
+    with patch("bakar.commands.inspect.run_shell_capture", _make_fake_capture(list(_DEFAULT_PAYLOADS), [])):
+        as_json = runner.invoke(app, [*base, "--json"])
+
+    assert text.exit_code == 0, text.stderr
+    assert text.stdout == ""
+    assert "Identity" in text.stderr
+    assert as_json.exit_code == 0, as_json.stderr
+    assert json.loads(as_json.stdout)["identity"]["PN"] == "busybox"
