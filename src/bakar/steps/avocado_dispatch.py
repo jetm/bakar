@@ -546,6 +546,12 @@ def _deliver(
                 console.print(f"    {path}", markup=False)
             if len(untracked) > _PLAN_UNTRACKED_SHOWN:
                 console.print(f"    and {len(untracked) - _PLAN_UNTRACKED_SHOWN} more")
+        if held_back:
+            console.print("  untracked kas files the stack does not include, not delivered:")
+            for path in held_back[:_PLAN_UNTRACKED_SHOWN]:
+                console.print(f"    {path}", markup=False)
+            if len(held_back) > _PLAN_UNTRACKED_SHOWN:
+                console.print(f"    and {len(held_back) - _PLAN_UNTRACKED_SHOWN} more")
 
     if query:
         if not _query_preflight(host):
@@ -602,6 +608,15 @@ def _deliver(
             return 1
     if not query:
         show_plan([st for st in states if st.state == "side" and st.blocking is None])
+    elif held_back:
+        shown = ", ".join(held_back[:_PLAN_UNTRACKED_SHOWN])
+        more = len(held_back) - _PLAN_UNTRACKED_SHOWN
+        tail = f" and {more} more" if more > 0 else ""
+        console.print(
+            f"untracked kas files the stack does not include, not delivered: {shown}{tail}",
+            markup=False,
+            soft_wrap=True,
+        )
 
     if flags.dry_run:
         if states:

@@ -247,3 +247,36 @@ def test_query_prints_none_of_the_host_output(
     captured = capsys.readouterr()
     assert "value" not in captured.out + captured.err
     assert "warn" not in captured.out + captured.err
+
+
+def _stray(checkout: Path, count: int) -> list[str]:
+    names = [f"kas/stray{i:02d}.yml" for i in range(count)]
+    for name in names:
+        (checkout / name).write_text("header: {version: 14}\n")
+    return names
+
+
+def test_query_names_held_back_kas_files_in_one_stderr_line(
+    rec: Recorder, host: Host, checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rec.untracked = _stray(checkout, 23)
+    rec.snapshot = True
+    ad.dispatch_query(HOST, _request(checkout))
+    captured = capsys.readouterr()
+    lines = [ln for ln in captured.err.splitlines() if "not delivered" in ln]
+    assert len(lines) == 1
+    assert "kas/stray19.yml" in captured.err
+    assert "kas/stray20.yml" not in captured.err
+    assert "and 3 more" in captured.err
+    assert "not delivered" not in captured.out
+    assert "dispatch plan" not in captured.err.lower()
+
+
+def test_query_with_nothing_held_back_prints_no_extra_line(
+    rec: Recorder, host: Host, checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rec.snapshot = True
+    rec.untracked = ["notes.txt"]
+    ad.dispatch_query(HOST, _request(checkout))
+    captured = capsys.readouterr()
+    assert "not delivered" not in captured.err + captured.out

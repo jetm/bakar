@@ -1612,3 +1612,48 @@ def test_layer_delivery_passes_no_hold_back(rec: Recorder, checkout: Path, monke
     flags = remote_dispatch.DispatchFlags(sccache_dist=False, assume_yes=False)
     assert ad._deliver(HOST, request, flags, ad._meta_avocado_target) == 1
     assert seen == [64]
+
+
+def _stray_files(checkout: Path, count: int) -> list[str]:
+    names = [f"kas/stray{i:02d}.yml" for i in range(count)]
+    for name in names:
+        _write_kas(checkout / name)
+    return names
+
+
+def test_plan_lists_the_held_back_kas_files_after_the_untracked_block(
+    rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stray_files(checkout, 1)
+    rec.snapshot = True
+    rec.untracked = ["notes.txt", "kas/stray00.yml"]
+    _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
+    err = " ".join(capsys.readouterr().err.split())
+    heading = "untracked kas files the stack does not include, not delivered: kas/stray00.yml"
+    assert heading in err
+    assert err.index("untracked paths the snapshot carries: notes.txt") < err.index(heading)
+    carried = err.split("untracked paths the snapshot carries:")[1].split("untracked kas files")[0]
+    assert "kas/stray00.yml" not in carried
+
+
+def test_plan_caps_the_held_back_list_at_twenty(
+    rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rec.untracked = _stray_files(checkout, 23)
+    rec.snapshot = True
+    _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
+    err = capsys.readouterr().err
+    assert "kas/stray19.yml" in err
+    assert "kas/stray20.yml" not in err
+    assert "and 3 more" in err
+
+
+def test_plan_is_unchanged_when_nothing_is_held_back(
+    rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rec.snapshot = True
+    rec.untracked = ["notes.txt", "kas/new.yml"]
+    _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
+    err = capsys.readouterr().err
+    assert "not delivered" not in err
+    assert "held back" not in err
