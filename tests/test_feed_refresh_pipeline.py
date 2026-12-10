@@ -103,7 +103,8 @@ def test_only_named_recipes_are_staged(world: World) -> None:
     world.run()
 
     assert world.view_files == ["core2_64/htop-1.0-r0.1.core2_64.rpm"]
-    assert world.build_calls == [["htop"]]
+    assert world.build_calls == [["avocado-distro"]]
+    assert world.feed_selections[0].names == ("htop",)  # ty: ignore[unresolved-attribute]
 
 
 def test_renamed_package_is_selected_by_its_rpm_name(world: World) -> None:
@@ -1226,7 +1227,7 @@ def test_multiconfig_recipe_publishes_the_packages_of_its_own_tmpdir(world: Worl
     (entry,) = world.run(_with(world, recipes=(MC_OOT,))).entries
     assert entry.packages == ["kernel-module-oot-l4t"]
     assert _delta_rpms(world) == [L4T_RPM]
-    assert world.build_calls == [[MC_OOT]]
+    assert world.build_calls == [["avocado-distro"]]
 
 
 def test_multiconfig_recipe_records_the_bare_recipe_name_and_the_requested_target(world: World) -> None:
@@ -1341,3 +1342,95 @@ def test_two_recipes_claiming_different_files_of_one_package_name_are_refused(wo
         refresh.RefreshFailedError, match="package kernel is claimed by both linux-stock and mc:jetson-l4t:linux-l4t"
     ):
         world.run(_with(world, recipes=("linux-stock", MC_L4T)))
+
+
+def _declare(w: World, codename: str) -> None:
+    path = w.deploy.parent / "images" / "m" / "x.testdata.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"DISTRO_CODENAME": codename}))
+
+
+def test_builder_gets_the_feed_target_and_a_refusal_publishes_nothing(world: World) -> None:
+    world.recipe("htop")
+    world.refusal = "avocado-distro waits on different entries than requested"
+
+    with pytest.raises(refresh.RefreshFailedError, match=r"different entries.*previous delta is untouched"):
+        world.run()
+
+    assert world.build_calls == [["avocado-distro"]]
+    assert not world.req.delta_root.exists()
+
+
+def test_probe_codename_is_used_without_testdata(world: World) -> None:
+    world.recipe("htop")
+    world.codename = "2027/stable"
+
+    result = world.run()
+
+    assert (result.release, result.channel) == ("2027", "stable")
+    assert any("DISTRO_CODENAME" in n for n in result.notes)
+    assert result.channel_dir == feed.channel_root(world.req.delta_root, release="2027", channel="stable")
+
+
+def test_probe_codename_wins_over_stale_testdata(world: World) -> None:
+    world.recipe("htop")
+    _declare(world, "2025/stable")
+    world.codename = "2027/stable"
+
+    assert world.run().release == "2027"
+
+
+def test_nothing_declared_keeps_the_defaults_and_says_so(world: World) -> None:
+    world.recipe("htop")
+
+    result = world.run()
+
+    assert (result.release, result.channel) == ("2026", "edge")
+    assert result.notes
+
+
+def test_typed_release_differing_from_testdata_is_refused_before_building(world: World) -> None:
+    world.recipe("htop")
+    _declare(world, "2027/stable")
+
+    with pytest.raises(refresh.RefreshFailedError, match="requested release 2026"):
+        world.run(requested_release="2026")
+
+    assert world.build_calls == []
+
+
+def test_typed_release_differing_from_the_probe_codename_is_refused_after_the_build(world: World) -> None:
+    world.recipe("htop")
+    world.codename = "2027/stable"
+
+    with pytest.raises(refresh.RefreshFailedError, match="requested release 2026"):
+        world.run(requested_release="2026")
+
+    assert not world.req.delta_root.exists()
+
+
+def test_typed_channel_publishes_with_a_warning_and_a_matching_delta_path(world: World) -> None:
+    world.recipe("htop")
+    world.codename = "2027/stable"
+
+    result = world.run(requested_channel="beta")
+
+    assert (result.release, result.channel) == ("2027", "beta")
+    assert any("consumers must name" in w for w in result.warnings)
+    chan = feed.channel_root(world.req.delta_root, release="2027", channel="beta")
+    assert result.channel_dir == chan
+    delta = json.loads((chan / "delta.json").read_text())
+    assert delta["delta_path"] == str(chan)
+
+
+def test_changed_pair_reruns_the_mirror_guard(world: World) -> None:
+    world.recipe("htop")
+    world.codename = "2027/stable"
+    chan = feed.channel_root(world.req.delta_root, release="2027", channel="stable") / "target" / "qemux86-64"
+    chan.mkdir(parents=True)
+    (chan / feed.MIRROR_MARKER).write_text("{}")
+
+    with pytest.raises(refresh.RefreshRefusedError, match="mirror"):
+        world.run()
+
+    assert (chan / feed.MIRROR_MARKER).is_file()

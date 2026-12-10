@@ -83,6 +83,9 @@ class World:
         self.build_workspaces: list[object] = []
         self.guard_workspaces: list[object] = []
         self.build_exit = 0
+        self.codename: str | None = None
+        self.refusal: str | None = None
+        self.feed_selections: list[object] = []
         self.events: list[str] = []
         self.during_build: list[Callable[[], None]] = []
 
@@ -166,7 +169,8 @@ class World:
         self.build_workspaces.append(kw.get("workspace"))
         for hook in self.during_build:
             hook()
-        return SimpleNamespace(exit_code=self.build_exit, run_id="run-1")
+        self.feed_selections.append(kw.get("feed_selection"))
+        return SimpleNamespace(exit_code=self.build_exit, run_id="run-1", codename=self.codename, refusal=self.refusal)
 
     def run(self, req: refresh.RefreshRequest | None = None, **kw: Any) -> refresh.RefreshResult:
         return refresh.run_refresh(req or self.req, builder=self.builder, **kw)

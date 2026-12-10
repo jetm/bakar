@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, cast
 
 from bakar import (
     feed,
+    feed_consolidate,
     feed_delta,
     feed_filter,
     feed_lock,
@@ -984,6 +985,10 @@ def run_refresh(
     builder: Callable[..., BuildResult] | None = None,
     locate_recipe: Callable[[BuildConfig, str], list[RecipeLocation]] = find_recipes,
     resolve_provider: ResolveProvider | None = None,
+    requested_release: str | None = None,
+    requested_channel: str | None = None,
+    requested_base_release: str | None = None,
+    requested_base_channel: str | None = None,
 ) -> RefreshResult:
     """Build the named recipes and replace the delta with exactly their packages.
 
@@ -1003,6 +1008,10 @@ def run_refresh(
     recipes = tuple(dict.fromkeys(req.recipes))
     if not recipes:
         raise RefreshFailedError("name at least one recipe to build; nothing was built")
+    try:
+        selection = feed_ready.select(recipes)
+    except feed_ready.FeedReadyError as exc:
+        raise RefreshFailedError(f"{exc}; nothing was built") from exc
     build = builder or bitbake_cmd.build_targets
     workspace = req.cfg.workspace
     try:
@@ -1041,7 +1050,12 @@ def run_refresh(
         tmpdir = req.cfg.resolved_tmpdir
         deploy = feed_ops.deploy_dir(req.cfg)
         before = _rpm_snapshot(deploy)
-        result = build(list(recipes), kas_yaml=str(req.kas_yaml), workspace=workspace)
+        # Best effort: a typed release that contradicts testdata an earlier build left is refused before building.
+        early_release, early_channel = feed_consolidate.declared_release_channel(deploy.parent)
+        resolve_publish_pair(early_release, early_channel, requested_release, None)
+        result = build([feed_ready.TARGET], kas_yaml=str(req.kas_yaml), workspace=workspace, feed_selection=selection)
+        if result.refusal:
+            raise RefreshFailedError(f"{result.refusal}; the previous delta is untouched")
         if result.exit_code != 0:
             raise RefreshFailedError(
                 f"build failed (exit {result.exit_code}, run {result.run_id}); the previous delta is untouched"
@@ -1070,7 +1084,44 @@ def run_refresh(
                 f"{feed_filter.REPO_MAP_NAME} is not valid UTF-8 ({exc.reason} at byte {exc.start}); "
                 "the previous delta is untouched"
             ) from exc
-        entries, warnings = build_entries(
+        guarded = (req.release, req.channel)
+        from_codename = feed_consolidate.release_channel_of(result.codename)
+        declared_release, declared_channel = (
+            from_codename if from_codename[0] is not None else feed_consolidate.declared_release_channel(deploy.parent)
+        )
+        pair_release, pair_channel, pair_warnings = resolve_publish_pair(
+            declared_release, declared_channel, requested_release, requested_channel
+        )
+        notes: tuple[str, ...] = ()
+        if pair_release is None and pair_channel is None:
+            notes = (
+                f"the build declares no release or channel and none was given; publishing under "
+                f"{req.release}/{req.channel}",
+            )
+        else:
+            release = pair_release or req.release
+            channel = pair_channel or req.channel
+            req = dataclasses.replace(
+                req,
+                release=release,
+                channel=channel,
+                base_release=requested_base_release or release,
+                base_channel=requested_base_channel or channel,
+            )
+            if from_codename[0] is not None:
+                notes = (f"release {release} and channel {channel} come from the build's DISTRO_CODENAME",)
+        if (req.release, req.channel) != guarded:
+            for root in (req.delta_root, req.work_root):
+                check_guards(
+                    workspace=workspace,
+                    feed_root=req.feed_root,
+                    sync_stage_root=req.sync_stage_root,
+                    delta_stage_root=root,
+                    release=req.release,
+                    channel=req.channel,
+                    user_config=req.user_config,
+                )
+        entries, build_warnings = build_entries(
             req.cfg,
             req.kas_yaml,
             req.release,
@@ -1099,7 +1150,8 @@ def run_refresh(
         recipes=recipes,
         sync=sync,
         entries=entries,
-        warnings=warnings,
+        warnings=(*pair_warnings, *build_warnings),
         release=req.release,
         channel=req.channel,
+        notes=notes,
     )
