@@ -6,7 +6,7 @@ fail_fast: false
 repos:
   # Ruff - Python linting & formatting
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.7
     hooks:
       - id: ruff-format
       - id: ruff-check
@@ -14,7 +14,7 @@ repos:
 
   # uv - Lockfile validation
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.13
+    rev: 0.13.14
     hooks:
       - id: uv-lock
 
