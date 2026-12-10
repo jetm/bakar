@@ -302,19 +302,19 @@ def render_repo(*, scripts: Path, staged: Path, channel_root: Path, subpath: str
     ``timeout`` (seconds) is passed to the subprocess only when given, so a caller
     that sets none runs the script exactly as before.
     """
-    subprocess.run(
-        [
-            str(scripts / _RENDER_SCRIPT),
-            "--staged",
-            str(staged),
-            "--channel-root",
-            str(channel_root),
-            "--subpath",
-            subpath,
-        ],
-        check=True,
-        **({} if timeout is None else {"timeout": timeout}),
-    )
+    command = [
+        str(scripts / _RENDER_SCRIPT),
+        "--staged",
+        str(staged),
+        "--channel-root",
+        str(channel_root),
+        "--subpath",
+        subpath,
+    ]
+    if timeout is None:
+        subprocess.run(command, check=True)
+    else:
+        subprocess.run(command, check=True, timeout=timeout)
 
 
 def pointer_machines(repos: Iterable[str]) -> list[str]:

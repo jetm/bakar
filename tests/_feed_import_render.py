@@ -22,7 +22,7 @@ class FakeRender:
     """Callable replacement for ``render_repo``; records its calls."""
 
     def __init__(self) -> None:
-        self.calls: list[dict[str, Path | str]] = []
+        self.calls: list[dict[str, Path | str | float | None]] = []
         self.before_render = None
 
     def __call__(
