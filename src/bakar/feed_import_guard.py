@@ -75,25 +75,55 @@ def check_ownership(channel_dir: Path, repo: str) -> None:
         )
 
 
-def write_marker(repo_dir: Path, *, label: str, rpms: Mapping[str, str], now: datetime | None = None) -> Path:
-    """Write :data:`IMPORT_MARKER` into ``repo_dir`` atomically and return its path.
+def marker_text(*, label: str, rpms: Mapping[str, str], now: datetime | None = None, layout: str = "pooled") -> str:
+    """Return the text :func:`write_marker` writes.
 
     ``rpms`` maps file name to sha256. The payload carries only the label, the
-    UTC import time and the sorted file list, never a source path.
+    layout, the UTC import time and the sorted file list, never a source path.
     """
     stamp = (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     payload = {
         "kind": "import",
         "label": label,
+        "layout": layout,
         "imported": stamp,
         "rpms": [{"file": name, "sha256": rpms[name]} for name in sorted(rpms)],
     }
+    return json.dumps(payload, sort_keys=True) + "\n"
+
+
+def write_marker(
+    repo_dir: Path, *, label: str, rpms: Mapping[str, str], now: datetime | None = None, layout: str = "pooled"
+) -> Path:
+    """Write :data:`IMPORT_MARKER` into ``repo_dir`` atomically and return its path."""
+    text = marker_text(label=label, rpms=rpms, now=now, layout=layout)
     repo_dir.mkdir(parents=True, exist_ok=True)
     dest = repo_dir / IMPORT_MARKER
     part = dest.with_name(dest.name + ".part")
     try:
-        part.write_text(json.dumps(payload, sort_keys=True) + "\n")
+        part.write_text(text)
         os.replace(part, dest)
     finally:
         part.unlink(missing_ok=True)
     return dest
+
+
+def read_layout(repo_dir: Path) -> str:
+    """Return the layout recorded in ``repo_dir``'s import marker; never raises.
+
+    A missing, unreadable, garbled, keyless or other-valued marker reads as ``pooled``.
+    """
+    try:
+        data = json.loads((repo_dir / IMPORT_MARKER).read_text())
+        layout = data.get("layout") if isinstance(data, dict) else None
+    except OSError, ValueError:
+        return "pooled"
+    return layout if layout in ("pooled", "self-contained") else "pooled"
+
+
+def check_layout(repo_dir: Path, requested: str, repo: str) -> None:
+    """Refuse a pooled import into a repository recorded as self-contained. Read-only."""
+    if requested == "pooled" and read_layout(repo_dir) == "self-contained":
+        raise ImportRefused(
+            f"repository {repo!r} is self-contained; import it with --layout self-contained, or remove {repo_dir} first"
+        )

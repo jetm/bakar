@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_import_guard import IMPORT_MARKER, check_ownership, write_marker
+from bakar.feed_import_guard import IMPORT_MARKER, check_ownership, marker_text, read_layout, write_marker
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -22,7 +22,7 @@ def test_payload_keys_and_sorted_rpms(tmp_path: Path) -> None:
     text = path.read_text()
     assert text.endswith("\n")
     data = json.loads(text)
-    assert list(data) == sorted(data) == ["imported", "kind", "label", "rpms"]
+    assert list(data) == sorted(data) == ["imported", "kind", "label", "layout", "rpms"]
     assert data["kind"] == "import"
     assert data["label"] == "lbl"
     assert data["rpms"] == [{"file": "a.rpm", "sha256": "aa"}, {"file": "b.rpm", "sha256": "bb"}]
@@ -71,3 +71,26 @@ def test_check_ownership_passes_after_write(tmp_path: Path) -> None:
 def test_no_source_path_in_text(tmp_path: Path) -> None:
     path = write_marker(tmp_path, label="x", rpms={"a.rpm": "1"}, now=NOW)
     assert "/some/where" not in path.read_text()
+
+
+def test_layout_key_written_and_default_pooled(tmp_path: Path) -> None:
+    pooled = write_marker(tmp_path / "a", label="x", rpms={}, now=NOW)
+    sc = write_marker(tmp_path / "b", label="x", rpms={}, now=NOW, layout="self-contained")
+    assert json.loads(pooled.read_text())["layout"] == "pooled"
+    assert json.loads(sc.read_text())["layout"] == "self-contained"
+    assert marker_text(label="x", rpms={}, now=NOW, layout="self-contained") == sc.read_text()
+    assert read_layout(tmp_path / "b") == "self-contained"
+
+
+@pytest.mark.parametrize(
+    "text", ['{"kind": "import"}\n', "not json{", "[]", '{"layout": "weird"}\n', '{"layout": 3}\n']
+)
+def test_old_or_garbled_marker_reads_pooled(tmp_path: Path, text: str) -> None:
+    (tmp_path / IMPORT_MARKER).write_text(text)
+    assert read_layout(tmp_path) == "pooled"
+
+
+def test_missing_marker_and_directory_marker_read_pooled(tmp_path: Path) -> None:
+    assert read_layout(tmp_path / "nope") == "pooled"
+    (tmp_path / IMPORT_MARKER).mkdir()
+    assert read_layout(tmp_path) == "pooled"

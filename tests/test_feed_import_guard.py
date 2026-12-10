@@ -8,7 +8,7 @@ import pytest
 
 from bakar.feed import MIRROR_MARKER
 from bakar.feed_import_args import ImportRefused
-from bakar.feed_import_guard import IMPORT_MARKER, check_ownership
+from bakar.feed_import_guard import IMPORT_MARKER, check_layout, check_ownership, write_marker
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -102,3 +102,22 @@ def test_target_with_only_pointer_and_no_marker_refused(tmp_path: Path) -> None:
     (target / "snapshots-latest.json").write_text("{}")
     with pytest.raises(ImportRefused):
         check_ownership(tmp_path, TARGET)
+
+
+def test_check_layout_pooled_over_self_contained_refused(tmp_path: Path) -> None:
+    write_marker(tmp_path, label="x", rpms={}, layout="self-contained")
+    with pytest.raises(ImportRefused, match="is self-contained; import it with --layout self-contained"):
+        check_layout(tmp_path, "pooled", "r")
+
+
+@pytest.mark.parametrize(
+    ("recorded", "requested"),
+    [("self-contained", "self-contained"), ("pooled", "pooled"), ("pooled", "self-contained")],
+)
+def test_check_layout_other_pairs_pass(tmp_path: Path, recorded: str, requested: str) -> None:
+    write_marker(tmp_path, label="x", rpms={}, layout=recorded)
+    check_layout(tmp_path, requested, "r")
+
+
+def test_check_layout_unmarked_passes(tmp_path: Path) -> None:
+    check_layout(tmp_path, "pooled", "r")
