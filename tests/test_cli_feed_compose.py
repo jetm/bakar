@@ -141,7 +141,7 @@ def test_hidden_package_reported_on_stderr(cli: CliRunner, cfg, src: Path, tmp_p
 
     assert result.exit_code == 0
     assert "hidden: p 1.0-1 (overlay) is older than 2.0-1 (public)" in result.stderr
-    assert "plain-name installs only" in result.stderr
+    assert "a plain-name install takes the overlay's older version, so the newer public one is hidden" in result.stderr
     assert "older than" not in result.stdout
 
 

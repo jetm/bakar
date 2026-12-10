@@ -760,7 +760,8 @@ metadata (`repomd.xml` and the primary listing, never a package) for `sdk/all`,
 `sdk/<machine>`, `target/<machine>` and `target/<machine>-ext`, over https only.
 A repository the public feed answers 404 for is skipped. It prints a `hidden:`
 line for each name whose newest overlay version is older than the public
-feed's newest. The line says the package is hidden for plain-name installs only:
+feed's newest. The line says a plain-name install takes the overlay's older version, so the
+newer public package is hidden, for plain-name installs only:
 a dependency or an explicit version still reaches the public package, as
 measured with dnf4 and dnf5. The report changes neither the overlay nor the exit
 status, with one exception: with `--strict`, a hidden package, or a report that

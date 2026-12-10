@@ -786,8 +786,9 @@ def _compose_shadow(
         return True
     for pkg, local, remote in report.hidden:
         console.print(
-            f"hidden: {markup_safe(pkg)} {local} (overlay) is older than {remote} (public); hidden for "
-            "plain-name installs only, a dependency or an explicit version still reaches the public package"
+            f"hidden: {markup_safe(pkg)} {local} (overlay) is older than {remote} (public); a plain-name "
+            "install takes the overlay's older version, so the newer public one is hidden; a dependency "
+            "or an explicit version still reaches the public package"
         )
     return bool(report.hidden)
 
