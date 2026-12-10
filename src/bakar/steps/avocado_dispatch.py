@@ -20,7 +20,7 @@ import socket
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from rich.markup import escape
 
@@ -404,22 +404,40 @@ def dispatch_layer_build(
     return _dispatch(host, layer_request, flags, lambda req: _layer_target(req, layer, layer_repo_dir))
 
 
-def _dispatch(
+@dataclass(frozen=True, kw_only=True, slots=True)
+class _Delivered:
+    """What a completed delivery leaves for the command that runs in the delivered worktree."""
+
+    target: DispatchTarget
+    remote_argv: list[str]
+    remote_kas: str
+    target_dir: Path
+    root: Path
+    name: str
+    commit: str
+
+
+def _deliver(
     host: str,
     request: AvocadoDispatchRequest,
     flags: rd.DispatchFlags,
     make_target: Callable[[AvocadoDispatchRequest], DispatchTarget],
-) -> int:
-    """Deliver ``request.checkout`` to the host as ``make_target`` describes and build there.
+    *,
+    query: bool = False,
+) -> _Delivered | int:
+    """Run every check and the delivery of ``request.checkout``; return what was delivered or an exit status.
 
     ``make_target`` runs where the delivered name is resolved, so an unusable name
-    is refused before the host is contacted.
+    is refused before the host is contacted. ``query`` is a delivery for a
+    read-only command: its version rule is :func:`_query_preflight`'s and the
+    dispatch plan is not printed. The status is the dispatch's own, its reason
+    already printed; a dry run returns 0.
     """
     workspace, checkout = request.workspace, request.checkout
     kas_yaml, kas_arg, local_args = request.kas_yaml, request.kas_arg, request.local_args
     release, invoking_cwd = request.release, request.invoking_cwd
     worktree_root, build_dir_template, cap_mb = request.worktree_root, request.build_dir_template, request.cap_mb
-    sccache_dist, assume_yes = flags.sccache_dist, flags.assume_yes
+    assume_yes = flags.assume_yes
     # Everything up to the preflight is local, so a request that cannot be
     # dispatched is refused before the host is contacted at all.
     try:
@@ -503,7 +521,7 @@ def _dispatch(
             if len(untracked) > _PLAN_UNTRACKED_SHOWN:
                 console.print(f"    and {len(untracked) - _PLAN_UNTRACKED_SHOWN} more")
 
-    if not rd.preflight_or_report(host, assume_yes=assume_yes):
+    if not (_query_preflight(host) if query else rd.preflight_or_report(host, assume_yes=assume_yes)):
         return 1
     if target.capability_key is not None and not _check_remote_capability(host, target.capability_key):
         return 1
@@ -553,7 +571,8 @@ def _dispatch(
                 repo_reuse.render_refusal(states, repair=_sync_repair(kas_yaml, host)), markup=False, soft_wrap=True
             )
             return 1
-    show_plan([st for st in states if st.state == "side" and st.blocking is None])
+    if not query:
+        show_plan([st for st in states if st.state == "side" and st.blocking is None])
 
     if flags.dry_run:
         if states:
@@ -643,28 +662,173 @@ def _dispatch(
             if text:
                 console.print(text, markup=False)
         return ensured.returncode
+    return _Delivered(
+        target=target,
+        remote_argv=remote_argv,
+        remote_kas=remote_kas,
+        target_dir=target_dir,
+        root=root,
+        name=name,
+        commit=commit,
+    )
 
+
+def _remote_script_spec(
+    request: AvocadoDispatchRequest, delivered: _Delivered, *, sccache_off: bool, detach: bool
+) -> rd.RemoteScriptSpec:
+    """The command the host runs in the delivered worktree: argv, environment and the build guard."""
+    target = delivered.target
+    return rd.RemoteScriptSpec(
+        remote_argv=delivered.remote_argv,
+        cwd=delivered.target_dir,
+        # Recorded absolute: a later `feed describe` runs from the login directory, not target_dir.
+        env_vars=remote_env(
+            request.build_dir_template,
+            target.worktree_value,
+            kas_arg=":".join(str(delivered.target_dir / segment) for segment in delivered.remote_kas.split(":")),
+            workspace=str(request.workspace),
+        ),
+        sccache_off=sccache_off,
+        guard=layer_delivery_remote.build_guard(
+            worktree_root=str(delivered.root),
+            name=delivered.name,
+            commit=delivered.commit,
+            checkout_dirname=target.checkout_dirname,
+        ),
+        detach=detach,
+    )
+
+
+def _dispatch(
+    host: str,
+    request: AvocadoDispatchRequest,
+    flags: rd.DispatchFlags,
+    make_target: Callable[[AvocadoDispatchRequest], DispatchTarget],
+) -> int:
+    """Deliver ``request.checkout`` to the host as ``make_target`` describes and build there.
+
+    ``make_target`` runs where the delivered name is resolved, so an unusable name
+    is refused before the host is contacted.
+    """
+    delivered = _deliver(host, request, flags, make_target)
+    if isinstance(delivered, int):
+        return delivered
     remote_script = rd.build_remote_script(
-        rd.RemoteScriptSpec(
-            remote_argv=remote_argv,
-            cwd=target_dir,
-            # Recorded absolute: a later `feed describe` runs from the login directory, not target_dir.
-            env_vars=remote_env(
-                build_dir_template,
-                target.worktree_value,
-                kas_arg=":".join(str(target_dir / segment) for segment in remote_kas.split(":")),
-                workspace=str(workspace),
-            ),
-            sccache_off=not sccache_dist,
-            guard=layer_delivery_remote.build_guard(
-                worktree_root=str(root), name=name, commit=commit, checkout_dirname=target.checkout_dirname
-            ),
-            detach=flags.detach,
-        )
+        _remote_script_spec(request, delivered, sccache_off=not flags.sccache_dist, detach=flags.detach)
     )
     # Run ids are looked up under this dispatch's build directory: the release
     # workspace holds the runs of every worktree, and a concurrent one would
     # otherwise be named.
     return rd.run_remote_build(
-        host, remote_script, workspace / build_dir, detach=flags.detach, hint_lines=flags.hint_lines
+        host,
+        remote_script,
+        request.workspace / delivered.target.build_dir,
+        detach=flags.detach,
+        hint_lines=flags.hint_lines,
     )
+
+
+def _version_base(version: str) -> str:
+    """``bakar 0.39.0`` from ``bakar 0.39.0 (8c25fbd4a655)``: the version without its content hash."""
+    return version.split(" (", 1)[0].strip()
+
+
+def _query_preflight(host: str) -> bool:
+    """The host checks a query shares with a build, with a version rule that suits a read-only command.
+
+    A different bakar version refuses (no ``--yes`` exists for a query). A different
+    content hash of the same version only warns, as ``bakar status --on`` does.
+    """
+    if host.startswith("-"):
+        console.print(
+            f"[red]invalid host {host!r}[/]: must not begin with '-' (it would parse as an ssh/rsync option)."
+        )
+        return False
+    ok, remote = rd.preflight_remote(host)
+    if not ok:
+        console.print(
+            f"[red]remote preflight failed for {host}[/] - check connectivity, ssh key auth, "
+            f"and that a matching bakar is installed on the remote."
+        )
+        if remote:
+            console.print(remote, markup=False)
+        return False
+    local = rd._local_bakar_version()
+    if not local or not remote or remote == local:
+        return True
+    if _version_base(remote) == _version_base(local):
+        console.print(
+            f"[yellow]bakar:[/] {host} runs {escape(repr(remote))} but this bakar is {escape(repr(local))}: "
+            "same version, different build; continuing because this query only reads"
+        )
+        return True
+    console.print(
+        f"[red]bakar mismatch[/]: local {local!r} vs remote {remote!r}. A query needs the same bakar version "
+        "on both sides. Sync the remote bakar (git pull + uv tool install --force)."
+    )
+    return False
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class QueryOutcome:
+    """What one query on the host came to.
+
+    ``kind`` is ``ran`` when the host command finished (``rc`` is its status),
+    ``refused`` when a check refused before it could run (``rc`` is the dispatch's
+    exit status, the reason already printed), ``transport`` when ssh itself failed
+    and ``timeout`` when the host command did not finish within the capture bound.
+    """
+
+    kind: Literal["ran", "refused", "transport", "timeout"]
+    rc: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+# Bounds the host command's capture; a getvar or listtasks parse is far shorter.
+QUERY_CAPTURE_TIMEOUT_SECONDS = 900
+_SSH_FAILURE_EXIT = 255
+
+
+def dispatch_query(
+    host: str,
+    request: AvocadoDispatchRequest,
+    *,
+    layer: LayerRepo | None = None,
+    layer_repo_dir: Path | None = None,
+) -> QueryOutcome:
+    """Deliver ``request.checkout`` as :func:`dispatch_avocado_build` does and run ``request.local_args`` there.
+
+    ``local_args`` is the bakar argv the host runs, its kas argument rewritten for
+    the delivered worktree. It runs synchronously, with no detached unit and no run
+    directory, in the delivered worktree under the shared build guard, so a worktree
+    that has uncommitted changes, or a build that blocks a move, refuses the delivery.
+    Every refusal prints the dispatch's own message and returns it as ``refused``;
+    nothing of the host command's output is printed here. ``layer`` delivers a layer
+    repository as :func:`dispatch_layer_build` does.
+    """
+    flags = rd.DispatchFlags(sccache_dist=False, assume_yes=False)
+    if layer is None:
+        make_target = _meta_avocado_target
+        query_request = request
+    else:
+        query_request = replace(request, checkout_label=_LAYER_LABEL, pinned_repos={})
+
+        def make_target(req: AvocadoDispatchRequest) -> DispatchTarget:
+            return _layer_target(req, layer, layer_repo_dir)
+
+    delivered = _deliver(host, query_request, flags, make_target, query=True)
+    if isinstance(delivered, int):
+        return QueryOutcome(kind="transport" if delivered == _SSH_FAILURE_EXIT else "refused", rc=delivered)
+    script = rd.build_query_script(_remote_script_spec(query_request, delivered, sccache_off=True, detach=False))
+    result = rd._ssh_bash_capture(host, script, timeout=QUERY_CAPTURE_TIMEOUT_SECONDS)
+    if isinstance(result, rd.CaptureTimedOut):
+        return QueryOutcome(
+            kind="timeout",
+            rc=result.returncode,
+            stdout=result.stdout or "",
+            stderr=f"the query did not finish within {result.timeout:g}s on {host}",
+        )
+    if result.returncode == _SSH_FAILURE_EXIT:
+        return QueryOutcome(kind="transport", rc=result.returncode, stdout=result.stdout, stderr=result.stderr)
+    return QueryOutcome(kind="ran", rc=result.returncode, stdout=result.stdout, stderr=result.stderr)
