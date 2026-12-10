@@ -23,7 +23,7 @@ from bakar.config import BuildConfig, _overlay_dir
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_build, kas_graph_capture
 from bakar.steps.kas_build import _build_kas_arg, _run_kas_dump, _write_meta_avocado_wrapper
-from bakar.steps.repo_reuse import RepoFacts, RepoState
+from bakar.steps.repo_reuse import PATCHES_BLOCKING, RepoFacts, RepoState
 
 DUMP_YAML = "header:\n  version: 16\nrepos:\n  meta-foo:\n    url: https://example.invalid/foo.git\n    commit: abc\n"
 PIN = "0123456789abcdef0123456789abcdef01234567"
@@ -214,6 +214,72 @@ def test_side_checkout_of_bitbake_or_oe_core_is_refused(
     assert f"bakar sync {kas_yaml}" in msg
     run.assert_not_called()
     assert not (cfg.bsp_root / "avocado-reuse.yml").exists()
+
+
+RUST_LINTS = {"rust-lints": {"repo": "meta-avocado", "path": "kas/patches/meta-aws/rust-lints"}}
+CLEAN_AT_PIN = RepoFacts(True, PIN, True, True, False, None, None)
+
+
+def _patched_merged(patches: dict[str, Any]) -> dict[str, Any]:
+    return {"repos": {"meta-aws": {"url": "https://example.invalid/meta-aws.git", "commit": PIN, "patches": patches}}}
+
+
+def test_frozen_repository_with_kas_patches_refuses_the_build_before_kas_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BAKAR_REPO_POLICY", "reuse")
+    cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
+
+    with (
+        patch.object(kas_build.kas_pins, "read_merged_config", return_value=_patched_merged(RUST_LINTS)) as read,
+        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=lambda entries: [CLEAN_AT_PIN]),
+        patch("bakar.steps.kas_build.subprocess.run") as run,
+        pytest.raises(RuntimeError) as exc,
+    ):
+        _build_kas_arg(cfg, kas_yaml, overlay)
+
+    msg = str(exc.value)
+    assert msg.startswith("1 repository blocks this build:")
+    assert f"  meta-aws ({tmp_path / 'meta-aws'}): " in msg
+    assert PATCHES_BLOCKING in msg
+    assert "bbappend" in msg
+    assert "BAKAR_REPO_POLICY=kas" in msg
+    assert "Move the clean clones to their pins" not in msg
+    # An overlay-added patch reaches the check through the merged read.
+    assert read.call_args.kwargs["extra_files"] == [cfg.bsp_root / ".bakar" / "overlays" / overlay.name]
+    run.assert_not_called()
+    assert not (cfg.bsp_root / "avocado-reuse.yml").exists()
+
+
+def test_nulled_patch_entries_do_not_refuse_a_frozen_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BAKAR_REPO_POLICY", "reuse")
+    cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
+
+    with (
+        patch.object(kas_build.kas_pins, "read_merged_config", return_value=_patched_merged({"rust-lints": None})),
+        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=lambda entries: [CLEAN_AT_PIN]),
+        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+    ):
+        _build_kas_arg(cfg, kas_yaml, overlay)
+
+    run.assert_called_once()
+
+
+def test_missing_repository_with_kas_patches_is_left_to_kas(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BAKAR_REPO_POLICY", "reuse")
+    cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
+    absent = RepoFacts(False, None, None, None, False, None, None)
+
+    with (
+        patch.object(kas_build.kas_pins, "read_merged_config", return_value=_patched_merged(RUST_LINTS)),
+        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=lambda entries: [absent]),
+        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+    ):
+        _build_kas_arg(cfg, kas_yaml, overlay)
+
+    run.assert_called_once()
 
 
 def test_reuse_refusal_names_all_blockers_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
