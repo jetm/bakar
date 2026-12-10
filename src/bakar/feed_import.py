@@ -10,9 +10,16 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from bakar import feed, feed_retention
-from bakar.feed_import_args import ImportRefused, resolve_label, validate_repo, validate_segment
-from bakar.feed_import_guard import check_ownership, write_marker
+from bakar import feed, feed_retention, feed_selfcontained
+from bakar.feed_import_args import (
+    DEFAULT_LAYOUT,
+    ImportRefused,
+    resolve_label,
+    validate_layout,
+    validate_repo,
+    validate_segment,
+)
+from bakar.feed_import_guard import IMPORT_MARKER, check_layout, check_ownership, marker_text, write_marker
 from bakar.feed_import_source import read_listing, scan_source, stage_rpms
 
 _POOL = "_pkgs"
@@ -32,6 +39,7 @@ class ImportRequest:
     stage_root: Path
     scripts: Path
     label: str | None = None
+    layout: str = DEFAULT_LAYOUT
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -46,6 +54,7 @@ class ImportResult:
     newly_pooled: int
     stale_metadata: int = 0
     orphan_pool: int = 0
+    layout: str = DEFAULT_LAYOUT
 
 
 def _is_inside(path: Path, parent: Path) -> bool:
@@ -60,6 +69,7 @@ def check_arguments(request: ImportRequest) -> tuple[str, str, Path]:
     Returns ``(repo, label, channel_dir)``. It writes nothing, so the command runs it before taking
     the feed lock: a mistyped option is refused without creating the feed root or its lock file.
     """
+    validate_layout(request.layout)
     repo = validate_repo(request.repo)
     label = resolve_label(request.source_dir, request.label)
     if _is_inside(request.stage_root, request.feed_root):
@@ -76,15 +86,28 @@ def import_directory(request: ImportRequest) -> ImportResult:
     """
     repo, label, channel_dir = check_arguments(request)
     check_ownership(channel_dir, repo)
+    check_layout(channel_dir / repo, request.layout, repo)
     listing = read_listing(request.source_dir)
     scan_source(request.source_dir, listing)
 
     with stage_rpms(request.source_dir, listing, stage_parent=request.stage_root) as staged:
-        newly_pooled = len({rpm.sha256 for rpm in listing if not _pooled(channel_dir, rpm.sha256)})
         repo_dir = channel_dir / repo
+        marked = {rpm.name: rpm.sha256 for rpm in listing}
+        if request.layout == "self-contained":
+            # The marker lands with the new directory, so a failed conversion keeps the previous marker.
+            try:
+                feed_selfcontained.write_repository(
+                    repo_dir,
+                    {rpm.name: staged / rpm.name for rpm in listing},
+                    files={IMPORT_MARKER: marker_text(label=label, rpms=marked, layout=request.layout)},
+                )
+            except feed_selfcontained.SelfContainedError as exc:
+                raise ImportRefused(f"{exc}; repository {repo!r} still serves its previous package set") from None
+            return _result(request, repo, label, channel_dir, (len(listing), 0))
+        newly_pooled = len({rpm.sha256 for rpm in listing if not _pooled(channel_dir, rpm.sha256)})
         repo_dir.mkdir(parents=True, exist_ok=True)
         # The marker lands first so an interruption never leaves metadata without one.
-        write_marker(repo_dir, label=label, rpms={rpm.name: rpm.sha256 for rpm in listing})
+        write_marker(repo_dir, label=label, rpms=marked, layout=request.layout)
         try:
             # devtool-debt: a fixed ceiling on the render, so a hung script cannot hold the feed lock for ever.
             # Ceiling: sets that render in minutes (the three real sets took seconds). Upgrade trigger: a set
@@ -107,6 +130,10 @@ def import_directory(request: ImportRequest) -> ImportResult:
                 f"{Path(str(exc.cmd[0])).name} timed out after {_RENDER_TIMEOUT_S} seconds; "
                 f"repository {repo!r} still serves its previous package set"
             ) from None
+    return _result(request, repo, label, channel_dir, (len(listing), newly_pooled))
+
+
+def _result(request: ImportRequest, repo: str, label: str, channel_dir: Path, counts: tuple[int, int]) -> ImportResult:
     # Report only: the default retention window `bakar feed gc` uses. Nothing is removed here.
     plan = feed_retention.plan_retention(channel_dir, feed_root=request.feed_root, keep=_GC_KEEP)
     return ImportResult(
@@ -114,10 +141,11 @@ def import_directory(request: ImportRequest) -> ImportResult:
         channel_dir=channel_dir,
         repo=repo,
         label=label,
-        packages=len(listing),
-        newly_pooled=newly_pooled,
+        packages=counts[0],
+        newly_pooled=counts[1],
         stale_metadata=len(plan.stale_metadata),
         orphan_pool=len(plan.orphan_pool),
+        layout=request.layout,
     )
 
 
