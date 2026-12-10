@@ -102,7 +102,7 @@ bakar drift meta-avocado/kas/machine/qemux86-64.yml --on build-host
 
 `--on HOST` reports the drift of the release workspace on `HOST` instead of the local one. Only a meta-avocado kas file is accepted: the pins come from that file here, and the workspace is the one the release maps to on the host.
 
-It is a probe and nothing else. bakar runs read-only git queries in the host's clones over ssh, so bakar does not need to be installed there, and nothing is delivered, written or fetched on the host. The report matches the local one, including the commit distance per row (`+N`, `-N` or `?`). The table goes to stderr and `--json` goes to stdout.
+It is a probe and nothing else. bakar runs read-only git queries in the host's clones over ssh, so bakar does not need to be installed there, and nothing is delivered, written or fetched on the host. The report matches the local one, including the commit distance per row (`+N`, `-N` or `?`). A drifted clone that does not hold its pin commit cannot be measured: the Distance column shows `absent` and the `--json` row has `"distance": null` and `"pin_in_clone": false`. The field appears only in that case; `?` means the distance could not be computed for another reason. The table goes to stderr and `--json` goes to stdout.
 
 | Exit | Meaning |
 |------|---------|

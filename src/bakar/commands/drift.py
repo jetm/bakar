@@ -237,8 +237,14 @@ def _build_rows(
     show_all: bool,
     ahead_of: Callable[[repo_reuse.PinnedRepo, repo_reuse.RepoFacts], int | None],
     behind_of: Callable[[repo_reuse.PinnedRepo, repo_reuse.RepoFacts], int | None],
+    *,
+    note_absent_pin: bool = False,
 ) -> list[dict[str, object]]:
-    """Turn classified clones into drift rows; ``ahead_of``/``behind_of`` count commits against the pin."""
+    """Turn classified clones into drift rows; ``ahead_of``/``behind_of`` count commits against the pin.
+
+    ``note_absent_pin`` adds ``pin_in_clone: False`` to a drifted row whose clone
+    lacks the pin object, so the report can say why no distance exists.
+    """
     rows: list[dict[str, object]] = []
     for entry, fact, state in zip(entries, facts, states, strict=True):
         missing = not fact.exists
@@ -252,16 +258,17 @@ def _build_rows(
             back = behind_of(entry, fact)
             distance = -back if back else None
         if drifted or show_all:
-            rows.append(
-                {
-                    "source": entry.name,
-                    "pinned": pinned,
-                    "actual": actual,
-                    "distance": distance,
-                    "drifted": drifted,
-                    "missing": missing,
-                }
-            )
+            row: dict[str, object] = {
+                "source": entry.name,
+                "pinned": pinned,
+                "actual": actual,
+                "distance": distance,
+                "drifted": drifted,
+                "missing": missing,
+            }
+            if note_absent_pin and drifted and actual is not None and pinned is not None and fact.pin_present is False:
+                row["pin_in_clone"] = False
+            rows.append(row)
     return rows
 
 
@@ -312,7 +319,7 @@ def _drift_on_host(
         found = distances.get(index_of[id(entry)])
         return None if found is None else found[1]
 
-    rows = _build_rows(target.entries, facts, states, show_all, ahead, behind)
+    rows = _build_rows(target.entries, facts, states, show_all, ahead, behind, note_absent_pin=True)
     _emit(rows, show_json, fmt, show_all, meta_avocado=True)
     raise typer.Exit(code=0)  # unreachable: _emit always exits
 
@@ -323,7 +330,7 @@ def _emit(rows: list[dict[str, object]], show_json: bool, fmt: str, show_all: bo
         keys = ("source", "pinned", "actual", "distance")
         if meta_avocado:
             keys += ("drifted", "missing")
-        out = [{k: r[k] for k in keys} for r in rows]
+        out = [{k: r[k] for k in keys + (("pin_in_clone",) if "pin_in_clone" in r else ())} for r in rows]
         typer.echo(json.dumps(out, indent=2))
         raise typer.Exit(code=1 if any(r["drifted"] for r in rows) else 0)
 
@@ -351,7 +358,12 @@ def _columns(r: dict[str, object]) -> tuple[str, str, str, str, str]:
     """
     pinned_col = printable(str(r["pinned"])[:8]) if r["pinned"] else "-"
     actual_col = "missing" if r.get("missing") else (printable(str(r["actual"])[:8]) if r["actual"] else "-")
-    dist_col = f"{r['distance']:+d}" if r["distance"] is not None else ("?" if r["drifted"] else "")
+    if r["distance"] is not None:
+        dist_col = f"{r['distance']:+d}"
+    elif r.get("pin_in_clone") is False:
+        dist_col = "absent"
+    else:
+        dist_col = "?" if r["drifted"] else ""
     status = "DRIFTED" if r["drifted"] else "clean"
     return printable(str(r["source"])), pinned_col, actual_col, dist_col, status
 

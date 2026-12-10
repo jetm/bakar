@@ -197,3 +197,52 @@ def test_drift_on_missing_workspace_exits_2(
 
     assert result.exit_code == 2, result.output
     assert "does not exist on pc2" in _norm(result.output)
+
+
+def test_drift_on_marks_a_pin_absent_from_the_clone(
+    runner: CliRunner, meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lay = meta_avocado_worktree_layout
+    _pinned_clone(lay.ws)
+    _patch_pins(monkeypatch, "f" * 40)
+    _host(monkeypatch, lay.ws)
+
+    text = _norm(runner.invoke(app, ["drift", str(lay.kas_yaml), "--on", "pc2"]).output)
+    result = runner.invoke(app, ["drift", str(lay.kas_yaml), "--on", "pc2", "--json"])
+
+    assert "absent" in text
+    assert "?" not in text.split("Status", 1)[1]
+    rows = json.loads(result.stdout)
+    assert rows[0]["distance"] is None
+    assert rows[0]["pin_in_clone"] is False
+
+
+def test_drift_on_omits_pin_in_clone_when_the_pin_is_present(
+    runner: CliRunner, meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lay = meta_avocado_worktree_layout
+    _repo, _old, pin = _pinned_clone(lay.ws)
+    _patch_pins(monkeypatch, pin)
+    _host(monkeypatch, lay.ws)
+
+    rows = json.loads(runner.invoke(app, ["drift", str(lay.kas_yaml), "--on", "pc2", "--json"]).stdout)
+
+    assert rows[0]["distance"] == -1
+    assert "pin_in_clone" not in rows[0]
+
+
+def test_drift_on_nine_field_probe_output_keeps_the_question_mark(
+    runner: CliRunner, meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bakar.steps import pin_probe
+
+    lay = meta_avocado_worktree_layout
+    _repo, _old, pin = _pinned_clone(lay.ws)
+    _patch_pins(monkeypatch, pin)
+    _host(monkeypatch, lay.ws)
+    monkeypatch.setattr(pin_probe, "parse_distances", lambda _out: {})
+
+    text = _norm(runner.invoke(app, ["drift", str(lay.kas_yaml), "--on", "pc2"]).output)
+
+    assert "?" in text.split("Status", 1)[1]
+    assert "absent" not in text
