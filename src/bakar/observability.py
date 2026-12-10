@@ -218,7 +218,13 @@ class RunLogger:
 
     def __exit__(self, exc_type, exc, tb) -> None:
         if exc is not None:
-            self._emit("run_error", error=str(exc), error_type=exc_type.__name__, exit_code=_exit_code_for(exc))
+            code = _exit_code_for(exc)
+            message = str(exc)
+            self._emit("run_error", error=message, error_type=exc_type.__name__, exit_code=code)
+            # An Exit or SystemExit raised with a code stringifies to that code,
+            # so equal text is a deliberate exit, not a message.
+            if code != 0 and message and message != str(code):
+                self._console_error(exc_type.__name__, message)
         else:
             self._emit("run_end", exit_code=self.exit_status)
         if self._events_fh is not None:
@@ -277,6 +283,22 @@ class RunLogger:
                 fh.write(line)
         except OSError as exc:
             self._logger.warning(f"failed to write console header for {step!r}: {exc}")
+
+    def _console_error(self, error_type: str, message: str) -> None:
+        """Append the error that ended the run to console.log only.
+
+        Writes directly to the file like :meth:`_console_header`: the logger's
+        handlers would repeat the text on the live console, where the
+        foreground traceback already shows it. Best-effort for the same reason.
+        """
+        self._console_header("run_error")
+        try:
+            with self.console_path.open("a") as fh:
+                fh.write(f"{error_type}: {message}\n")
+        except (OSError, ValueError) as exc:
+            # ValueError covers UnicodeEncodeError: a message carrying a
+            # surrogate-escaped (non-UTF-8) path must not replace the real exception.
+            self._logger.warning(f"failed to write console error for {error_type!r}: {exc}")
 
     def step_start(self, step: str, **fields: Any) -> None:
         self._console_header(step)
@@ -704,3 +726,12 @@ def step_fail_text(rec: dict) -> str | None:
         if isinstance(value, str) and value:
             return value
     return None
+
+
+def run_error_failure(rec: dict) -> tuple[str, str | None] | None:
+    """Return ``(error_type, error_text)`` of a ``run_error`` record, or None without a type."""
+    error_type = rec.get("error_type")
+    if not isinstance(error_type, str) or not error_type:
+        return None
+    text = rec.get("error")
+    return error_type, text if isinstance(text, str) and text else None

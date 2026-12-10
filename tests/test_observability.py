@@ -6,12 +6,14 @@ Focused on the ``_console_header`` mechanism: headers must appear in
 
 from __future__ import annotations
 
+import errno
 import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
+import typer
 
 from bakar.observability import (
     RUN_ID_TS_FORMAT,
@@ -19,6 +21,7 @@ from bakar.observability import (
     RunLogger,
     iter_run_events,
     last_run_event,
+    run_error_failure,
     run_id_epoch,
 )
 
@@ -750,3 +753,126 @@ def test_feed_ready_raises_on_a_closed_events_file(tmp_path: Path) -> None:
 def test_feed_ready_raises_before_the_run_is_entered(tmp_path: Path) -> None:
     with pytest.raises(OSError, match="not open"):
         RunLogger(tmp_path / "runs").feed_ready(["htop"], None)
+
+
+_REFUSAL = "1 repository blocks this build:\n  meta-x (/p): carries kas patches [x]"
+
+
+@pytest.mark.unit
+def test_run_error_writes_the_message_to_console_log_only(tmp_path: Path) -> None:
+    import re
+
+    from bakar import observability
+
+    runs_dir = tmp_path / "runs"
+    # Patched outside the `with` so it is still patched when the logger exits.
+    with (
+        patch.object(observability.console, "print") as mock_print,
+        pytest.raises(RuntimeError),
+        RunLogger(runs_dir) as log,
+    ):
+        raise RuntimeError(_REFUSAL)
+    lines = log.console_path.read_text().splitlines()
+    header = re.compile(r"^── \[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] run_error ──$")
+    idx = next(i for i, ln in enumerate(lines) if header.match(ln))
+    assert "\n".join(lines[idx + 1 :]) == f"RuntimeError: {_REFUSAL}"
+    mock_print.assert_not_called()
+
+
+@pytest.mark.unit
+def test_run_error_event_keeps_its_fields(tmp_path: Path) -> None:
+    import json
+
+    with pytest.raises(RuntimeError), RunLogger(tmp_path / "runs") as log:
+        raise RuntimeError(_REFUSAL)
+    events = [json.loads(ln) for ln in log.events_path.read_text().splitlines() if ln]
+    (rec,) = [e for e in events if e["event"] == "run_error"]
+    assert rec["error"] == _REFUSAL
+    assert rec["error_type"] == "RuntimeError"
+    assert rec["exit_code"] == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "exc",
+    [
+        None,
+        typer.Exit(code=1),
+        typer.Exit(code=0),
+        SystemExit(2),
+        KeyboardInterrupt(),
+        RuntimeError(""),
+        RuntimeError("1"),
+    ],
+    ids=["clean", "typer-exit-1", "typer-exit-0", "systemexit-2", "keyboard-interrupt", "empty", "code-as-text"],
+)
+def test_deliberate_exits_write_no_run_error_section(tmp_path: Path, exc: BaseException | None) -> None:
+    runs_dir = tmp_path / "runs"
+    if exc is None:
+        with RunLogger(runs_dir) as log:
+            pass
+    else:
+        with pytest.raises(type(exc)), RunLogger(runs_dir) as log:
+            raise exc
+    assert log.console_path.read_text() == ""
+
+
+@pytest.mark.unit
+def test_systemexit_with_text_writes_that_text(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit), RunLogger(tmp_path / "runs") as log:
+        raise SystemExit("boom")
+    lines = log.console_path.read_text().splitlines()
+    assert "run_error" in lines[0]
+    assert lines[1] == "SystemExit: boom"
+
+
+@pytest.mark.unit
+def test_run_error_failure_reads_type_and_text() -> None:
+    rec = {"event": "run_error", "error_type": "RuntimeError", "error": "boom"}
+    assert run_error_failure(rec) == ("RuntimeError", "boom")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error", ["", 3, None, "absent"])
+def test_run_error_failure_without_usable_text(error: object) -> None:
+    rec: dict[str, Any] = {"event": "run_error", "error_type": "RuntimeError"}
+    if error != "absent":
+        rec["error"] = error
+    assert run_error_failure(rec) == ("RuntimeError", None)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rec", [{}, {"error_type": ""}, {"error_type": 3}])
+def test_run_error_failure_without_a_type_is_none(rec: dict) -> None:
+    assert run_error_failure(rec) is None
+
+
+class _FullDisk:
+    """Stands in for ``console_path``: every open fails like a full filesystem."""
+
+    def open(self, *_a: Any, **_kw: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+@pytest.mark.unit
+def test_unopenable_console_log_does_not_change_the_raised_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    with pytest.raises(RuntimeError, match="boom"), RunLogger(tmp_path / "runs") as log:
+        # After entry: the file handler is built from console_path on entry.
+        monkeypatch.setattr(type(log), "console_path", property(lambda _self: _FullDisk()))
+        raise RuntimeError("boom")
+    events = [json.loads(ln) for ln in log.events_path.read_text().splitlines() if ln]
+    assert [e["event"] for e in events if e["event"] == "run_error"] == ["run_error"]
+
+
+@pytest.mark.unit
+def test_undecodable_message_does_not_change_the_raised_exception(tmp_path: Path) -> None:
+    import json
+
+    with pytest.raises(RuntimeError, match="bad"), RunLogger(tmp_path / "runs") as log:
+        raise RuntimeError("bad path /x/\udcff")
+    events = [json.loads(ln) for ln in log.events_path.read_text().splitlines() if ln]
+    assert events[-1]["event"] == "run_error"
