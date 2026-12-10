@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Literal
 
 from bakar.fork_race_signatures import FORK_RACE_SUGGESTION, scan
-from bakar.log_text import clean_line
+from bakar.log_text import excerpt_line
 from bakar.observability import STOPPED_ERROR, STOPPED_STEP, last_run_event, read_stop_request, step_fail_text
 
 _ERROR_REPORT_FILENAME = "error-report.json"
@@ -141,12 +141,13 @@ def tail_lines(path: Path, n: int = 80, *, text: str | None = None) -> list[str]
         if not path.is_file():
             return []
         text = path.read_text(errors="replace")
-    # A compiler echoing a long command line one argument per line fills the tail with
-    # lines that read the same once cut to MAX_LINE_CHARS and pushes the error out of it.
+    # A linker repeats one long error line many times and fills the tail; distinct messages
+    # that share a long start must each stay, so lines collapse only when they would print
+    # the same shortened text.
     lines: list[str] = []
     previous: str | None = None
     for raw in text.splitlines():
-        cleaned = clean_line(raw)
+        cleaned = excerpt_line(raw)
         if cleaned != previous:
             lines.append(raw)
         previous = cleaned
