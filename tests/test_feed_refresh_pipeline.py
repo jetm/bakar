@@ -1455,14 +1455,28 @@ def test_typed_channel_publishes_with_a_warning_and_a_matching_delta_path(world:
     assert delta["delta_path"] == str(chan)
 
 
-def test_changed_pair_reruns_the_mirror_guard(world: World) -> None:
+@pytest.mark.parametrize("which", ["delta_root", "work_root"])
+def test_changed_pair_reruns_the_mirror_guard(world: World, monkeypatch: pytest.MonkeyPatch, which: str) -> None:
     world.recipe("htop")
     world.codename = "2027/stable"
-    chan = feed.channel_root(world.req.delta_root, release="2027", channel="stable") / "target" / "qemux86-64"
+    root = getattr(world.req, which)
+    chan = feed.channel_root(root, release="2027", channel="stable") / "target" / "qemux86-64"
     chan.mkdir(parents=True)
     (chan / feed.MIRROR_MARKER).write_text("{}")
+    real_guards = refresh.check_guards
+    guarded: list[tuple[Path, str, str]] = []
+
+    def recording_guards(**kw: Any) -> None:
+        guarded.append((kw["delta_stage_root"], kw["release"], kw["channel"]))
+        real_guards(**kw)
+
+    monkeypatch.setattr(refresh, "check_guards", recording_guards)
 
     with pytest.raises(refresh.RefreshRefusedError, match="mirror"):
         world.run()
 
+    # The swap-time guard would also refuse this marker, so pin the early re-run itself:
+    # it ran for the marked root of the new pair and refused before anything was published.
+    assert (root, "2027", "stable") in guarded
+    assert "sync" not in world.events
     assert (chan / feed.MIRROR_MARKER).is_file()
