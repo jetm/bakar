@@ -749,12 +749,12 @@ def _query_preflight(host: str) -> bool:
         return False
     ok, remote = rd.preflight_remote(host)
     if not ok:
+        first = remote.strip().splitlines()[0] if remote and remote.strip() else ""
         console.print(
-            f"[red]remote preflight failed for {host}[/] - check connectivity, ssh key auth, "
-            f"and that a matching bakar is installed on the remote."
+            f"[red]remote preflight failed for {host}[/]: "
+            + (escape(first) if first else "check connectivity, ssh key auth, and that a matching bakar is installed"),
+            soft_wrap=True,
         )
-        if remote:
-            console.print(remote, markup=False)
         return False
     local = rd._local_bakar_version()
     if not local or not remote or remote == local:

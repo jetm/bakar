@@ -171,10 +171,14 @@ def test_unreachable_host_at_the_preflight_is_preflight_class_and_prints_once(
     checkout: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    rec.preflight = (False, "ssh: connect to host pc2 port 22: Connection refused")
+    rec.preflight = (False, "ssh: connect to host pc2 port 22: Connection refused\nsecond line\n")
     outcome = ad.dispatch_query(HOST, _request(checkout))
     assert outcome == ad.QueryOutcome(kind="preflight", rc=2)
-    assert capsys.readouterr().err.count("remote preflight failed") == 1
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1
+    assert HOST in err
+    assert "Connection refused" in err
+    assert "second line" not in err
     assert not {"push", "ensure", "query"} & set(rec.names())
 
 
