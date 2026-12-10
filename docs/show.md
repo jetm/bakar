@@ -5,7 +5,7 @@ Print the resolved build picture from local data only - no kas-container needed.
 ## Synopsis
 
 ```text
-bakar show [OPTIONS]
+bakar show [KAS_YAML] [OPTIONS]
 ```
 
 ## Description
@@ -34,13 +34,15 @@ Run `bakar sync` (or `bakar build`) first to populate them.
 | `--workspace` | `-w` | Workspace root override |
 | `--json` | | Emit a JSON document instead of formatted text |
 | `--format` | | Output format: `text` (default) or `md` (Markdown headings) |
+| `--on` | | Show the picture on this host over ssh against a delivered snapshot of your kas files. Needs `KAS_YAML`. See [Running on a build host](#running-on-a-build-host) |
 
 ## Local-only guarantee
 
 `bakar show` reads only local state: resolved Python config objects, overlay
 filenames on disk, `bblayers.conf`, and source repo directories. It does not
 pull any images, start any daemons, or write to the build directory or sstate.
-It works on a freshly cloned workspace that has never been built.
+It works on a freshly cloned workspace that has never been built, and a local
+run creates no run directory.
 
 ## JSON output
 
@@ -60,6 +62,42 @@ command   string  the full kas-container invocation string
 |------|---------|
 | 0 | Report printed (workspace may be un-built; Layers/Sources will be empty) |
 | 2 | No workspace found from the current directory and no `--workspace` given |
+
+## Running on a build host
+
+`--on HOST` (an ssh alias or `user@ip`) runs `show` on a build host instead of
+locally. The host is reached with a delivered snapshot: bakar pushes your kas
+files and untracked overlays to the host, then runs the command synchronously in
+the delivered worktree under the host's shared build lock. The host's stdout
+arrives on your stdout and its stderr on your stderr, so `--json` output pipes
+as usual. The kas file is required:
+
+```bash
+bakar show meta-avocado/kas/machine/qemux86-64.yml --on pc2 --json
+```
+
+The Layers and Sources sections describe the release workspace on the host, so
+they show what is synced there.
+
+- **Bounds.** The capture is bounded at 900 s; a command that runs longer, or an
+  ssh failure, ends the command. When the bound is hit only the local ssh client
+  is stopped: the host command may keep running and keep holding the shared build
+  lock until it ends.
+- **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
+  the host. Otherwise the exit status is the host command's own, passed through
+  unchanged. A missing bakar on the host, or one with a different base version,
+  is a refusal (exit 2); a build of the same version with a different content
+  hash prints a warning and continues.
+- **Refusals (exit 2).** `-w` with `--on`, no `KAS_YAML` (the message shows
+  `bakar show KAS --on HOST`), a kas file that does not exist, and a kas file
+  that is not a meta-avocado machine file are refused.
+- **Side effects on the host.** Each snapshot leaves a ref
+  `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
+  dispatch, and nothing else. A refusal that happens after the push still leaves
+  the pushed ref.
+- **Limit.** The picture resolves against the snapshot you deliver, so the
+  Config and Overlays sections reflect your local kas files, not whatever the
+  host last built.
 
 ## Examples
 

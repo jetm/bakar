@@ -33,8 +33,11 @@ bakar layers
 # List layers for a specific BSP manifest
 bakar layers -f imx-6.12.49-2.2.0.xml
 
-# List layers for a BYO kas YAML
-bakar layers my-project.yml
+# List layers for an explicit workspace root
+bakar layers -w /srv/bsp/nxp
+
+# The bare form takes no KAS_YAML and no --on; for a BYO kas YAML use
+# `bakar layers inspect my-project.yml` or `bakar layers status my-project.yml`
 ```
 
 ### Output
@@ -78,6 +81,7 @@ image. Run `bakar sync` (or `bakar build`) before using this sub-verb.
 | `--manifest` | `-f` | Manifest filename for BSP family dispatch (NXP `.xml` or TI `.txt`) |
 | `--workspace` | `-w` | Workspace root override |
 | `--json` | | Emit a JSON object (`layers` array + `cross_validation_warnings`) instead of human-readable text |
+| `--on` | | Run on this host over ssh against a delivered snapshot of your kas files. Needs `KAS_YAML`. See [Running on a build host](#running-on-a-build-host) |
 
 ### Examples
 
@@ -152,6 +156,7 @@ image. Run `bakar sync` (or `bakar build`) before using this sub-verb.
 | `--manifest` | `-f` | Manifest filename for BSP family dispatch (NXP `.xml` or TI `.txt`) |
 | `--workspace` | `-w` | Workspace root override |
 | `--json` | | Emit a JSON object instead of human-readable text |
+| `--on` | | Run on this host over ssh against a delivered snapshot of your kas files. Needs `KAS_YAML`. See [Running on a build host](#running-on-a-build-host) |
 
 ### Examples
 
@@ -210,6 +215,46 @@ sub-verbs require:
 
 The bare `bakar layers` listing (git short-hash + branch) reads local git state
 only and does not require kas-container or a synced workspace.
+
+Local runs of `layers inspect` and `layers status` create no run directory.
+
+## Running on a build host
+
+`layers inspect` and `layers status` take `--on HOST` (an ssh alias or
+`user@ip`) and run on a build host instead of locally. The bare `bakar layers`
+does not take `--on`: it reads this machine's layers, and `--on` is refused with
+a message pointing at the two sub-verbs.
+
+The host is reached with a delivered snapshot: bakar pushes your kas files and
+untracked overlays to the host, then runs the sub-verb synchronously in the
+delivered worktree under the host's shared build lock. The host's stdout arrives
+on your stdout and its stderr on your stderr, so `--json` output pipes as usual.
+The kas file is required:
+
+```bash
+bakar layers inspect meta-avocado/kas/machine/qemux86-64.yml --on pc2 --json
+bakar layers status meta-avocado/kas/machine/qemux86-64.yml --on pc2
+```
+
+- **Bounds.** The capture is bounded at 900 s; a command that runs longer, or an
+  ssh failure, ends the command. When the bound is hit only the local ssh client
+  is stopped: the host command may keep running and keep holding the shared build
+  lock until it ends.
+- **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
+  the host. Otherwise the exit status is the host command's own, passed through
+  unchanged. A missing bakar on the host, or one with a different base version,
+  is a refusal (exit 2); a build of the same version with a different content
+  hash prints a warning and continues.
+- **Refusals (exit 2).** `-w` with `--on`, no `KAS_YAML` (the message shows
+  `bakar layers inspect KAS --on HOST` or `bakar layers status KAS --on HOST`),
+  a kas file that does not exist, and a kas file that is not a meta-avocado
+  machine file are refused.
+- **Side effects on the host.** Each snapshot leaves a ref
+  `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
+  dispatch, and nothing else. A refusal that happens after the push still leaves
+  the pushed ref.
+- **Limit.** The report resolves against the snapshot you deliver, so it reflects
+  your local kas files, not whatever the host last built.
 
 ## See also
 
