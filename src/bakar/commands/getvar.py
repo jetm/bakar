@@ -243,6 +243,8 @@ def _getvar_on(host: str, kas_yaml: str | None, workspace: Path | None) -> NoRet
             workspace_source="[workspaces] template",
         ),
     )
+    if outcome.kind == "preflight":
+        raise typer.Exit(code=2)
     if outcome.kind in ("transport", "timeout"):
         detail = outcome.stderr.strip().splitlines()[0] if outcome.kind == "timeout" else "ssh failed"
         typer.echo(f"getvar --on {host}: {detail}", err=True)

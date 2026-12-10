@@ -160,8 +160,21 @@ def test_base_version_difference_refuses_before_any_write(
     rec.local_version = "bakar 1.0 (aaaaaaaaaaaa)"
     rec.preflight = (True, "bakar 2.0 (aaaaaaaaaaaa)")
     outcome = ad.dispatch_query(HOST, _request(checkout))
-    assert outcome == ad.QueryOutcome(kind="refused", rc=1)
+    assert outcome == ad.QueryOutcome(kind="preflight", rc=2)
     assert "bakar mismatch" in capsys.readouterr().err
+    assert not {"push", "ensure", "query"} & set(rec.names())
+
+
+def test_unreachable_host_at_the_preflight_is_preflight_class_and_prints_once(
+    rec: Recorder,
+    host: Host,
+    checkout: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rec.preflight = (False, "ssh: connect to host pc2 port 22: Connection refused")
+    outcome = ad.dispatch_query(HOST, _request(checkout))
+    assert outcome == ad.QueryOutcome(kind="preflight", rc=2)
+    assert capsys.readouterr().err.count("remote preflight failed") == 1
     assert not {"push", "ensure", "query"} & set(rec.names())
 
 

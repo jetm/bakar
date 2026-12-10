@@ -250,7 +250,9 @@ bakar getvar IMAGE_INSTALL --on pc2 --json
 ```
 
 - **Bounds.** The capture is bounded at 900 s; a query that runs longer, or an
-  ssh failure, ends the command.
+  ssh failure, ends the command. When the bound is hit only the local ssh client
+  is stopped: the host command may keep running and keep holding the shared build
+  lock until it ends.
 - **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
   the host. Otherwise the exit status is the host command's own, passed through
   unchanged. A missing bakar on the host, or one with a different base version,

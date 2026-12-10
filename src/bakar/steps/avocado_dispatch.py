@@ -521,7 +521,10 @@ def _deliver(
             if len(untracked) > _PLAN_UNTRACKED_SHOWN:
                 console.print(f"    and {len(untracked) - _PLAN_UNTRACKED_SHOWN} more")
 
-    if not (_query_preflight(host) if query else rd.preflight_or_report(host, assume_yes=assume_yes)):
+    if query:
+        if not _query_preflight(host):
+            raise _QueryPreflightFailedError
+    elif not rd.preflight_or_report(host, assume_yes=assume_yes):
         return 1
     if target.capability_key is not None and not _check_remote_capability(host, target.capability_key):
         return 1
@@ -769,17 +772,23 @@ def _query_preflight(host: str) -> bool:
     return False
 
 
+class _QueryPreflightFailedError(Exception):
+    """The query's host preflight refused (unreachable, no matching bakar, version mismatch); already printed."""
+
+
 @dataclass(frozen=True, kw_only=True, slots=True)
 class QueryOutcome:
     """What one query on the host came to.
 
     ``kind`` is ``ran`` when the host command finished (``rc`` is its status),
     ``refused`` when a check refused before it could run (``rc`` is the dispatch's
-    exit status, the reason already printed), ``transport`` when ssh itself failed
+    exit status, the reason already printed), ``preflight`` when the host was
+    unreachable, lacks bakar or runs another bakar version (the reason already
+    printed, ``rc`` is 2), ``transport`` when ssh itself failed
     and ``timeout`` when the host command did not finish within the capture bound.
     """
 
-    kind: Literal["ran", "refused", "transport", "timeout"]
+    kind: Literal["ran", "refused", "preflight", "transport", "timeout"]
     rc: int
     stdout: str = ""
     stderr: str = ""
@@ -817,7 +826,10 @@ def dispatch_query(
         def make_target(req: AvocadoDispatchRequest) -> DispatchTarget:
             return _layer_target(req, layer, layer_repo_dir)
 
-    delivered = _deliver(host, query_request, flags, make_target, query=True)
+    try:
+        delivered = _deliver(host, query_request, flags, make_target, query=True)
+    except _QueryPreflightFailedError:
+        return QueryOutcome(kind="preflight", rc=2)
     if isinstance(delivered, int):
         return QueryOutcome(kind="transport" if delivered == _SSH_FAILURE_EXIT else "refused", rc=delivered)
     script = rd.build_query_script(_remote_script_spec(query_request, delivered, sccache_off=True, detach=False))

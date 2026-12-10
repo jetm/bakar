@@ -111,6 +111,17 @@ def test_host_failure_exits_2_naming_the_host_and_never_runs_locally(
     assert "pc2" in result.stderr
 
 
+def test_preflight_failure_exits_2_without_a_second_message(
+    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host_run.outcome = avocado_dispatch.QueryOutcome(kind="preflight", rc=2)
+
+    result = _invoke(runner, monkeypatch, "MACHINE", str(host_run.kas_yaml), "--on", "pc2")
+
+    assert result.exit_code == 2
+    assert result.stderr == ""
+
+
 def test_refused_dispatch_keeps_its_status(runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch) -> None:
     host_run.outcome = avocado_dispatch.QueryOutcome(kind="refused", rc=1)
 

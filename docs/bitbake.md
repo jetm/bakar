@@ -197,7 +197,7 @@ bakar bitbake busybox meta-avocado/kas/machine/qemux86-64.yml --task listtasks -
 
 `--on HOST` lists a recipe's tasks on `HOST`, and only `--task listtasks` takes it. Every other task builds, cleans or is interactive, and a build on a host is [`bakar build --on HOST`](build.md). A meta-avocado kas file is required, and the release maps to the workspace on the host through the same workspace configuration `build --on` uses.
 
-These are refused with exit 2 before anything is sent: any other `--task`, `--task devshell` (interactive), `--detach` (the query prints the task names and returns), `-w` (the release maps to the workspace on the host), and a kas file that is not meta-avocado.
+These are refused with exit 2 before anything is sent: any other `--task`, `--task devshell` (interactive), `--detach` (the query prints the task names and returns), `-w` (the release maps to the workspace on the host), a target that names a task (`recipe:do_cleansstate`, `mc:name:recipe:do_build`: bitbake runs it whatever `-c` says, so only `listtasks` of a recipe runs on a host), and a kas file that is not meta-avocado.
 
 The query delivers the kas files to the host as a snapshot, the same way `build --on` does, so each query adds a ref and a worktree for its snapshot on the host. The task names print on stdout. An unreachable host, or a query that does not finish in time, exits 2. See [remote-queries.md](remote-queries.md) for the commands that take `--on`.
 

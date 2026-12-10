@@ -400,7 +400,7 @@ def build_targets(
 
 
 def _refuse_on(
-    host: str, *, task: str | None, detach: bool, workspace: Path | None, kas_yaml: str | None
+    host: str, *, target: str, task: str | None, detach: bool, workspace: Path | None, kas_yaml: str | None
 ) -> str | None:
     """Why ``bitbake --on HOST`` cannot run, as one line, or None when it can.
 
@@ -413,6 +413,11 @@ def _refuse_on(
     if task != _QUERY_TASK:
         named = f"--task {task}" if task else "a plain build"
         return f"bitbake {named} does not take --on: the build runs with `bakar build --on {host}` or locally"
+    if ":do_" in target:
+        return (
+            f"target {target!r} names a task: only listtasks of a recipe runs with --on, "
+            "a task target would build or clean on the host"
+        )
     if detach:
         return f"bitbake --task {task} does not take --detach with --on: it prints the task names and returns"
     if workspace is not None:
@@ -474,6 +479,8 @@ def _listtasks_on(host: str, kas_yaml: str) -> int:
             workspace_source="release workspace mapping",
         ),
     )
+    if outcome.kind == "preflight":
+        return 2
     if outcome.kind == "transport":
         console.print(f"[red]ssh to {host} failed[/] (exit {outcome.rc}).")
         return 2
@@ -548,9 +555,9 @@ def bitbake(
     than reporting success.
     """
     if on is not None:
-        refusal = _refuse_on(on, task=task, detach=detach, workspace=workspace, kas_yaml=kas_yaml)
+        refusal = _refuse_on(on, target=target, task=task, detach=detach, workspace=workspace, kas_yaml=kas_yaml)
         if refusal is not None:
-            console.print(f"[red]{escape(refusal)}[/]")
+            console.print(f"[red]{escape(refusal)}[/]", emoji=False)
             raise typer.Exit(code=2)
         assert kas_yaml is not None  # _refuse_on returns a refusal without one
         raise typer.Exit(code=_listtasks_on(on, kas_yaml))

@@ -120,6 +120,42 @@ def test_every_other_form_exits_2_before_anything_is_sent(  # noqa: PLR0913
         assert f"bakar build --on {ON}" in result.output
 
 
+@pytest.mark.parametrize("target", ["avocado-distro:do_cleansstate", "mc:x:avocado-distro:do_build"])
+def test_a_task_target_exits_2_before_anything_is_sent(  # noqa: PLR0913
+    runner: _CliRunner,
+    meta_avocado_worktree_layout: Any,
+    host: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    target: str,
+) -> None:
+    _setup(monkeypatch, tmp_path, meta_avocado_worktree_layout)
+
+    result = _invoke(runner, monkeypatch, target, KAS, "--task", "listtasks", "--on", ON)
+
+    assert result.exit_code == 2, result.output
+    assert target in result.output
+    assert "listtasks" in result.output
+    assert _sent(host) == []
+
+
+@pytest.mark.parametrize("target", ["busybox", "mc:x:busybox"])
+def test_a_plain_or_multiconfig_recipe_still_goes_through(  # noqa: PLR0913
+    runner: _CliRunner,
+    meta_avocado_worktree_layout: Any,
+    host: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    target: str,
+) -> None:
+    _setup(monkeypatch, tmp_path, meta_avocado_worktree_layout)
+
+    result = _invoke(runner, monkeypatch, target, KAS, "--task", "listtasks", "--on", ON)
+
+    assert result.exit_code == 0, result.output
+    assert len(_sent(host)) == 1
+
+
 def test_a_non_meta_avocado_kas_file_exits_2(
     runner: _CliRunner, host: list[Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -148,6 +184,7 @@ def test_listtasks_on_without_a_kas_file_exits_2(
     [
         (ad.QueryOutcome(kind="ran", rc=3, stdout="", stderr="boom\n"), 3, "boom"),
         (ad.QueryOutcome(kind="refused", rc=1), 1, ""),
+        (ad.QueryOutcome(kind="preflight", rc=2), 2, ""),
         (ad.QueryOutcome(kind="transport", rc=255), 2, ON),
         (ad.QueryOutcome(kind="timeout", rc=-9), 2, "900 s"),
     ],
