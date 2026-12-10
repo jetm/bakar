@@ -104,6 +104,7 @@ _UNDOCUMENTED_ENV: dict[str, str] = {
     "BAKAR_REPO_NAME": "exported to the child command by `bakar for-all`, documented in docs/for-all.md",
     "BAKAR_REPO_PATH": "exported to the child command by `bakar for-all`, documented in docs/for-all.md",
     "BAKAR_REPO_COMMIT": "exported to the child command by `bakar for-all`, documented in docs/for-all.md",
+    "BAKAR_FEED_READY_PROBE": "bitbake variable name in the generated feed-ready overlay that `bitbake-getvar` reads back, not an env var",
 }
 
 _ENV_LITERAL = re.compile(r"""["'](BAKAR_[A-Z0-9_]+)["']""")
