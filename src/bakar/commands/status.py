@@ -590,11 +590,10 @@ def status(
         options = ["--json"] if json_out else []
         if detail:
             options.append("--detail")
-        host = on
 
         def hint(record: dict[str, Any]) -> None:
             if _hints.agent_mode():
-                _hints.emit(_hints.after_failed_record(record, host))
+                _hints.emit(_hints.after_failed_record(record, on))
 
         raise typer.Exit(
             code=run_on_host(

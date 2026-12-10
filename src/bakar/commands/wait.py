@@ -113,11 +113,10 @@ def wait(
             print(f"bakar wait: {name} must be a finite number, got {value}", file=sys.stderr)
             raise typer.Exit(code=EXIT_UNRESOLVED)
     if on is not None:
-        host = on
 
         def hint(record: dict[str, Any]) -> None:
             if _hints.agent_mode():
-                _hints.emit(_hints.after_failed_record(record, host))
+                _hints.emit(_hints.after_failed_record(record, on))
 
         # The remote always prints its record so a crash cannot pass for an
         # outcome; --json only decides whether it reaches this stdout.
