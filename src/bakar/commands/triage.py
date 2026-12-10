@@ -21,6 +21,9 @@ from bakar.commands._helpers import (
     _resolve_workspace,
     _workspace_from_cwd,
     candidate_runs_dirs,
+    registered_run_dir,
+    registered_run_entry,
+    registered_run_root,
 )
 from bakar.config import layer_reuse_applies, meta_avocado_build_dir_name, worktree_build_template
 from bakar.diagnostics import markup_safe
@@ -224,16 +227,11 @@ def _select_run(
 
 
 def _registered_run_dir(run_id: str | None) -> Path | None:
-    """The recorded run directory of a detached run registered under ``run_id``."""
-    if run_id is None:
-        return None
-    return detach_records.run_dir_for_run(run_id)
+    """The recorded run directory of a detached run registered under ``run_id``.
 
-
-def _registered_root(run_dir: Path) -> Path:
-    """The build root of a run dir laid out ``<root>/build/runs/<id>``; its parent otherwise."""
-    parts = run_dir.parents
-    return parts[2] if len(parts) > 2 else run_dir.parent
+    Kept as a name here so the path-translation tests can patch it.
+    """
+    return registered_run_dir(run_id)
 
 
 def _translation_root_for(run_dir: Path, fallback: Path) -> Path:
@@ -368,15 +366,15 @@ def triage(
         # Outside any workspace the registry is the only source; skip workspace
         # discovery, which would end with "Not inside a BSP workspace".
         runs_dirs: list[tuple[Path, RunFamily]] = []
-        report_root = translation_workspace = _registered_root(registered)
+        report_root = translation_workspace = registered_run_root(registered)
         not_found_label = ""
     else:
         runs_dirs, report_root, not_found_label, translation_workspace = _resolve_triage_dirs(kas_yaml, workspace)
     found = _select_run(runs_dirs, run_id=effective_run_id, preset=preset, release=release)
     if found is None and registered is not None:
         # The workspace lookup keeps precedence; the registry is the fallback.
-        found = (registered, "generic")
-        report_root = translation_workspace = _registered_root(registered)
+        found = registered_run_entry(registered)
+        report_root = translation_workspace = registered_run_root(registered)
     if found is None:
         if effective_run_id:
             console.print(f"[red]Run {effective_run_id} not found under {not_found_label}[/]")

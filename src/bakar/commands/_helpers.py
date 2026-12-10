@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Literal
 import typer
 from rich.table import Table
 
+from bakar import detach_records
 from bakar.bsp_detect import is_bbsetup_workspace
 from bakar.commands._overlays import (
     _combine_overlays_with_tuning,
@@ -121,6 +122,9 @@ __all__ = [
     "global_sccache_dist_override",
     "invoking_cwd",
     "logical_path",
+    "registered_run_dir",
+    "registered_run_entry",
+    "registered_run_root",
     "resolve_global_config",
     "split_kas_yaml_arg",
 ]
@@ -842,6 +846,28 @@ def _find_run[Family: str](
         if run_dir.name == run_id:
             return (run_dir, label)
     return None
+
+
+def registered_run_dir(run_id: str | None) -> Path | None:
+    """The recorded run directory of a detached run registered under ``run_id``.
+
+    Resolves through the host's detach registry, the only source when the
+    current directory is no workspace.
+    """
+    if run_id is None:
+        return None
+    return detach_records.run_dir_for_run(run_id)
+
+
+def registered_run_root(run_dir: Path) -> Path:
+    """The build root of a run dir laid out ``<root>/build/runs/<id>``; its parent otherwise."""
+    parts = run_dir.parents
+    return parts[2] if len(parts) > 2 else run_dir.parent
+
+
+def registered_run_entry(run_dir: Path) -> tuple[Path, RunFamily]:
+    """A registered run as a ``(run_dir, family)`` pair; the registry records no family, so ``generic``."""
+    return (run_dir, "generic")
 
 
 def _run_started_epoch(run_dir: Path) -> float | None:

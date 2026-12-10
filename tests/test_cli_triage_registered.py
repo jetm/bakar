@@ -200,3 +200,12 @@ def test_on_unreachable_host_exits_2_naming_255(monkeypatch: pytest.MonkeyPatch)
     assert "ssh exit status 255" in result.output
     assert mock.call_count == 1
     assert "--version" in mock.call_args.args[1]
+
+
+def test_registered_run_helpers_are_shared_from_commands_helpers(tmp_path: Path) -> None:
+    from bakar.commands._helpers import registered_run_dir, registered_run_entry, registered_run_root
+
+    assert registered_run_dir(None) is None
+    run_dir = tmp_path / "root" / "build" / "runs" / RUN_ID
+    assert registered_run_root(run_dir) == tmp_path / "root"
+    assert registered_run_entry(run_dir) == (run_dir, "generic")
