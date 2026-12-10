@@ -8,7 +8,7 @@ local fallback cannot pass unnoticed.
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 import pytest
 
@@ -98,7 +98,7 @@ def test_live_build_lock_on_the_host_exits_1_naming_the_lock(
 
 @pytest.mark.parametrize("kind", ["transport", "timeout"])
 def test_host_failure_exits_2_naming_the_host_and_never_runs_locally(
-    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch, kind: str
+    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch, kind: Literal["transport", "timeout"]
 ) -> None:
     host_run.outcome = avocado_dispatch.QueryOutcome(
         kind=kind, rc=255, stderr="the query did not finish within 900s on pc2\nmore"

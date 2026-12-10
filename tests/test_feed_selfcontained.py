@@ -133,10 +133,15 @@ def test_createrepo_failure_carries_the_tools_output(tmp_path: Path, monkeypatch
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
+    """True while ``pid`` runs; a killed grandchild stays a zombie until init reaps it, which is not alive."""
+    for _ in range(200):
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except FileNotFoundError, ProcessLookupError:
+            return False
+        if state == "Z":
+            return False
+        time.sleep(0.01)
     return True
 
 

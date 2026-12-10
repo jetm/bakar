@@ -1399,7 +1399,7 @@ def test_a_typed_value_satisfies_the_unusable_codename_refusal(world: World, typ
     _declare(world, "2025/other")
     world.codename = None
 
-    result = world.run(**typed)
+    result = world.run(**typed)  # ty: ignore[invalid-argument-type]
 
     assert (result.release, result.channel) != ("2025", "other")
 

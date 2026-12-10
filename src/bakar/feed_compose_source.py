@@ -155,6 +155,7 @@ def _read_file(path: Path, *, label: str) -> bytes:
         except OSError as exc:
             raise ComposeError(f"{label}: cannot read {path}: {exc.strerror or exc}") from None
 
+
 def _find_repositories(channel_dir: Path, wanted: frozenset[str] | None = None) -> list[Path]:
     """Return every repository directory under ``channel_dir``, sorted, never following links.
 

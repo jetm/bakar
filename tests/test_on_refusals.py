@@ -16,6 +16,7 @@ from bakar.commands._on_refusals import NOT_SUPPORTED_YET, ON_REFUSALS, on_refus
 
 pytestmark = pytest.mark.unit
 
+
 def _top_level_commands() -> dict[str, object]:
     return dict(get_command(bakar.cli.app).commands)  # ty: ignore[missing-attribute]
 

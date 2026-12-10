@@ -1414,8 +1414,8 @@ def test_getvar_leaves_no_run_directory_in_build_dir(runner: _CliRunner, nxp_wor
     seen: list[Path] = []
 
     def fake(kas_ctx: object, command: str, capture: object) -> int:
-        seen.append(capture.stdout_path.parent)  # type: ignore[attr-defined]
-        capture.stdout_path.write_text(_GETVAR_OUTPUT)  # type: ignore[attr-defined]
+        seen.append(capture.stdout_path.parent)  # ty: ignore[missing-attribute]
+        capture.stdout_path.write_text(_GETVAR_OUTPUT)  # ty: ignore[missing-attribute]
         return 0
 
     with patch("bakar.commands.getvar.run_shell_capture", fake):
