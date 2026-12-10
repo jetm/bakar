@@ -109,6 +109,7 @@ from bakar.commands._post_build import (
     _sync_feed,  # noqa: F401
 )
 from bakar.config import DEFAULT_CONTAINER_IMAGE, BSPSpec, ResolveRequest, compose_preset_output_path
+from bakar.feed_ready import overlay_name
 from bakar.preset_config import load_presets
 
 # step_override and step_qcom_build are read only by the flavor dispatchers in
@@ -877,8 +878,10 @@ def build(
         cfg = replace(cfg, capture_graph=False)
 
     extra_overlays = _combine_overlays_with_tuning(user_extras, cfg)
-    if feed_selection is not None and not dry_run:
-        extra_overlays = [*extra_overlays, write_overlay(cfg, feed_selection)]
+    if feed_selection is not None:
+        # A dry run names the overlay in its preview but writes no file.
+        overlay = cfg.bsp_root / overlay_name(feed_selection) if dry_run else write_overlay(cfg, feed_selection)
+        extra_overlays = [*extra_overlays, overlay]
 
     overlay_source = _overlay_for(bsp)
     if "KAS_CONTAINER_IMAGE" not in os.environ and cfg.kas_container_image != DEFAULT_CONTAINER_IMAGE:
