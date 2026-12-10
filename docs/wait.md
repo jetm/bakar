@@ -39,7 +39,7 @@ Exit 1 includes a run ended by `bakar stop`; read `failure.step` in the `--json`
 Exit 124 means keep waiting, not failure. A caller whose tool calls have a
 time cap repeats `bakar wait <handle> --timeout 540` for as long as it exits
 124, and acts on the first other status. A caller that can run the wait in the
-background runs `bakar wait <handle> --timeout 10800` there instead, and
+background runs `bakar wait <handle> --timeout 18000` there instead, and
 re-runs it on 124.
 
 ### Next-step hint
@@ -107,7 +107,7 @@ bakar wait 20260701-090002-48213 --interval 10 --json > final.json
 bakar wait bakar-detach-20260701-090000-a1b2c3 --on pc3 --timeout 540
 
 # Background form: run this in the background and re-run it on exit 124
-bakar wait bakar-detach-20260701-090000-a1b2c3 --on pc3 --timeout 10800
+bakar wait bakar-detach-20260701-090000-a1b2c3 --on pc3 --timeout 18000
 ```
 
 ## See also
