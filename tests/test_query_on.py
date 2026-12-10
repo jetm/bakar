@@ -153,19 +153,18 @@ def test_never_raises_typer_exit_on_a_refusal(host_run, tmp_path: Path) -> None:
     assert host_run.calls == []
 
 
-def _run_on(
-    monkeypatch: pytest.MonkeyPatch,
-    argv: list[str],
-    *,
-    name: str = "inspect",
-    kas_yaml: str | None = None,
-    manifest: str | None = None,
-    refusal: str | None = None,
-) -> int:
+def _run_on(monkeypatch: pytest.MonkeyPatch, argv: list[str], *, name: str = "inspect", **options: str | None) -> int:
+    """``options`` are ``kas_yaml``, ``manifest`` and ``refusal``; an omitted one is None."""
     monkeypatch.setattr("sys.argv", ["bakar", *argv])
     with pytest.raises(typer.Exit) as exc:
         _query_on.run_query_on(
-            "pc2", name=name, usage=USAGE, kas_yaml=kas_yaml, manifest=manifest, workspace=None, refusal=refusal
+            "pc2",
+            name=name,
+            usage=USAGE,
+            kas_yaml=options.get("kas_yaml"),
+            manifest=options.get("manifest"),
+            workspace=None,
+            refusal=options.get("refusal"),
         )
     return int(exc.value.exit_code)
 
