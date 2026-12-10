@@ -74,6 +74,10 @@ def write_repository(
     new = parent / f".{name}.new"
     old = parent / f".{name}.old"
     pkglist = parent / f".{name}.pkglist"
+    # A run killed between the two renames leaves the previous repository only as
+    # .old; put it back before the stale cleanup below would delete the last good copy.
+    if old.exists() and not repo_dir.exists():
+        old.rename(repo_dir)
     for stale in (new, old):
         shutil.rmtree(stale, ignore_errors=True)
     pkglist.unlink(missing_ok=True)

@@ -77,7 +77,7 @@ destructive happens.
 | `--name` | `compose` only | Overlay name, required; the repository lands at `<feed root>-overlay/<name>` |
 | `--source` | `compose` only | Source channel directory, required and repeatable, highest priority first; only read |
 | `--against` | `compose` only | Root URL of the public feed to check the overlay against; needs `--release`, `--channel` and exactly one `--target` |
-| `--strict` | `compose` only | With `--against`, exit `1` when a package is hidden or the report was skipped |
+| `--strict` | `compose` only | Needs `--against` (exit `2` without it); exit `1` when a package is hidden or the report was skipped |
 | `--port` | `serve`, `status`, `refresh` (with `--serve`) | Port the static server binds (default: `8080`) |
 | `--bind` | `serve`, `refresh` (with `--serve`) | Interface to bind (default: `127.0.0.1`, which keeps the feed off the network) |
 | `--keep` | `gc` | Snapshots to retain by age, minimum `1` (default: `3`) |

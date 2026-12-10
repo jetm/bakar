@@ -1050,9 +1050,6 @@ def run_refresh(
         tmpdir = req.cfg.resolved_tmpdir
         deploy = feed_ops.deploy_dir(req.cfg)
         before = _rpm_snapshot(deploy)
-        # Best effort: a typed release that contradicts testdata an earlier build left is refused before building.
-        early_release, early_channel = feed_consolidate.declared_release_channel(deploy.parent)
-        resolve_publish_pair(early_release, early_channel, requested_release, None)
         result = build([feed_ready.TARGET], kas_yaml=str(req.kas_yaml), workspace=workspace, feed_selection=selection)
         if result.refusal:
             raise RefreshFailedError(f"{result.refusal}; the previous delta is untouched")

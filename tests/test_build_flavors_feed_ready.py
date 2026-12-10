@@ -44,39 +44,42 @@ def _run(tmp_path: Path, ctx, narrowing: NarrowingResult):
         patch.object(flavors, "_finish_build"),
         patch.object(flavors, "verify_narrowing", return_value=narrowing) as probe,
         patch.object(flavors.step_kas, "run_build", return_value=0) as run_build,
+        patch.object(flavors.step_kas, "persist_run_artifacts") as persist,
     ):
         try:
             flavors._run_byo_build(cfg, MagicMock(), ctx)
             exit_code = None
         except typer.Exit as exc:
             exit_code = exc.exit_code
-    return probe, run_build, exit_code
+    return SimpleNamespace(probe=probe, run_build=run_build, persist=persist), exit_code
 
 
 def test_refusal_exits_one_without_building(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path, selection=select(["curl"]))
-    probe, run_build, code = _run(tmp_path, ctx, NarrowingResult("nope", None))
+    mocks, code = _run(tmp_path, ctx, NarrowingResult("nope", None))
     assert code == 1
-    probe.assert_called_once()
-    run_build.assert_not_called()
+    mocks.probe.assert_called_once()
+    mocks.run_build.assert_not_called()
+    mocks.persist.assert_called_once()
 
 
 def test_pass_keeps_overlays_and_builds(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path, selection=select(["curl"]))
-    probe, run_build, code = _run(tmp_path, ctx, NarrowingResult(None, "scarthgap"))
+    mocks, code = _run(tmp_path, ctx, NarrowingResult(None, "scarthgap"))
     assert code is None
-    assert probe.call_args.args[0].extra_overlays == ctx.extra_overlays
-    assert run_build.call_args.kwargs["extra_overlays"] == ctx.extra_overlays
+    assert mocks.probe.call_args.args[0].extra_overlays == ctx.extra_overlays
+    assert mocks.run_build.call_args.kwargs["extra_overlays"] == ctx.extra_overlays
+    mocks.persist.assert_not_called()
 
 
 def test_dry_run_never_probes(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path, selection=select(["curl"]), dry_run=True)
-    probe, run_build, _ = _run(tmp_path, ctx, NarrowingResult("nope", None))
-    probe.assert_not_called()
-    run_build.assert_called_once()
+    mocks, _ = _run(tmp_path, ctx, NarrowingResult("nope", None))
+    mocks.probe.assert_not_called()
+    mocks.run_build.assert_called_once()
 
 
 def test_no_selection_never_probes(tmp_path: Path) -> None:
-    probe, run_build, _ = _run(tmp_path, _ctx(tmp_path, selection=None), NarrowingResult("nope", None))
-    probe.assert_not_called()
-    run_build.assert_called_once()
+    mocks, _ = _run(tmp_path, _ctx(tmp_path, selection=None), NarrowingResult("nope", None))
+    mocks.probe.assert_not_called()
+    mocks.run_build.assert_called_once()

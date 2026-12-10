@@ -10,6 +10,7 @@ the refresh side share; it imports nothing from ``bakar.commands`` or
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -21,6 +22,9 @@ if TYPE_CHECKING:
 TARGET = "avocado-distro"
 _PN = f":pn-{TARGET}"
 _PROBE_VAR = "BAKAR_FEED_READY_PROBE"
+# Recipe and multiconfig names are written inside a quoted bitbake assignment, so a
+# quote, newline or space would end the value or start another assignment.
+_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 _PROBE_EXPR = (
     "${@' '.join(sorted(set(e for t in (d.getVar('__BBTASKS', False) or []) "
     "for f in ('depends', 'mcdepends', 'rdepends') "
@@ -45,6 +49,12 @@ def split_recipe_name(name: str) -> tuple[str | None, str]:
     if len(parts) != 3 or not parts[1] or not parts[2]:
         raise FeedReadyError(f"recipe {name} is not of the form mc:<multiconfig>:<recipe>")
     return parts[1], parts[2]
+
+
+def _check_word(word: str, name: str) -> None:
+    """Refuse a name part that could change the bitbake assignment it is written into."""
+    if not _WORD.fullmatch(word):
+        raise FeedReadyError(f"recipe {name!r} has {word!r}, which is not a plain recipe or multiconfig name")
 
 
 @dataclass(frozen=True)
@@ -73,6 +83,9 @@ def select(names: Iterable[str]) -> FeedSelection:
     multiconfig: list[tuple[str, str]] = []
     for name in unique:
         mc, recipe = split_recipe_name(name)
+        # Checked here, not in split_recipe_name: only the overlay writes names into a bitbake assignment.
+        for word in (recipe,) if mc is None else (mc, recipe):
+            _check_word(word, name)
         if mc is None:
             plain.append(recipe)
         else:
@@ -139,7 +152,8 @@ def _is_toolchain_entry(entry: str) -> bool:
 def judge(selection: FeedSelection, facts: ProbeFacts) -> str | None:
     """Return None when the probe matches the selection, else a one-line reason."""
     expected = expected_entries(selection)
-    actual = frozenset(e for e in facts.entries if not _is_toolchain_entry(e))
+    # Toolchain entries the layer adds are ignored, but one the user named is still checked.
+    actual = frozenset(e for e in facts.entries if e in expected or not _is_toolchain_entry(e))
     if expected == actual:
         return None
     missing = ", ".join(sorted(expected - actual)) or "none"

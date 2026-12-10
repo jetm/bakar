@@ -1389,14 +1389,17 @@ def test_nothing_declared_keeps_the_defaults_and_says_so(world: World) -> None:
     assert result.notes
 
 
-def test_typed_release_differing_from_testdata_is_refused_before_building(world: World) -> None:
+def test_stale_testdata_does_not_block_a_build_for_a_newer_release(world: World) -> None:
+    # A narrowed build never rebuilds images, so testdata may be left from an older full build
+    # of another release; the fresh probe codename decides, after the build.
     world.recipe("htop")
-    _declare(world, "2027/stable")
+    _declare(world, "2025/stable")
+    world.codename = "2026/edge"
 
-    with pytest.raises(refresh.RefreshFailedError, match="requested release 2026"):
-        world.run(requested_release="2026")
+    result = world.run(requested_release="2026")
 
-    assert world.build_calls == []
+    assert world.build_calls
+    assert (result.release, result.channel) == ("2026", "edge")
 
 
 def test_typed_release_differing_from_the_probe_codename_is_refused_after_the_build(world: World) -> None:

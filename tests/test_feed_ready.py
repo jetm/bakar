@@ -89,3 +89,34 @@ def test_judge_cases() -> None:
         assert "no longer honors" in msg and "nothing was built" in msg
     missing = judge(sel, parse_probe("htop:do_build|2026/edge"))
     assert missing is not None and "mc::a:b:do_build" in missing
+
+
+def test_judge_checks_a_toolchain_recipe_the_user_named() -> None:
+    from bakar.feed_ready import judge, parse_probe, select
+
+    sel = select(["foo-cross"])
+    assert judge(sel, parse_probe("foo-cross:do_build|2026/edge")) is None
+    msg = judge(sel, parse_probe("|2026/edge"))
+    assert msg is not None and "foo-cross:do_build" in msg
+
+
+@pytest.mark.parametrize(
+    "name",
+    ['x"', "a b", "x\nFOO", 'a"\nDISTRO_FEATURES = "x', "mc:a b:r", 'mc:m:r"x', "-x", "mc:-m:r", "x$y"],
+)
+def test_names_that_could_change_the_assignment_are_refused(name: str) -> None:
+    from bakar.feed_ready import select
+
+    with pytest.raises(FeedReadyError):
+        select([name])
+
+
+@pytest.mark.parametrize("name", ["gtk+3", "linux-noble-nvidia-tegra", "python3-3.12.1", "mc:jetson-l4t:glibc_2.39"])
+def test_ordinary_recipe_names_are_accepted(name: str) -> None:
+    from bakar.feed_ready import select
+
+    assert select([name]).names == (name,)
+
+
+def test_split_recipe_name_itself_stays_permissive_for_refresh() -> None:
+    assert split_recipe_name("it's odd") == (None, "it's odd")

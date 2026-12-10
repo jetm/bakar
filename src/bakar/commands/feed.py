@@ -745,9 +745,14 @@ ComposeStrictOption = Annotated[
 ]
 
 
-def _compose_usage(against: str | None, release: str | None, channel: str | None, targets: tuple[str, ...]) -> None:
+def _compose_usage(
+    against: str | None, release: str | None, channel: str | None, targets: tuple[str, ...], strict: bool
+) -> None:
     if against is not None and (release is None or channel is None or len(targets) != 1):
         console.print("--against needs --release, --channel and exactly one --target")
+        raise typer.Exit(code=2)
+    if strict and against is None:
+        console.print("--strict needs --against: it fails on the shadow report, which only --against runs")
         raise typer.Exit(code=2)
 
 
@@ -800,7 +805,7 @@ def compose(
 ) -> None:
     """Compose source channels into one overlay repository and print the avocado snippet."""
     targets = tuple(target or ())
-    _compose_usage(against, release, channel, targets)
+    _compose_usage(against, release, channel, targets, strict)
     cfg = _resolve_daemon_cfg(workspace, None)
     feed_root = feed_mod.resolve_feed_root(cfg)
     overlay_root = feed_root.parent / f"{feed_root.name}-overlay"

@@ -93,6 +93,7 @@ def test_overlay_root_is_a_sibling_and_feed_root_untouched(cli: CliRunner, cfg, 
         ["--against", "https://x", "--release", "r", "--channel", "c"],
         ["--against", "https://x", "--release", "r", "--target", "m"],
         ["--against", "https://x", "--release", "r", "--channel", "c", "--target", "a", "--target", "b"],
+        ["--strict"],
     ],
 )
 def test_against_usage_errors_write_nothing(cli: CliRunner, cfg, src: Path, extra: list[str]) -> None:

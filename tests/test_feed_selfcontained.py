@@ -97,6 +97,23 @@ def test_stale_new_removed_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert not stale.exists()
 
 
+def test_previous_repository_left_as_old_by_a_killed_run_is_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(repo_dir: Path, pkglist: Path, timeout: float) -> None:
+        raise subprocess.CalledProcessError(2, ["createrepo_c"])
+
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", fail)
+    old = tmp_path / ".repo.old"
+    old.mkdir()
+    (old / "keep-1.rpm").write_text("keep")
+    repo = tmp_path / "repo"
+    with pytest.raises(SelfContainedError):
+        write_repository(repo, {"a-1.rpm": _src(tmp_path, "a-1.rpm")})
+    assert (repo / "keep-1.rpm").read_text() == "keep"
+    assert not old.exists()
+
+
 def test_unusable_repo_dir_refused() -> None:
     with pytest.raises(SelfContainedError):
         write_repository(Path("/"), {})
