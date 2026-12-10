@@ -189,3 +189,29 @@ def test_keyboard_interrupt_kills_the_group_and_leaves_no_new_directory(
 def test_unusable_repo_dir_refused() -> None:
     with pytest.raises(SelfContainedError):
         write_repository(Path("/"), {})
+
+
+@pytest.mark.parametrize("link_works", [True, False])
+def test_symlinked_source_never_lands_outside_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link_works: bool
+) -> None:
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", _fake_run([]))
+    if not link_works:
+
+        def boom(*_a: object, **_k: object) -> None:
+            raise OSError("cross-device")
+
+        monkeypatch.setattr(os, "link", boom)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    swapped = tmp_path / "src" / "a-1.rpm"
+    swapped.parent.mkdir()
+    swapped.symlink_to(outside)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "keep-1.rpm").write_text("keep")
+    with pytest.raises(SelfContainedError, match=r"a-1\.rpm"):
+        write_repository(repo, {"a-1.rpm": swapped})
+    assert [p.name for p in repo.iterdir()] == ["keep-1.rpm"]
+    assert (repo / "keep-1.rpm").read_text() == "keep"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["outside.txt", "repo", "src"]

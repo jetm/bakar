@@ -13,14 +13,14 @@ Callers decide ownership before calling. Nothing outside ``repo_dir``,
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 from typing import TYPE_CHECKING
-
-from bakar.feed_filter import link_or_copy
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -32,6 +32,39 @@ _OUTPUT_TAIL_BYTES = 1000
 
 class SelfContainedError(Exception):
     """A self-contained repository could not be written; the message is one line."""
+
+
+def _place(rpm_name: str, source: Path, dest: Path) -> None:
+    """Land ``source`` at ``dest`` without following a symlink, and require a regular file.
+
+    The link does not dereference ``source``; the copy fallback opens it with
+    ``O_NOFOLLOW``, so a source swapped for a symlink never puts the target's
+    bytes in the overlay. A placed entry that is not a regular file raises
+    ``SelfContainedError`` naming the package.
+    """
+    try:
+        os.link(source, dest, follow_symlinks=False)
+    except OSError, NotImplementedError:
+        _copy_nofollow(rpm_name, source, dest)
+    if not stat.S_ISREG(dest.lstat().st_mode):
+        raise SelfContainedError(f"{rpm_name} is not a regular file at {source}")
+
+
+def _copy_nofollow(rpm_name: str, source: Path, dest: Path) -> None:
+    try:
+        in_fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise SelfContainedError(f"{rpm_name} is not a regular file at {source}") from exc
+        raise
+    with os.fdopen(in_fd, "rb") as src:
+        st = os.fstat(src.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise SelfContainedError(f"{rpm_name} is not a regular file at {source}")
+        out_fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, stat.S_IMODE(st.st_mode))
+        with os.fdopen(out_fd, "wb") as out:
+            shutil.copyfileobj(src, out)
+            os.utime(out.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
 
 
 def _run_createrepo(repo_dir: Path, pkglist: Path, timeout: float) -> None:
@@ -90,7 +123,7 @@ def write_repository(
     try:
         new.mkdir(parents=True)
         for rpm_name, source in rpms.items():
-            link_or_copy(source, new / rpm_name)
+            _place(rpm_name, source, new / rpm_name)
         for file_name, text in (files or {}).items():
             (new / file_name).write_text(text)
         pkglist.write_text("".join(f"{n}\n" for n in rpms))
