@@ -88,9 +88,25 @@ Run against bakar 0.44.0 on pc2 (qemuarm64, wrynose), all inside the 900 s bound
 
 Not run: the untracked-file control (deleting the unreferenced kas file and re-querying), the `feed refresh` probe refusals, the hardware cases for `feed compose` and `feed import`. They need a project path and a leaf recipe that were not available, so the claims they cover rest on the unit tests only.
 
-Observed limits on pc2:
+## Validated on pc3: stacks and streams
 
-- The stderr and stdout split in the table above is not yet re-validated on pc2 against this code. The earlier pc2 run used the previous code, and its `graph --format dot` output differed.
+Run against bakar 0.44.0 (`ea5b910509fa`, the same on both machines) on pc3 (`qemuarm64`, wrynose) with a scratch overlay, all inside the 900 s bound:
+
+- **Stack.** `KAS:OVL` exited 0 for `show --json` (7.4 s, the overlay named in the JSON), `inspect busybox` (59 s), `graph busybox` (51 s), `layers inspect` (8.8 s) and `layers status` (10.3 s). The delivered worktree stayed clean and the existing build directory's `runs/` was unchanged.
+- **`-f`.** `inspect busybox -f KAS` (43 s) and `show -f KAS --json` (7.6 s) exited 0. A positional file with `-f x.yml` exited 2 with `choose either a positional kas YAML or --manifest, not both`; `--manifest=KAS` and `-fKAS` exited 2 with the one line saying `--on` cannot forward them. Nothing was sent in any of the three.
+- **Raw graph.** `graph busybox KAS --format dot` printed `digraph depends {` as its first stdout line, with `--on` (47.7 s) and locally (61.5 s), 5466 stdout lines each.
+- **Failed capture.** `layers status KAS:BAD` with an overlay that requires a missing file exited 1 (8.5 s) with empty stdout and `bitbake -e` failing on stderr.
+- **listtasks.** `bitbake busybox KAS --task listtasks` printed 46 task names on stdout (34 s) and the `Tasks for busybox:` heading on stderr.
+- **Refusal naming.** `bakar --host layers inspect byo.yml --on pc3`, with an existing non-meta-avocado file, exited 2 in 0.8 s with `layers inspect --on supports meta-avocado machine kas files only`, and the host's state did not change.
+- **Streams.** Every answer arrived on the stream "Where each answer arrives" gives.
+- **Left on the host.** Three new snapshot refs (101 to 104); the worktree count stayed at 12; nothing was deleted. A query with a machine file that had no build directory yet created an empty `build-<machine>-.../build/runs`.
+
+Not run: `diffsigs` with a stack, because no second stamp source was named. The earlier pc2 run used the previous code and is not a validation of these claims.
+
+Observed limits:
+
+- `diffsigs` takes `RECIPE TASK [KAS]`, so a stack goes after the task; the stack form of `diffsigs` rests on the unit tests only.
+- A kas file that does not exist exits 2 with `kas YAML not found` before `--on` is read, so the refusal that names the command applies to a file that exists but is not a meta-avocado file.
 
 ## See also
 
