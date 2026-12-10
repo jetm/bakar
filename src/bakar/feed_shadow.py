@@ -90,8 +90,8 @@ def _segment_end(text: str, pos: int, test: Callable[[str], bool]) -> int:
     return pos
 
 
-def _cmp(left: object, right: object) -> int:
-    return (left > right) - (left < right)  # type: ignore[operator]
+def _cmp(left: str, right: str) -> int:
+    return (left > right) - (left < right)
 
 
 def rpm_vercmp(a: str, b: str) -> int:

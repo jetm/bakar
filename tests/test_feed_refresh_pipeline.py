@@ -104,7 +104,7 @@ def test_only_named_recipes_are_staged(world: World) -> None:
 
     assert world.view_files == ["core2_64/htop-1.0-r0.1.core2_64.rpm"]
     assert world.build_calls == [["avocado-distro"]]
-    assert world.feed_selections[0].names == ("htop",)  # ty: ignore[unresolved-attribute]
+    assert world.feed_selections[0].names == ("htop",)  # ty: ignore[missing-attribute]
 
 
 def test_renamed_package_is_selected_by_its_rpm_name(world: World) -> None:

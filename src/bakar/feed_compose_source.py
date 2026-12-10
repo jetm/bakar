@@ -33,6 +33,7 @@ from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href, conf
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from xml.etree.ElementTree import Element
 
 _COMMON_NS = "http://linux.duke.edu/metadata/common"
 _RPM_NS = "http://linux.duke.edu/metadata/rpm"
@@ -78,11 +79,11 @@ class SourcePackage:
     repo: str
 
 
-def _text(package: ET.Element, tag: str) -> str:
+def _text(package: Element, tag: str) -> str:
     return (package.findtext(f"{{{_COMMON_NS}}}{tag}") or "").strip()
 
 
-def _entry(package: ET.Element, index: int) -> PrimaryEntry:
+def _entry(package: Element, index: int) -> PrimaryEntry:
     name = _text(package, "name")
     label = f"package {name or f'#{index}'!r}"
     version = package.find(f"{{{_COMMON_NS}}}version")
@@ -242,7 +243,7 @@ def read_source(channel_dir: Path, machines: Iterable[str] = ()) -> list[SourceP
     ``snapshots/`` is never read: its old versions must not enter the overlay.
     """
     wanted = _wanted(machines) if (machines := tuple(machines)) else None
-    found: dict[tuple[str, str, str, str], SourcePackage] = {}
+    found: dict[tuple[str, str, str, str, str], SourcePackage] = {}
     repos = 0
     for repo_dir in _find_repositories(channel_dir):
         repo = PurePosixPath(*repo_dir.relative_to(channel_dir).parts).as_posix()

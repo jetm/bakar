@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import typer
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.unit
 
-_OK = {
+_OK: dict[str, Any] = {
     "feed": False,
     "cve": False,
     "sbom": False,
@@ -51,7 +51,8 @@ class FakeLog:
         self.events.append(("feed_ready", tuple(recipes), codename))
 
 
-def _ctx(tmp_path: Path, **kw) -> SimpleNamespace:
+def _ctx(tmp_path: Path, **kw) -> Any:
+    # Stands in for KasBuildContext; verify_narrowing only reads ``.log``.
     return SimpleNamespace(log=FakeLog(tmp_path, **kw))
 
 
@@ -66,7 +67,7 @@ def _runner(text: str = "", code: int = 0, err: str = "", raises: BaseException 
         capture.stderr_path.write_text(err)
         return code
 
-    run.seen = seen
+    run.seen = seen  # ty: ignore[missing-attribute]
     return run
 
 
@@ -95,7 +96,10 @@ def test_each_refusal_names_its_option(override, needle) -> None:
 
 
 def test_feed_refusal_gives_reason() -> None:
-    assert "partial package set" in mod.feed_recipe_refusal(**{**_OK, "feed": True})
+    override: dict[str, Any] = {"feed": True}
+    msg = mod.feed_recipe_refusal(**{**_OK, **override})
+    assert msg is not None
+    assert "partial package set" in msg
 
 
 @pytest.mark.parametrize("task", [None, "", "build"])

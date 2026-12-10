@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import pytest
@@ -67,7 +67,7 @@ def _tools_present():
 
 def _result(cfg, **over) -> feed_import.ImportResult:
     root = feed_mod.resolve_feed_root(cfg)
-    values = {
+    values: dict[str, Any] = {
         "feed_root": root,
         "channel_dir": root / "2024" / "edge",
         "repo": "target/m-ext",

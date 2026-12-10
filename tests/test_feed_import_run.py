@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -36,7 +36,7 @@ def render(monkeypatch: pytest.MonkeyPatch) -> FakeRender:
 
 
 def _request(tmp_path: Path, source: Path, **over) -> ImportRequest:
-    fields = {
+    fields: dict[str, Any] = {
         "source_dir": source,
         "release": "r1",
         "channel": "dev",

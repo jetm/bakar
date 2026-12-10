@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -16,6 +16,8 @@ from bakar.steps.kas_build import KasBuildContext
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from bakar.config import BuildConfig
 
 pytestmark = pytest.mark.unit
 
@@ -35,7 +37,7 @@ def _ctx(tmp_path: Path, *, selection, dry_run: bool = False) -> flavors._BuildC
 
 
 def _run(tmp_path: Path, ctx, narrowing: NarrowingResult):
-    cfg = SimpleNamespace(kas_yaml=tmp_path / "m.yml", machine="m")
+    cfg = cast("BuildConfig", SimpleNamespace(kas_yaml=tmp_path / "m.yml", machine="m"))
     # A real dataclass, because the probe context is derived from it with replace().
     kas_ctx = KasBuildContext(cfg, MagicMock(), cfg.kas_yaml, ctx.overlay_source)
     with (
