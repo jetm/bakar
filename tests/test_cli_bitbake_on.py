@@ -233,3 +233,37 @@ def test_local_listtasks_leaves_no_run_directory(
     assert result.exit_code == 0, result.output
     assert "do_fetch" in result.output
     assert list(nxp_workspace.rglob("runs/*")) == []
+
+
+def test_listtasks_on_takes_the_kas_file_typed_through_f(
+    runner: _CliRunner,
+    meta_avocado_worktree_layout: Any,
+    host: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _setup(monkeypatch, tmp_path, meta_avocado_worktree_layout)
+
+    result = _invoke(runner, monkeypatch, "busybox", "-f", KAS, "--task", "listtasks", "--on", ON)
+
+    assert result.exit_code == 0, result.output
+    sent = _sent(host)
+    assert len(sent) == 1
+    assert sent[0][0] == ON
+    assert sent[0][1].kas_arg == KAS
+
+
+def test_a_non_listtasks_task_names_the_alternative_with_on_typed_first(
+    runner: _CliRunner,
+    meta_avocado_worktree_layout: Any,
+    host: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _setup(monkeypatch, tmp_path, meta_avocado_worktree_layout)
+
+    result = _invoke(runner, monkeypatch, "--on", ON, "busybox", "-f", KAS, "--task", "compile")
+
+    assert result.exit_code == 2, result.output
+    assert f"bakar build --on {ON}" in result.output
+    assert _sent(host) == []

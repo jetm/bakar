@@ -357,3 +357,26 @@ def test_devshell_path_does_not_persist(runner: _CliRunner, nxp_workspace: Path)
 
     assert result.exit_code == 0, result.output
     persist.assert_not_called()
+
+
+@pytest.mark.unit
+def test_manifest_stack_lands_its_overlay_in_the_context(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``-f machine.yml:overlay.yml`` splits like the positional stack form."""
+    for name in ("machine.yml", "overlay.yml"):
+        (tmp_path / name).write_text("header:\n  version: 14\nmachine: qemux86-64\n")
+    monkeypatch.chdir(tmp_path)
+    seen: list[list] = []
+
+    def fake_live(ctx, command):
+        seen.append(list(ctx.extra_overlays))
+        return 0
+
+    with patch("bakar.commands.bitbake.run_shell_live", fake_live):
+        result = runner.invoke(app, ["bitbake", _TARGET, "-f", "machine.yml:overlay.yml"])
+
+    assert "kas YAML not found" not in result.output
+    assert result.exit_code == 0, result.output
+    assert len(seen) == 1
+    assert any(str(o).endswith("overlay.yml") for o in seen[0])

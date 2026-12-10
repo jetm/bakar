@@ -31,7 +31,6 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
-from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands import _detach_cmd, _hints
@@ -45,10 +44,11 @@ from bakar.commands._helpers import (
     _overlay_for,
     _resolve_workspace,
     invoking_cwd,
+    normalize_stack_dispatch,
     resolve_global_config,
     split_kas_yaml_arg,
 )
-from bakar.commands._query_on import refuse_query_on, run_delivered_query
+from bakar.commands._query_on import run_query_on
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.feed_ready import FeedSelection
 from bakar.observability import RunLogger
@@ -217,8 +217,8 @@ def _prepare_run(
     Shared by ``_run_task`` and ``build_targets`` so both dispatch identically.
     Returns ``(cfg, overlay_source, extra_overlays)``.
     """
-    main_yaml, user_extras = split_kas_yaml_arg(kas_yaml)
-    family, bsp, main_yaml, manifest = _normalize_dispatch(main_yaml, manifest)
+    stack = normalize_stack_dispatch(kas_yaml, manifest)
+    family, bsp, main_yaml, manifest = stack.family, stack.bsp, stack.kas_yaml, stack.manifest
     ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family)
     cfg = resolve_global_config(
         ResolveRequest(
@@ -236,7 +236,7 @@ def _prepare_run(
     materialize_cache_classify_layer(cfg)
     if cfg.use_sccache_dist:
         materialize_sccache_layer(cfg)
-    extra_overlays = _combine_overlays_with_tuning(user_extras, cfg)
+    extra_overlays = _combine_overlays_with_tuning(stack.extras, cfg)
     # Host mode needs the meta-bakar-host layer (rpm transaction-plugin guard)
     # even when sccache is off, where the branch above skips tuning overlays.
     # Materialize the layer and append its overlay, deduped against whatever the
@@ -501,17 +501,15 @@ def bitbake(
     than reporting success.
     """
     if on is not None:
-        refusal = _refuse_on(on, target=target, task=task, detach=detach, workspace=workspace) or refuse_query_on(
+        run_query_on(
             on,
-            kas_yaml,
-            workspace,
-            "bakar bitbake <recipe> <kas file> --task listtasks --on HOST",
+            name="bitbake",
+            usage="bakar bitbake <recipe> <kas file> --task listtasks --on HOST",
+            kas_yaml=kas_yaml,
+            manifest=manifest,
+            workspace=workspace,
+            refusal=_refuse_on(on, target=target, task=task, detach=detach, workspace=workspace),
         )
-        if refusal is not None:
-            console.print(f"[red]{escape(refusal)}[/]", emoji=False)
-            raise typer.Exit(code=2)
-        assert kas_yaml is not None  # refuse_query_on returns a refusal without one
-        raise typer.Exit(code=run_delivered_query(on, kas_yaml, sys.argv[1:]))
     _run_task(
         target,
         task,
