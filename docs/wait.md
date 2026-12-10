@@ -38,7 +38,18 @@ Exit 1 includes a run ended by `bakar stop`; read `failure.step` in the `--json`
 
 Exit 124 means keep waiting, not failure. A caller whose tool calls have a
 time cap repeats `bakar wait <handle> --timeout 540` for as long as it exits
-124, and acts on the first other status.
+124, and acts on the first other status. A caller that can run the wait in the
+background runs `bakar wait <handle> --timeout 10800` there instead, and
+re-runs it on 124.
+
+### Next-step hint
+
+Under `CLAUDECODE=1`, a run that ends failed (exit 1) prints the triage line on
+stderr as `hint: next:` followed by `bakar triage <run_id> --json` in
+backticks, with `--on <host>` added when the wait was remote. A stopped run prints a
+stopped-on-purpose line instead, and a run the pre-flight refused prints a
+clear-the-check line; neither names triage. Stdout and exit statuses are
+unchanged. See [agents.md](agents.md).
 
 ## Output
 
@@ -83,15 +94,20 @@ stderr and continues; a different version exits 2. The handle is sent after
 # Block until the newest run in this workspace finishes
 bakar wait
 
-# Wait for a detached run for at most nine minutes, then report
+# Foreground form: wait for a detached run for at most nine minutes, then
+# report (a shell call is capped at ten minutes)
 bakar wait bakar-detach-20260701-090000-a1b2c3 --timeout 540
 echo $?
 
 # Poll every 10 seconds and capture the final state
 bakar wait 20260701-090002-48213 --interval 10 --json > final.json
 
-# Wait on a run started elsewhere
+# Foreground form: wait on a run started elsewhere (a shell call is capped at
+# ten minutes)
 bakar wait bakar-detach-20260701-090000-a1b2c3 --on pc3 --timeout 540
+
+# Background form: run this in the background and re-run it on exit 124
+bakar wait bakar-detach-20260701-090000-a1b2c3 --on pc3 --timeout 10800
 ```
 
 ## See also

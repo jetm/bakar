@@ -213,6 +213,15 @@ with the same version-mismatch message and exit 2, so a mismatched remote never
 sees the flag. A same-version remote that lacks `--detail` exits 2 with its own
 usage error. Host values in the snapshot are measured on `HOST` in that case.
 
+## Next-step hint
+
+Under `CLAUDECODE=1`, a read that reports a failed run prints the triage line on
+stderr as `hint: next:` followed by `bakar triage <run_id> --json` in
+backticks, with `--on <host>` added for a remote run. A remote read prints it only with
+`--json`. A stopped run prints a stopped-on-purpose line instead, and a run the
+pre-flight refused prints a clear-the-check line; neither names triage. Stdout
+and exit statuses are unchanged. See [agents.md](agents.md).
+
 ## Examples
 
 ```bash
