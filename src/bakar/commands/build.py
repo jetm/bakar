@@ -14,6 +14,7 @@ from rich.markup import escape
 from rich.table import Table
 
 import bakar.commands._app as _state
+from bakar import feed_ready
 from bakar.bsp_detect import (
     is_meta_avocado_yaml,
     layer_repo_of,
@@ -56,6 +57,7 @@ from bakar.commands._build_options import (
     DryRunScriptOption,
     FeedChannelOption,
     FeedOption,
+    FeedRecipeOption,
     FeedReleaseOption,
     ImageOption,
     KasYamlArgument,
@@ -71,6 +73,7 @@ from bakar.commands._build_options import (
     TargetOption,
     YesOption,
 )
+from bakar.commands._feed_ready_build import feed_recipe_refusal, write_overlay
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
@@ -308,6 +311,53 @@ def _preset_kas_yaml(preset: str) -> str | None:
     return None
 
 
+def _resolve_feed_recipe(
+    feed_recipe: list[str] | None,
+    *,
+    kas_yaml: str | None,
+    preset: str | None,
+    feed: bool,
+    cve: bool,
+    sbom: bool,
+    target: str | None,
+    image: str | None,
+    dry_run_script: str | None,
+) -> feed_ready.FeedSelection | None:
+    """The ``--feed-recipe`` selection, or None when the option is absent; exits 2 on a refusal."""
+    if not feed_recipe:
+        return None
+    try:
+        selection = feed_ready.select(feed_recipe)
+    except feed_ready.FeedReadyError as exc:
+        console.print(f"[red]{escape(str(exc))}[/]")
+        raise typer.Exit(code=2) from exc
+    named = kas_yaml if kas_yaml is not None else (_preset_kas_yaml(preset) if preset is not None else None)
+    main_yaml = split_kas_yaml_arg(named)[0] if named is not None else None
+    avocado_build = main_yaml is not None and (
+        is_meta_avocado_yaml(main_yaml) or _layer_of_on_entry(main_yaml) is not None
+    )
+    multi_release = False
+    if preset is not None:
+        startup_presets = getattr(_state, "_PRESETS", None)
+        loaded = startup_presets if startup_presets is not None else load_presets()
+        multi_release = any(p.name == preset and _is_multi_release(p) for p in loaded)
+    refusal = feed_recipe_refusal(
+        feed=feed,
+        cve=cve,
+        sbom=sbom,
+        target=target,
+        image=image,
+        dry_run_script=dry_run_script is not None,
+        multi_release_preset=multi_release,
+        kas_task=os.environ.get("KAS_TASK"),
+        avocado_build=avocado_build,
+    )
+    if refusal is not None:
+        console.print(f"[red]{escape(refusal)}[/]")
+        raise typer.Exit(code=2)
+    return selection
+
+
 def _dispatch_layer(
     host: str,
     *,
@@ -428,6 +478,7 @@ def build(
     feed: FeedOption = False,
     feed_release: FeedReleaseOption = None,
     feed_channel: FeedChannelOption = None,
+    feed_recipe: FeedRecipeOption = None,
     cve: CveOption = False,
     sbom: SbomOption = False,
     no_capture_graph: NoCaptureGraphOption = False,
@@ -455,6 +506,20 @@ def build(
     # folded in by resolve_global_config.
     sccache_dist = bool(global_sccache_dist_override())
     sccache_scheduler = global_sccache_scheduler()
+
+    feed_selection = _resolve_feed_recipe(
+        feed_recipe,
+        kas_yaml=kas_yaml,
+        preset=preset,
+        feed=feed,
+        cve=cve,
+        sbom=sbom,
+        target=target,
+        image=image,
+        dry_run_script=dry_run_script,
+    )
+    if feed_selection is not None:
+        target = feed_ready.TARGET
 
     # --feed writes into THIS host's feed, and --on moves the build to another
     # one. Allowing the combination renders the feed on the remote, where the
@@ -812,6 +877,8 @@ def build(
         cfg = replace(cfg, capture_graph=False)
 
     extra_overlays = _combine_overlays_with_tuning(user_extras, cfg)
+    if feed_selection is not None and not dry_run:
+        extra_overlays = [*extra_overlays, write_overlay(cfg, feed_selection)]
 
     overlay_source = _overlay_for(bsp)
     if "KAS_CONTAINER_IMAGE" not in os.environ and cfg.kas_container_image != DEFAULT_CONTAINER_IMAGE:
@@ -859,6 +926,7 @@ def build(
         feed=_resolve_feed_request(cfg, feed=feed, dry_run=dry_run, release=feed_release, channel=feed_channel),
         cve=_resolve_cve_request(cve=cve, dry_run=dry_run),
         sbom=_resolve_sbom_request(cfg, sbom=sbom, dry_run=dry_run),
+        feed_selection=feed_selection,
     )
 
     cfg.runs_dir.mkdir(parents=True, exist_ok=True)

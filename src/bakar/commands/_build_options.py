@@ -214,3 +214,14 @@ SbomOption = Annotated[
         "is absent, because the unfiltered document carries vulnerability data.",
     ),
 ]
+
+FeedRecipeOption = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--feed-recipe",
+        help=(
+            "Recipe to build feed-ready (repeatable); builds avocado-distro narrowed to the named recipes; "
+            "mc:<multiconfig>:<recipe> names one of an alternate multiconfig"
+        ),
+    ),
+]
