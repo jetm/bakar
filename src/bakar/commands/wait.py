@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
+from bakar.commands import _hints
 from bakar.commands._app import app
 from bakar.commands._helpers import WorkspaceOption
 from bakar.commands.status import OnOption, StatusRecord, compute_status, run_on_host, tasks_fragment
@@ -133,4 +134,6 @@ def wait(
     code, rec = run_wait(handle, timeout=timeout, interval=interval, workspace=workspace)
     if json_out and rec is not None:
         print(json.dumps(rec.to_dict()))
+    if code == EXIT_FAILED and rec is not None and _hints.agent_mode():
+        _hints.emit(_hints.after_failed_record(rec.to_dict()))
     raise typer.Exit(code=code)

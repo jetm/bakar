@@ -220,3 +220,50 @@ def test_non_finite_interval_and_timeout_are_refused(monkeypatch: pytest.MonkeyP
     assert result.exit_code == 2
     assert option in result.output
     assert calls == []
+
+
+def _failed() -> StatusRecord:
+    return _rec("failed", exit_code=1, failure={"step": "task", "error": "boom"})
+
+
+def test_failed_run_hints_triage_for_an_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    _script(monkeypatch, [_failed()])
+    result = CliRunner().invoke(app, ["wait", "R1", "--json"])
+    assert result.exit_code == 1
+    assert "bakar triage R1 --json" in result.stderr
+    assert json.loads(result.stdout)["state"] == "failed"
+
+
+def test_failed_run_prints_no_hint_for_a_person(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    _script(monkeypatch, [_failed()])
+    result = CliRunner().invoke(app, ["wait", "R1"])
+    assert result.exit_code == 1
+    assert "bakar triage" not in result.stderr
+
+
+@pytest.mark.parametrize(("state", "code"), [("succeeded", 0), ("unknown", 3)])
+def test_other_terminal_states_print_no_failure_hint(monkeypatch: pytest.MonkeyPatch, state: str, code: int) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    _script(monkeypatch, [_rec(state)])
+    result = CliRunner().invoke(app, ["wait", "R1"])
+    assert result.exit_code == code
+    assert "hint:" not in result.stderr
+
+
+def test_timeout_prints_no_failure_hint(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    _script(monkeypatch, [_rec("running")])
+    result = CliRunner().invoke(app, ["wait", "R1", "--timeout", "0"])
+    assert result.exit_code == 124
+    assert "hint:" not in result.stderr
+
+
+def test_stopped_run_hints_stop_not_triage(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    _script(monkeypatch, [_rec("failed", exit_code=1, failure={"step": "stopped", "error": "stopped"})])
+    result = CliRunner().invoke(app, ["wait", "R1"])
+    assert result.exit_code == 1
+    assert "stopped on purpose" in result.stderr
+    assert "bakar triage" not in result.stderr
