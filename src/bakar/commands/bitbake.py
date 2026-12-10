@@ -34,6 +34,7 @@ import typer
 import bakar.commands._app as _state
 from bakar.commands import _detach_cmd, _hints
 from bakar.commands._app import app, console
+from bakar.commands._feed_ready_build import verify_narrowing, write_overlay
 from bakar.commands._helpers import (
     WorkspaceOption,
     _combine_overlays_with_tuning,
@@ -46,6 +47,7 @@ from bakar.commands._helpers import (
     split_kas_yaml_arg,
 )
 from bakar.config import BSPSpec, ResolveRequest
+from bakar.feed_ready import FeedSelection
 from bakar.observability import RunLogger
 from bakar.steps.kas_build import (
     KasBuildContext,
@@ -243,10 +245,16 @@ def _prepare_run(
 
 @dataclass(frozen=True)
 class BuildResult:
-    """Outcome of ``build_targets``: bitbake's exit code and the run id."""
+    """Outcome of ``build_targets``: bitbake's exit code and the run id.
+
+    ``codename`` is the release codename a feed-ready build proved; ``refusal``
+    is why that proof failed (bitbake never ran). Both stay None otherwise.
+    """
 
     exit_code: int
     run_id: str
+    codename: str | None = None
+    refusal: str | None = None
 
 
 def _run_task(
@@ -339,12 +347,18 @@ def build_targets(
     machine: str | None = None,
     workspace: Path | None = None,
     kas_yaml: str | None = None,
+    feed_selection: FeedSelection | None = None,
 ) -> BuildResult:
     """Build several targets in one bitbake invocation and return the outcome.
 
     Unlike ``_run_task`` this never raises ``typer.Exit``, so a caller can act
     on a failed build (it gets the exit code and run id back). The command is
     ``bitbake [-k] <t1> <t2> ...`` streamed live through ``run_shell_live``.
+
+    With ``feed_selection`` the narrowing overlay is appended to the kas
+    overlays and ``verify_narrowing`` runs first; a refusal is printed and
+    returned (exit 1, ``refusal`` set) without starting bitbake, and a pass
+    returns the release ``codename``.
     """
     if not targets:
         raise ValueError("build_targets needs at least one target")
@@ -357,13 +371,24 @@ def build_targets(
     parts += [shlex.quote(t) for t in targets]
     command = " ".join(parts)
 
+    if feed_selection is not None:
+        extra_overlays = [*extra_overlays, write_overlay(cfg, feed_selection)]
+
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=extra_overlays)
+        codename: str | None = None
+        if feed_selection is not None:
+            narrowing = verify_narrowing(kas_ctx, feed_selection)
+            if narrowing.refusal is not None:
+                persist_run_artifacts(cfg, log)
+                console.print(f"[red]{narrowing.refusal}[/]")
+                return BuildResult(exit_code=1, run_id=log.run_id, refusal=narrowing.refusal)
+            codename = narrowing.codename
         rc = run_shell_live(kas_ctx, command)
         persist_run_artifacts(cfg, log)
         if rc != 0:
             console.print(f"[red]{command} failed (exit {rc}, run {log.run_id}).[/]")
-        return BuildResult(exit_code=rc, run_id=log.run_id)
+        return BuildResult(exit_code=rc, run_id=log.run_id, codename=codename)
 
 
 @app.command()
