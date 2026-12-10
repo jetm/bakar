@@ -3,9 +3,9 @@
 Manage the local package feed: stage a finished build's RPMs, render the
 per-machine repositories, build chosen recipes and publish only their packages
 as a delta, derive the index a client reads, serve the tree over HTTP, mirror a
-published feed for offline use, import externally built RPMs, and prune what
-accumulates. Ten verbs over one
-feed root, in the same shape as `bakar prserv` - the
+published feed for offline use, import externally built RPMs, compose several
+channels into one overlay repository, and prune what accumulates. Eleven verbs
+over one feed root, in the same shape as `bakar prserv` - the
 workspace is resolved per verb via `--workspace`/`-w` or by walking up from
 the current directory.
 
@@ -16,7 +16,8 @@ bakar feed doctor [KAS_YAML] [OPTIONS]
 bakar feed sync    KAS_YAML  [OPTIONS]
 bakar feed refresh KAS_YAML --recipe RECIPE... --project DIR [OPTIONS]
 bakar feed mirror  SOURCE_URL [--target MACHINE]... [--repo PATH]... [--metadata-only] [OPTIONS]
-bakar feed import SOURCE_DIR [KAS_YAML] --release REL --channel CHAN --repo target/MACHINE-ext [--scripts DIR] [--label TEXT] [OPTIONS]
+bakar feed import SOURCE_DIR [KAS_YAML] --release REL --channel CHAN --repo target/MACHINE-ext [--scripts DIR] [--label TEXT] [--layout pooled|self-contained] [OPTIONS]
+bakar feed compose --name NAME --source CHANNEL_DIR... [--target MACHINE]... [--against URL --release REL --channel CHAN [--strict]] [OPTIONS]
 bakar feed index  [KAS_YAML] [OPTIONS]
 bakar feed serve  [KAS_YAML] [OPTIONS]
 bakar feed stop   [KAS_YAML] [OPTIONS]
@@ -41,6 +42,7 @@ destructive happens.
 | `bakar feed refresh` | Build the named recipes and publish only their packages as a delta feed |
 | `bakar feed mirror` | Copy repositories of a published feed into the local feed, or only their metadata |
 | `bakar feed import` | Import a directory of externally built RPMs into one `target/<machine>-ext` repository |
+| `bakar feed compose` | Compose several source channels into one flat overlay repository by package-name priority |
 | `bakar feed index` | Write `targets.json` from what the channel has actually rendered |
 | `bakar feed serve` | Serve the feed root over HTTP in the background |
 | `bakar feed stop` | Stop the feed's static server |
@@ -51,9 +53,9 @@ destructive happens.
 
 | Flag | Applies to | Description |
 |------|------------|-------------|
-| `--workspace`, `-w` | all ten | Workspace root; auto-detected if omitted |
-| `--release` | `sync`, `refresh`, `mirror`, `import`, `index`, `status`, `gc` | Feed release directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the release the finished build declares in its distribution codename; `2024` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it |
-| `--channel` | `sync`, `refresh`, `mirror`, `import`, `index`, `status`, `gc` | Feed channel directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the channel the finished build declares in its distribution codename; `edge` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it |
+| `--workspace`, `-w` | all eleven | Workspace root; auto-detected if omitted |
+| `--release` | `sync`, `refresh`, `mirror`, `import`, `index`, `status`, `gc` | Feed release directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the release the finished build declares in its distribution codename; `2024` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it. `compose` takes it only with `--against`, where it names the public feed's release |
+| `--channel` | `sync`, `refresh`, `mirror`, `import`, `index`, `status`, `gc` | Feed channel directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the channel the finished build declares in its distribution codename; `edge` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it. `compose` takes it only with `--against`, where it names the public feed's channel |
 | `--base-release`, `--base-channel` | `refresh` only | Release and channel of the published feed the delta is built against; each defaults to the resolved `--release` / `--channel` |
 | `--base-snapshot` | `refresh` only | Snapshot id of the published feed the delta is built against, recorded in `delta.json`; `null` when omitted. It is never read from the local synced feed |
 | `--recipe` | `refresh` only | Recipe to build and publish into the delta (repeatable, at least one required); `mc:<multiconfig>:<recipe>` names a recipe built in an alternate BitBake multiconfig ([below](#recipes-in-an-alternate-multiconfig)) |
@@ -64,13 +66,18 @@ destructive happens.
 | `--run-avocado` | `refresh` only | Run the printed `avocado unlock`, `install` and `build` commands in `--project` |
 | `--from HOST` | `refresh` only | Pull a build that `bakar build --on HOST` finished instead of building locally; needs `--run` |
 | `--run RUN_ID` | `refresh` only (with `--from`) | The run id dispatch printed as `remote run-id` |
-| `--allow-pin-mismatch` | `refresh` only (with `--from`) | Publish a remote build whose layer commits differ from the kas pins; recorded as `pin_override: true` |
+| `--allow-pin-mismatch` | `refresh` only (with `--from`) | Publish a remote build whose layer commits differ from the kas pins, or whose meta-avocado commit is judged unknown ([below](#pulling-a-remote-build---from)); recorded as `pin_override: true` |
 | `--yes`, `-y` | `refresh` only (with `--from`) | Accept a bakar version mismatch between this machine and the host |
 | `--metadata-only` | `mirror` only | Mirror repository metadata and no package files |
-| `--target` | `mirror` only | Machine name to resolve through the source's `targets.json` (repeatable) |
+| `--target` | `mirror`, `compose` | `mirror`: machine name to resolve through the source's `targets.json` (repeatable). `compose`: machine whose repositories are read from each source (repeatable); with `--against`, exactly one |
 | `--repo` | `mirror`, `import` | Repository path to mirror directly, e.g. `sdk/all` (repeatable). For `import` it is required, takes one value and must be `target/<machine>-ext` |
 | `--scripts` | `import` only | A meta-avocado scripts directory, the alternative to a kas YAML; pass exactly one of the two |
 | `--label` | `import` only | Label recorded in the repository's import marker |
+| `--layout` | `import` only | `pooled` (default) or `self-contained`; see [Layouts](#layouts) |
+| `--name` | `compose` only | Overlay name, required; the repository lands at `<feed root>-overlay/<name>` |
+| `--source` | `compose` only | Source channel directory, required and repeatable, highest priority first; only read |
+| `--against` | `compose` only | Root URL of the public feed to check the overlay against; needs `--release`, `--channel` and exactly one `--target` |
+| `--strict` | `compose` only | With `--against`, exit `1` when a package is hidden or the report was skipped |
 | `--port` | `serve`, `status`, `refresh` (with `--serve`) | Port the static server binds (default: `8080`) |
 | `--bind` | `serve`, `refresh` (with `--serve`) | Interface to bind (default: `127.0.0.1`, which keeps the feed off the network) |
 | `--keep` | `gc` | Snapshots to retain by age, minimum `1` (default: `3`) |
@@ -113,11 +120,24 @@ never syncs, and neither does `--dry-run`.
 
 ## bakar feed refresh
 
-Builds the named recipes with kas and publishes only their packages as a delta
+Builds the named recipes with kas, feed-ready, and publishes only their packages as a delta
 feed, then prints what an avocado project needs to consume it. It is the
 quick loop for a recipe under development: the full `sync` renders every
 repository a machine declares from a finished image build, while `refresh`
 renders just the packages of the recipes you named.
+
+**A local refresh builds feed-ready.** The build target is `avocado-distro`,
+narrowed to the named recipes by a kas overlay, the same build that
+`bakar build --feed-recipe` runs (see [build.md](build.md)). Because
+`avocado-distro` is one of the meta-targets that write `avocado-repo.map`, a
+build of only the leaf recipes still writes the map, and the multi-kernel merge
+it runs puts the packages of every `mc:` recipe in the primary deploy tree.
+Before building, a probe reads which entries `avocado-distro` waits on and the
+release codename. If the probe fails or the layer no longer honors the
+narrowing, the refresh refuses (the message ends with `nothing was built`),
+never falls back to an unchecked build, and leaves the previous delta in
+place. `--feed-recipe` and `--feed` cannot be combined, because a narrowed
+deploy tree would replace a feed head with a partial package set.
 
 ```bash
 bakar feed refresh meta-avocado/kas/machine/qemux86-64.yml \
@@ -142,7 +162,7 @@ The `<release>/<channel>` directory of each is wiped and rewritten on every
 refresh, so the delta always equals the last request. The ordinary feed and its
 stage root are not touched.
 
-**Pipeline.** The recipes build first; a build that fails leaves the previous
+**Pipeline.** The feed-ready build runs first; a build that fails leaves the previous
 delta untouched. Then bakar builds a filtered view of the deploy directory that
 holds only the packages of the named recipes (the repo map is kept, because the
 staging script exits when it is missing), and publishes that view head-only: the
@@ -156,6 +176,9 @@ directory also receives two files:
 | `recipe-map.json` | One entry per recipe: its RPM package names, layer (the layer repository's directory name, e.g. `meta-openembedded`), layer commit, `epoch`, `pv`, `pr`, `srcrev`, machine, release and `task_hash` |
 | `delta.json` | The base release, channel and snapshot id the delta was built against (`base.snapshot_id` is `null` unless `--base-snapshot` was given), the recipes built, the build's run id and the delta path; a refresh that pulled a remote build adds a `source` record ([below](#pulling-a-remote-build---from)) |
 
+`delta_path` in `delta.json` is informational: it records where the delta was
+written, and nothing in bakar reads it back.
+
 A recipe that was built only as `nativesdk-<recipe>` (a `BBCLASSEXTEND`
 recipe whose target form was never built) is published under its own name: with
 no pkgdata for `<recipe>`, the refresh reads the pkgdata of `nativesdk-<recipe>`,
@@ -167,12 +190,13 @@ recipe that has its own pkgdata never reads the variant.
 A recipe that an alternate BitBake multiconfig builds, such as the L4T kernel of
 a build that also carries a mainline one, is named `mc:<multiconfig>:<recipe>`,
 for example `--recipe mc:jetson-l4t:linux-noble-nvidia-tegra`. The local refresh
-passes that name to bitbake as its target. The refresh, local or `--from`, reads
-the recipe's pkgdata from `tmp-<multiconfig>`, the directory beside the
-primary `tmp` that the multiconfig files set as `TMPDIR`; the packages
-themselves come from the primary deploy tree, where the multiconfig build
-copies them. `recipe-map.json` records the bare recipe name, and `delta.json`
-lists the name as you typed it, prefix included.
+hands that name to the feed-ready build as a multi-kernel recipe. The refresh,
+local or `--from`, reads the recipe's pkgdata from `tmp-<multiconfig>`, the
+directory beside the primary `tmp` that the multiconfig files set as `TMPDIR`;
+the packages themselves come from the primary deploy tree, where the
+multi-kernel merge of the feed-ready `avocado-distro` build copies them, not
+the multiconfig build. `recipe-map.json` records the bare recipe name, and
+`delta.json` lists the name as you typed it, prefix included.
 
 Every kernel multiconfig publishes the unversioned package names `kernel`,
 `kernel-dev`, `kernel-dbg` and `kernel-vmlinux` into the one merged deploy
@@ -218,6 +242,17 @@ that pulls a remote build ([below](#pulling-a-remote-build---from)) does not run
 it: the host computes the entries itself and the local refresh reads them from
 the host's description.
 
+**Release and channel.** The pair the delta is published under comes from the
+build: the release codename the feed-ready build reports (its
+`DISTRO_CODENAME`), else the build's own testdata. A release you typed with
+`--release` that differs from the declared one is refused, because repository
+metadata stays separate per release. A channel you typed that differs from the
+declared one is kept, with a warning that consumers must name this delta's path.
+A pair you left out is taken from the build. When the build declares none and
+none was typed, the refresh publishes under the local default and prints a note
+saying so. The `--from` refresh applies the same rule to the pair its host build
+declares ([below](#pulling-a-remote-build---from)).
+
 **Guards.** Each of these refuses with exit `1` before anything is written, or
 (for the build-dependent ones) before the delta is wiped, and names the way out:
 
@@ -250,12 +285,18 @@ the host's description.
   there that this refresh did not build, so a sync from it could omit them.
   Rebuild an image or the `avocado-complete` target to rewrite the map, then
   retry.
+- `avocado-repo.map` is missing from the deploy directory. The refusal says
+  that only the `avocado-distro`, `avocado-sdk`, `avocado-complete` and
+  `avocado-feed-index` meta-targets write it, and points at
+  `bakar build <kas> --feed-recipe <recipe> --on <host>`, the feed-ready build
+  that writes it for just the named recipes. A local refresh runs that build
+  itself, so it meets this refusal only when the map is removed afterwards.
 
-The map check is shaped by one measured behavior: a build of a leaf recipe does
-not rewrite `avocado-repo.map` (it is written by meta-target recipes such as
-`avocado-complete`, not by the recipe). The refresh therefore compares the map
-only against packages that were in the deploy tree before the build; comparing
-against the packages it just built would refuse every refresh.
+The map check is shaped by one measured behavior: a build of a plain leaf recipe
+does not rewrite `avocado-repo.map` (it is written by meta-target recipes such
+as `avocado-complete`, not by the recipe). The refresh therefore compares the
+map only against packages that were in the deploy tree before the build;
+comparing against the packages it just built would refuse every refresh.
 
 The preflight that `bakar feed doctor` reports runs before the build, so a
 missing prerequisite costs seconds. With `--serve` the port is also checked
@@ -325,10 +366,16 @@ gets a hit for work the remote machine built.
 - A build directory on the host that holds an `avocado-repo.map`. The map is
   written by the meta-target recipes that inherit `avocado-repo-map` -
   `avocado-distro`, `avocado-sdk`, `avocado-complete` and `avocado-feed-index` -
-  once every package they depend on is built, so a build of only the recipe you
-  want (`--target htop`) in a fresh build directory has none and is refused.
-  Dispatch `--target avocado-distro` once into that directory first. A local
-  refresh has the same requirement.
+  so a build of only the recipe you want (`--target htop`) in a fresh build
+  directory has none and is refused. The refusal points at the feed-ready
+  build, `bakar build <kas> --feed-recipe <recipe> ... --on <host>`, which
+  writes the map for just the named recipes. A local refresh runs that same
+  build itself.
+- When the run was built feed-ready (`--feed-recipe`), it records the recipes it
+  was built for, and a refresh with `--from` refuses a recipe outside that
+  record. The refusal names the recipes the run was built for and the
+  `--feed-recipe` flags to dispatch for the missing ones. A run that was not
+  built feed-ready has no such record and is not restricted this way.
 
 ```bash
 bakar feed refresh meta-avocado/kas/machine/qemux86-64.yml \
@@ -378,15 +425,27 @@ each build layer directory on the host holds. The refresh compares those with
 the pins the local kas file declares. A layer that differs from its pin, or
 whose commit the host could not read, refuses the refresh and names the layer.
 `--allow-pin-mismatch` publishes anyway; the `source` record then carries
-`pin_override: true`. `meta-avocado` is the exception: it is the layer the feed
-delivers, so a difference there only adds a warning naming the commit the host
-built and the local checkout's head.
+`pin_override: true`.
 
-**Release and channel.** The pair comes from the build's own deploy tree. A
-`--release` or `--channel` you typed that disagrees with it is refused naming
-both; one you left out is taken from the build. The local defaults are not held
-against the build. The printed stanzas and the `--serve` URL use the pair the
-delta was published under, and the `base` in `delta.json` is the
+`meta-avocado` is the layer the feed delivers, so it is not held to a pin.
+Instead the refresh judges the commit the host built against the HEAD of the
+local meta-avocado checkout, and reports one of four verdicts:
+
+| Verdict | When | Effect |
+|---------|------|--------|
+| same | The host built the checkout's HEAD | Nothing printed |
+| snapshot | The host built a commit whose subject starts `bakar dispatch snapshot of` and whose first parent is the checkout's HEAD | A note naming both commits; publishes |
+| behind | The host built a commit (or a snapshot's first parent) that is a proper ancestor of the checkout's HEAD | A warning with the commit count the host is behind; publishes |
+| unknown | The host's commit or the checkout's HEAD cannot be read, the checkout does not contain the host's commit, or it is neither HEAD, a snapshot of it nor an ancestor of it | Refused naming both commits; publishes only with `--allow-pin-mismatch`, with a warning and `pin_override: true` |
+
+**Release and channel.** The pair comes from the build: the codename of a
+feed-ready build, else the testdata in its deploy tree. A `--release` you typed
+that disagrees with it is refused naming both, because repository metadata
+stays separate per release. A `--channel` you typed that disagrees is kept, with
+a warning that consumers must name this delta's path. A release or channel you
+left out is taken from the build, and the local defaults are not held against
+the build. The printed stanzas and the `--serve` URL use the pair the delta was
+published under, and the `base` in `delta.json` is the
 `--base-release`/`--base-channel` you typed, else that same pair.
 
 **`--yes`.** It overrides only a bakar version mismatch between the two
@@ -565,14 +624,44 @@ empty `targets.json` from `bakar feed index`, which is expected.
 repositories: it refuses a channel with a repository it did not create, so a channel that
 `sync` or `mirror` already wrote to cannot take an import.
 
-**Pooled layout.** The RPMs land in the channel's `_pkgs` pool and the repository
-points at them, as a `sync` repository does. The marker `.bakar-import.json`
-sits beside `repodata/` and records the kind, the label, the import time (UTC)
-and each RPM's file name and sha256. It never records a host path.
-
 **Re-imports and stale files.** The command prints the imported count, the newly
 pooled count and the stale metadata and pool RPM counts. It never deletes the
-stale files; `bakar feed gc` does.
+stale files; `bakar feed gc` does. A self-contained re-import rebuilds the whole
+repository, so the RPMs the new import does not list are gone with the old
+repository directory; only the pool entries a converted pooled repository used
+stay behind ([below](#layouts)).
+
+### Layouts
+
+`--layout` takes `pooled` (the default) or `self-contained`; any other value is
+refused before the feed root is created.
+
+| Layout | Where the RPMs live | Package locations in `repodata` |
+|--------|---------------------|---------------------------------|
+| `pooled` | The channel's `_pkgs` pool, shared with the rest of the channel; the repository points at them, as a `sync` repository does | `../../_pkgs/...` |
+| `self-contained` | Inside the repository directory, beside `repodata/` | A bare file name |
+
+The marker `.bakar-import.json` sits beside `repodata/` in both layouts and
+records the kind, the label, the layout, the import time (UTC) and each RPM's
+file name and sha256. It never records a host path. A marker without a `layout`
+key, written before the option existed, reads as pooled.
+
+- Only a self-contained repository is expected to work as an avocado `path:`
+  repository, because its RPMs sit flat beside `repodata/`. A pooled repository
+  holds locations that leave its directory, so a client reads it only through
+  `bakar feed serve` and a `url:` repository. The avocado install through a
+  `path:` repository has not been run yet; this is the design, not a measured
+  result.
+- A pooled import into a repository recorded as self-contained is refused,
+  naming the repository and saying to import with `--layout self-contained` or
+  to remove the repository directory first. Nothing is written.
+- A self-contained import into a pooled repository converts it. The repository
+  is built in a sibling directory and swapped in after `createrepo_c` succeeds,
+  so a failure keeps the previous package set. The pool entries the pooled
+  repository used stay in `_pkgs` and count as orphaned until
+  `bakar feed gc --confirm` removes them.
+- A self-contained import never creates, changes or removes anything under the
+  channel's `_pkgs` pool, and its result line reports `newly pooled: 0`.
 
 **Reaching the repository.** avocado disables an `-ext` repository in sdk,
 runtime and ext installs. A client therefore names the repository with an
@@ -589,6 +678,94 @@ command ends its output with a note saying so.
 bakar feed import ./external-rpms kas/qemux86-64.yml \
   --release 2024 --channel private --repo target/qemux86-64-ext --label vendor-drop
 ```
+
+## bakar feed compose
+
+`bakar feed compose --name NAME --source DIR [--source DIR]...` merges several
+source channels into one flat overlay repository that an avocado project can
+name as a `path:` repository. A feed-ready delta, an import channel and a synced
+or mirrored channel each live in their own channel directory, and avocado reads
+repositories, not channels. It takes no kas YAML and builds nothing; the feed
+root comes from `--workspace`/`-w` or the usual walk up from the current
+directory. It needs `createrepo_c` on `PATH`.
+
+```bash
+bakar feed compose --name thor \
+  --source ~/feed-delta/2026/edge \
+  --source ~/feed/2026/private \
+  --target jetson-agx-thor
+```
+
+**Sources and priority.** A source is a `<root>/<release>/<channel>` directory
+holding rpm-md repositories. `--source` is repeatable and its order is the
+priority, highest first. Priority works by package name, not by version: a name
+that an earlier source provides is taken from that source only, with every
+version it holds and from every repository of it, and a later source adds only
+names no earlier source provides. A name taken from one source while a later one
+also provides it is reported as `shadowed`, naming both. `--target MACHINE`
+(repeatable) limits what is read from each source to `sdk/all`, `sdk/<machine>`,
+`target/<machine>` and `target/<machine>-ext`; without it every repository of
+every source is read, so a channel that mixes machines fails on a same-version
+checksum clash instead of blending. A source given twice, a source inside the
+overlay root or the overlay root inside a source is refused. Sources are only
+read: compose modifies, locks and removes nothing in them, never reads their
+`snapshots/` tree, and refuses a symlink instead of following it.
+
+**The overlay.** The overlay is `<feed root>-overlay/<name>`, a sibling of the
+feed root, so it never sits inside a channel. The packages are placed flat
+beside `repodata/` by hard link, or copied when linking fails, and the metadata
+lists exactly the files present. The directory is built whole and swapped in
+after `createrepo_c` succeeds, so a failed run keeps the previous overlay.
+`.bakar-compose.json` in it records the name, the time, the sources in order and
+the source of each file; a directory at that path without the marker, or a
+symlink, is refused and left alone. Two selected files with the same file name
+and different content, and a package whose file is missing, unreadable or
+reached through a symlink, are refused before anything is written.
+
+**The snippet.** The report lines for a person (packages taken per source, each
+shadowed name, the overlay path) go to stderr. stdout carries only the avocado
+snippet, which lists the overlay before `avocado` under `distro.feeds`. Compose
+holds the lock of the overlay root (`<feed root>-overlay/.bakar-feed.lock`)
+while it writes, not the feed root's lock.
+
+```yaml
+distro:
+  feeds: [bakar-overlay-thor, avocado]
+repos:
+  bakar-overlay-thor:
+    path: /home/me/avocado-feed-overlay/thor
+```
+
+The overlay is expected to work as a `path:` repository, by design: the RPMs sit
+flat beside `repodata/` and every location is a bare file name. An avocado
+install that resolves its packages from it has not been run yet, and neither
+has the repository priority the snippet relies on. The SDK runs dnf4 (4.24 in
+`sdk:2026`), and how priority behaves through avocado is not yet observed there.
+
+**Shadow report (`--against`).** With `--against URL`, `--release`, `--channel`
+and exactly one `--target`, compose fetches only the public feed's repository
+metadata (`repomd.xml` and the primary listing, never a package) for `sdk/all`,
+`sdk/<machine>`, `target/<machine>` and `target/<machine>-ext`, over https only.
+A repository the public feed answers 404 for is skipped. It prints a `hidden:`
+line for each name whose newest overlay version is older than the public
+feed's newest. The line says the package is hidden for plain-name installs only:
+a dependency or an explicit version still reaches the public package, as
+measured with dnf4 and dnf5. The report changes neither the overlay nor the exit
+status, with one exception: with `--strict`, a hidden package, or a report that
+was skipped because the public feed could not be fetched or read, exits `1`
+after the overlay is written. Without `--strict` a skipped report only prints
+`shadow report skipped:` and the reason.
+
+`--against` reaches only the public host. A channel that exists only locally,
+such as `2026/private`, answers 404 there, so it is a source for compose and
+never a shadow target.
+
+**What it does not do.** Compose does not mint a snapshot, write `targets.json`
+or serve anything, and `bakar feed gc` and `bakar feed status` do not examine the
+overlay, which lives beside the feed root and outside what `serve` exposes. It
+does not edit the avocado project: you paste the snippet. It does not choose a
+newer version across sources, and it does not make a hidden package reachable;
+the shadow report only tells you which names are affected.
 
 ## bakar feed index
 
@@ -667,6 +844,8 @@ the delta while they run. From the last mirror-marker check through the swap it 
 `.bakar-feed.lock` of the delta root and of the delta stage root, so a
 `bakar feed mirror` aimed at either waits instead of being wiped.
 `mirror --metadata-only` writes the feed root and takes the lock like `mirror`.
+`import` takes the feed root's lock too. `compose` writes only the overlay
+root, `<feed root>-overlay`, and takes that root's `.bakar-feed.lock` instead.
 
 - `BAKAR_FEED_LOCK_TIMEOUT` is the number of seconds to wait; the default is 900.
 - On timeout the command exits 1 naming the feed and the lock file, and writes
@@ -711,6 +890,9 @@ back on every later mirror run.
 `<feed_root>-delta` and `<feed_root>-delta-stage`, described under
 "bakar feed refresh".
 
+`bakar feed compose` writes its overlay to a third sibling,
+`<feed_root>-overlay/<name>`, described under "bakar feed compose".
+
 ## Examples
 
 ```bash
@@ -735,6 +917,14 @@ bakar feed sync meta-avocado/kas/machine/qemux86-64.yml
 bakar feed refresh meta-avocado/kas/machine/qemux86-64.yml \
   --recipe htop --recipe my-app --project ~/avocado-project \
   --release 2026 --channel edge --serve --advertise 192.0.2.10
+
+# Import externally built RPMs as a repository avocado can name as a path:
+bakar feed import ./external-rpms kas/qemux86-64.yml \
+  --release 2026 --channel private --repo target/qemux86-64-ext --layout self-contained
+
+# Compose a delta and an import channel into one overlay, checked against the public feed
+bakar feed compose --name dev --source <delta channel dir> --source <import channel dir> \
+  --target qemux86-64 --against https://repo.avocadolinux.org --release 2026 --channel edge --strict
 
 # Mirror only the metadata of a published feed
 bakar feed mirror https://repo.avocadolinux.org --target qemux86-64 --metadata-only
@@ -782,6 +972,10 @@ bakar feed gc --keep 5 --confirm
   bounding pool and snapshot growth for a feed written on every build
 - [capabilities/feed-mirror.md](capabilities/feed-mirror.md) -
   populating the local feed from a published feed
-- [build.md](build.md) - `--feed`, `--feed-release`, `--feed-channel`
+- [capabilities/feed-import.md](capabilities/feed-import.md) -
+  importing externally built RPMs, in the pooled or self-contained layout
+- [capabilities/feed-compose.md](capabilities/feed-compose.md) -
+  composing source channels into one overlay repository
+- [build.md](build.md) - `--feed`, `--feed-release`, `--feed-channel`, `--feed-recipe`
 - [configuration.md](configuration.md) - `feed_dir` and `feed_shared`
 - [doctor.md](doctor.md) - the workspace-wide pre-flight checks
