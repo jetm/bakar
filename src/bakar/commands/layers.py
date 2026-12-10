@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 import tempfile
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated
 
 import typer
-from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -22,6 +20,7 @@ from bakar.commands._helpers import (
     _print_layer_hashes,
     _resolve_workspace,
     failed_capture_tail,
+    normalize_stack_dispatch,
     resolve_global_config,
 )
 from bakar.config import BSPSpec, ResolveRequest
@@ -52,23 +51,23 @@ app.add_typer(layers_app, name="layers")
 
 
 def _common_options(
-    kas_yaml: Path | None,
+    kas_yaml: str | None,
     manifest: str | None,
     workspace: Path | None,
 ) -> tuple:
-    """Validate mutual-exclusion, normalize dispatch, and resolve (family, bsp, ws, cfg)."""
-    family, bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
-    ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)
+    """Validate mutual-exclusion, split the kas stack, and resolve (family, bsp, ws, cfg, extras)."""
+    stack = normalize_stack_dispatch(kas_yaml, manifest)
+    ws = _resolve_workspace(workspace, kas_yaml=stack.kas_yaml, family=stack.family)
     cfg = resolve_global_config(
         ResolveRequest(
             workspace=ws,
-            bsp_family=family,
-            spec=BSPSpec(manifest=manifest),
-            kas_yaml=kas_yaml,
+            bsp_family=stack.family,
+            spec=BSPSpec(manifest=stack.manifest),
+            kas_yaml=stack.kas_yaml,
             user_config=_state._USER_CONFIG,
         )
     )
-    return family, bsp, ws, cfg
+    return stack.family, stack.bsp, ws, cfg, stack.extras
 
 
 # ---------------------------------------------------------------------------
@@ -122,10 +121,10 @@ def layers(
 @layers_app.command("inspect")
 def layers_inspect(
     kas_yaml: Annotated[
-        Path | None,
+        str | None,
         typer.Argument(
-            exists=False,
-            help="Optional kas YAML (BYO); resolves the workspace next to it.",
+            help="Optional kas YAML (BYO); supports colon-overlay syntax: machine.yml:overlay.yml; "
+            "resolves the workspace next to it.",
         ),
     ] = None,
     manifest: Annotated[
@@ -156,8 +155,17 @@ def layers_inspect(
     Container-backed: requires a synced workspace.
     """
     if on is not None:
-        _layers_on(on, kas_yaml, workspace, "bakar layers inspect KAS --on HOST")
-    _family, bsp, _ws, cfg = _common_options(kas_yaml, manifest, workspace)
+        from bakar.commands._query_on import run_query_on
+
+        run_query_on(
+            on,
+            name="layers inspect",
+            usage="bakar layers inspect KAS --on HOST",
+            kas_yaml=kas_yaml,
+            manifest=manifest,
+            workspace=workspace,
+        )
+    _family, bsp, _ws, cfg, extras = _common_options(kas_yaml, manifest, workspace)
 
     overlay_source = _overlay_for(bsp)
 
@@ -193,7 +201,7 @@ def layers_inspect(
     # from leaving a run entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
         kas_ctx = KasBuildContext(
-            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning([], cfg)
+            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning(extras, cfg)
         )
         capture_path = Path(runs_tmp) / "layers_inspect.txt"
         rc = step_kas.run_shell_capture(
@@ -262,10 +270,10 @@ _STATUS_VARS = [
 @layers_app.command("status")
 def layers_status(
     kas_yaml: Annotated[
-        Path | None,
+        str | None,
         typer.Argument(
-            exists=False,
-            help="Optional kas YAML (BYO); resolves the workspace next to it.",
+            help="Optional kas YAML (BYO); supports colon-overlay syntax: machine.yml:overlay.yml; "
+            "resolves the workspace next to it.",
         ),
     ] = None,
     manifest: Annotated[
@@ -295,8 +303,17 @@ def layers_status(
     Container-backed: requires a synced workspace.
     """
     if on is not None:
-        _layers_on(on, kas_yaml, workspace, "bakar layers status KAS --on HOST")
-    _family, bsp, _ws, cfg = _common_options(kas_yaml, manifest, workspace)
+        from bakar.commands._query_on import run_query_on
+
+        run_query_on(
+            on,
+            name="layers status",
+            usage="bakar layers status KAS --on HOST",
+            kas_yaml=kas_yaml,
+            manifest=manifest,
+            workspace=workspace,
+        )
+    _family, bsp, _ws, cfg, extras = _common_options(kas_yaml, manifest, workspace)
 
     overlay_source = _overlay_for(bsp)
 
@@ -305,7 +322,7 @@ def layers_status(
     # status is not a build: ephemeral run dir, capture file included.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
         kas_ctx = KasBuildContext(
-            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning([], cfg)
+            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning(extras, cfg)
         )
         # bitbake -e dumps every variable at once, so one container invocation
         # replaces the eight per-var bitbake-getvar calls (getvar takes exactly
@@ -334,18 +351,6 @@ def layers_status(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-
-
-def _layers_on(host: str, kas_yaml: Path | None, workspace: Path | None, usage: str) -> NoReturn:
-    """Run the subcommand on ``host`` and exit with its status; refusals exit 2 before anything is sent."""
-    from bakar.commands._query_on import refuse_query_on, run_delivered_query
-
-    refusal = refuse_query_on(host, kas_yaml, workspace, usage)
-    if refusal is not None:
-        console.print(f"[red]{escape(refusal)}[/]")
-        raise typer.Exit(code=2)
-    assert kas_yaml is not None  # refuse_query_on returns a refusal for None
-    raise typer.Exit(code=run_delivered_query(host, kas_yaml, sys.argv[1:]))
 
 
 def _echo_failed_capture(command: str, rc: int, capture_path: Path) -> None:

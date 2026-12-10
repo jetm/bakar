@@ -28,6 +28,7 @@ import bakar.commands.layers  # noqa: F401 - registers sub-app on app
 from bakar.cli import app
 from bakar.config import ResolveRequest, resolve
 from bakar.layers import collect_layer_hashes
+from bakar.steps.kas_build import KasBuildContext
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -242,7 +243,7 @@ def patched_layers_cli(cfg, fake_capture, *, family="nxp", bsp=_UNSET, bblayer_p
     bsp_val = MagicMock() if bsp is _UNSET else bsp
     with ExitStack() as es:
         es.enter_context(
-            patch("bakar.commands.layers._common_options", return_value=(family, bsp_val, cfg.bsp_root, cfg))
+            patch("bakar.commands.layers._common_options", return_value=(family, bsp_val, cfg.bsp_root, cfg, []))
         )
         es.enter_context(patch("bakar.commands.layers._overlay_for", return_value=MagicMock()))
         es.enter_context(patch("bakar.commands.layers.KasBuildContext"))
@@ -533,3 +534,86 @@ def test_layer_hash_table_renders_repos_and_hashes() -> None:
     assert "v2.8.0" in out
     # show_edge=False: no outer corner characters.
     assert "╭" not in out and "┏" not in out
+
+
+# ---------------------------------------------------------------------------
+# colon-joined kas stack and the report streams (inspect + status)
+# ---------------------------------------------------------------------------
+
+_VERBS = ["inspect", "status"]
+_MANIFEST = "imx-6.6.52-2.2.0.xml"
+
+
+def _empty_capture(kas_ctx, command, capture):
+    capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+    capture.stdout_path.write_text("")
+    return 0
+
+
+@pytest.fixture
+def stack_yamls(tmp_path: Path) -> tuple[Path, Path]:
+    machine = tmp_path / "machine.yml"
+    machine.write_text("header:\n  version: 14\nmachine: imx8mp-var-dart\n", encoding="utf-8")
+    overlay = tmp_path / "bringup.yml"
+    overlay.write_text("header:\n  version: 14\n", encoding="utf-8")
+    return machine, overlay
+
+
+@pytest.mark.parametrize("verb", _VERBS)
+def test_layers_stack_overlay_lands_in_extra_overlays(
+    verb: str, nxp_workspace: Path, stack_yamls: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bakar.user_config import UserConfig
+
+    machine, overlay = stack_yamls
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(ccache=False))
+
+    with (
+        patch("bakar.commands.layers.KasBuildContext", wraps=KasBuildContext) as ctx_cls,
+        patch("bakar.commands.layers.step_kas.run_shell_capture", side_effect=_empty_capture),
+    ):
+        result = runner.invoke(app, ["layers", verb, f"{machine}:{overlay}", "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 0, result.output
+    extras = ctx_cls.call_args.kwargs["extra_overlays"]
+    assert extras[0].resolve() == overlay.resolve()
+    assert any(o.name.startswith("bakar-tuning-") for o in extras[1:])
+
+
+@pytest.mark.parametrize("verb", _VERBS)
+def test_layers_stack_missing_segment_exits_2(
+    verb: str, nxp_workspace: Path, stack_yamls: tuple[Path, Path], tmp_path: Path
+) -> None:
+    machine, _overlay = stack_yamls
+    missing = tmp_path / "missing-overlay.yml"
+
+    with patch("bakar.commands.layers.step_kas.run_shell_capture", side_effect=_empty_capture) as capture:
+        result = runner.invoke(app, ["layers", verb, f"{machine}:{missing}", "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 2
+    assert "missing-overlay.yml" in " ".join(result.output.split())
+    capture.assert_not_called()
+
+
+@pytest.mark.parametrize("verb", _VERBS)
+def test_layers_text_report_is_on_stderr_and_json_on_stdout(verb: str, tmp_path: Path) -> None:
+    mock_cfg = _make_cfg_mock(tmp_path)
+    env_dump = _env_dump({"MACHINE": "imx8mp-lpddr4-evk"})
+    show_layers = "layer  path  priority\n=====\nmeta  /work/sources/poky/meta  5\n"
+
+    def fake_capture(kas_ctx, command, capture):
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text(env_dump if verb == "status" else show_layers)
+        return 0
+
+    paths = {"bblayer_paths": []} if verb == "inspect" else {}
+    with patched_layers_cli(mock_cfg, fake_capture, **paths):
+        text = runner.invoke(app, ["layers", verb])
+    with patched_layers_cli(mock_cfg, fake_capture, **paths):
+        as_json = runner.invoke(app, ["layers", verb, "--json"])
+
+    assert text.exit_code == 0, text.stderr
+    assert text.stdout == ""
+    assert text.stderr.strip() != ""
+    assert as_json.exit_code == 0, as_json.stderr
+    assert isinstance(json.loads(as_json.stdout), dict)
