@@ -14,7 +14,10 @@ from bakar.commands._app import console
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-_WAIT_TIMEOUT = 540
+# `bakar wait` has no upper bound on --timeout and the longest build seen takes
+# 2 hours, so 10800 covers it in one background wait. A foreground shell call
+# keeps the 540 bound.
+_WAIT_TIMEOUT = 10800
 
 
 def agent_mode(environ: Mapping[str, str] = os.environ) -> bool:
@@ -24,7 +27,10 @@ def agent_mode(environ: Mapping[str, str] = os.environ) -> bool:
 
 def foreground_nudge() -> list[str]:
     """One line steering a foreground build toward a detached run."""
-    return [f"hint: run with --detach, then `bakar wait <run_id> --timeout {_WAIT_TIMEOUT}` to avoid tool timeouts"]
+    return [
+        f"hint: run with --detach, then run `bakar wait <run_id> --timeout {_WAIT_TIMEOUT}`"
+        " in the background to avoid tool timeouts"
+    ]
 
 
 def after_finish(run_id: str, rc: int) -> list[str]:
