@@ -134,7 +134,9 @@ def query_kas_argument(kas_yaml: str | Path | None, manifest: str | None) -> tup
     The positional wins when typed; otherwise the ``-f`` value counts only when it
     names a kas file (``.yml`` or ``.yaml``), so ``-f imx.xml`` stays a plain option.
     """
-    from_manifest = manifest if manifest is not None and manifest.endswith((".yml", ".yaml")) else None
+    from bakar.commands._workspace import is_kas_file_name
+
+    from_manifest = manifest if is_kas_file_name(manifest) else None
     if kas_yaml is not None and from_manifest is not None:
         return kas_yaml, "choose either a positional kas YAML or --manifest, not both"
     return (kas_yaml if kas_yaml is not None else from_manifest), None

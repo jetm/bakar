@@ -499,6 +499,17 @@ def test_bitbake_argv_strips_dispatch_options_and_keeps_command_tail(checkout: P
     ]
 
 
+def test_inspect_argv_rewrites_a_kas_stack_typed_after_f(checkout: Path) -> None:
+    kas_arg = f"{checkout}/kas/machine/m.yml:{checkout}/kas/extra.yml"
+    local = ["inspect", "busybox", "-f", kas_arg, "--on", HOST]
+    assert _rewritten_argv(local, kas_arg, checkout, checkout) == [
+        "inspect",
+        "busybox",
+        "-f",
+        "kas/machine/m.yml:kas/extra.yml",
+    ]
+
+
 def test_build_argv_is_unchanged_by_the_generic_cases(checkout: Path) -> None:
     kas_arg = str(checkout / "kas" / "machine" / "m.yml")
     local = ["build", kas_arg, "--on", HOST, "-y", "-w", "/ws"]

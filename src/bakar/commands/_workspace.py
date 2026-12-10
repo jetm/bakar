@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, overload
+from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, TypeGuard, overload
 
 import typer
 
@@ -510,6 +510,11 @@ def split_kas_yaml_arg(raw: str | Path | None) -> tuple[Path | None, list[Path]]
     return resolved[0], resolved[1:]
 
 
+def is_kas_file_name(value: str | None) -> TypeGuard[str]:
+    """True when a ``-f`` value names a kas file (``.yml`` or ``.yaml``), not a BSP manifest."""
+    return value is not None and value.endswith((".yml", ".yaml"))
+
+
 def _normalize_dispatch(
     kas_yaml: Path | None,
     manifest: str | None,
@@ -532,7 +537,7 @@ def _normalize_dispatch(
     from bakar.commands._app import console
 
     # Promote -f <yaml> to the positional kas_yaml so the path flows downstream.
-    if manifest is not None and manifest.endswith((".yml", ".yaml")):
+    if is_kas_file_name(manifest):
         if kas_yaml is not None:
             console.print("[red]choose either a positional kas YAML or --manifest, not both[/]")
             raise typer.Exit(code=2)
@@ -570,7 +575,7 @@ def normalize_stack_dispatch(kas_yaml: str | Path | None, manifest: str | None) 
     ``.xml`` manifest is never promoted, so :func:`_normalize_dispatch` keeps
     its mutual-exclusion exit against a positional file.
     """
-    if manifest is not None and manifest.endswith((".yml", ".yaml")):
+    if is_kas_file_name(manifest):
         if kas_yaml is not None:
             from bakar.commands._app import console
 

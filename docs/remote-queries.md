@@ -28,7 +28,7 @@
 
 `bitbake --on` takes only `--task listtasks` because every other task builds, cleans or is interactive, and a build on a host is `bakar build --on HOST`.
 
-A stack such as `KAS:OVL` and a `-f FILE.yml` kas file are accepted by every command in the table that reads a kas configuration, with `--on` and without it.
+A stack such as `KAS:OVL` and a `-f FILE.yml` kas file are accepted by `dump`, `getvar`, `bitbake`, `inspect`, `graph`, `diffsigs`, `layers inspect`, `layers status` and `show`, with `--on` and without it. `build`, `sync` and `drift` are not among them.
 
 ## Where each answer arrives
 
@@ -90,7 +90,7 @@ Not run: the untracked-file control (deleting the unreferenced kas file and re-q
 
 Observed limits on pc2:
 
-- The stderr and stdout split in the table above was observed on pc2 for `layers inspect`, `layers status`, `show` and `graph --format dot`, and was not compared against a local run on the same checkout.
+- The stderr and stdout split in the table above is not yet re-validated on pc2 against this code. The earlier pc2 run used the previous code, and its `graph --format dot` output differed.
 
 ## See also
 
