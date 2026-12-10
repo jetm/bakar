@@ -197,6 +197,8 @@ def layers_inspect(
         layer_records.append(record)
 
     # Run bitbake-layers show-layers inside the container for authoritative data
+    # A failed capture still shows the local report, then ends with its status.
+    capture_rc = 0
     # inspect is not a build: an ephemeral run dir (capture file included) keeps it
     # from leaving a run entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
@@ -213,6 +215,7 @@ def layers_inspect(
             _merge_show_layers(capture_path.read_text(), layer_records)
         elif rc != 0:
             _echo_failed_capture("bitbake-layers show-layers", rc, capture_path)
+            capture_rc = rc
 
     # distro_codename is intentionally "" here: inspect runs without a container
     # call so DISTRO_CODENAME is not available. _check_compat_mismatch returns []
@@ -227,11 +230,13 @@ def layers_inspect(
     if output_json:
         out: dict = {"layers": layer_records, "cross_validation_warnings": cross_validation_warnings}
         typer.echo(json.dumps(out, indent=2))
+        if capture_rc:
+            raise typer.Exit(code=capture_rc)
         return
 
     if not layer_records:
         console.print("no layers found; run `bakar build` or `bakar sync` first")
-        raise typer.Exit(code=0)
+        raise typer.Exit(code=capture_rc)
 
     for rec in layer_records:
         console.print(f"[bold]{rec['name']}[/]")
@@ -249,6 +254,9 @@ def layers_inspect(
 
     for w in cross_validation_warnings:
         console.print(f"[yellow]WARN[/] {w}")
+
+    if capture_rc:
+        raise typer.Exit(code=capture_rc)
 
 
 # ---------------------------------------------------------------------------
@@ -339,6 +347,8 @@ def layers_status(
             }
         elif rc != 0:
             _echo_failed_capture("bitbake -e", rc, capture_path)
+            # No status block: every value would read as (not set) and hide the failure.
+            raise typer.Exit(code=rc)
 
     if output_json:
         summary = _build_status_summary(var_values)

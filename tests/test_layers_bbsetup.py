@@ -363,7 +363,8 @@ def test_layers_inspect_local_layer_conf(tmp_path: Path) -> None:
     ):
         result = runner.invoke(app, ["layers", "inspect"])
 
-    assert result.exit_code == 0
+    # The failed capture is the command's status; the local report still prints.
+    assert result.exit_code == 1
     assert "meta" in result.output
     assert "5" in result.output  # priority
     assert "scarthgap" in result.output  # compat
@@ -407,6 +408,71 @@ def test_layers_status_text_output(tmp_path: Path) -> None:
     assert "imx8mp-lpddr4-evk" in result.output
     assert "DISTRO" in result.output
     assert "fsl-imx-xwayland" in result.output
+
+
+def test_layers_status_failed_capture_exits_with_its_status(tmp_path: Path) -> None:
+    """A failing ``bitbake -e`` ends status with that status and prints no status block."""
+    mock_cfg = _make_cfg_mock(tmp_path)
+
+    def fake_run_shell_capture(kas_ctx, command, capture):
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text("ERROR: bitbake boom\n")
+        return 7
+
+    for args in ("status", "status --json"):
+        with patched_layers_cli(mock_cfg, fake_run_shell_capture):
+            result = runner.invoke(app, ["layers", *args.split()])
+
+        assert result.exit_code == 7
+        assert "MACHINE:" not in result.stdout
+        assert "MACHINE:" not in result.stderr
+        assert result.stdout.strip() == ""
+        assert "ERROR: bitbake boom" in result.stderr
+
+
+def test_layers_inspect_json_stays_one_document_after_a_failed_capture(tmp_path: Path) -> None:
+    mock_cfg = _make_cfg_mock(tmp_path)
+
+    def fake_run_shell_capture(kas_ctx, command, capture):
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text("ERROR: bitbake boom\n")
+        return 5
+
+    with patched_layers_cli(mock_cfg, fake_run_shell_capture, bblayer_paths=[]):
+        result = runner.invoke(app, ["layers", "inspect", "--json"])
+
+    assert result.exit_code == 5
+    assert "layers" in json.loads(result.stdout)
+    assert "ERROR: bitbake boom" in result.stderr
+
+
+def test_layers_inspect_no_layers_hint_exits_with_the_failed_status(tmp_path: Path) -> None:
+    mock_cfg = _make_cfg_mock(tmp_path)
+
+    def fake_run_shell_capture(kas_ctx, command, capture):
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text("")
+        return 4
+
+    with patched_layers_cli(mock_cfg, fake_run_shell_capture, bblayer_paths=[]):
+        result = runner.invoke(app, ["layers", "inspect"])
+
+    assert result.exit_code == 4
+    assert "no layers found" in result.output
+
+
+def test_layers_inspect_and_status_successful_capture_exit_zero(tmp_path: Path) -> None:
+    mock_cfg = _make_cfg_mock(tmp_path)
+
+    def fake_run_shell_capture(kas_ctx, command, capture):
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text(_env_dump({"MACHINE": "m"}))
+        return 0
+
+    for verb in ("inspect", "status"):
+        with patched_layers_cli(mock_cfg, fake_run_shell_capture, bblayer_paths=[]):
+            result = runner.invoke(app, ["layers", verb])
+        assert result.exit_code == 0, result.output
 
 
 def test_layers_status_json_output(tmp_path: Path) -> None:

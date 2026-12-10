@@ -92,6 +92,18 @@ def test_host_status_is_the_exit_status(
 
 
 @pytest.mark.parametrize("verb", _VERBS)
+def test_host_status_of_one_passes_through_unchanged(
+    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    host_run.outcome = avocado_dispatch.QueryOutcome(kind="ran", rc=1, stderr="bitbake -e failed (exit 1).\n")
+
+    result = _invoke(runner, monkeypatch, verb, str(host_run.kas_yaml), "--on", "pc2")
+
+    assert result.exit_code == 1
+    assert result.stderr == "bitbake -e failed (exit 1).\n"
+
+
+@pytest.mark.parametrize("verb", _VERBS)
 def test_workspace_option_is_refused(
     runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, verb: str
 ) -> None:
@@ -170,6 +182,7 @@ def test_a_failed_local_capture_shows_bitbakes_own_text(runner: CliRunner, nxp_w
 
     assert "ERROR: bitbake boom" in result.output
     assert "failed (exit 1)" in result.output
+    assert result.exit_code == 1
 
 
 @pytest.mark.parametrize("verb", _VERBS)
