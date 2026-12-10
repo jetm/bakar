@@ -155,7 +155,9 @@ def judge_delivered(facts: DeliveredFacts) -> DeliveredVerdict:
             f"the host built meta-avocado {base[:12]}, "
             f"{facts.behind} commit(s) behind the local checkout at {head[:12]}",
         )
+    # Present locally but not an ancestor of HEAD: the host is ahead of the checkout or history
+    # diverged. The checkout cannot vouch for what was built, so this still refuses.
     return DeliveredVerdict(
         "unknown",
-        f"the host built meta-avocado {observed[:12]}, which the local checkout at {head[:12]} does not contain",
+        f"the host built meta-avocado {observed[:12]}, which is not an ancestor of the local checkout at {head[:12]}",
     )

@@ -160,6 +160,9 @@ def _find_repositories(channel_dir: Path) -> list[Path]:
             child = here / name
             if _is_link(child) and (child / _REPODATA / _REPOMD).exists():
                 raise ComposeError(f"repository {child} is a symlink; refusing to follow it")
+            if name == _REPODATA and _is_link(child):
+                # os.walk does not descend into it, so it would be skipped without a word.
+                raise ComposeError(f"repository {here}: {child} is a symlink; refusing to follow it")
             kept.append(name)
         dirnames[:] = kept
         if here.name == _REPODATA and _REPOMD in filenames:
@@ -250,7 +253,7 @@ def read_source(channel_dir: Path, machines: Iterable[str] = ()) -> list[SourceP
         repos += 1
         for entry in primary_entries(repo_dir, repo):
             path = _package_path(channel_dir, entry, repo)
-            key = (entry.name, entry.version, entry.release, entry.arch)
+            key = (entry.name, entry.epoch, entry.version, entry.release, entry.arch)
             package = SourcePackage(
                 name=entry.name,
                 epoch=entry.epoch,

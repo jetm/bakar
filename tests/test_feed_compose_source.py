@@ -117,6 +117,23 @@ def test_symlinked_repository_raises(tmp_path: Path) -> None:
         read_source(channel)
 
 
+def test_symlinked_repodata_raises_instead_of_being_skipped(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    write_repo(elsewhere, "r", [Pkg(name="out")])
+    channel = tmp_path / "channel"
+    write_repo(channel, "sdk/all", [Pkg(name="in")])
+    (channel / "target" / "m1").mkdir(parents=True)
+    (channel / "target" / "m1" / "repodata").symlink_to(elsewhere / "r" / "repodata")
+    with pytest.raises(ComposeError, match=r"repodata.*symlink"):
+        read_source(channel)
+
+
+def test_packages_differing_only_in_epoch_are_distinct(tmp_path: Path) -> None:
+    write_repo(tmp_path, "target/m1", [Pkg(name="e", epoch="1", content=b"one")])
+    write_repo(tmp_path, "target/m2", [Pkg(name="e", epoch="0", content=b"zero")])
+    assert sorted(p.epoch for p in read_source(tmp_path)) == ["0", "1"]
+
+
 @pytest.mark.parametrize(
     ("href", "base"),
     [

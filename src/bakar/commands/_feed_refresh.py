@@ -228,6 +228,10 @@ def resolve_publish_pair(
     metadata stays separate per release. A requested channel that differs from a
     declared one is kept with a warning, since consumers must name the delta path.
     """
+    for what, value in (("release", requested_release), ("channel", requested_channel)):
+        # Both become directory names under the delta root; the remote path applies the same rule.
+        if value is not None and (value in {"", ".", ".."} or any(c in value for c in "/\\\0")):
+            raise RefreshFailedError(f"requested {what} {value!r} is not a single directory name; nothing was built")
     declared = f"{declared_release or '-'}/{declared_channel or '-'}"
     if requested_release is not None and declared_release and requested_release != declared_release:
         raise RefreshFailedError(

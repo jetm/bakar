@@ -30,6 +30,14 @@ def test_nothing_requested_uses_declared() -> None:
     assert resolve_publish_pair("r1", "stable", None, None) == ("r1", "stable", ())
 
 
+@pytest.mark.parametrize("value", ["", ".", "..", "../x", "a/b", "a\\b", "a\0b"])
+@pytest.mark.parametrize("which", ["release", "channel"])
+def test_requested_values_must_be_single_directory_names(which: str, value: str) -> None:
+    release, channel = (value, None) if which == "release" else (None, value)
+    with pytest.raises(RefreshFailedError, match=rf"requested {which} .* single directory name"):
+        resolve_publish_pair(None, None, release, channel)
+
+
 def test_nothing_declared_uses_requested_then_none() -> None:
     assert resolve_publish_pair(None, None, "r2", "dev") == ("r2", "dev", ())
     assert resolve_publish_pair(None, None, None, None) == (None, None, ())

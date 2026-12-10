@@ -191,6 +191,14 @@ def test_delivered_not_present_is_unknown_even_when_equal() -> None:
     assert v.message == (f"the host built meta-avocado {A[:12]}, which the local checkout at {A[:12]} does not contain")
 
 
+def test_present_commit_that_is_not_an_ancestor_is_not_called_missing() -> None:
+    # The host is ahead of the checkout (or history diverged): the commit exists locally.
+    v = judge_delivered(_facts(observed=B, local_head=A, behind=None))
+    assert v.kind == "unknown"
+    assert "does not contain" not in v.message
+    assert f"not an ancestor of the local checkout at {A[:12]}" in v.message
+
+
 def test_delivered_snapshot_of_head() -> None:
     v = judge_delivered(_facts(observed=B, snapshot=True, first_parent=A, behind=0))
     assert v.kind == "snapshot"

@@ -436,7 +436,7 @@ local meta-avocado checkout, and reports one of four verdicts:
 | same | The host built the checkout's HEAD | Nothing printed |
 | snapshot | The host built a commit whose subject starts `bakar dispatch snapshot of` and whose first parent is the checkout's HEAD | A note naming both commits; publishes |
 | behind | The host built a commit (or a snapshot's first parent) that is a proper ancestor of the checkout's HEAD | A warning with the commit count the host is behind; publishes |
-| unknown | The host's commit or the checkout's HEAD cannot be read, the checkout does not contain the host's commit, or it is neither HEAD, a snapshot of it nor an ancestor of it | Refused naming both commits; publishes only with `--allow-pin-mismatch`, with a warning and `pin_override: true` |
+| unknown | The host's commit or the checkout's HEAD cannot be read, the checkout does not have the host's commit, or it has it but it is neither HEAD, a snapshot of it nor an ancestor of it (the host is ahead of the checkout, or history diverged) | Refused naming both commits; publishes only with `--allow-pin-mismatch`, with a warning and `pin_override: true` |
 
 **Release and channel.** The pair comes from the build: the codename of a
 feed-ready build, else the testdata in its deploy tree. A `--release` you typed
