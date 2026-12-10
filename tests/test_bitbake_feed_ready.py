@@ -144,3 +144,73 @@ def test_passing_run_ends_with_zero(nxp_workspace: Path) -> None:
     assert rec["event"] == "run_end"
     assert rec["exit_code"] == 0
     assert wait_code == 0
+
+
+def _passing_verify():
+    return patch("bakar.commands.bitbake.verify_narrowing", return_value=NarrowingResult(None, "scarthgap"))
+
+
+def _events(run_id: str, workspace: Path) -> list[dict]:
+    import json
+
+    runs = [p for p in workspace.rglob(run_id) if (p / "events.jsonl").is_file()]
+    assert len(runs) == 1
+    return [json.loads(line) for line in (runs[0] / "events.jsonl").read_text().splitlines() if line.strip()]
+
+
+def test_refusing_pair_check_never_starts_bitbake_and_fails_the_step(nxp_workspace: Path) -> None:
+    live = MagicMock(return_value=0)
+    seen: list[str] = []
+
+    def refuse(codename: str) -> str:
+        seen.append(codename)
+        return "publish pair refused: wrynose"
+
+    with (
+        patch("bakar.commands.bitbake.run_shell_live", live),
+        _passing_verify(),
+        patch("bakar.commands.bitbake.persist_run_artifacts") as persist,
+    ):
+        result = _build(nxp_workspace, feed_selection=_SELECTION, pair_check=refuse)
+
+    live.assert_not_called()
+    persist.assert_called_once()
+    assert seen == ["scarthgap"]
+    assert result.exit_code == 1
+    assert result.refusal == "publish pair refused: wrynose"
+    events = [e for e in _events(result.run_id, nxp_workspace) if e.get("step") == "feed_ready"]
+    assert [e["event"] for e in events].count("step_fail") == 1
+    fail = next(e for e in events if e["event"] == "step_fail")
+    assert fail["reason"] == "publish pair refused"
+    assert fail["error"] == "publish pair refused: wrynose"
+    rec, wait_code = _terminal(result.run_id, nxp_workspace)
+    assert rec["exit_code"] == 1
+    assert wait_code == 1
+
+
+def test_passing_pair_check_starts_bitbake(nxp_workspace: Path) -> None:
+    calls: list[dict] = []
+    with (
+        patch("bakar.commands.bitbake.run_shell_live", _live(calls)),
+        _passing_verify(),
+        patch("bakar.commands.bitbake.persist_run_artifacts"),
+    ):
+        result = _build(nxp_workspace, feed_selection=_SELECTION, pair_check=lambda codename: None)
+
+    assert len(calls) == 1
+    assert result.exit_code == 0
+    assert result.refusal is None
+    assert result.codename == "scarthgap"
+
+
+def test_pair_check_is_not_called_after_a_narrowing_refusal(nxp_workspace: Path) -> None:
+    check = MagicMock(return_value=None)
+    with (
+        patch("bakar.commands.bitbake.run_shell_live", MagicMock(return_value=0)),
+        patch("bakar.commands.bitbake.verify_narrowing", return_value=NarrowingResult("probe failed", None)),
+        patch("bakar.commands.bitbake.persist_run_artifacts"),
+    ):
+        result = _build(nxp_workspace, feed_selection=_SELECTION, pair_check=check)
+
+    check.assert_not_called()
+    assert result.refusal == "probe failed"

@@ -356,6 +356,7 @@ def build_targets(
     workspace: Path | None = None,
     kas_yaml: str | None = None,
     feed_selection: FeedSelection | None = None,
+    pair_check: Callable[[str], str | None] | None = None,
 ) -> BuildResult:
     """Build several targets in one bitbake invocation and return the outcome.
 
@@ -366,7 +367,9 @@ def build_targets(
     With ``feed_selection`` the narrowing overlay is appended to the kas
     overlays and ``verify_narrowing`` runs first; a refusal is printed and
     returned (exit 1, ``refusal`` set) without starting bitbake, and a pass
-    returns the release ``codename``.
+    returns the release ``codename``. ``pair_check`` receives that codename after
+    a passing probe and returns a refusal message or None; a message is handled
+    like a narrowing refusal.
     """
     if not targets:
         raise ValueError("build_targets needs at least one target")
@@ -393,6 +396,14 @@ def build_targets(
                 log.exit_status = 1
                 return BuildResult(exit_code=1, run_id=log.run_id, refusal=narrowing.refusal)
             codename = narrowing.codename
+            if pair_check is not None and codename is not None:
+                pair_refusal = pair_check(codename)
+                if pair_refusal is not None:
+                    log.step_fail("feed_ready", reason="publish pair refused", error=pair_refusal)
+                    persist_run_artifacts(cfg, log)
+                    console.print(f"[red]{pair_refusal}[/]")
+                    log.exit_status = 1
+                    return BuildResult(exit_code=1, run_id=log.run_id, refusal=pair_refusal)
         rc = run_shell_live(kas_ctx, command)
         persist_run_artifacts(cfg, log)
         if rc != 0:
