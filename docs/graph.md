@@ -5,7 +5,7 @@ Analyze a recipe's BitBake dependency graph and report structured insights.
 ## Synopsis
 
 ```text
-bakar graph <recipe> [kas_yaml] [OPTIONS]
+bakar graph <recipe> [KAS_YAML[:OVERLAY...]] [OPTIONS]
 ```
 
 ## Description
@@ -71,8 +71,17 @@ fixed in-container build dir maps back to the host across NXP, TI, and bbsetup.
 | `--depth` | | Bound transitive dependency expansion to N levels |
 | `--on` | | Run the analysis on this host over ssh against a delivered snapshot of your kas files. See [Running on a build host](#running-on-a-build-host) |
 
-The positional `kas_yaml` selects the workspace for BYO/bbsetup families; NXP
+The positional `KAS_YAML` selects the workspace for BYO/bbsetup families; NXP
 and TI workspaces dispatch via the `-f` manifest instead.
+
+A colon-joined stack (`FILE.yml:OVERLAY.yml`) applies each overlay after the first
+file and before bakar's tuning overlays, as `bakar dump` and `bakar getvar` do. A
+segment that does not exist exits 2 and names it. `-f FILE.yml[:OVERLAY...]` is the
+same as the positional; typing both exits 2.
+
+The text report goes to stderr as a diagnostic. `--format dot` and `--format json`
+write to stdout, and the dot output carries only the graph: kas startup lines stay
+on stderr.
 
 ## --format
 
@@ -167,6 +176,10 @@ bakar graph busybox my-project.yml --on pc2 --format json | jq .blast_radius
   missing bakar on the host, or one with a different base version, is a
   failed preflight (exit 2); a build of the same version with a different
   content hash prints a warning and continues.
+- **Typing the stack.** The stack is typed as for `bakar getvar --on`. An untracked
+  overlay named in it is delivered. The kas file may be typed positionally or as
+  `-f FILE.yml`. `--manifest=FILE.yml` and `-fFILE.yml` are refused (exit 2) with one
+  line naming the accepted forms.
 - **Refusals (exit 2).** `-w` with `--on`, a missing kas file, and a kas file that
   is not a meta-avocado machine file.
 - **Side effects on the host.** Each snapshot leaves a ref

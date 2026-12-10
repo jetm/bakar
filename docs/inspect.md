@@ -5,10 +5,18 @@ Print a deep per-recipe inspection report by combining two bitbake calls inside 
 ## Synopsis
 
 ```text
-bakar inspect <recipe> [KAS_YAML] [OPTIONS]
+bakar inspect <recipe> [KAS_YAML[:OVERLAY...]] [OPTIONS]
 ```
 
 The optional `KAS_YAML` positional selects a BYO/bbsetup workspace (the workspace is resolved next to it); omit it for an nxp/ti workspace dispatched via `--manifest`.
+
+A colon-joined stack (`FILE.yml:OVERLAY.yml`) applies each overlay after the first
+file and before bakar's tuning overlays, as `bakar dump` and `bakar getvar` do. A
+segment that does not exist exits 2 and names it. `-f FILE.yml[:OVERLAY...]` is the
+same as the positional; typing both exits 2.
+
+`inspect` writes the text report to stderr as a diagnostic. `--json` writes the
+JSON document to stdout.
 
 ## Description
 
@@ -137,6 +145,10 @@ bakar inspect busybox my-project.yml --on pc2 --json | jq .identity
   missing bakar on the host, or one with a different base version, is a
   failed preflight (exit 2); a build of the same version with a different
   content hash prints a warning and continues.
+- **Typing the stack.** The stack is typed as for `bakar getvar --on`. An untracked
+  overlay named in it is delivered. The kas file may be typed positionally or as
+  `-f FILE.yml`. `--manifest=FILE.yml` and `-fFILE.yml` are refused (exit 2) with one
+  line naming the accepted forms.
 - **Refusals (exit 2).** `-w` with `--on`, a missing kas file, and a kas file that
   is not a meta-avocado machine file.
 - **Side effects on the host.** Each snapshot leaves a ref

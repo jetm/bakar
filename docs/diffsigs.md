@@ -5,8 +5,15 @@ Show why a task missed sstate and rebuilt by comparing the current and prior tas
 ## Synopsis
 
 ```text
-bakar diffsigs RECIPE TASK [KAS_YAML] [OPTIONS]
+bakar diffsigs RECIPE TASK [KAS_YAML[:OVERLAY...]] [OPTIONS]
 ```
+
+A colon-joined stack (`FILE.yml:OVERLAY.yml`) applies each overlay after the first
+file and before bakar's tuning overlays, as `bakar dump` and `bakar getvar` do. A
+segment that does not exist exits 2 and names it. `-f FILE.yml[:OVERLAY...]` is the
+same as the positional; typing both exits 2.
+
+The text report (structured summary or `--raw`) goes to stderr as a diagnostic.
 
 ## How it works
 
@@ -108,6 +115,10 @@ bakar diffsigs busybox do_compile meta-avocado/kas/machine/qemux86-64.yml --on p
   unchanged. A missing bakar on the host, or one with a different base version,
   is a failed preflight (exit 2); a build of the same version with a different
   content hash prints a warning and continues.
+- **Typing the stack.** The stack is typed as for `bakar getvar --on`. An untracked
+  overlay named in it is delivered. The kas file may be typed positionally or as
+  `-f FILE.yml`. `--manifest=FILE.yml` and `-fFILE.yml` are refused (exit 2) with one
+  line naming the accepted forms.
 - **Refusals (exit 2).** `-w` with `--on`, no `KAS_YAML` (the message shows
   `bakar diffsigs RECIPE TASK KAS --on HOST`), a kas file that does not exist,
   and a kas file that is not a meta-avocado machine file are refused.
