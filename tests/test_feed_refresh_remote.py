@@ -20,6 +20,7 @@ from bakar.commands._feed_refresh import RefreshFailedError, RefreshRefusedError
 from bakar.commands._feed_refresh_remote import RemotePlan, plan_remote_refresh, run_refresh_remote
 from bakar.feed_delta import RecipeEntry
 from bakar.feed_describe import BuildDescription, DescribedFile, LayerCommit
+from bakar.feed_pins import DeliveredVerdict
 from bakar.steps.remote_dispatch import CaptureTimedOut
 from bakar.steps.remote_pull import PullRefused
 from tests._feed_world import World, make_rpm
@@ -79,7 +80,7 @@ def _plan(desc: BuildDescription | None = None, **over: Any) -> RemotePlan:
         "release": None,
         "channel": None,
         "declared_pins": {"meta-x": {"commit": PIN}},
-        "local_head": DELIVERED,
+        "delivered": DeliveredVerdict("same", ""),
         "allow_pin_mismatch": False,
     }
     args.update(over)
@@ -231,30 +232,91 @@ def test_override_does_not_bypass_live_build() -> None:
     assert "still live" in msg
 
 
-def test_delivered_commit_differs_from_local_head_warns_naming_both() -> None:
-    plan = _plan(local_head=OTHER)
-    assert len(plan.warnings) == 1
-    assert DELIVERED in plan.warnings[0]
-    assert OTHER in plan.warnings[0]
+SAME = DeliveredVerdict("same", "")
+SNAPSHOT = DeliveredVerdict("snapshot", "the host built a dispatch snapshot")
+BEHIND = DeliveredVerdict("behind", "the host built meta-avocado, 2 commit(s) behind")
+UNKNOWN = DeliveredVerdict("unknown", "the host built meta-avocado dddd, which the local checkout does not contain")
 
 
-def test_delivered_commit_equal_to_local_head_no_warning() -> None:
-    assert _plan(local_head=DELIVERED).warnings == ()
+def test_same_verdict_adds_nothing() -> None:
+    plan = _plan(delivered=SAME)
+    assert plan.warnings == ()
+    assert plan.notes == ()
 
 
-def test_local_head_none_no_warning() -> None:
-    assert _plan(local_head=None).warnings == ()
+def test_snapshot_verdict_adds_a_note_not_a_warning() -> None:
+    plan = _plan(delivered=SNAPSHOT)
+    assert plan.warnings == ()
+    assert plan.notes == (SNAPSHOT.message,)
 
 
-def test_delivered_none_no_warning() -> None:
-    desc = _desc(layers=(LayerCommit("meta-x", PIN),))
-    assert _plan(desc, local_head=OTHER).warnings == ()
+def test_behind_verdict_adds_a_warning() -> None:
+    plan = _plan(delivered=BEHIND)
+    assert plan.warnings == (BEHIND.message,)
+    assert plan.notes == ()
 
 
-def test_description_warnings_carried_through_before_commit_warning() -> None:
-    plan = _plan(_desc(warnings=("two layers provide hello",)), local_head=OTHER)
-    assert plan.warnings[0] == "two layers provide hello"
-    assert len(plan.warnings) == 2
+def test_unknown_verdict_refuses_with_the_message_and_the_override_flag() -> None:
+    msg = _refusal(delivered=UNKNOWN)
+    assert UNKNOWN.message in msg
+    assert "; pass --allow-pin-mismatch to publish it anyway" in msg
+
+
+def test_unknown_verdict_with_override_warns_and_records_pin_override() -> None:
+    plan = _plan(delivered=UNKNOWN, allow_pin_mismatch=True)
+    assert plan.pin_override_used is True
+    assert plan.warnings == (UNKNOWN.message,)
+
+
+def test_description_warnings_carried_through_before_verdict_warning() -> None:
+    plan = _plan(_desc(warnings=("two layers provide hello",)), delivered=BEHIND)
+    assert plan.warnings == ("two layers provide hello", BEHIND.message)
+
+
+def _git(repo: Path, *args: str) -> str:
+    out = subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return out.stdout.strip()
+
+
+def _commit(repo: Path, name: str, message: str) -> str:
+    (repo / name).write_text(name)
+    _git(repo, "add", name)
+    _git(repo, "commit", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def test_delivered_facts_on_a_real_repo(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    base = _commit(repo, "a", "base")
+    head = _commit(repo, "b", "next")
+    tree = _git(repo, "rev-parse", f"{head}^{{tree}}")
+    snap = _git(repo, "commit-tree", tree, "-p", base, "-m", "bakar dispatch snapshot of /src")
+
+    same = remote_mod._delivered_facts(repo, head, head)
+    assert same.present and not same.snapshot and same.behind is None
+
+    behind = remote_mod._delivered_facts(repo, base, head)
+    assert behind.present and not behind.snapshot
+    assert behind.behind == 1
+
+    snapshot = remote_mod._delivered_facts(repo, snap, head)
+    assert snapshot.snapshot is True
+    assert snapshot.first_parent == base
+    assert snapshot.behind == 1
+
+    absent = remote_mod._delivered_facts(repo, "e" * 40, head)
+    assert absent.present is False
+    assert absent.snapshot is False
+    assert absent.behind is None
+
+    assert remote_mod._delivered_facts(repo, None, head).present is False
 
 
 # ---------------------------------------------------------------------------
@@ -465,18 +527,61 @@ def test_override_records_pin_override_and_observed_commits(world: World, host: 
     assert source["observed_layers"] == {"meta-avocado": DELIVERED, "meta-x": OTHER}
 
 
-def test_delivered_commit_differing_from_local_head_warns_and_publishes(
+def _git_stub(monkeypatch: pytest.MonkeyPatch, *, subject: str = "x", behind: int | None = None) -> None:
+    """Answer the git probes of _delivered_facts for a checkout whose HEAD is OTHER."""
+
+    def fake(argv: list[str], **_k: Any) -> Any:
+        verb = argv[3]
+        if verb == "rev-parse":
+            return SimpleNamespace(returncode=0, stdout=f"{OTHER}\n")
+        if verb == "log":
+            return SimpleNamespace(returncode=0, stdout=f"{subject}\n")
+        if verb == "merge-base":
+            return SimpleNamespace(returncode=0 if behind is not None else 1, stdout="")
+        if verb == "rev-list":
+            return SimpleNamespace(returncode=0, stdout=f"{behind}\n")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(remote_mod, "run_git", fake)
+
+
+def test_delivered_commit_behind_local_head_warns_and_publishes(
     world: World, host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(remote_mod, "run_git", lambda argv, **_k: SimpleNamespace(returncode=0, stdout=f"{OTHER}\n"))
+    _git_stub(monkeypatch, behind=3)
     result = _go(world, host)
-    assert result.warnings == (f"the host built meta-avocado {DELIVERED} but the local checkout is at {OTHER}",)
+    assert len(result.warnings) == 1
+    assert "3 commit(s) behind" in result.warnings[0]
     assert _delta_files(world)
 
 
-def test_unreadable_local_head_gives_no_warning(world: World, host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dispatch_snapshot_of_local_head_publishes_with_a_note_and_no_warning(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git_stub(monkeypatch, subject="bakar dispatch snapshot of /x")
+    result = _go(world, host)
+    assert result.warnings == ()
+    assert len(result.notes) == 1
+    assert "dispatch snapshot" in result.notes[0]
+
+
+def test_unreadable_git_refuses_unknown_and_publishes_nothing(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(remote_mod, "run_git", lambda argv, **_k: None)
-    assert _go(world, host).warnings == ()
+    with pytest.raises(RefreshFailedError, match=r"--allow-pin-mismatch"):
+        _go(world, host)
+    assert not _delta_files(world)
+
+
+def test_unknown_delivered_commit_override_publishes_and_records_pin_override(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(remote_mod, "run_git", lambda argv, **_k: None)
+    result = _go(world, host, allow_pin_mismatch=True)
+    assert len(result.warnings) == 1
+    chan = feed.channel_root(world.req.delta_root, release="2026", channel="edge")
+    assert json.loads((chan / feed_delta.DELTA_NAME).read_text())["source"]["pin_override"] is True
 
 
 def test_declared_pair_replaces_the_request_pair(world: World, host: Host) -> None:

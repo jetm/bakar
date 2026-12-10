@@ -44,6 +44,7 @@ RELEASE = "2026"
 CHANNEL = "edge"
 RPM = "rpm/core2_64/htop-1.0-r0.1.core2_64.rpm"
 OTHER_COMMIT = "d" * 40
+DELIVERED_COMMIT = "b" * 40
 TAIL = "the previous delta is untouched"
 
 type Mutate = Callable[[feed_describe.BuildDescription], feed_describe.BuildDescription]
@@ -86,7 +87,10 @@ class FakeHost:
         monkeypatch.setattr(remote_mod, "preflight_or_report", lambda _host, *, assume_yes: True)
         monkeypatch.setattr(remote_mod, "meta_avocado_checkout", lambda _y: tmp / "checkout")
         monkeypatch.setattr(remote_mod.kas_pins, "probe_pins", lambda _y, _c: (RELEASE, self.declared))
-        monkeypatch.setattr(remote_mod, "run_git", lambda argv, **_k: None)
+        # Every git probe answers DELIVERED_COMMIT, so the host built exactly the local meta-avocado HEAD.
+        monkeypatch.setattr(
+            remote_mod, "run_git", lambda argv, **_k: subprocess.CompletedProcess(argv, 0, f"{DELIVERED_COMMIT}\n", "")
+        )
         monkeypatch.setattr(
             layers, "collect_layer_hashes", lambda _cfg: [layers.LayerHash(repo="m", short_hash="abc", branch="")]
         )
@@ -141,6 +145,9 @@ class FakeHost:
             recipes = tuple(argv[i + 1] for i, a in enumerate(argv) if a == "--recipe")
             deps = dataclasses.replace(self.build.deps(), lock_probe=self.build.probe)
             desc = describe.describe_build(argv[3], recipes, deps=deps)
+            desc = dataclasses.replace(
+                desc, layers=(*desc.layers, feed_describe.LayerCommit("meta-avocado", DELIVERED_COMMIT))
+            )
             if self.mutate is not None:
                 desc = self.mutate(desc)
             return subprocess.CompletedProcess(argv, 0, stdout=feed_describe.encode(desc) + "\n", stderr="")
@@ -237,7 +244,7 @@ def test_finished_run_publishes_only_the_named_recipes(fake: FakeHost) -> None:
     assert source["host"] == HOST
     assert source["run_id"] == RUN_ID
     assert source["pin_override"] is False
-    assert source["observed_layers"] == {"meta-x": fake.pin, "meta-oe": None}
+    assert source["observed_layers"] == {"meta-x": fake.pin, "meta-oe": None, "meta-avocado": DELIVERED_COMMIT}
     # The overlay stanzas and the three avocado commands are on stdout; no project file moved.
     assert result.stdout == (
         "repos:\n"
@@ -360,7 +367,7 @@ def test_pin_mismatch_is_refused_then_published_with_the_override(fake: FakeHost
     assert allowed.exit_code == 0, allowed.output
     delta = json.loads((fake.channel_dir() / feed_delta.DELTA_NAME).read_text())
     assert delta["source"]["pin_override"] is True
-    assert delta["source"]["observed_layers"] == {"meta-x": fake.pin, "meta-oe": None}
+    assert delta["source"]["observed_layers"] == {"meta-x": fake.pin, "meta-oe": None, "meta-avocado": DELIVERED_COMMIT}
     assert [p.name for p in fake.channel_dir().rglob("*.rpm")] == ["htop-1.0-r0.1.core2_64.rpm"]
 
 

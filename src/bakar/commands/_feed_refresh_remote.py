@@ -38,7 +38,14 @@ from bakar.commands._feed_refresh import (
     split_multiconfig,
 )
 from bakar.feed_describe import LayerCommit
-from bakar.feed_pins import compare_pins, describe_refusal
+from bakar.feed_pins import (
+    DELIVERED_REPO,
+    DeliveredFacts,
+    DeliveredVerdict,
+    compare_pins,
+    describe_refusal,
+    judge_delivered,
+)
 from bakar.gitutil import run_git
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_pins, remote_dispatch
@@ -69,6 +76,7 @@ class RemotePlan:
     observed_layers: Mapping[str, str | None]
     pin_override_used: bool
     warnings: tuple[str, ...]
+    notes: tuple[str, ...] = ()
 
 
 def _refuse(message: str) -> RefreshFailedError:
@@ -106,7 +114,7 @@ def plan_remote_refresh(
     release: str | None,
     channel: str | None,
     declared_pins: Mapping[str, object],
-    local_head: str | None,
+    delivered: DeliveredVerdict,
     allow_pin_mismatch: bool,
 ) -> RemotePlan:
     """Return the plan for publishing ``desc``, or raise ``RefreshFailedError``."""
@@ -139,15 +147,25 @@ def plan_remote_refresh(
             f"Pass {OVERRIDE_FLAG} to publish it anyway"
         )
     warnings = [*desc.warnings, *pair_warnings]
-    if local_head is not None and report.delivered is not None and report.delivered != local_head:
-        warnings.append(f"the host built meta-avocado {report.delivered} but the local checkout is at {local_head}")
+    notes: list[str] = []
+    delivered_overridden = False
+    if delivered.kind == "snapshot":
+        notes.append(delivered.message)
+    elif delivered.kind == "behind":
+        warnings.append(delivered.message)
+    elif delivered.kind == "unknown":
+        if not allow_pin_mismatch:
+            raise _refuse(f"{delivered.message}; pass {OVERRIDE_FLAG} to publish it anyway")
+        delivered_overridden = True
+        warnings.append(delivered.message)
     return RemotePlan(
         release=pair_release,
         channel=pair_channel,
         entries=tuple(chosen),
         observed_layers=report.observed,
-        pin_override_used=bool(report.refusals),
+        pin_override_used=bool(report.refusals) or delivered_overridden,
         warnings=tuple(warnings),
+        notes=tuple(notes),
     )
 
 
@@ -188,6 +206,43 @@ def _local_head(checkout: Path) -> str | None:
     out = run_git(["git", "-C", str(checkout), "rev-parse", "HEAD"])
     head = out.stdout.strip() if out is not None and out.returncode == 0 else ""
     return head or None
+
+
+_SNAPSHOT_SUBJECT = "bakar dispatch snapshot of"
+
+
+def _git_out(checkout: Path, *args: str) -> str | None:
+    out = run_git(["git", "-C", str(checkout), *args])
+    if out is None or out.returncode != 0:
+        return None
+    return out.stdout.strip()
+
+
+def _delivered_facts(checkout: Path, observed: str | None, local_head: str | None) -> DeliveredFacts:
+    """Read what the local checkout knows about the commit the host built; an unreadable fact stays unknown."""
+    unknown = DeliveredFacts(observed, local_head, present=False, first_parent=None, snapshot=False, behind=None)
+    if observed is None or local_head is None:
+        return unknown
+    probe = run_git(["git", "-C", str(checkout), "cat-file", "-e", f"{observed}^{{commit}}"])
+    if probe is None or probe.returncode != 0:
+        return unknown
+    subject = _git_out(checkout, "log", "-1", "--format=%s", observed)
+    snapshot = subject is not None and subject.startswith(_SNAPSHOT_SUBJECT)
+    first_parent = _git_out(checkout, "rev-parse", f"{observed}^1") or None
+    base = first_parent if snapshot else observed
+    behind = None
+    if base is not None and base != local_head:
+        ancestor = run_git(["git", "-C", str(checkout), "merge-base", "--is-ancestor", base, local_head])
+        if ancestor is not None and ancestor.returncode == 0:
+            count = _git_out(checkout, "rev-list", "--count", f"{base}..{local_head}")
+            behind = int(count) if count is not None and count.isdigit() else None
+    return DeliveredFacts(
+        observed, local_head, present=True, first_parent=first_parent, snapshot=snapshot, behind=behind
+    )
+
+
+def _observed_delivered(desc: BuildDescription) -> str | None:
+    return next((layer.commit for layer in desc.layers if layer.repo == DELIVERED_REPO), None)
 
 
 def _declared_pins(kas_yaml: Path, checkout: Path) -> Mapping[str, object]:
@@ -250,7 +305,7 @@ def run_refresh_remote(
             release=requested_release,
             channel=requested_channel,
             declared_pins=declared,
-            local_head=_local_head(checkout),
+            delivered=judge_delivered(_delivered_facts(checkout, _observed_delivered(desc), _local_head(checkout))),
             allow_pin_mismatch=allow_pin_mismatch,
         )
         req = dataclasses.replace(
@@ -300,6 +355,7 @@ def run_refresh_remote(
         sync=sync,
         entries=list(plan.entries),
         warnings=plan.warnings,
+        notes=plan.notes,
         release=req.release,
         channel=req.channel,
     )
