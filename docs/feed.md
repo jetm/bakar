@@ -136,8 +136,10 @@ Before building, a probe reads which entries `avocado-distro` waits on and the
 release codename. If the probe fails or the layer no longer honors the
 narrowing, the refresh refuses (the message ends with `nothing was built`),
 never falls back to an unchecked build, and leaves the previous delta in
-place. `--feed-recipe` and `--feed` cannot be combined, because a narrowed
-deploy tree would replace a feed head with a partial package set.
+place. A multiconfig name in `--feed-recipe mc:<name>:<recipe>` cannot start
+with a digit and is refused. `--feed-recipe` and `--feed` cannot be combined,
+because a narrowed deploy tree would replace a feed head with a partial package
+set.
 
 ```bash
 bakar feed refresh meta-avocado/kas/machine/qemux86-64.yml \
@@ -444,8 +446,11 @@ that disagrees with it is refused naming both, because repository metadata
 stays separate per release. A `--channel` you typed that disagrees is kept, with
 a warning that consumers must name this delta's path. A release or channel you
 left out is taken from the build, and the local defaults are not held against
-the build. The printed stanzas and the `--serve` URL use the pair the delta was
-published under, and the `base` in `delta.json` is the
+the build. When the run records no usable codename (null or empty) and you typed
+neither `--release` nor `--channel`, the refresh is refused naming both options;
+type them to publish. A pair taken from the codename has its provenance printed
+as a note, not a warning. The printed stanzas and the `--serve` URL use the pair
+the delta was published under, and the `base` in `delta.json` is the
 `--base-release`/`--base-channel` you typed, else that same pair.
 
 **`--yes`.** It overrides only a bakar version mismatch between the two
@@ -524,7 +529,9 @@ copied immediately before `repomd.xml`, never after.
 **Confinement.** The mirror writes only inside the target repository directory
 or the channel's shared `_pkgs` pool - never outside the channel root, however a
 source's metadata names a file. A location outside those two places is refused
-before any request is made for that repository.
+before any request is made for that repository. A source `repomd.xml` that
+declares an XML entity or a document type is refused the same way: the run
+aborts with an error naming the repository and nothing is written.
 
 **Ownership.** A repository this run did not create is never overwritten: if
 the local repository already carries a `repomd.xml` or a snapshot pointer with
@@ -657,6 +664,10 @@ key, written before the option existed, reads as pooled.
 - The import source must already be a repository (`repodata/repomd.xml`). A
   directory of bare RPMs is refused with `cannot read repodata/repomd.xml`; run
   `createrepo_c` on it first.
+- A `repomd.xml` that declares an XML entity or a document type is refused,
+  naming the repository, and the command exits 1 with nothing written. Import
+  places packages without following symlinks and refuses an entry that is not a
+  regular file.
 - A pooled import into a repository recorded as self-contained is refused,
   naming the repository and saying to import with `--layout self-contained` or
   to remove the repository directory first. Nothing is written.
@@ -714,7 +725,12 @@ every source is read, so a channel that mixes machines fails on a same-version
 checksum clash instead of blending. A source given twice, a source inside the
 overlay root or the overlay root inside a source is refused. Sources are only
 read: compose modifies, locks and removes nothing in them, never reads their
-`snapshots/` tree, and refuses a symlink instead of following it.
+`snapshots/` tree, and refuses a symlink instead of following it. A targeted
+run (`--target`) checks only the directories it reads for symlinks (`sdk/all`,
+`sdk/<machine>`, `target/<machine>` and `target/<machine>-ext`), so a symlink
+elsewhere in the channel does not stop it. A `repomd.xml` that declares an XML
+entity or a document type is refused as the command's ordinary refusal, naming
+the repository.
 
 **The overlay.** The overlay is `<feed root>-overlay/<name>`, a sibling of the
 feed root, so it never sits inside a channel. The packages are placed flat
@@ -725,7 +741,10 @@ after `createrepo_c` succeeds, so a failed run keeps the previous overlay.
 the source of each file; a directory at that path without the marker, or a
 symlink, is refused and left alone. Two selected files with the same file name
 and different content, and a package whose file is missing, unreadable or
-reached through a symlink, are refused before anything is written.
+reached through a symlink, are refused before anything is written. Packages are
+placed without following symlinks, and an entry that is not a regular file is
+refused. An interrupted `createrepo_c` is killed with its process group and
+leaves no `.new` directory behind.
 
 **The snippet.** The report lines for a person (packages taken per source, each
 shadowed name, the overlay path) go to stderr. stdout carries only the avocado
@@ -765,9 +784,11 @@ newest overlay version is older than the public feed's newest. The line says a
 plain-name install takes the overlay's older version, so the newer public
 package is hidden, for plain-name installs only: a dependency or an explicit
 version still reaches the public package, as measured with dnf4 and dnf5. It
-then prints a `local only:` line for each name the public feed does not have and
-one `shadow report:` line with the overlay, public, hidden and local-only
-counts. The report changes neither the overlay nor the exit
+then prints a `local only:` line for each name the public feed does not have, at
+most 20 of them; further names are summarized by one `local only: and N more not
+listed` line, and the `shadow report:` line, which carries the overlay, public,
+hidden and local-only counts, keeps the exact total. The report changes neither
+the overlay nor the exit
 status, with one exception: with `--strict`, a hidden package, or a report that
 was skipped because the public feed could not be fetched or read, exits `1`
 after the overlay is written. Without `--strict` a skipped report only prints
