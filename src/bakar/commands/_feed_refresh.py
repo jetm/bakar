@@ -212,6 +212,36 @@ class RefreshResult:
     # The pair the delta was published under; a remote refresh takes it from the build.
     release: str | None = None
     channel: str | None = None
+    notes: tuple[str, ...] = ()
+
+
+def resolve_publish_pair(
+    declared_release: str | None,
+    declared_channel: str | None,
+    requested_release: str | None,
+    requested_channel: str | None,
+) -> tuple[str | None, str | None, tuple[str, ...]]:
+    """Pick the (release, channel) a delta is published under, plus any warnings.
+
+    A requested release that differs from a declared one is refused: repository
+    metadata stays separate per release. A requested channel that differs from a
+    declared one is kept with a warning, since consumers must name the delta path.
+    """
+    declared = f"{declared_release or '-'}/{declared_channel or '-'}"
+    if requested_release is not None and declared_release and requested_release != declared_release:
+        raise RefreshFailedError(
+            f"requested release {requested_release} but the build declares {declared}; "
+            "repository metadata stays separate per release; the previous delta is untouched"
+        )
+    warnings: tuple[str, ...] = ()
+    if requested_channel is not None and declared_channel and requested_channel != declared_channel:
+        warnings = (
+            f"requested channel {requested_channel} but the build declares {declared}; "
+            "consumers must name this delta's path",
+        )
+    release = requested_release if requested_release is not None else declared_release
+    channel = requested_channel if requested_channel is not None else declared_channel
+    return release or None, channel or None, warnings
 
 
 _LAYER_DIRS = ("layers", "sources")
