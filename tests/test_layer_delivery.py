@@ -472,6 +472,23 @@ def test_is_kas_config_survives_odd_files(tmp_path: Path) -> None:
     assert not is_kas_config(fifo)
 
 
+def test_a_non_utf8_file_name_does_not_break_the_snapshot(tmp_path: Path) -> None:
+    # `git status -z` prints a path unquoted, so a Latin-1 name reaches the listing as raw bytes.
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+    name = os.fsdecode(b"caf\xe9.txt")
+    (repo / name).write_text("x\n")
+
+    preview = snapshot_preview(repo, cap_mb=10)
+    sha, is_snap = snapshot_commit(repo, cap_mb=10)
+
+    assert preview.dirty
+    assert name in preview.untracked
+    assert is_snap
+    assert sha != _git(repo, "rev-parse", "HEAD")
+    assert not snapshot_preview(repo, cap_mb=10, held_back=[name]).dirty
+
+
 def test_held_back_kas_files_lists_unincluded_kas_only(tmp_path: Path) -> None:
     (tmp_path / "a.yml").write_text(_KAS)
     (tmp_path / "b.yml").write_text(_KAS)

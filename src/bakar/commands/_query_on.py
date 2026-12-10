@@ -51,9 +51,10 @@ def _typed_kas_arg(kas_arg: str | Path, command: Sequence[str]) -> str:
 def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str]) -> int:
     """Run ``command`` (the typed arguments after the program name) on ``host``; return the exit status.
 
-    Refusals and preflight failures return 2, a transport failure or timeout
-    returns 2 after one line naming the host, the host command's own status is
-    returned otherwise. Never raises ``typer.Exit``.
+    Argument refusals and preflight failures return 2, a transport failure or
+    timeout returns 2 after one line naming the host, a refusal while delivering
+    the snapshot returns the delivery's own status (1), and the host command's
+    own status is returned otherwise. Never raises ``typer.Exit``.
     """
     from bakar import config as config_mod
     from bakar.bsp_detect import is_meta_avocado_yaml, meta_avocado_checkout, meta_avocado_worktree

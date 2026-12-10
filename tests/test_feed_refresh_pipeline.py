@@ -1381,30 +1381,34 @@ def test_probe_codename_wins_over_stale_testdata(world: World) -> None:
     assert world.run().release == "2027"
 
 
-@pytest.mark.parametrize("codename", [None, ""])
-def test_an_unusable_codename_is_refused_without_reading_testdata(world: World, codename: str | None) -> None:
+def test_an_unusable_codename_is_refused_before_bitbake_without_reading_testdata(world: World) -> None:
+    # parse_probe reports an unusable DISTRO_CODENAME as None, so None is what reaches pair_check.
     world.recipe("htop")
     _declare(world, "2025/stable")
-    world.codename = codename
+    world.codename = None
 
     with pytest.raises(refresh.RefreshFailedError, match=r"--release and --channel.*previous delta is untouched"):
         world.run()
 
+    assert world.bitbake_runs == 0
     assert not world.req.delta_root.exists()
 
 
-@pytest.mark.parametrize("typed", [{"requested_release": "2027"}, {"requested_channel": "stable"}])
-@pytest.mark.parametrize("codename", [None, ""])
+@pytest.mark.parametrize(
+    ("typed", "missing"),
+    [({"requested_release": "2027"}, "--channel"), ({"requested_channel": "stable"}, "--release")],
+)
 def test_one_typed_option_is_not_enough_for_an_unusable_codename(
-    world: World, typed: dict[str, str], codename: str | None
+    world: World, typed: dict[str, str], missing: str
 ) -> None:
     world.recipe("htop")
     _declare(world, "2025/other")  # leftover test data must not fill the missing half
-    world.codename = codename
+    world.codename = None
 
-    with pytest.raises(refresh.RefreshFailedError, match=r"previous delta is untouched"):
+    with pytest.raises(refresh.RefreshFailedError, match=rf"request one with {missing}.*previous delta is untouched"):
         world.run(**typed)  # ty: ignore[invalid-argument-type]
 
+    assert world.bitbake_runs == 0
     assert not world.req.delta_root.exists()
 
 

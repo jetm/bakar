@@ -155,3 +155,18 @@ def test_local_run_leaves_no_run_directory_or_capture_file(runner: CliRunner, nx
     assert [d for r in runs for d in r.iterdir()] == []
     assert not list(nxp_workspace.rglob("layers_inspect.txt"))
     assert not list(nxp_workspace.rglob("layers_status_env.txt"))
+
+
+@pytest.mark.parametrize("verb", _VERBS)
+def test_a_failed_local_capture_shows_bitbakes_own_text(runner: CliRunner, nxp_workspace: Path, verb: str) -> None:
+    # The capture file goes away with the ephemeral run directory, so the text must reach the terminal.
+    fake = make_fake_run_shell_capture([("ERROR: bitbake boom\n", 1)], [])
+
+    with patch("bakar.steps.kas_build.run_shell_capture", fake):
+        result = runner.invoke(
+            app,
+            ["layers", verb, "--manifest", "imx-6.6.52-2.2.0.xml", "--workspace", str(nxp_workspace)],
+        )
+
+    assert "ERROR: bitbake boom" in result.output
+    assert "failed (exit 1)" in result.output

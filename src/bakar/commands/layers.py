@@ -202,6 +202,8 @@ def layers_inspect(
         )
         if rc == 0 and capture_path.is_file():
             _merge_show_layers(capture_path.read_text(), layer_records)
+        elif rc != 0:
+            _echo_failed_capture("bitbake-layers show-layers", rc, capture_path)
 
     # distro_codename is intentionally "" here: inspect runs without a container
     # call so DISTRO_CODENAME is not available. _check_compat_mismatch returns []
@@ -317,6 +319,8 @@ def layers_status(
             var_values = {
                 var: value for var, value in parse_env_vars(capture_path.read_text(), _STATUS_VARS).items() if value
             }
+        elif rc != 0:
+            _echo_failed_capture("bitbake -e", rc, capture_path)
 
     if output_json:
         summary = _build_status_summary(var_values)
@@ -341,6 +345,14 @@ def _layers_on(host: str, kas_yaml: Path | None, workspace: Path | None, usage: 
         raise typer.Exit(code=2)
     assert kas_yaml is not None  # refuse_query_on returns a refusal for None
     raise typer.Exit(code=run_delivered_query(host, kas_yaml, sys.argv[1:]))
+
+
+def _echo_failed_capture(command: str, rc: int, capture_path: Path) -> None:
+    """Say why a capture failed; its file is removed with the ephemeral run directory."""
+    console.print(f"[red]{command} failed (exit {rc}).[/]")
+    text = capture_path.read_text(errors="replace") if capture_path.is_file() else ""
+    if text.strip():
+        console.print(text, markup=False, highlight=False)
 
 
 def _detect_provides(layer_path: Path) -> str:

@@ -24,7 +24,8 @@ A registry lookup is bounded at 30 s. A delivered snapshot query runs in one syn
 
 ## Exit status
 
-- Exit 2 when the command is refused, the host is unreachable, the transport fails or times out, or the host's bakar is missing or of a different base version. The line names the host or the refusal reason, and nothing starts locally.
+- Exit 2 when an argument is refused, the host is unreachable, the transport fails or times out, or the host's bakar is missing or of a different base version. The line names the host or the refusal reason, and nothing starts locally.
+- Exit 1 when the snapshot cannot be delivered: untracked key material, the untracked-size cap, a failed workspace check or blocked pins. The line names the reason.
 - Otherwise the exit status is the host command's own, passed through, so a clean `drift` is 0 and a drifted one is 1 exactly as locally.
 - A same-version host with a different content hash prints a warning and continues.
 

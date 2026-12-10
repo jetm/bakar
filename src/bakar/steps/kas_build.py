@@ -2399,24 +2399,30 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
         else:
             log.warn(f"{step}: {reason}")
 
+    def refused(reason: str) -> int:
+        # A caller that owns the step's events logs the one failed step itself, so it needs the cause, not a bare 1.
+        if not emit:
+            raise RuntimeError(reason)
+        return 1
+
     if emit:
         log.step_start(step, command=command, stdout_path=str(stdout_path), host_mode=cfg.host_mode)
 
     refusal = cache_mount_refusal(cfg)
     if refusal is not None:
         step_fail(refusal, exit_code=1)
-        return 1
+        return refused(refusal)
 
     try:
         lock_outcome = clear_stale_bitbake_locks(cfg)
     except LockHeldByPeerError as exc:
         step_fail(peer_lock_reason(exc), exit_code=1)
-        return 1
+        return refused(peer_lock_reason(exc))
     for removed_path in lock_outcome.removed:
         log.warn(f"removed stale bitbake lock: {neutralize(removed_path)} (owning process was gone)")
     if lock_outcome.refusal is not None:
         step_fail(_lock_refusal_message(lock_outcome.refusal), exit_code=1)
-        return 1
+        return refused(_lock_refusal_message(lock_outcome.refusal))
 
     kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
     exe = "kas" if cfg.host_mode else "kas-container"
@@ -2491,7 +2497,7 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
                 raise
     except LockHeldByPeerError as exc:
         step_fail(peer_lock_reason(exc), exit_code=1)
-        return 1
+        return refused(peer_lock_reason(exc))
     except OSError as exc:
         step_fail(f"unexpected {type(exc).__name__}: {neutralize(exc)}", exit_code=1)
         raise

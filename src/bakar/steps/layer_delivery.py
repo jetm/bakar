@@ -147,11 +147,17 @@ def held_back_kas_files(checkout: Path, untracked: Iterable[str], included: Coll
     ]
 
 
-def _has_carried_changes(status_z: str, held_back: frozenset[str]) -> bool:
-    """Whether a ``status --porcelain -z`` listing holds anything besides held-back untracked files."""
-    for entry in status_z.split("\0"):
-        if not entry:
+def _has_carried_changes(status_z: bytes, held_back: frozenset[str]) -> bool:
+    """Whether a ``status --porcelain -z`` listing holds anything besides held-back untracked files.
+
+    The listing is bytes: ``-z`` stops git quoting a path, so a name that is not
+    valid UTF-8 reaches us raw and is compared in the same fsdecoded form as
+    ``snapshot_untracked_paths``.
+    """
+    for raw in status_z.split(b"\0"):
+        if not raw:
             continue
+        entry = os.fsdecode(raw)
         if entry.startswith("?? ") and entry[3:] in held_back:
             continue
         return True
@@ -177,7 +183,7 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
     """
     head = _git(checkout, "rev-parse", "HEAD").stdout.strip()
     held = frozenset(held_back)
-    status = _git(checkout, "status", "--porcelain", "-z", "--untracked-files=all").stdout
+    status = _git(checkout, "status", "--porcelain", "-z", "--untracked-files=all", text=False).stdout
     if not _has_carried_changes(status, held):
         return SnapshotPreview(head=head, dirty=False, untracked=[])
 

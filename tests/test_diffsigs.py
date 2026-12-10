@@ -165,6 +165,8 @@ def test_printdiff_failure_stops_before_diffsigs(runner: _CliRunner, nxp_workspa
     # Only the printdiff call was issued.
     assert len(calls) == 1
     assert "printdiff" in calls[0]["command"]
+    # The capture lives in an ephemeral run directory, so the failure must carry bitbake's own text.
+    assert "bitbake parse error" in result.output
 
 
 @pytest.mark.unit

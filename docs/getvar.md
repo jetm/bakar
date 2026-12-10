@@ -260,10 +260,12 @@ bakar getvar IMAGE_INSTALL --on pc2 --json
   is stopped: the host command may keep running and keep holding the shared build
   lock until it ends.
 - **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
-  the host. Otherwise the exit status is the host command's own, passed through
+  the host. A refusal while delivering the snapshot (untracked key material, the
+  untracked-size cap, a failed workspace check, blocked pins) exits 1 and names
+  its reason. Otherwise the exit status is the host command's own, passed through
   unchanged. A missing bakar on the host, or one with a different base version,
-  is a refusal (exit 2); a build of the same version with a different content
-  hash prints a warning and continues.
+  is a failed preflight (exit 2); a build of the same version with a different
+  content hash prints a warning and continues.
 - **Refusals (exit 2).** `-w` with `--on`, a kas file that does not exist, and a
   kas file that is not a meta-avocado machine file are refused.
 - **Side effects on the host.** Each snapshot leaves a ref

@@ -1065,8 +1065,9 @@ def run_refresh(
         deploy = feed_ops.deploy_dir(req.cfg)
         before = _rpm_snapshot(deploy)
 
-        def pair_check(codename: str) -> str | None:
+        def pair_check(codename: str | None) -> str | None:
             # Runs inside build_targets' open RunLogger, so check_no_live_build would refuse this very run.
+            # A build with no usable codename arrives as None: the rule then needs both options typed.
             declared = feed_consolidate.release_channel_of(codename)
             refusal = feed_consolidate.publish_pair_refusal(*declared, requested_release, requested_channel)
             if refusal is not None:
@@ -1123,12 +1124,12 @@ def run_refresh(
             ) from exc
         guarded = (req.release, req.channel)
         from_codename = feed_consolidate.release_channel_of(result.codename)
-        if not result.codename and (requested_release is None or requested_channel is None):
-            # The build was feed-ready, so image test data may be left from an older full build; do not read it.
-            raise RefreshFailedError(
-                "the build recorded no usable DISTRO_CODENAME, so it names no release or channel; "
-                "pass both --release and --channel; the previous delta is untouched"
-            )
+        if not result.codename:
+            # pair_check refused this before bitbake started; kept as a backstop for a builder that skips it. The
+            # build was feed-ready, so image test data may be left from an older full build; do not read it.
+            backstop = feed_consolidate.publish_pair_refusal(None, None, requested_release, requested_channel)
+            if backstop is not None:
+                raise RefreshFailedError(f"{backstop}; the previous delta is untouched")
         declared_release, declared_channel = (
             from_codename
             if from_codename[0] is not None or not result.codename

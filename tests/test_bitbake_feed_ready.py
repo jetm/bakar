@@ -203,6 +203,29 @@ def test_passing_pair_check_starts_bitbake(nxp_workspace: Path) -> None:
     assert result.codename == "scarthgap"
 
 
+def test_pair_check_runs_and_can_refuse_when_the_probe_reports_no_usable_codename(nxp_workspace: Path) -> None:
+    # parse_probe reports an unusable DISTRO_CODENAME as None; that must not skip the check.
+    live = MagicMock(return_value=0)
+    seen: list[str | None] = []
+
+    def refuse(codename: str | None) -> str:
+        seen.append(codename)
+        return "the build declares no release and channel; request one with --release and --channel"
+
+    with (
+        patch("bakar.commands.bitbake.run_shell_live", live),
+        patch("bakar.commands.bitbake.verify_narrowing", return_value=NarrowingResult(None, None)),
+        patch("bakar.commands.bitbake.persist_run_artifacts"),
+    ):
+        result = _build(nxp_workspace, feed_selection=_SELECTION, pair_check=refuse)
+
+    live.assert_not_called()
+    assert seen == [None]
+    assert result.exit_code == 1
+    assert result.refusal is not None
+    assert result.refusal.startswith("the build declares no release and channel")
+
+
 def test_pair_check_is_not_called_after_a_narrowing_refusal(nxp_workspace: Path) -> None:
     check = MagicMock(return_value=None)
     with (

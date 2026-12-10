@@ -1003,3 +1003,17 @@ def test_included_files_skip_a_missing_file(tmp_path: Path) -> None:
     result = kas_pins.included_kas_files([kas_yaml, ghost], checkout)
 
     assert result == [kas_yaml.resolve()]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [b"stamp: 2026-02-30\n", b"name: caf\xe9\n"],
+    ids=["invalid-date", "not-utf8"],
+)
+def test_an_unreadable_overlay_is_left_to_kas_to_report(tmp_path: Path, payload: bytes) -> None:
+    # Overlays are parsed locally on every delivery now; a file kas would reject must not raise here.
+    checkout, kas_yaml = _layout(tmp_path)
+    overlay = checkout / "kas" / "overlay.yml"
+    overlay.write_bytes(payload)
+
+    assert kas_pins.included_kas_files([kas_yaml, overlay], checkout) == [kas_yaml.resolve(), overlay.resolve()]

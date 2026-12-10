@@ -129,11 +129,14 @@ bakar inspect busybox my-project.yml --on pc2 --json | jq .identity
   ssh failure, ends the command. When the bound is hit only the local ssh client
   is stopped: the host command may keep running and keep holding the shared build
   lock until it ends.
-- **Exit codes.** A refusal, a failed preflight, or an unreachable host (ssh
-  error or timeout, which names the host) exits 2. Otherwise the exit status is
-  the host command's own, passed through unchanged. A missing bakar on the host,
-  or one with a different base version, is a refusal (exit 2); a build of the
-  same version with a different content hash prints a warning and continues.
+- **Exit codes.** An argument refusal, a failed preflight, or an unreachable
+  host (ssh error or timeout, which names the host) exits 2. A refusal while
+  delivering the snapshot (untracked key material, the untracked-size cap, a
+  failed workspace check, blocked pins) exits 1 and names its reason. Otherwise
+  the exit status is the host command's own, passed through unchanged. A
+  missing bakar on the host, or one with a different base version, is a
+  failed preflight (exit 2); a build of the same version with a different
+  content hash prints a warning and continues.
 - **Refusals (exit 2).** `-w` with `--on`, a missing kas file, and a kas file that
   is not a meta-avocado machine file.
 - **Side effects on the host.** Each snapshot leaves a ref

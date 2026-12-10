@@ -223,7 +223,14 @@ class _FakePopen:
         return self.returncode
 
 
-def _real_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, code: int = 0, hang: bool = False):
+def _real_probe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    code: int = 0,
+    hang: bool = False,
+    cache_refusal: str | None = None,
+):
     """Run verify_narrowing with the real run_shell_capture and a real RunLogger."""
     from contextlib import nullcontext
 
@@ -231,7 +238,7 @@ def _real_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, code: int = 
     from bakar.steps import kas_build
 
     cfg: Any = SimpleNamespace(host_mode=True, bsp_root=tmp_path, workspace=tmp_path)
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg: None)
+    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg: cache_refusal)
     monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: SimpleNamespace(removed=[], refusal=None))
     monkeypatch.setattr(kas_build, "_build_kas_arg", lambda *_a, **_k: "kas.yml")
     monkeypatch.setattr(kas_build, "_ccache_args", lambda *_a, **_k: [])
@@ -280,6 +287,25 @@ def test_failed_probe_leaves_one_failed_feed_ready_step(
     report = triage.analyse(run_dir, tmp_path)
     assert report.failing_step == "feed_ready"
     assert report.fail_reason == reported["error"] == fails[0]["error"]
+
+
+def test_a_refusal_before_the_probe_starts_keeps_its_cause_in_the_failed_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bakar import triage
+    from bakar.commands import status
+
+    cause = "cache mount /srv/sstate is unresponsive"
+    res, run_dir = _real_probe(tmp_path, monkeypatch, cache_refusal=cause)
+    assert res.refusal is not None
+    assert cause in res.refusal
+    fails = _step_events(run_dir, "step_fail")
+    assert [e["step"] for e in fails] == ["feed_ready"]
+    assert cause in fails[0]["error"]
+    reported = status._event_failure(run_dir)
+    assert reported is not None
+    assert cause in str(reported["error"])
+    assert cause in str(triage.analyse(run_dir, tmp_path).fail_reason)
 
 
 def test_passing_probe_logs_one_step_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

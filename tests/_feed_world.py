@@ -172,7 +172,7 @@ class World:
             hook()
         self.feed_selections.append(kw.get("feed_selection"))
         pair_check = kw.get("pair_check")
-        if pair_check is not None and self.codename is not None and self.refusal is None:
+        if pair_check is not None and self.refusal is None:
             pair_refusal = pair_check(self.codename)
             if pair_refusal is not None:
                 return SimpleNamespace(exit_code=1, run_id="run-1", codename=None, refusal=pair_refusal)

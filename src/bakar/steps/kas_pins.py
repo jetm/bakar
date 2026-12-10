@@ -64,8 +64,9 @@ def _include_targets(path: Path, checkout: Path) -> tuple[list[Path], list[str]]
     """Return the include files ``path`` names inside ``checkout`` and the foreign repos it names."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except OSError, yaml.YAMLError:
-        # kas reads the same file and reports the problem in its own words.
+    except OSError, UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError:
+        # kas reads the same file and reports the problem in its own words. ValueError is what
+        # yaml.safe_load raises for a scalar that looks like a date but is not one (2026-02-30).
         return [], []
     header = data.get("header") if isinstance(data, dict) else None
     includes = header.get("includes") if isinstance(header, dict) else None

@@ -216,6 +216,10 @@ def diffsigs(
                 f"[red]bitbake -S printdiff {recipe} failed (exit {rc_printdiff}).[/]\n"
                 "Check that the workspace is synced and the recipe name is correct."
             )
+            # The capture is removed with the ephemeral run directory, so its text is the only record.
+            printdiff_text = printdiff_out.read_text(errors="replace") if printdiff_out.exists() else ""
+            if printdiff_text.strip():
+                console.print(printdiff_text, markup=False, highlight=False)
             raise typer.Exit(code=rc_printdiff)
 
         # Step 2: render the per-variable differences between sigdata files.
