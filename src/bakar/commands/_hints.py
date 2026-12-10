@@ -13,6 +13,7 @@ from bakar.commands._app import console
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
+    from typing import Any
 
 # `bakar wait` has no upper bound on --timeout and the longest build seen takes
 # 2 hours, so 10800 covers it in one background wait. A foreground shell call
@@ -33,11 +34,31 @@ def foreground_nudge() -> list[str]:
     ]
 
 
-def after_finish(run_id: str, rc: int) -> list[str]:
+def after_finish(run_id: str, rc: int, on: str | None = None) -> list[str]:
     """Follow-up for a finished run: triage a failure, report a success."""
+    suffix = f" --on {on}" if on else ""
     if rc != 0:
-        return [f"hint: next: `bakar triage {run_id} --json`"]
-    return [f"hint: next: `bakar report {run_id} --json`"]
+        return [f"hint: next: `bakar triage {run_id}{suffix} --json`"]
+    return [f"hint: next: `bakar report {run_id}{suffix} --json`"]
+
+
+def after_failed_record(record: Mapping[str, Any], on: str | None = None) -> list[str]:
+    """Follow-up for a run record read as failed: triage a task failure, stop short for stop and doctor."""
+    if record.get("state") != "failed":
+        return []
+    step = (record.get("failure") or {}).get("step")
+    if step == "stopped":
+        return ["hint: stopped on purpose by `bakar stop`: report it; do not triage or relaunch unless asked"]
+    if step == "doctor":
+        suffix = f" --on {on}" if on else ""
+        return [
+            "hint: the pre-flight checks refused this build: clear the check named in failure.error,"
+            f" then launch again (`bakar ps{suffix} --json` finds a build holding the lock)"
+        ]
+    run_id = record.get("run_id")
+    if run_id:
+        return after_finish(str(run_id), 1, on)
+    return []
 
 
 def after_detach(handle: str, run_id: str | None, on: str | None = None) -> list[str]:

@@ -26,7 +26,16 @@ def test_hints_share_the_app_console() -> None:
 
 def test_hints_never_reach_stdout(streams: tuple[io.StringIO, io.StringIO]) -> None:
     out, err = streams
-    _hints.emit(_hints.foreground_nudge() + _hints.after_finish("r1", 1) + _hints.after_detach("h", "r1"))
+    failed = {"state": "failed", "run_id": "r1", "failure": {"step": "build", "error": "boom"}}
+    _hints.emit(
+        _hints.foreground_nudge()
+        + _hints.after_finish("r1", 1)
+        + _hints.after_finish("r1", 0, "pc3")
+        + _hints.after_detach("h", "r1")
+        + _hints.after_failed_record(failed, "pc3")
+        + _hints.after_failed_record({"state": "failed", "failure": {"step": "stopped"}})
+        + _hints.after_failed_record({"state": "failed", "failure": {"step": "doctor"}}, "pc3")
+    )
     assert out.getvalue() == ""
     assert "--detach" in err.getvalue()
 
@@ -99,3 +108,65 @@ def test_after_detach_wait_line_stays_off_stdout(streams: tuple[io.StringIO, io.
     _hints.emit(_hints.after_detach("R", "r1", on="pc3"))
     assert out.getvalue() == ""
     assert "background" in err.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("rc", "on", "expected"),
+    [
+        (1, None, "hint: next: `bakar triage r1 --json`"),
+        (1, "pc3", "hint: next: `bakar triage r1 --on pc3 --json`"),
+        (0, None, "hint: next: `bakar report r1 --json`"),
+        (0, "pc3", "hint: next: `bakar report r1 --on pc3 --json`"),
+    ],
+)
+def test_after_finish_on_suffix(rc: int, on: str | None, expected: str) -> None:
+    assert _hints.after_finish("r1", rc, on) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("on", "expected"),
+    [
+        (None, "hint: next: `bakar triage r1 --json`"),
+        ("pc3", "hint: next: `bakar triage r1 --on pc3 --json`"),
+    ],
+)
+def test_after_failed_record_task_failure(on: str | None, expected: str) -> None:
+    record = {"state": "failed", "run_id": "r1", "failure": {"step": "do_compile", "error": "SECRET-ERR"}}
+    lines = _hints.after_failed_record(record, on)
+    assert lines == [expected]
+    assert "SECRET-ERR" not in "".join(lines)
+
+
+def test_after_failed_record_stopped_has_no_triage() -> None:
+    record = {"state": "failed", "run_id": "r1", "failure": {"step": "stopped", "error": "E"}}
+    (line,) = _hints.after_failed_record(record, "pc3")
+    assert line == "hint: stopped on purpose by `bakar stop`: report it; do not triage or relaunch unless asked"
+    assert "bakar triage" not in line
+
+
+@pytest.mark.parametrize(("on", "suffix"), [(None, ""), ("pc3", " --on pc3")])
+def test_after_failed_record_doctor(on: str | None, suffix: str) -> None:
+    record = {"state": "failed", "run_id": "r1", "failure": {"step": "doctor", "error": "SECRET-ERR"}}
+    (line,) = _hints.after_failed_record(record, on)
+    assert f"`bakar ps{suffix} --json`" in line
+    assert "failure.error" in line
+    assert "bakar triage" not in line
+    assert "SECRET-ERR" not in line
+
+
+@pytest.mark.parametrize("run_id", [None, ""])
+def test_after_failed_record_without_run_id(run_id: str | None) -> None:
+    record = {"state": "failed", "run_id": run_id, "failure": {"step": "build"}}
+    assert _hints.after_failed_record(record) == []
+    assert _hints.after_failed_record({"state": "failed"}) == []
+
+
+@pytest.mark.parametrize("state", ["running", "done", None])
+def test_after_failed_record_not_failed(state: str | None) -> None:
+    record = {"state": state, "run_id": "r1", "failure": {"step": "stopped"}}
+    assert _hints.after_failed_record(record) == []
+
+
+def test_after_failed_record_failure_none() -> None:
+    record = {"state": "failed", "run_id": "r1", "failure": None}
+    assert _hints.after_failed_record(record) == ["hint: next: `bakar triage r1 --json`"]
