@@ -14,6 +14,8 @@ from bakar.steps.layer_delivery import (
     DeliveryError,
     SnapshotPreview,
     delivered_name,
+    held_back_kas_files,
+    is_kas_config,
     layer_delivery_name,
     layer_push_argv,
     push_argv,
@@ -423,3 +425,137 @@ def test_layer_push_argv_targets_bare_repo_without_force(tmp_path: Path) -> None
     assert "ssh://pc2/ws/layers/meta-other.git" in argv
     assert argv[-1] == f"{commit}:refs/bakar/feat/{commit[:12]}"
     assert not any(a in ("-f", "--force") or a.startswith(("--force", "+")) for a in argv)
+
+
+_KAS = "header:\n  version: 14\nmachine: qemux86-64\n"
+
+
+def _index_bytes(repo: Path) -> bytes:
+    return (repo / ".git" / "index").read_bytes()
+
+
+def _tree_files(repo: Path, commit: str) -> set[str]:
+    return set(_git(repo, "ls-tree", "-r", "--name-only", commit).splitlines())
+
+
+def test_is_kas_config_requires_header_version(tmp_path: Path) -> None:
+    good = tmp_path / "good.yml"
+    good.write_text(_KAS)
+    data = tmp_path / "data.yml"
+    data.write_text("items:\n  - a\n")
+    no_version = tmp_path / "nv.yml"
+    no_version.write_text("header:\n  other: 1\n")
+    header_scalar = tmp_path / "hs.yml"
+    header_scalar.write_text("header: 3\n")
+    broken = tmp_path / "broken.yml"
+    broken.write_text("header: [unclosed\n")
+    big = tmp_path / "big.yml"
+    big.write_text(_KAS + "# " + "x" * (1024 * 1024))
+    assert is_kas_config(good)
+    assert not is_kas_config(data)
+    assert not is_kas_config(no_version)
+    assert not is_kas_config(header_scalar)
+    assert not is_kas_config(broken)
+    assert not is_kas_config(big)
+    assert not is_kas_config(tmp_path / "missing.yml")
+
+
+def test_is_kas_config_survives_odd_files(tmp_path: Path) -> None:
+    bad_date = tmp_path / "date.yml"
+    bad_date.write_text("when: 2024-13-45\n")
+    wrong_suffix = tmp_path / "good.txt"
+    wrong_suffix.write_text(_KAS)
+    fifo = tmp_path / "pipe.yml"
+    os.mkfifo(fifo)
+    assert not is_kas_config(bad_date)
+    assert not is_kas_config(wrong_suffix)
+    assert not is_kas_config(fifo)
+
+
+def test_held_back_kas_files_lists_unincluded_kas_only(tmp_path: Path) -> None:
+    (tmp_path / "a.yml").write_text(_KAS)
+    (tmp_path / "b.yml").write_text(_KAS)
+    (tmp_path / "data.yml").write_text("x: 1\n")
+    (tmp_path / "r.bb").write_text("recipe\n")
+    untracked = ["a.yml", "b.yml", "data.yml", "r.bb"]
+    held = held_back_kas_files(tmp_path, untracked, {(tmp_path / "a.yml").resolve()})
+    assert held == ["b.yml"]
+
+
+def test_held_back_kas_files_resolves_symlinked_checkout(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "a.yml").write_text(_KAS)
+    (real / "b.yml").write_text(_KAS)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    held = held_back_kas_files(link, ["a.yml", "b.yml"], {(real / "a.yml").resolve()})
+    assert held == ["b.yml"]
+
+
+def _kas_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+    (repo / "stray.yml").write_text(_KAS)
+    (repo / "data.yml").write_text("x: 1\n")
+    (repo / "recipe.bb").write_text("r\n")
+    return repo
+
+
+def test_snapshot_holds_back_kas_and_carries_the_rest(tmp_path: Path) -> None:
+    repo = _kas_repo(tmp_path)
+    sha, is_snap = snapshot_commit(repo, cap_mb=10, held_back=["stray.yml"])
+    assert is_snap
+    files = _tree_files(repo, sha)
+    assert "stray.yml" not in files
+    assert {"recipe.bb", "data.yml"} <= files
+
+
+def test_snapshot_carries_tracked_changes_with_held_back(tmp_path: Path) -> None:
+    repo = _kas_repo(tmp_path)
+    (repo / "f.txt").write_text("edited\n")
+    sha, is_snap = snapshot_commit(repo, cap_mb=10, held_back=["stray.yml"])
+    assert is_snap
+    assert _git(repo, "show", f"{sha}:f.txt") == "edited"
+
+
+def test_held_back_only_checkout_delivers_head(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    head = _make_repo(repo)
+    (repo / "stray.yml").write_text(_KAS)
+    assert snapshot_commit(repo, cap_mb=10, held_back=["stray.yml"]) == (head, False)
+    preview = snapshot_preview(repo, cap_mb=10, held_back=["stray.yml"])
+    assert not preview.dirty
+    assert preview.untracked == []
+
+
+def test_snapshot_with_held_back_leaves_status_and_index_unchanged(tmp_path: Path) -> None:
+    repo = _kas_repo(tmp_path)
+    status = _git(repo, "status", "--porcelain", "--untracked-files=all")
+    index = _index_bytes(repo)
+    snapshot_commit(repo, cap_mb=10, held_back=["stray.yml"])
+    assert _git(repo, "status", "--porcelain", "--untracked-files=all") == status
+    assert _index_bytes(repo) == index
+    assert (repo / "stray.yml").exists()
+
+
+def test_key_material_check_ignores_held_back_files(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+    (repo / "server.pem").write_text("k\n")
+    (repo / "recipe.bb").write_text("r\n")
+    snapshot_commit(repo, cap_mb=10, held_back=["server.pem"])
+    with pytest.raises(DeliveryError, match=r"server\.pem"):
+        snapshot_commit(repo, cap_mb=10, held_back=[])
+
+
+def test_cap_check_counts_only_carried_files(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+    (repo / "big.yml").write_bytes(b"x" * (2 * 1024 * 1024))
+    (repo / "small.txt").write_text("s\n")
+    sha, is_snap = snapshot_commit(repo, cap_mb=1, held_back=["big.yml"])
+    assert is_snap
+    assert "big.yml" not in _tree_files(repo, sha)
+    with pytest.raises(DeliveryError, match="cap"):
+        snapshot_commit(repo, cap_mb=1)
