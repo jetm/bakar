@@ -12,20 +12,19 @@ import re
 import shlex
 import tempfile
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated
 
 import typer
-from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _combine_overlays_with_tuning,
-    _normalize_dispatch,
     _overlay_for,
     _resolve_workspace,
     failed_capture_tail,
+    normalize_stack_dispatch,
     resolve_global_config,
 )
 from bakar.config import BSPSpec, ResolveRequest
@@ -145,10 +144,10 @@ def diffsigs(
         typer.Argument(help="Task name to inspect (e.g. do_compile, do_fetch)."),
     ],
     kas_yaml: Annotated[
-        Path | None,
+        str | None,
         typer.Argument(
-            exists=False,
-            help="Optional kas YAML (BYO/bbsetup); resolves the workspace next to it.",
+            help="Optional kas YAML (BYO/bbsetup); supports colon-overlay syntax: machine.yml:overlay.yml; "
+            "resolves the workspace next to it.",
         ),
     ] = None,
     manifest: Annotated[
@@ -184,15 +183,25 @@ def diffsigs(
     rather than printing an empty diff.
     """
     if on is not None:
-        _diffsigs_on(on, kas_yaml, workspace)
-    family, bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
-    ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)
+        from bakar.commands._query_on import run_query_on
+
+        run_query_on(
+            on,
+            name="diffsigs",
+            usage="bakar diffsigs RECIPE TASK KAS --on HOST",
+            kas_yaml=kas_yaml,
+            manifest=manifest,
+            workspace=workspace,
+        )
+    stack = normalize_stack_dispatch(kas_yaml, manifest)
+    family, bsp, main_yaml, manifest = stack.family, stack.bsp, stack.kas_yaml, stack.manifest
+    ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family)
     cfg = resolve_global_config(
         ResolveRequest(
             workspace=ws,
             bsp_family=family,
             spec=BSPSpec(manifest=manifest, machine=machine),
-            kas_yaml=kas_yaml,
+            kas_yaml=main_yaml,
             user_config=_state._USER_CONFIG,
         )
     )
@@ -202,7 +211,7 @@ def diffsigs(
     # build/runs/<ts>/ entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
         kas_ctx = KasBuildContext(
-            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning([], cfg)
+            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning(stack.extras, cfg)
         )
 
         # Step 1: generate sigdata by running bitbake with the printdiff signature handler.
@@ -251,21 +260,3 @@ def diffsigs(
             console.print(diff_text, highlight=False)
         else:
             _render_diffsigs(diff_text)
-
-
-def _diffsigs_on(host: str, kas_yaml: Path | None, workspace: Path | None) -> NoReturn:
-    """Run diffsigs on ``host`` and exit with its status; refusals exit 2 before anything is sent.
-
-    The ladder lives in :mod:`bakar.commands._query_on`; ``dispatch_query``
-    strips ``--on`` from the argv the host runs.
-    """
-    import sys
-
-    from bakar.commands._query_on import refuse_query_on, run_delivered_query
-
-    refusal = refuse_query_on(host, kas_yaml, workspace, "bakar diffsigs RECIPE TASK KAS --on HOST")
-    if refusal is not None:
-        console.print(f"[red]{escape(refusal)}[/]")
-        raise typer.Exit(code=2)
-    assert kas_yaml is not None  # refuse_query_on returns a refusal for None
-    raise typer.Exit(code=run_delivered_query(host, kas_yaml, sys.argv[1:]))

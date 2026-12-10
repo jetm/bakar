@@ -263,3 +263,91 @@ def test_render_diffsigs_output_contains_root_cause(capsys) -> None:
     combined = "\n".join(printed)
     assert "CCACHE_MAXSIZE" in combined
     assert "kern-tools-native:do_configure" in combined
+
+
+@pytest.fixture
+def machine_yaml(tmp_path: Path) -> Path:
+    p = tmp_path / "machine.yml"
+    p.write_text("header:\n  version: 14\nmachine: imx8mp-var-dart\n", encoding="utf-8")
+    return p
+
+
+@pytest.fixture
+def overlay_yaml(tmp_path: Path) -> Path:
+    p = tmp_path / "bringup.yml"
+    p.write_text("header:\n  version: 14\n", encoding="utf-8")
+    return p
+
+
+def _make_fake_capture_ctx(payloads: list[tuple[str, int]], calls: list[dict]):
+    """Like ``_make_fake_capture`` but also records ``ctx.extra_overlays`` per call."""
+    payload_iter = iter(payloads)
+
+    def fake_capture(ctx, command, capture):
+        text, rc = next(payload_iter)
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text(text)
+        calls.append({"command": command, "extra_overlays": list(ctx.extra_overlays)})
+        return rc
+
+    return fake_capture
+
+
+@pytest.mark.unit
+def test_diffsigs_colon_overlay_forwarded_to_ctx(
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    machine_yaml: Path,
+    overlay_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A colon-joined positional 'machine.yml:overlay.yml' lands in ctx.extra_overlays.
+
+    Pins a default ``UserConfig`` so no opt-in tuning overlays are appended.
+    """
+    from bakar.user_config import UserConfig
+
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(ccache=False))
+    calls: list[dict] = []
+    fake = _make_fake_capture_ctx([("", 0), (_DIFF_OUTPUT, 0)], calls)
+
+    with patch("bakar.commands.diffsigs.run_shell_capture", fake):
+        result = runner.invoke(
+            app,
+            ["diffsigs", _RECIPE, _TASK, f"{machine_yaml}:{overlay_yaml}", "--workspace", str(nxp_workspace)],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 2
+    for call in calls:
+        assert overlay_yaml.resolve() in {o.resolve() for o in call["extra_overlays"]}
+
+
+@pytest.mark.unit
+def test_diffsigs_colon_missing_segment_exits_2_naming_it(
+    runner: _CliRunner, nxp_workspace: Path, machine_yaml: Path, tmp_path: Path
+) -> None:
+    missing = tmp_path / "missing-overlay.yml"
+
+    result = runner.invoke(
+        app,
+        ["diffsigs", _RECIPE, _TASK, f"{machine_yaml}:{missing}", "--workspace", str(nxp_workspace)],
+    )
+
+    assert result.exit_code == 2
+    assert "missing-overlay.yml" in " ".join(result.output.split())
+
+
+@pytest.mark.unit
+def test_diffsigs_rendered_diff_is_on_stderr_not_stdout(runner: _CliRunner, nxp_workspace: Path) -> None:
+    fake = _make_fake_capture([("", 0), (_DIFF_OUTPUT, 0)], [])
+
+    with patch("bakar.commands.diffsigs.run_shell_capture", fake):
+        result = runner.invoke(
+            app,
+            ["diffsigs", _RECIPE, _TASK, "--manifest", _MANIFEST, "--workspace", str(nxp_workspace)],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "Variable do_compile changed" in result.stderr
+    assert result.stdout == ""
