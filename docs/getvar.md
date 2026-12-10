@@ -249,6 +249,12 @@ as usual.
 bakar getvar IMAGE_INSTALL --on pc2 --json
 ```
 
+- **Held-back kas files.** The snapshot holds back untracked kas files the
+  named stack does not include; other untracked files still ride. bakar prints
+  `untracked kas files the stack does not include, not delivered: <paths>` (up
+  to 20 paths, then `and N more`) on stderr. To deliver a held-back file, name it
+  in the stack (colon-joined overlay); `.gitignore` or the checkout's exclude
+  file keeps any other file out. See [build](build.md#held-back-kas-files).
 - **Bounds.** The capture is bounded at 900 s; a query that runs longer, or an
   ssh failure, ends the command. When the bound is hit only the local ssh client
   is stopped: the host command may keep running and keep holding the shared build
