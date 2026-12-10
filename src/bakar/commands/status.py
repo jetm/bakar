@@ -21,6 +21,7 @@ from click.exceptions import Exit as ClickExit
 
 from bakar import detach_records, observability
 from bakar.build_stop import is_build_running
+from bakar.commands import _hints
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, _find_run, _find_workspace_from_cwd
 from bakar.commands._status_detail import build_detail, detail_lines
@@ -551,6 +552,11 @@ def stream_on_host(host: str, command: str, options: list[str], *, transport_exi
     return code
 
 
+def _failed_hint(rec: StatusRecord) -> None:
+    if rec.state == "failed" and _hints.agent_mode():
+        _hints.emit(_hints.after_failed_record(rec.to_dict()))
+
+
 OnOption = Annotated[
     str | None,
     typer.Option("--on", help="Query the run on this host over ssh instead of locally."),
@@ -584,6 +590,12 @@ def status(
         options = ["--json"] if json_out else []
         if detail:
             options.append("--detail")
+        host = on
+
+        def hint(record: dict[str, Any]) -> None:
+            if _hints.agent_mode():
+                _hints.emit(_hints.after_failed_record(record, host))
+
         raise typer.Exit(
             code=run_on_host(
                 on,
@@ -593,6 +605,7 @@ def status(
                 workspace=workspace,
                 capture_timeout=REMOTE_STATUS_TIMEOUT,
                 transport_exit=2,
+                on_record=hint,
             )
         )
     resolved = _resolve(handle, workspace)
@@ -603,8 +616,9 @@ def status(
     if not detail:
         if json_out:
             print(json.dumps(rec.to_dict()))
-            return
-        console.print(render_summary(rec), markup=False, highlight=False)
+        else:
+            console.print(render_summary(rec), markup=False, highlight=False)
+        _failed_hint(rec)
         return
     snapshot = build_detail(
         state=rec.state,
@@ -616,6 +630,7 @@ def status(
     )
     if json_out:
         print(json.dumps({**rec.to_dict(), "detail": snapshot}))
-        return
-    for line in detail_lines(render_summary(rec), snapshot, running_total=rec.tasks_running):
-        console.print(line, markup=False, highlight=False, soft_wrap=True)
+    else:
+        for line in detail_lines(render_summary(rec), snapshot, running_total=rec.tasks_running):
+            console.print(line, markup=False, highlight=False, soft_wrap=True)
+    _failed_hint(rec)

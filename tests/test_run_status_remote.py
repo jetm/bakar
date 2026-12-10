@@ -294,11 +294,32 @@ def test_wait_crash_prints_no_hint(capture: MagicMock, monkeypatch: pytest.Monke
     assert "hint:" not in result.stderr
 
 
-def test_callers_without_on_record_keep_behavior(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_status_json_on_failed_remote_hints_after_stdout_once(
+    capture: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("CLAUDECODE", "1")
-    capture.return_value = _proc(1, _FAILED)
-    result = runner.invoke(app, ["status", "R", "--json", "--on", "pc2"])
-    assert result.exit_code == 1
+    capture.return_value = _proc(0, _FAILED, "remote note\n")
+    result = runner.invoke(app, ["status", "R", "--json", "--on", "pc3"])
+    assert result.exit_code == 0
+    assert result.stdout == _FAILED
+    hint = "bakar triage R --on pc3 --json"
+    assert result.stderr.count(hint) == 1
+    assert result.stderr.index("remote note") < result.stderr.index(hint)
+
+
+def test_status_on_without_json_prints_no_hint(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    capture.return_value = _proc(0, "R failed\n")
+    result = runner.invoke(app, ["status", "R", "--on", "pc3"])
+    assert result.exit_code == 0
+    assert result.stdout == "R failed\n"
+    assert "hint:" not in result.stderr
+
+
+def test_status_json_on_succeeded_remote_prints_no_hint(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    result = runner.invoke(app, ["status", "R", "--json", "--on", "pc3"])
+    assert result.exit_code == 0
     assert "hint:" not in result.stderr
 
 

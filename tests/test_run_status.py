@@ -545,3 +545,73 @@ def test_cli_no_handle_outside_a_workspace_reads_the_newest_unit(env: Path, monk
     payload = json.loads(result.stdout)
     assert set(payload) == JSON_KEYS
     assert (payload["unit"], payload["state"]) == (NEWER_UNIT, "succeeded")
+
+
+def _failed(env: Path, *events: dict[str, object]) -> Path:
+    run = _run_dir(env)
+    if events:
+        _events(run, *events)
+    else:
+        _terminal(run, 1)
+    return run
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"], ["--detail"]])
+def test_failed_run_prints_the_triage_hint_last_on_stderr(
+    env: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str]
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    run = _failed(env)
+    result = CliRunner().invoke(app, ["status", run.name, *flags])
+    assert result.exit_code == 0
+    hint = f"bakar triage {run.name} --json"
+    assert result.stderr.count(hint) == 1
+    assert result.stderr.rstrip().splitlines()[-1].startswith("hint:")
+    if "--json" in flags:
+        assert len(result.stdout.splitlines()) == 1
+        assert json.loads(result.stdout)["state"] == "failed"
+        assert result.stderr.startswith("hint:")
+    else:
+        assert result.stdout == ""
+        assert result.stderr.index("failed") < result.stderr.index(hint)
+
+
+def test_failed_run_prints_no_hint_outside_agent_mode(env: Path) -> None:
+    run = _failed(env)
+    result = CliRunner().invoke(app, ["status", run.name])
+    assert result.exit_code == 0
+    assert "hint:" not in result.stderr
+
+
+def test_running_succeeded_and_unknown_runs_print_no_hint(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    ok = _run_dir(env, "20261019-120002-1")
+    _terminal(ok, 0)
+    unknown = _run_dir(env, "20261019-120003-2")
+    monkeypatch.setattr(status_cmd, "_frontend_alive", lambda _rd: True)
+    running = _run_dir(env, "20261019-120004-3")
+    for run in (ok, unknown, running):
+        result = CliRunner().invoke(app, ["status", run.name])
+        assert result.exit_code == 0
+        assert "hint:" not in result.stderr
+
+
+def test_stopped_and_doctor_failures_print_their_own_lines(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    stopped = _failed(
+        env,
+        {"event": "step_fail", "step": "stopped", "reason": "r"},
+        {"event": "run_error", "error": "", "error_type": "Exit", "exit_code": 1},
+    )
+    result = CliRunner().invoke(app, ["status", stopped.name])
+    assert "stopped on purpose" in result.stderr
+    assert "bakar triage" not in result.stderr
+    doctor = _run_dir(env, "20261019-120009-9")
+    _events(
+        doctor,
+        {"event": "step_fail", "step": "doctor", "reason": "r"},
+        {"event": "run_error", "error": "", "error_type": "Exit", "exit_code": 1},
+    )
+    result = CliRunner().invoke(app, ["status", doctor.name])
+    assert "pre-flight checks refused" in result.stderr
+    assert "bakar triage" not in result.stderr
