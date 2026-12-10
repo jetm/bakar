@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from bakar.feed_describe import LayerCommit
-from bakar.feed_pins import Refusal, compare_pins, describe_refusal
+from bakar.feed_pins import (
+    DeliveredFacts,
+    Refusal,
+    compare_pins,
+    describe_refusal,
+    judge_delivered,
+)
 
 A = "a" * 40
 B = "b" * 40
@@ -160,3 +166,54 @@ def test_refusal_text_names_repo_pin_and_commit() -> None:
 def test_refusal_text_empty_without_refusals() -> None:
     report = compare_pins({"poky": {"commit": A}}, _obs(("poky", A)))
     assert describe_refusal(report) == ""
+
+
+def _facts(**kw) -> DeliveredFacts:
+    base = {
+        "observed": A,
+        "local_head": A,
+        "present": True,
+        "first_parent": None,
+        "snapshot": False,
+        "behind": None,
+    }
+    base.update(kw)
+    return DeliveredFacts(**base)
+
+
+def test_delivered_same() -> None:
+    assert judge_delivered(_facts()).kind == "same"
+
+
+def test_delivered_not_present_is_unknown_even_when_equal() -> None:
+    v = judge_delivered(_facts(present=False, behind=3))
+    assert v.kind == "unknown"
+    assert v.message == (f"the host built meta-avocado {A[:12]}, which the local checkout at {A[:12]} does not contain")
+
+
+def test_delivered_snapshot_of_head() -> None:
+    v = judge_delivered(_facts(observed=B, snapshot=True, first_parent=A, behind=0))
+    assert v.kind == "snapshot"
+    assert v.message == (f"the host built a dispatch snapshot {B[:12]} of the local checkout's HEAD {A[:12]}")
+
+
+def test_delivered_snapshot_behind_head_reports_first_parent() -> None:
+    v = judge_delivered(_facts(observed=B, snapshot=True, first_parent=C, behind=2))
+    assert v.kind == "behind"
+    assert v.message == (f"the host built meta-avocado {C[:12]}, 2 commit(s) behind the local checkout at {A[:12]}")
+
+
+def test_delivered_behind() -> None:
+    v = judge_delivered(_facts(observed=B, behind=4))
+    assert v.kind == "behind"
+    assert f"meta-avocado {B[:12]}, 4 commit(s) behind" in v.message
+
+
+def test_delivered_present_but_not_behind_is_unknown() -> None:
+    assert judge_delivered(_facts(observed=B, behind=0)).kind == "unknown"
+
+
+def test_delivered_none_head_is_unknown() -> None:
+    v = judge_delivered(_facts(local_head=None))
+    assert v.kind == "unknown"
+    assert v.message == ("could not read the meta-avocado commit the host built or the local checkout's HEAD")

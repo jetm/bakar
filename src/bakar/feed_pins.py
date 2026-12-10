@@ -106,3 +106,56 @@ def describe_refusal(report: PinReport) -> str:
         else:
             parts.append(f"{r.repo} declared {r.declared} but the host built {r.observed}")
     return "; ".join(parts)
+
+
+DeliveredKind = Literal["same", "snapshot", "behind", "unknown"]
+
+
+@dataclass(frozen=True)
+class DeliveredFacts:
+    observed: str | None
+    local_head: str | None
+    present: bool
+    first_parent: str | None
+    snapshot: bool
+    behind: int | None
+
+
+@dataclass(frozen=True)
+class DeliveredVerdict:
+    kind: DeliveredKind
+    message: str
+
+
+def judge_delivered(facts: DeliveredFacts) -> DeliveredVerdict:
+    """Judge the host's meta-avocado commit against the local checkout's HEAD."""
+    observed, head = facts.observed, facts.local_head
+    if observed is None or head is None:
+        return DeliveredVerdict(
+            "unknown",
+            "could not read the meta-avocado commit the host built or the local checkout's HEAD",
+        )
+    if not facts.present:
+        return DeliveredVerdict(
+            "unknown",
+            f"the host built meta-avocado {observed[:12]}, which the local checkout at {head[:12]} does not contain",
+        )
+    if _matches(observed, head) or _matches(head, observed):
+        return DeliveredVerdict("same", "")
+    parent = facts.first_parent
+    if facts.snapshot and parent is not None and (_matches(parent, head) or _matches(head, parent)):
+        return DeliveredVerdict(
+            "snapshot",
+            f"the host built a dispatch snapshot {observed[:12]} of the local checkout's HEAD {head[:12]}",
+        )
+    if facts.behind is not None and facts.behind > 0:
+        base = parent if facts.snapshot and parent is not None else observed
+        return DeliveredVerdict(
+            "behind",
+            f"the host built meta-avocado {base[:12]}, "
+            f"{facts.behind} commit(s) behind the local checkout at {head[:12]}",
+        )
+    return DeliveredVerdict(
+        "unknown",
+        f"the host built meta-avocado {observed[:12]}, which the local checkout at {head[:12]} does not contain",
+    )
