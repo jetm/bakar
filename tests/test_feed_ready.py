@@ -91,6 +91,20 @@ def test_judge_cases() -> None:
     assert missing is not None and "mc::a:b:do_build" in missing
 
 
+def test_judge_ignores_target_suffixed_cross_toolchain_from_a_real_probe() -> None:
+    from bakar.feed_ready import judge, parse_probe, select
+
+    sel = select(["mc:jetson-l4t:linux-noble-nvidia-tegra", "mc:jetson-l4t:nvidia-kernel-oot"])
+    entries = (
+        "binutils-cross-aarch64:do_populate_sysroot dwarfsrcfiles-native:do_populate_sysroot "
+        "mc::jetson-l4t:linux-noble-nvidia-tegra:do_build mc::jetson-l4t:nvidia-kernel-oot:do_build "
+        "virtual/fakeroot-native:do_populate_sysroot"
+    )
+    assert judge(sel, parse_probe(f"{entries}|2026-wrynose/local")) is None
+    # A non-toolchain recipe that merely contains "cross" in its name is still unexpected.
+    assert judge(sel, parse_probe(f"{entries} crossfire:do_build|2026-wrynose/local")) is not None
+
+
 def test_judge_checks_a_toolchain_recipe_the_user_named() -> None:
     from bakar.feed_ready import judge, parse_probe, select
 

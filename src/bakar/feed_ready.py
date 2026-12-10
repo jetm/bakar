@@ -25,6 +25,9 @@ _PROBE_VAR = "BAKAR_FEED_READY_PROBE"
 # Recipe and multiconfig names are written inside a quoted bitbake assignment, so a
 # quote, newline or space would end the value or start another assignment.
 _WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+# Toolchain recipes the layer adds as sysroot dependencies: ``*-native``, ``*-cross`` and
+# the target-suffixed form ``binutils-cross-aarch64`` observed on a real probe.
+_TOOLCHAIN_RECIPE = re.compile(r"-(?:native|crosssdk|cross(?:-[A-Za-z0-9_.+]+)?)$")
 _PROBE_EXPR = (
     "${@' '.join(sorted(set(e for t in (d.getVar('__BBTASKS', False) or []) "
     "for f in ('depends', 'mcdepends', 'rdepends') "
@@ -146,7 +149,7 @@ def parse_probe(text: str) -> ProbeFacts:
 def _is_toolchain_entry(entry: str) -> bool:
     parts = entry.split(":")
     recipe = parts[-2] if len(parts) >= 2 else parts[0]
-    return recipe.endswith(("-native", "-cross"))
+    return _TOOLCHAIN_RECIPE.search(recipe) is not None
 
 
 def judge(selection: FeedSelection, facts: ProbeFacts) -> str | None:
