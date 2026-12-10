@@ -142,6 +142,13 @@ def test_missing_repository_is_tolerated() -> None:
     assert [e.name for e in entries] == ["a"]
 
 
+def test_a_channel_where_every_repository_is_missing_skips() -> None:
+    # A mistyped release, channel or machine looks like an empty public feed; reporting
+    # nothing hidden against it would be a false all-clear.
+    with pytest.raises(ShadowSkipped, match=r"2026/edge: no repository answered"):
+        fetch_public(BASE, "2026", "edge", ["m1"], fetch=FakeFeed({}))
+
+
 def test_other_failures_skip_without_a_partial_report() -> None:
     fake = FakeFeed({"sdk/all": _primary(Pkg("a")), "sdk/m1": OSError("connection reset")})
     with pytest.raises(ShadowSkipped, match="sdk/m1"):

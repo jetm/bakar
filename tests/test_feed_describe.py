@@ -912,6 +912,16 @@ def test_record_codename_wins_over_stale_testdata(host: Host) -> None:
     assert (doc.release, doc.channel) == ("2026-wrynose", "local")
 
 
+def test_the_codename_source_is_named_in_the_description_warnings(host: Host) -> None:
+    # A remote refresh reads the pair from here, so this is where it learns the codename supplied it.
+    _feed_ready(host, ["htop"], "2026-wrynose/local")
+    assert any("DISTRO_CODENAME (2026-wrynose/local)" in w for w in host.describe().warnings)
+
+
+def test_testdata_supplied_pair_names_no_codename_source(host: Host) -> None:
+    assert not any("DISTRO_CODENAME" in w for w in host.describe().warnings)
+
+
 def test_missing_map_message_is_one_line_and_carries_the_writers_hint(host: Host) -> None:
     (host.deploy_root / "rpm" / feed_filter.REPO_MAP_NAME).unlink()
     with pytest.raises(describe.DescribeError) as exc:

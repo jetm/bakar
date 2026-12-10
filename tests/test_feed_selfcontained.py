@@ -114,6 +114,23 @@ def test_previous_repository_left_as_old_by_a_killed_run_is_restored(
     assert not old.exists()
 
 
+def test_createrepo_failure_carries_the_tools_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The failed inputs are removed on failure, so the tool's own words are the only record of why it refused.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    tool = bin_dir / "createrepo_c"
+    tool.write_text("#!/bin/sh\necho 'cannot read header of a.rpm'\necho 'second line' >&2\nexit 3\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    rpm = tmp_path / "a.rpm"
+    rpm.write_bytes(b"x")
+    with pytest.raises(SelfContainedError) as raised:
+        write_repository(tmp_path / "repo", {"a.rpm": rpm})
+    assert str(raised.value) == "createrepo_c exited with status 3: cannot read header of a.rpm second line"
+    assert not (tmp_path / "repo").exists()
+    assert not (tmp_path / ".repo.new").exists()
+
+
 def test_unusable_repo_dir_refused() -> None:
     with pytest.raises(SelfContainedError):
         write_repository(Path("/"), {})

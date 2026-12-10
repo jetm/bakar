@@ -81,12 +81,15 @@ def feed_recipe_refusal(
 
 
 def write_overlay(cfg, selection: FeedSelection) -> Path:
-    """Write the narrowing overlay beside the kas files and return its path.
+    """Write the narrowing overlay into the build directory and return its path.
 
     It is not written under ``.bakar/overlays/``: a same-named source there would
-    collide with the copy ``materialize_overlay`` makes.
+    collide with the copy ``materialize_overlay`` makes. The build directory is
+    created here because the first build of a machine, or of a new linked
+    worktree, has none yet and kas setup only creates it later.
     """
     path = cfg.bsp_root / overlay_name(selection)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(overlay_text(selection), encoding="utf-8")
     return path
 
@@ -118,8 +121,9 @@ def verify_narrowing(
     err_path = run_dir / "feed-ready-probe.err"
 
     def refuse(cause: str) -> NarrowingResult:
-        message = f"the narrowing check failed: {cause} (see {out_path} and {err_path}); nothing was built"
-        log.step_fail(_STEP, reason="narrowing check failed", error=cause)
+        captured = f"see {out_path} and {err_path}"
+        message = f"the narrowing check failed: {cause} ({captured}); nothing was built"
+        log.step_fail(_STEP, reason="narrowing check failed", error=f"{cause} ({captured})")
         return NarrowingResult(message, None)
 
     capture = ShellCapture(

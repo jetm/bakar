@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
 from bakar.feed_mirror_meta import (
@@ -127,8 +128,8 @@ def parse_primary(xml: bytes) -> list[PrimaryEntry]:
             if element.tag == _PACKAGE_TAG:
                 entries.append(_entry(element, len(entries) + 1))
                 element.clear()
-    except ET.ParseError as exc:
-        raise ComposeError(f"primary listing is not well-formed XML: {exc}") from None
+    except (ET.ParseError, DefusedXmlException) as exc:
+        raise ComposeError(f"primary listing is not well-formed or declares forbidden XML: {exc}") from None
     if last is None or last.tag != _METADATA_TAG:
         raise ComposeError(f"primary listing root element is not metadata in {_COMMON_NS}")
     return entries
@@ -141,7 +142,8 @@ def _is_link(path: Path) -> bool:
 def _read_file(path: Path, *, label: str) -> bytes:
     """Read ``path`` without following a symlink; ``label`` names it in errors."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        # O_NONBLOCK keeps a FIFO from blocking the open forever; the regular-file check below then refuses it.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as exc:
         raise ComposeError(f"{label}: cannot read {path}: {exc.strerror or exc}") from None
     with os.fdopen(fd, "rb") as fh:
@@ -154,20 +156,27 @@ def _read_file(path: Path, *, label: str) -> bytes:
 
 
 def _find_repositories(channel_dir: Path) -> list[Path]:
-    """Return every repository directory under ``channel_dir``, sorted, never following links."""
+    """Return every repository directory under ``channel_dir``, sorted, never following links.
+
+    A directory that cannot be listed and a symlinked directory are errors, not
+    gaps: ``os.walk`` would skip either without a word, and every repository
+    below it would vanish from the source, letting a lower-priority source or
+    the public feed supply those names instead.
+    """
+
+    def unreadable(exc: OSError) -> None:
+        raise ComposeError(f"cannot list {exc.filename}: {exc.strerror or exc}")
+
     repos: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(channel_dir):
+    for dirpath, dirnames, filenames in os.walk(channel_dir, onerror=unreadable):
         here = Path(dirpath)
         kept: list[str] = []
         for name in sorted(dirnames):
             if name in (_POOL, _SNAPSHOTS) or name.startswith("."):
                 continue
             child = here / name
-            if _is_link(child) and (child / _REPODATA / _REPOMD).exists():
-                raise ComposeError(f"repository {child} is a symlink; refusing to follow it")
-            if name == _REPODATA and _is_link(child):
-                # os.walk does not descend into it, so it would be skipped without a word.
-                raise ComposeError(f"repository {here}: {child} is a symlink; refusing to follow it")
+            if _is_link(child):
+                raise ComposeError(f"{child} is a symlink; refusing to follow it")
             kept.append(name)
         dirnames[:] = kept
         if here.name == _REPODATA and _REPOMD in filenames:
@@ -191,7 +200,8 @@ def primary_entries(repo_dir: Path, repo: str) -> list[PrimaryEntry]:
         index = parse_repomd(_read_file(repodata / _REPOMD, label=f"repository {repo!r}"))
         meta = index.primary
         name = confine_metadata_href(meta.href)
-    except (MetadataError, UnsafePathError) as exc:
+    # parse_repomd catches only ParseError, so a DOCTYPE entity escapes it as DefusedXmlException.
+    except (MetadataError, UnsafePathError, DefusedXmlException) as exc:
         raise ComposeError(f"repository {repo!r}: unreadable metadata: {exc}") from None
     raw = _read_file(repodata / name, label=f"repository {repo!r}")
     limit = DEFAULT_OPEN_SIZE_CAP if meta.open_size is None else min(meta.open_size, DEFAULT_OPEN_SIZE_CAP)

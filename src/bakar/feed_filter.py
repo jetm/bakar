@@ -26,17 +26,26 @@ if TYPE_CHECKING:
 REPO_MAP_NAME = "avocado-repo.map"
 
 
-def map_writers_hint(recipes: Iterable[str] = ()) -> str:
+def map_writers_hint(recipes: Iterable[str] = (), *, staging: bool = False) -> str:
     """Say which targets write the repo map and how to build recipes feed-ready.
 
     One ``--feed-recipe`` is named per recipe given, else a ``<recipe>`` placeholder.
+    ``staging`` is for the callers that stage a whole deploy tree (``feed sync``):
+    a feed-ready build leaves only the named recipes there, so it must go out
+    through ``feed refresh``, never as the feed head.
     """
     flags = " ".join(f"--feed-recipe {r}" for r in recipes) or "--feed-recipe <recipe>"
-    return (
+    hint = (
         "only the avocado-distro, avocado-sdk, avocado-complete and avocado-feed-index "
         "meta-targets write it; build the recipes feed-ready with "
         f"bakar build <kas> {flags} [--feed-recipe <name> ...] --on <host>"
     )
+    if staging:
+        hint += (
+            "; publish such a build with `bakar feed refresh`, because `bakar feed sync` "
+            "would stage its partial package set as the whole feed head"
+        )
+    return hint
 
 
 def link_or_copy(src: Path, dst: Path) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -172,6 +174,58 @@ def test_no_repository_raises(tmp_path: Path) -> None:
     write_repo(tmp_path, "target/m1", [Pkg(name="a")])
     with pytest.raises(ComposeError, match="no repository"):
         read_source(tmp_path, ["other"])
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can list any directory")
+def test_unlistable_directory_raises_instead_of_dropping_its_repositories(tmp_path: Path) -> None:
+    write_repo(tmp_path, "sdk/all", [Pkg(name="a")])
+    write_repo(tmp_path, "target/m1", [Pkg(name="b")])
+    locked = tmp_path / "target" / "m1"
+    locked.chmod(0)
+    try:
+        with pytest.raises(ComposeError, match=r"cannot list .*m1"):
+            read_source(tmp_path)
+    finally:
+        locked.chmod(0o755)
+
+
+def test_symlinked_intermediate_directory_raises_instead_of_dropping_its_repositories(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    write_repo(elsewhere, "m1", [Pkg(name="out")])
+    channel = tmp_path / "channel"
+    write_repo(channel, "sdk/all", [Pkg(name="in")])
+    (channel / "target").symlink_to(elsewhere)
+    with pytest.raises(ComposeError, match="symlink"):
+        read_source(channel)
+
+
+_COMMON = "http://linux.duke.edu/metadata/common"
+_REPO = "http://linux.duke.edu/metadata/repo"
+
+
+def test_entity_declaring_primary_is_a_compose_error(tmp_path: Path) -> None:
+    repo = write_repo(tmp_path, "target/m1", [Pkg(name="a")])
+    hostile = f'<?xml version="1.0"?><!DOCTYPE metadata [<!ENTITY e "boom">]><metadata xmlns="{_COMMON}"/>'
+    (repo / "repodata" / "primary.xml.gz").write_bytes(gzip.compress(hostile.encode()))
+    with pytest.raises(ComposeError, match=r"target/m1.*forbidden XML"):
+        read_source(tmp_path)
+
+
+def test_entity_declaring_repomd_is_a_compose_error(tmp_path: Path) -> None:
+    repo = write_repo(tmp_path, "target/m1", [Pkg(name="a")])
+    hostile = f'<?xml version="1.0"?><!DOCTYPE repomd [<!ENTITY e "boom">]><repomd xmlns="{_REPO}"/>'
+    (repo / "repodata" / "repomd.xml").write_text(hostile, encoding="utf-8")
+    with pytest.raises(ComposeError, match=r"target/m1.*metadata"):
+        read_source(tmp_path)
+
+
+def test_a_fifo_for_metadata_is_refused_without_blocking(tmp_path: Path) -> None:
+    repo = write_repo(tmp_path, "target/m1", [Pkg(name="a")])
+    repomd = repo / "repodata" / "repomd.xml"
+    repomd.unlink()
+    os.mkfifo(repomd)
+    with pytest.raises(ComposeError, match="not a regular file"):
+        read_source(tmp_path)
 
 
 def test_source_tree_is_unchanged(tmp_path: Path) -> None:

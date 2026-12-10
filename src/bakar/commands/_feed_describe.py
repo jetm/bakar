@@ -202,6 +202,7 @@ def describe_build(
     )
     # A narrowed build never rebuilds images, so testdata may be left from an older full build.
     declared_release, channel = feed_consolidate.release_channel_of(ready["codename"] if ready else None)
+    from_codename = declared_release is not None
     if declared_release is None:
         declared_release, channel = feed_consolidate.declared_release_channel(deploy_root)
     entries, warnings = _entries(
@@ -216,6 +217,12 @@ def describe_build(
         resolve_provider=deps.resolve_provider,
     )
     layer_commits, bitbake_commit = _layer_commits(cfg)
+    if from_codename and ready:
+        warnings = (
+            f"release {declared_release} and channel {channel} come from the build's DISTRO_CODENAME "
+            f"({ready['codename']}), not from image test data",
+            *warnings,
+        )
     return _document(
         run_id,
         state,

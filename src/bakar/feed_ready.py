@@ -89,6 +89,9 @@ def select(names: Iterable[str]) -> FeedSelection:
         # Checked here, not in split_recipe_name: only the overlay writes names into a bitbake assignment.
         for word in (recipe,) if mc is None else (mc, recipe):
             _check_word(word, name)
+        # Waiting on the narrowed recipe from inside its own narrowing would make its do_compile depend on its do_build.
+        if recipe == TARGET:
+            raise FeedReadyError(f"{name} is the recipe being narrowed; build the whole distro without --feed-recipe")
         if mc is None:
             plain.append(recipe)
         else:

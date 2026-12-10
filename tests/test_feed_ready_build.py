@@ -116,6 +116,16 @@ def test_write_overlay_goes_beside_kas_files(tmp_path: Path) -> None:
     assert "AVOCADO_DISTRO_FEED_TASKS" in path.read_text()
 
 
+def test_write_overlay_creates_a_missing_build_directory(tmp_path: Path) -> None:
+    # The first build of a machine or of a new linked worktree has no build-<stem> yet.
+    sel = select(["htop"])
+    build_dir = tmp_path / "ws" / "build-qemux86-64"
+    assert not build_dir.exists()
+    path = mod.write_overlay(SimpleNamespace(bsp_root=build_dir), sel)
+    assert path == build_dir / overlay_name(sel)
+    assert path.is_file()
+
+
 def test_match_records_feed_ready(tmp_path: Path) -> None:
     sel = select(["htop", "mc:jetson:krn"])
     ctx = _ctx(tmp_path)
@@ -144,6 +154,11 @@ def test_mismatch_refuses_and_records_nothing(tmp_path: Path) -> None:
     assert "feed_ready" not in _kinds(ctx)
     assert _kinds(ctx) == ["start", "fail"]
     assert ctx.log.events[-1][2] == "narrowing check failed"
+    # The run record, not only the console, names the capture files, so status and triage can point at them.
+    recorded = ctx.log.events[-1][3]["error"]
+    assert "avocado-image:do_build" in recorded
+    assert str(tmp_path / "feed-ready-probe.log") in recorded
+    assert str(tmp_path / "feed-ready-probe.err") in recorded
 
 
 def test_timeout_refuses(tmp_path: Path) -> None:

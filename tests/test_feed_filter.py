@@ -99,6 +99,20 @@ def test_parse_repo_map_missing_names_the_writers_and_flag(tmp_path: Path) -> No
     assert "--feed-recipe" in str(info.value)
 
 
+def test_staging_hint_sends_a_feed_ready_build_through_refresh_not_sync() -> None:
+    # A feed-ready build leaves only the named recipes in the deploy tree; staging that as the feed head loses the rest.
+    staging = feed_filter.map_writers_hint(["htop"], staging=True)
+
+    assert "bakar feed refresh" in staging
+    assert "bakar feed sync" in staging
+    assert "feed sync" not in feed_filter.map_writers_hint(["htop"])
+
+
+def test_sync_paths_pass_the_staging_hint(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="bakar feed refresh"):
+        feed.parse_repo_map(tmp_path / "avocado-repo.map")
+
+
 def test_map_writers_hint_names_one_flag_per_recipe() -> None:
     hint = feed_filter.map_writers_hint(["htop", "bash"])
 

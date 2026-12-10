@@ -790,6 +790,13 @@ def _compose_shadow(
             "install takes the overlay's older version, so the newer public one is hidden; a dependency "
             "or an explicit version still reaches the public package"
         )
+    for pkg in report.local_only:
+        console.print(f"local only: {markup_safe(pkg)} is not in the public feed")
+    counts = report.counts
+    console.print(
+        f"shadow report: {counts['overlay']} overlay package(s), {counts['public']} public, "
+        f"{counts['hidden']} hidden, {counts['local_only']} local only"
+    )
     return bool(report.hidden)
 
 
@@ -812,6 +819,7 @@ def compose(
     overlay_root = feed_root.parent / f"{feed_root.name}-overlay"
     request = feed_compose.ComposeRequest(name=name, sources=tuple(source), overlay_root=overlay_root, machines=targets)
     try:
+        feed_compose.check_request(request)
         with _locked(overlay_root):
             result = feed_compose.compose(request)
     except (feed_compose.ComposeError, OSError) as exc:

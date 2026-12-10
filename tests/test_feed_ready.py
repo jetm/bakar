@@ -91,6 +91,14 @@ def test_judge_cases() -> None:
     assert missing is not None and "mc::a:b:do_build" in missing
 
 
+@pytest.mark.parametrize("name", ["avocado-distro", "mc:jetson:avocado-distro"])
+def test_the_narrowed_recipe_itself_is_refused(name: str) -> None:
+    from bakar.feed_ready import FeedReadyError, select
+
+    with pytest.raises(FeedReadyError, match="recipe being narrowed"):
+        select(["htop", name])
+
+
 def test_judge_ignores_target_suffixed_cross_toolchain_from_a_real_probe() -> None:
     from bakar.feed_ready import judge, parse_probe, select
 

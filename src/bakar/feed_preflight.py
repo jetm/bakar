@@ -147,7 +147,7 @@ def check_build_output(deploy_dir: Path) -> CheckResult:
             "avocado-repo.map",
             f"missing from {deploy_dir}",
             "this build produced no package feed. Build an image, or point --workspace at the build that did. "
-            f"The map: {map_writers_hint()}",
+            f"The map: {map_writers_hint(staging=True)}",
         )
     return _ok("avocado-repo.map", str(repo_map))
 

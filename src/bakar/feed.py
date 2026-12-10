@@ -241,7 +241,7 @@ def parse_repo_map(map_path: Path) -> list[str]:
         raise FileNotFoundError(
             f"avocado-repo.map not found at {map_path}. It is written by the build "
             "into its RPM deploy directory; a build that has not produced one has "
-            f"nothing to stage: {map_writers_hint()}"
+            f"nothing to stage: {map_writers_hint(staging=True)}"
         )
 
     roots: list[str] = []

@@ -216,6 +216,18 @@ class RefreshResult:
     notes: tuple[str, ...] = ()
 
 
+def check_typed_pair(requested_release: str | None, requested_channel: str | None) -> None:
+    """Refuse a typed release or channel that is not one directory name.
+
+    Both become directory names under the delta root, and the remote path applies
+    the same rule. Callers run it before building, because a malformed value is
+    knowable without the build.
+    """
+    for what, value in (("release", requested_release), ("channel", requested_channel)):
+        if value is not None and (value in {"", ".", ".."} or any(c in value for c in "/\\\0")):
+            raise RefreshFailedError(f"requested {what} {value!r} is not a single directory name; nothing was built")
+
+
 def resolve_publish_pair(
     declared_release: str | None,
     declared_channel: str | None,
@@ -228,10 +240,7 @@ def resolve_publish_pair(
     metadata stays separate per release. A requested channel that differs from a
     declared one is kept with a warning, since consumers must name the delta path.
     """
-    for what, value in (("release", requested_release), ("channel", requested_channel)):
-        # Both become directory names under the delta root; the remote path applies the same rule.
-        if value is not None and (value in {"", ".", ".."} or any(c in value for c in "/\\\0")):
-            raise RefreshFailedError(f"requested {what} {value!r} is not a single directory name; nothing was built")
+    check_typed_pair(requested_release, requested_channel)
     declared = f"{declared_release or '-'}/{declared_channel or '-'}"
     if requested_release is not None and declared_release and requested_release != declared_release:
         raise RefreshFailedError(
@@ -1016,6 +1025,7 @@ def run_refresh(
         selection = feed_ready.select(recipes)
     except feed_ready.FeedReadyError as exc:
         raise RefreshFailedError(f"{exc}; nothing was built") from exc
+    check_typed_pair(requested_release, requested_channel)
     build = builder or bitbake_cmd.build_targets
     workspace = req.cfg.workspace
     try:
@@ -1110,7 +1120,11 @@ def run_refresh(
                 base_channel=requested_base_channel or channel,
             )
             if from_codename[0] is not None:
-                notes = (f"release {release} and channel {channel} come from the build's DISTRO_CODENAME",)
+                typed = requested_release is not None or requested_channel is not None
+                notes = (
+                    f"the build's DISTRO_CODENAME is {from_codename[0]}/{from_codename[1]}"
+                    + ("; a typed release or channel replaces its part" if typed else ""),
+                )
         if (req.release, req.channel) != guarded:
             for root in (req.delta_root, req.work_root):
                 check_guards(

@@ -249,10 +249,14 @@ def fetch_public(
 ) -> list[PrimaryEntry]:
     """Read the public primaries of a channel; a repository answering 404 is skipped.
 
-    Any other failure raises ``ShadowSkipped``, never a partial list.
+    Any other failure raises ``ShadowSkipped``, never a partial list, and so does
+    a channel in which every repository answered 404: a mistyped release, channel
+    or machine looks exactly like an empty public feed, and comparing against it
+    would report nothing hidden.
     """
     entries: list[PrimaryEntry] = []
     root = base_url.rstrip("/")
+    answered = 0
     for repo in _repositories(machines):
         repo_url = f"{root}/{release}/{channel}/{repo}"
         try:
@@ -260,6 +264,7 @@ def fetch_public(
                 repomd = fetch(f"{repo_url}/repodata/repomd.xml")
             except FetchNotFound:
                 continue
+            answered += 1
             meta = parse_repomd(repomd).primary
             name = confine_metadata_href(meta.href)
             raw = fetch(f"{repo_url}/repodata/{name}")
@@ -272,4 +277,8 @@ def fetch_public(
             raise ShadowSkipped(f"{repo_url}: unreadable metadata: {exc}") from None
         except Exception as exc:  # noqa: BLE001 - network, codec and ssl errors are not one family; all mean skip
             raise ShadowSkipped(f"{repo_url}: {type(exc).__name__}: {exc}") from None
+    if not answered:
+        raise ShadowSkipped(
+            f"{root}/{release}/{channel}: no repository answered; check --against, --release, --channel and --target"
+        )
     return entries

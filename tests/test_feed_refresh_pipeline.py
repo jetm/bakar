@@ -1402,6 +1402,18 @@ def test_stale_testdata_does_not_block_a_build_for_a_newer_release(world: World)
     assert (result.release, result.channel) == ("2026", "edge")
 
 
+@pytest.mark.parametrize(("release", "channel"), [("a/b", None), (None, ".."), ("", None)])
+def test_a_malformed_typed_pair_is_refused_before_the_build(
+    world: World, release: str | None, channel: str | None
+) -> None:
+    world.recipe("htop")
+
+    with pytest.raises(refresh.RefreshFailedError, match="single directory name; nothing was built"):
+        world.run(requested_release=release, requested_channel=channel)
+
+    assert world.build_calls == []
+
+
 def test_typed_release_differing_from_the_probe_codename_is_refused_after_the_build(world: World) -> None:
     world.recipe("htop")
     world.codename = "2027/stable"

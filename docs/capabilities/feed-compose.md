@@ -40,12 +40,12 @@ The overlay's `repodata` lists exactly the RPM files present in the overlay dire
 
 - a package whose file is missing or unreadable;
 - a package whose location leaves its repository directory or the channel's `_pkgs` pool;
-- a symlinked repository, metadata file, package directory or package;
+- a symlinked directory anywhere under the source (not only a repository), metadata file, package directory or package, a directory that cannot be listed, a metadata file that is not a regular file, and metadata that declares an XML entity: each is an error, because skipping it would silently drop every repository below it and let a lower-priority source or the public feed supply those names;
 - two selected files with the same file name and different content.
 
 ## Shadow report
 
-`--against URL` with `--release`, `--channel` and exactly one `--target` fetches the public feed's repository metadata for `sdk/all`, `sdk/<machine>`, `target/<machine>` and `target/<machine>-ext` (a missing repository is tolerated) and compares package names with the overlay. On stderr it prints each name whose newest overlay version is older than the public feed's newest, with both versions, each name only the overlay provides, and the counts of each. Only metadata is fetched, never a package file.
+`--against URL` with `--release`, `--channel` and exactly one `--target` fetches the public feed's repository metadata for `sdk/all`, `sdk/<machine>`, `target/<machine>` and `target/<machine>-ext` (a missing repository is tolerated, but a channel in which every repository is missing makes the report skipped, so a mistyped release or channel is never read as a clean report) and compares package names with the overlay. On stderr it prints each name whose newest overlay version is older than the public feed's newest, with both versions (`hidden:`), each name only the overlay provides (`local only:`), and one `shadow report:` line with the overlay, public, hidden and local-only counts. Only metadata is fetched, never a package file.
 
 The report does not change the overlay and writes nothing into any feed root. It does not change the exit status either, unless `--strict` is given: then a hidden newer package, or a report that was skipped because the public feed could not be fetched, exits 1 after the overlay is written. Without `--strict` an unreachable public feed only prints that the report was skipped and why.
 

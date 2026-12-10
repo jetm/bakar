@@ -66,6 +66,16 @@ def _validate(request: ComposeRequest) -> list[Path]:
     return resolved
 
 
+def check_request(request: ComposeRequest) -> None:
+    """Refuse an invalid name, source list or nesting; writes nothing.
+
+    A caller runs this before taking the overlay lock, because the lock creates
+    the overlay root, and a refused request must not create a directory inside a
+    source the root is nested in.
+    """
+    _validate(request)
+
+
 def _check_owner(overlay: Path) -> None:
     if overlay.is_symlink() or (overlay.exists() and not (overlay.is_dir() and (overlay / MARKER).is_file())):
         raise ComposeError(f"{overlay} exists and has no {MARKER} marker; it is not a bakar compose overlay")

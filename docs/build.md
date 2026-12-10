@@ -1190,8 +1190,11 @@ RPMs, including the kernels of a multi-kernel machine, into the primary deploy
 tree, so `bakar feed refresh` can publish the result. See [feed.md](feed.md).
 
 The narrowing is a kas overlay, `avocado-feed-ready-<hash>.yml`, written into the
-build's workspace directory beside the kas files. `--dry-run` previews the
-overlay name but writes nothing.
+build directory (`build-<stem>` for a meta-avocado kas file). bakar creates that
+directory when the first build of a machine, or of a new linked worktree, has
+none yet. `--dry-run` previews the overlay name but writes nothing. Naming
+`avocado-distro` itself is refused, because the narrowed recipe would wait on
+its own build.
 
 ```bash
 # Build one recipe feed-ready on the remote host pc2

@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 CREATEREPO_TIMEOUT = 1800.0
+_OUTPUT_TAIL_BYTES = 1000
 
 
 class SelfContainedError(Exception):
@@ -51,7 +52,9 @@ def _run_createrepo(repo_dir: Path, pkglist: Path, timeout: float) -> None:
             child.wait()
             raise
         if child.returncode != 0:
-            raise subprocess.CalledProcessError(child.returncode, cmd)
+            out.seek(0)
+            tail = out.read()[-_OUTPUT_TAIL_BYTES:].decode("utf-8", "replace")
+            raise subprocess.CalledProcessError(child.returncode, cmd, output=tail)
 
 
 def write_repository(
@@ -94,7 +97,10 @@ def write_repository(
         new.rename(repo_dir)
     except subprocess.CalledProcessError as exc:
         _cleanup(new, pkglist)
-        raise SelfContainedError(f"{exc.cmd[0]} exited with status {exc.returncode}") from exc
+        # The failed inputs are removed above, so the tool's own words are the only record of why it refused.
+        detail = " ".join(str(exc.output or "").split())
+        suffix = f": {detail}" if detail else ""
+        raise SelfContainedError(f"{exc.cmd[0]} exited with status {exc.returncode}{suffix}") from exc
     except subprocess.TimeoutExpired as exc:
         _cleanup(new, pkglist)
         raise SelfContainedError(f"createrepo_c timed out after {exc.timeout:g}s") from exc

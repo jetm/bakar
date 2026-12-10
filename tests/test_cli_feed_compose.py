@@ -61,7 +61,10 @@ def _run(cli: CliRunner, cfg, args: list[str], *, compose=None, public=None, ove
 
 
 def _base(src: Path, *extra: str) -> list[str]:
-    return ["feed", "compose", "--name", "dev", "--source", str(src), "--source", str(src), *extra]
+    # Two distinct sources: the request is validated before the lock, and a repeated source is refused there.
+    other = src.parent / "other-src"
+    other.mkdir(exist_ok=True)
+    return ["feed", "compose", "--name", "dev", "--source", str(src), "--source", str(other), *extra]
 
 
 def test_stdout_is_exactly_the_snippet(cli: CliRunner, cfg, src: Path, tmp_path: Path) -> None:
@@ -143,6 +146,36 @@ def test_hidden_package_reported_on_stderr(cli: CliRunner, cfg, src: Path, tmp_p
     assert "hidden: p 1.0-1 (overlay) is older than 2.0-1 (public)" in result.stderr
     assert "a plain-name install takes the overlay's older version, so the newer public one is hidden" in result.stderr
     assert "older than" not in result.stdout
+
+
+def test_local_only_names_and_counts_reported(cli: CliRunner, cfg, src: Path, tmp_path: Path) -> None:
+    result = _run(
+        cli,
+        cfg,
+        _base(src, *_AGAINST),
+        compose=mock.Mock(return_value=_result(tmp_path)),
+        public=mock.Mock(return_value=[_Pkg("p", "2.0")]),
+        overlay=[_Pkg("p", "2.0"), _Pkg("only-here", "1.0")],
+    )
+
+    assert result.exit_code == 0
+    assert "local only: only-here is not in the public feed" in result.stderr
+    assert "shadow report: 2 overlay package(s), 1 public, 0 hidden, 1 local only" in result.stderr
+    assert "only-here" not in result.stdout
+
+
+def test_refused_request_creates_nothing_inside_a_source(cli: CliRunner, cfg, tmp_path: Path) -> None:
+    # The overlay root (<feed>-overlay) is inside this source: the lock would create it there before the refusal.
+    compose = mock.Mock()
+    other = tmp_path.parent / f"{tmp_path.name}-other"
+    other.mkdir()
+    args = ["feed", "compose", "--name", "dev", "--source", str(tmp_path), "--source", str(other)]
+    result = _run(cli, cfg, args, compose=compose)
+
+    assert result.exit_code == 1
+    assert "nested" in result.stderr
+    compose.assert_not_called()
+    assert not (tmp_path / "feed-overlay").exists()
 
 
 def test_strict_exits_1_on_hidden_after_overlay_written(cli: CliRunner, cfg, src: Path, tmp_path: Path) -> None:

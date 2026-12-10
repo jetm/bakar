@@ -758,12 +758,16 @@ nor refutes overlay use. An overlay `noarch` package and dnf5 were not tried.
 and exactly one `--target`, compose fetches only the public feed's repository
 metadata (`repomd.xml` and the primary listing, never a package) for `sdk/all`,
 `sdk/<machine>`, `target/<machine>` and `target/<machine>-ext`, over https only.
-A repository the public feed answers 404 for is skipped. It prints a `hidden:`
-line for each name whose newest overlay version is older than the public
-feed's newest. The line says a plain-name install takes the overlay's older version, so the
-newer public package is hidden, for plain-name installs only:
-a dependency or an explicit version still reaches the public package, as
-measured with dnf4 and dnf5. The report changes neither the overlay nor the exit
+A repository the public feed answers 404 for is skipped, but a channel in which
+every repository answers 404 (a mistyped release, channel or machine) makes the
+report skipped rather than clean. It prints a `hidden:` line for each name whose
+newest overlay version is older than the public feed's newest. The line says a
+plain-name install takes the overlay's older version, so the newer public
+package is hidden, for plain-name installs only: a dependency or an explicit
+version still reaches the public package, as measured with dnf4 and dnf5. It
+then prints a `local only:` line for each name the public feed does not have and
+one `shadow report:` line with the overlay, public, hidden and local-only
+counts. The report changes neither the overlay nor the exit
 status, with one exception: with `--strict`, a hidden package, or a report that
 was skipped because the public feed could not be fetched or read, exits `1`
 after the overlay is written. Without `--strict` a skipped report only prints
