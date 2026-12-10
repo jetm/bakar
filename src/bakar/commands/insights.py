@@ -634,17 +634,22 @@ def _insights_on_host(
         options += ["--top", str(top)]
     if growth_threshold is not None:
         options += ["--growth-threshold", growth_threshold]
-    raise typer.Exit(
-        code=run_on_host(
-            host,
-            "insights",
-            options,
-            run_id,
-            workspace=workspace,
-            capture_timeout=REMOTE_STATUS_TIMEOUT,
-            transport_exit=2,
-        )
+    code = run_on_host(
+        host,
+        "insights",
+        options,
+        run_id,
+        workspace=workspace,
+        capture_timeout=REMOTE_STATUS_TIMEOUT,
+        transport_exit=2,
     )
+    if code == 1:
+        print(
+            f"bakar insights: {host} has no registered run {run_id}; "
+            "only registered runs (started with --detach) are reachable",
+            file=sys.stderr,
+        )
+    raise typer.Exit(code=code)
 
 
 def _natives_for(cfg, run_dir: Path, artifact: dict, lib_workspace: Path | None = None) -> NativesReport:

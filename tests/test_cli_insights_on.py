@@ -86,6 +86,7 @@ def test_on_mirrors_stdout_and_exit_status(capture: MagicMock) -> None:
     result = runner.invoke(app, ["insights", "r", "--on", "pc2"])
     assert result.exit_code == 1
     assert result.stdout == "remote text\n"
+    assert "bakar insights: pc2 has no registered run r" in result.output
     host, script = capture.call_args.args
     assert host == "pc2"
     assert script == "bakar insights -- r\n"
