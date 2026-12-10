@@ -371,6 +371,64 @@ def test_triage_run_option_selects_the_named_fanout_run(
     assert "no step_fail events found" in result.output
 
 
+def _run_error_event(exit_code: int) -> str:
+    return (
+        '{"event": "run_error", "error": "refused before kas", '
+        f'"error_type": "RuntimeError", "exit_code": {exit_code}}}\n'
+    )
+
+
+def test_triage_default_selects_a_run_that_ended_on_an_exception(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A newer run holding only a non-zero ``run_error`` is a failed run, so it wins over an older ``step_fail``."""
+    workspace = _make_workspace(tmp_path)
+    older, newer = "20260101-000000", "20260601-000000"
+    _make_run(workspace, older, SAMPLE_EVENTS_JSONL, SAMPLE_KAS_LOG)
+    _make_run(workspace, newer, _run_error_event(1), "")
+    monkeypatch.chdir(workspace)
+
+    result = runner.invoke(app, ["triage"])
+
+    assert result.exit_code == 0, result.output
+    assert f"triage {newer}" in result.output
+    assert "step RuntimeError failed: refused before kas" in result.output
+
+
+def test_triage_default_skips_a_run_error_with_a_clean_exit_code(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``run_error`` with exit code 0 is not a failure, so the older failing run is reported."""
+    workspace = _make_workspace(tmp_path)
+    older, newer = "20260101-000000", "20260601-000000"
+    _make_run(workspace, older, SAMPLE_EVENTS_JSONL, SAMPLE_KAS_LOG)
+    _make_run(workspace, newer, _run_error_event(0), "")
+    monkeypatch.chdir(workspace)
+
+    result = runner.invoke(app, ["triage"])
+
+    assert result.exit_code == 0, result.output
+    assert f"triage {older}" in result.output
+    assert newer not in result.output
+
+
+def test_triage_run_option_still_overrides_a_run_that_ended_on_an_exception(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--run <older id>`` reports the older run even though the newer one ended on an exception."""
+    workspace = _make_workspace(tmp_path)
+    older, newer = "20260101-000000", "20260601-000000"
+    _make_run(workspace, older, SAMPLE_EVENTS_JSONL, SAMPLE_KAS_LOG)
+    _make_run(workspace, newer, _run_error_event(1), "")
+    monkeypatch.chdir(workspace)
+
+    result = runner.invoke(app, ["triage", "--run", older])
+
+    assert result.exit_code == 0, result.output
+    assert f"triage {older}" in result.output
+    assert newer not in result.output
+
+
 def test_triage_kas_yaml_reads_the_runs_next_to_that_yaml(
     runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

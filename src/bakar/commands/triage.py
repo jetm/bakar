@@ -30,7 +30,7 @@ from bakar.diagnostics import markup_safe
 from bakar.log_text import excerpt_line
 from bakar.observability import STOPPED_STEP, last_build_config, last_run_event
 from bakar.release_workspace import ReleaseRoutingError
-from bakar.triage import analyse, is_build_failure_event, read_failure_log
+from bakar.triage import analyse, is_build_failure_event, read_failure_log, terminal_run_error
 from bakar.user_config import load_user_config
 
 _BITBAKE_EVENTS_FILENAME = "bitbake-events.json"
@@ -46,13 +46,17 @@ def _run_has_failure(run_dir: Path) -> bool:
 
     Prefers the structured ``bitbake-events.json`` (a non-empty
     ``failures[]``); falls back to a ``step_fail`` event in
-    ``events.jsonl`` for run dirs predating the artifact. A run dir that
-    records neither is treated as not-failed so default selection skips
-    successful runs.
+    ``events.jsonl`` for run dirs predating the artifact, then to a run
+    that ended on a non-zero ``run_error`` (an uncaught exception). A run
+    dir that records none of these is treated as not-failed so default
+    selection skips successful runs.
     """
     if _read_structured_failures(run_dir):
         return True
-    return last_run_event(run_dir / "events.jsonl", is_build_failure_event) is not None
+    events_path = run_dir / "events.jsonl"
+    if last_run_event(events_path, is_build_failure_event) is not None:
+        return True
+    return terminal_run_error(events_path) is not None
 
 
 def _read_structured_failures(run_dir: Path) -> list[dict] | None:
