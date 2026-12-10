@@ -7,7 +7,7 @@ A bakar build outlives a single tool call, so launch it detached and follow it b
 1. Launch: `bakar build <kas.yml> -t <target> --detach`. Add `--on HOST` to build on another node. Keep the handle the command prints.
    - With `--on HOST`, exit 3 means the dispatcher could not confirm within 60 seconds that the remote build started. The handle is still printed. A remote build can also return 3 itself, so run `bakar status <unit> --on HOST` before dispatching again.
    - With `--on HOST`, exit 2 with "cannot create a user unit" means that host cannot detach and nothing was built; run without `--detach` or enable the user manager there.
-2. Wait: `bakar wait <handle> [--on HOST] --timeout 540`. Repeat the call while it exits 124. A detached launch returns at once, so an agent that ends its turn with the build still running starts this wait in the background (Bash `run_in_background: true`) and re-arms it on 124; nothing else notifies the session when the build ends.
+2. Wait: `bakar wait <handle> [--on HOST] --timeout 10800` for a wait started in the background. A detached launch returns at once, so an agent that ends its turn with the build still running starts this wait in the background (Bash `run_in_background: true`) and re-runs it on exit 124; nothing else notifies the session when the build ends. 10800 seconds covers the longest build seen, 2 hours, in one wait. A foreground call keeps `--timeout 540` because a shell call is capped at ten minutes; repeat it while it exits 124. Run the wait bare: a trailing `; echo "exit=$?"` makes the harness's completion notice report the echo's exit status, so read `state` from `bakar status <handle> --json` before reporting success.
 3. Progress: `bakar status <handle> --detail --json`. One call answers state, task counts, running and failed tasks, the last log line, disk, memory and pressure. `tasks_total` gives the task total once bitbake has reported it. With `--on HOST` the host values are measured on the remote host.
 4. Conclude: read `failure.step` first; `stopped` means the build was cancelled on purpose (see [Reading a failure](#reading-a-failure)). Otherwise `bakar triage <run_id> --json` for a failure, `bakar report <run_id> --json` for a finished run. For an `--on` build the form is `bakar triage <run_id> --on <host> --json`. A registered run id resolves from any directory, so no workspace is needed.
 5. Stop: `bakar stop <kas.yml> --run <run_id>`. With `--on HOST`, `bakar stop` ignores `--run`, so use `bakar stop --on HOST`. For meta-avocado builds `bakar stop` needs the same kas YAML used to start the build, the way `bakar build` does, to resolve the BSP family. A stopped run reads `failed` with `failure.step` `stopped`; a `kill` or `systemctl stop` records nothing and looks like an ordinary failure.
@@ -24,7 +24,7 @@ The handle is either the detached unit name or the run id. The run id is registe
 | 124 | still starting or running when `--timeout` elapsed | call `bakar wait` again |
 | 2 | handle does not resolve, or usage error | fix the handle or arguments |
 
-Progress lines go to stderr, one per poll (`--interval`, default 30 seconds, minimum 1). With `--json` the final status object is the only stdout. Keep `--timeout` at 540 so each call stays under typical tool timeouts.
+Progress lines go to stderr, one per poll (`--interval`, default 30 seconds, minimum 1). With `--json` the final status object is the only stdout. A foreground call keeps `--timeout 540` because a shell call is capped at ten minutes. A wait started in the background uses `--timeout 10800`, which covers the longest build seen (2 hours) in one wait.
 
 ## JSON shapes
 
@@ -129,10 +129,11 @@ Run from the meta-avocado checkout or worktree and pass the kas YAML as a path r
 
 ## Hints under Claude Code
 
-Bakar writes next-step hints to stderr, and stdout stays machine-readable. `CLAUDECODE=1` is the only variable it reads for them, and it gates two of the three kinds:
+Bakar writes next-step hints to stderr, and stdout stays machine-readable. `CLAUDECODE=1` is the only variable it reads for them, and it gates three of the four kinds:
 
 Each hint line starts with `hint:` and wraps its command in backticks.
 
-- Needs `CLAUDECODE=1`: a foreground `bakar build` (with or without `--on HOST`), `bakar bitbake` or `bakar rebuild` is nudged to use `--detach` and then `bakar wait <run_id> --timeout 540` to avoid tool timeouts.
+- Needs `CLAUDECODE=1`: a foreground `bakar build` (with or without `--on HOST`), `bakar bitbake` or `bakar rebuild` is nudged to use `--detach` and then run `bakar wait <run_id> --timeout 10800` in the background to avoid tool timeouts.
 - Printed whether or not `CLAUDECODE` is set: a detached launch prints the wait, status and stop commands for the handle. Under `--on HOST` each carries `--on HOST` and the stop line is `bakar stop --on HOST`. Before the run id is registered, a line saying that `bakar status <handle> --json` names the run id replaces the stop line.
 - Needs `CLAUDECODE=1`: a finished run prints `hint: next:` followed by `bakar triage <run_id> --json` on failure or `bakar report <run_id> --json` on success.
+- Needs `CLAUDECODE=1`: a failed run read with `bakar wait` (exit 1) or `bakar status` prints `hint: next:` followed by `bakar triage <run_id> --json`, or `bakar triage <run_id> --on <host> --json` when read with `--on <host>`. A remote `bakar status` prints it only when `--json` is given. A run stopped with `bakar stop` prints ``hint: stopped on purpose by `bakar stop`: report it; do not triage or relaunch unless asked``. A run the pre-flight checks refused (`failure.step` `doctor`) prints a line saying to clear the check named in `failure.error` and launch again, and that `bakar ps --json` (`bakar ps --on <host> --json` for a remote read) finds a build holding the lock. Neither of those two names triage. A failed record with no run id prints no triage line.
