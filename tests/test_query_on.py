@@ -151,3 +151,116 @@ def test_never_raises_typer_exit_on_a_refusal(host_run, tmp_path: Path) -> None:
         pytest.fail("raised typer.Exit")
     assert rc == 2
     assert host_run.calls == []
+
+
+def _run_on(
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    *,
+    name: str = "inspect",
+    kas_yaml: str | None = None,
+    manifest: str | None = None,
+    refusal: str | None = None,
+) -> int:
+    monkeypatch.setattr("sys.argv", ["bakar", *argv])
+    with pytest.raises(typer.Exit) as exc:
+        _query_on.run_query_on(
+            "pc2", name=name, usage=USAGE, kas_yaml=kas_yaml, manifest=manifest, workspace=None, refusal=refusal
+        )
+    return int(exc.value.exit_code)
+
+
+def test_run_query_on_takes_f_as_the_kas_argument(host_run, monkeypatch: pytest.MonkeyPatch) -> None:
+    kas = str(host_run.kas_yaml)
+
+    rc = _run_on(monkeypatch, ["inspect", "-f", kas, "--on", "pc2"], manifest=kas)
+
+    assert rc == 0
+    ((_host, request),) = host_run.calls
+    assert request.kas_arg == kas
+
+
+def test_run_query_on_refuses_a_positional_with_f(
+    host_run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kas = str(host_run.kas_yaml)
+
+    rc = _run_on(monkeypatch, ["inspect", kas, "-f", "x.yml", "--on", "pc2"], kas_yaml=kas, manifest="x.yml")
+
+    assert rc == 2
+    assert "choose either a positional kas YAML or --manifest, not both" in capsys.readouterr().err
+    assert host_run.calls == []
+
+
+@pytest.mark.parametrize("typed", ["--manifest={}", "-f{}"])
+def test_run_query_on_refuses_a_glued_f_value(
+    host_run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], typed: str
+) -> None:
+    kas = str(host_run.kas_yaml)
+
+    rc = _run_on(monkeypatch, ["inspect", typed.format(kas), "--on", "pc2"], manifest=kas)
+
+    assert rc == 2
+    out = capsys.readouterr().err
+    assert "cannot forward --manifest=FILE or -fFILE" in out
+    assert host_run.calls == []
+
+
+def test_run_query_on_caller_refusal_wins(
+    host_run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kas = str(host_run.kas_yaml)
+
+    rc = _run_on(monkeypatch, ["inspect", kas, "-f", "x.yml"], kas_yaml=kas, manifest="x.yml", refusal="caller says no")
+
+    assert rc == 2
+    assert "caller says no" in capsys.readouterr().err
+    assert host_run.calls == []
+
+
+def test_run_query_on_forwards_a_non_kas_f_value(host_run, monkeypatch: pytest.MonkeyPatch) -> None:
+    kas = str(host_run.kas_yaml)
+
+    rc = _run_on(monkeypatch, ["inspect", kas, "-f", "imx.xml", "--on", "pc2"], kas_yaml=kas, manifest="imx.xml")
+
+    assert rc == 0
+    ((_host, request),) = host_run.calls
+    assert request.local_args == ["inspect", kas, "-f", "imx.xml", "--on", "pc2"]
+
+
+def test_run_query_on_refusal_names_the_command_after_host(
+    host_run, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = tmp_path / "other" / "byo.yml"
+    other.parent.mkdir()
+    other.write_text("header:\n  version: 16\n")
+
+    rc = _run_on(
+        monkeypatch,
+        ["--host", "layers", "inspect", str(other), "--on", "pc2"],
+        name="layers inspect",
+        kas_yaml=str(other),
+    )
+
+    assert rc == 2
+    assert capsys.readouterr().err.startswith("layers inspect --on supports meta-avocado")
+    assert host_run.calls == []
+
+
+def test_timeout_line_carries_the_given_name(host_run, capsys: pytest.CaptureFixture[str]) -> None:
+    host_run.outcome = avocado_dispatch.QueryOutcome(kind="timeout", rc=255, stderr="")
+
+    rc = _query_on.run_delivered_query(
+        "pc2", str(host_run.kas_yaml), ["--host", "layers", "inspect"], name="layers inspect"
+    )
+
+    assert rc == 2
+    assert capsys.readouterr().err.startswith("layers inspect --on pc2")
+
+
+def test_without_a_name_the_first_token_still_names_the_command(host_run, capsys: pytest.CaptureFixture[str]) -> None:
+    host_run.outcome = avocado_dispatch.QueryOutcome(kind="timeout", rc=255, stderr="")
+
+    _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), ["graph", str(host_run.kas_yaml)])
+
+    assert capsys.readouterr().err.startswith("graph --on pc2")

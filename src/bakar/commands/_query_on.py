@@ -8,8 +8,9 @@ workspace: the routed directory need not exist on this machine.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import typer
 from rich.markup import escape
@@ -48,7 +49,7 @@ def _typed_kas_arg(kas_arg: str | Path, command: Sequence[str]) -> str:
     return str(kas_arg)
 
 
-def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str]) -> int:
+def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], *, name: str | None = None) -> int:
     """Run ``command`` (the typed arguments after the program name) on ``host``; return the exit status.
 
     Argument refusals and preflight failures return 2, a transport failure or
@@ -73,7 +74,7 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str]) 
         main_yaml, _extras = split_kas_yaml_arg(typed)
     except typer.Exit as exc:  # it printed why; the helper reports a status instead of raising
         return int(exc.exit_code) or 2
-    name = command[0] if command else "query"
+    name = name or (command[0] if command else "query")
     if not is_meta_avocado_yaml(main_yaml):
         return refuse(f"{escape(name)} --on supports meta-avocado machine kas files only, not {escape(str(main_yaml))}")
     checkout = meta_avocado_checkout(main_yaml)
@@ -126,3 +127,38 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str]) 
     typer.echo(outcome.stdout, nl=False)
     typer.echo(outcome.stderr, nl=False, err=True)
     return outcome.rc
+
+
+def query_kas_argument(kas_yaml: str | Path | None, manifest: str | None) -> tuple[str | Path | None, str | None]:
+    """The kas argument of a query and a refusal line, from the positional and ``-f``.
+
+    The positional wins when typed; otherwise the ``-f`` value counts only when it
+    names a kas file (``.yml`` or ``.yaml``), so ``-f imx.xml`` stays a plain option.
+    """
+    from_manifest = manifest if manifest is not None and manifest.endswith((".yml", ".yaml")) else None
+    if kas_yaml is not None and from_manifest is not None:
+        return kas_yaml, "choose either a positional kas YAML or --manifest, not both"
+    return (kas_yaml if kas_yaml is not None else from_manifest), None
+
+
+def run_query_on(
+    host: str,
+    *,
+    name: str,
+    usage: str,
+    kas_yaml: str | Path | None,
+    manifest: str | None,
+    workspace: Path | None,
+    refusal: str | None = None,
+) -> NoReturn:
+    """Answer a query on ``host``: refuse with status 2, or exit with the host command's status."""
+    kas_arg, both_typed = query_kas_argument(kas_yaml, manifest)
+    message = refusal or both_typed or refuse_query_on(host, kas_arg, workspace, usage)
+    if message is None and kas_yaml is None and kas_arg is not None and str(kas_arg) not in sys.argv[1:]:
+        # The host re-parses the typed line, so a value glued to its option cannot be forwarded.
+        message = "type the kas file as -f FILE or positionally: --on cannot forward --manifest=FILE or -fFILE"
+    if message is not None:
+        console.print(f"[red]{escape(message)}[/]", soft_wrap=True, emoji=False)
+        raise typer.Exit(code=2)
+    assert kas_arg is not None  # refuse_query_on refuses a missing kas argument
+    raise typer.Exit(code=run_delivered_query(host, kas_arg, sys.argv[1:], name=name))
