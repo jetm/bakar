@@ -646,12 +646,17 @@ records the kind, the label, the layout, the import time (UTC) and each RPM's
 file name and sha256. It never records a host path. A marker without a `layout`
 key, written before the option existed, reads as pooled.
 
-- Only a self-contained repository is expected to work as an avocado `path:`
-  repository, because its RPMs sit flat beside `repodata/`. A pooled repository
-  holds locations that leave its directory, so a client reads it only through
-  `bakar feed serve` and a `url:` repository. The avocado install through a
-  `path:` repository has not been run yet; this is the design, not a measured
-  result.
+- Only a self-contained repository works as an avocado `path:` repository,
+  because its RPMs sit flat beside `repodata/`. A pooled repository holds
+  locations that leave its directory, so a client reads it only through
+  `bakar feed serve` and a `url:` repository. Observed on 2026-12-10 with
+  `avocado install` and an extension package: a self-contained import installs
+  (exit 0, the package resolved from the repository), and the same RPMs
+  imported pooled fail with `Error opening .../../_pkgs/<aa>/<sha>.rpm: No such
+  file or directory` followed by `has incorrect checksum` (exit 1).
+- The import source must already be a repository (`repodata/repomd.xml`). A
+  directory of bare RPMs is refused with `cannot read repodata/repomd.xml`; run
+  `createrepo_c` on it first.
 - A pooled import into a repository recorded as self-contained is refused,
   naming the repository and saying to import with `--layout self-contained` or
   to remove the repository directory first. Nothing is written.
@@ -736,11 +741,18 @@ repos:
     path: /home/me/avocado-feed-overlay/thor
 ```
 
-The overlay is expected to work as a `path:` repository, by design: the RPMs sit
-flat beside `repodata/` and every location is a bare file name. An avocado
-install that resolves its packages from it has not been run yet, and neither
-has the repository priority the snippet relies on. The SDK runs dnf4 (4.24 in
-`sdk:2026`), and how priority behaves through avocado is not yet observed there.
+The overlay works as a `path:` repository: the RPMs sit flat beside `repodata/`
+and every location is a bare file name. Observed on 2026-12-10 with
+`avocado install` on dnf4 4.24 (`sdk:2026`), pasting the snippet as printed:
+the install exits 0; the rootfs and initramfs took the kernel 6.8.12 family
+from the overlay although the public feed had a newer 6.8.12 build, so the
+overlay wins over a newer public version; the extension package came from the
+overlay; packages the overlay lacks came from the public feed in every stage.
+The overlay's `avocado_jetson_agx_thor` and `aarch64` packages were accepted
+next to the public ones, inferred from the transaction (the sysroot's arch
+variable was not read). In the SDK stage the overlay was enabled and its
+metadata fetched but no package came from it, so that stage neither confirms
+nor refutes overlay use. An overlay `noarch` package and dnf5 were not tried.
 
 **Shadow report (`--against`).** With `--against URL`, `--release`, `--channel`
 and exactly one `--target`, compose fetches only the public feed's repository

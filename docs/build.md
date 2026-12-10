@@ -1230,7 +1230,8 @@ looking like a narrowed build. So before building, bakar runs one probe query
 (`bitbake-getvar` on `avocado-distro`) and compares what `avocado-distro` waits
 on with the recipes you named. This adds one extra recipe parse: about 2 minutes
 on pc2 before a narrowed build of 4 to 5 minutes (measured on pc2 on
-2026-12-09; a measurement, not a promise). `--dry-run` skips the check.
+2026-12-09; a measurement, not a promise; a second run took 137 s).
+`--dry-run` skips the check.
 
 When the check fails, nothing is built. The run records a failed `feed_ready`
 step, the build prints `feed-ready:` followed by the reason, and the message
@@ -1246,6 +1247,13 @@ scarthgap meta-avocado do so from commit 268e7396 on. A meta-avocado older than
 `avocado-distro waits on different entries than requested` reason and nothing is
 built. Scarthgap at its current head has been read from the recipe but not yet
 built.
+
+The check ignores toolchain entries the layer adds as sysroot dependencies:
+names ending in `-native`, `-crosssdk` or `-cross`, with an optional target
+suffix (`binutils-cross-aarch64`). On pc2 a wrynose Jetson build with two named
+recipes passed the check; the run executed only 4 tasks, all in
+`avocado-distro`, and the rest came from sstate, so that run does not show a
+cold build time.
 
 ## On failure
 

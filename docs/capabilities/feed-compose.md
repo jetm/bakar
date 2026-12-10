@@ -32,7 +32,7 @@ The overlay is `<feed root>-overlay/<name>`, a sibling of the feed root, so it c
 
 stdout carries only the avocado snippet: a `repos:` entry `bakar-overlay-<name>` with the overlay's absolute `path:`, and `distro: feeds: [bakar-overlay-<name>, avocado]`, which lists the overlay ahead of `avocado`. Everything meant for a person goes to stderr.
 
-An overlay is expected to be usable as a `path:` repository of an avocado project, by design: the RPMs sit flat beside `repodata` and every location is a bare file name.
+An overlay is usable as a `path:` repository of an avocado project: the RPMs sit flat beside `repodata` and every location is a bare file name. An `avocado install` with the printed snippet resolved from the overlay and took its kernel family from it over a newer public version (see [feed.md](../feed.md)).
 
 ## Truthful metadata
 
@@ -55,11 +55,12 @@ Compose reads its sources and never modifies, locks or removes anything in them:
 
 ## Not yet verified
 
-These are expected from the design and have not been run on hardware:
+Run on 2026-12-10: a composition of a real Jetson delta with a self-contained import channel, the shadow report against the live public feed, and an `avocado install` from the overlay. Not run:
 
-- an avocado install that resolves its packages from an overlay named as a `path:` repository;
-- a composition of a real Jetson delta with an import channel;
-- the shadow report against the live public feed.
+- a `noarch` package supplied by an overlay;
+- the sysroot's arch variable read directly (multi-arch acceptance is inferred from the transaction);
+- dnf5;
+- the SDK stage taking a package from the overlay (the overlay held no `nativesdk` package).
 
 ## Deferred
 
