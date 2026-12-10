@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Literal
 
 from bakar.fork_race_signatures import FORK_RACE_SUGGESTION, scan
-from bakar.log_text import excerpt_line
+from bakar.log_text import clean_text, excerpt_line
 from bakar.observability import STOPPED_ERROR, STOPPED_STEP, last_run_event, read_stop_request, step_fail_text
 
 _ERROR_REPORT_FILENAME = "error-report.json"
@@ -136,7 +136,13 @@ def _bitbake_override_summary(events_path: Path) -> str | None:
     return f"bitbake-override skipped during this run: {last.get('reason', 'unknown')}"
 
 
-def tail_lines(path: Path, n: int = 80, *, text: str | None = None) -> list[str]:
+_ERROR_LOOKING = re.compile(
+    r"\berror\s*[:\[]|\bfatal\b|\bundefined reference\b|\bwrong format\b|\bTraceback\b|\bNo such file\b",
+    re.IGNORECASE,
+)
+
+
+def tail_lines(path: Path, n: int = 80, *, keep_errors: int = 0, text: str | None = None) -> list[str]:
     if text is None:
         if not path.is_file():
             return []
@@ -151,7 +157,30 @@ def tail_lines(path: Path, n: int = 80, *, text: str | None = None) -> list[str]
         if cleaned != previous:
             lines.append(raw)
         previous = cleaned
-    return lines[-n:]
+    keep_errors = min(keep_errors, n - 1)
+    if keep_errors <= 0 or len(lines) <= n:
+        return lines[-n:]
+    # An error followed by more than n - keep_errors lines of cleanup would scroll out of the
+    # window; keep the last few of them ahead of it, one slot per distinct message.
+    bound = len(lines) - (n - keep_errors)
+    seen: set[str] = set()
+    kept: list[int] = []
+    for i in range(bound - 1, -1, -1):
+        if not _ERROR_LOOKING.search(clean_text(lines[i])):
+            continue
+        message = excerpt_line(lines[i])
+        if message in seen:
+            continue
+        seen.add(message)
+        kept.append(i)
+        if len(kept) == keep_errors:
+            break
+    kept.reverse()
+    # A kept line that the widened window already holds is not moved, and dropping it
+    # widens the window by one line, so settle on the largest set that stays outside it.
+    while kept and kept[-1] >= len(lines) - n + len(kept):
+        kept.pop()
+    return [lines[i] for i in kept] + lines[len(lines) - n + len(kept) :]
 
 
 _RECIPE_LOG_RE = re.compile(r"Logfile of failure stored in: (?P<path>/[^\s]+)")
@@ -213,6 +242,7 @@ def translate_container_path(container_path: str, workspace: Path) -> str:
 
 
 FAILURE_LOG_TAIL_LINES = 60
+FAILURE_LOG_ERROR_LINES = 10
 
 
 @dataclass(frozen=True)
@@ -249,7 +279,7 @@ def read_failure_log(
     if not contained:
         return FailureLog(host_path, [], "outside", [])
     try:
-        tail = tail_lines(host_path, FAILURE_LOG_TAIL_LINES)
+        tail = tail_lines(host_path, FAILURE_LOG_TAIL_LINES, keep_errors=FAILURE_LOG_ERROR_LINES)
     except OSError:
         tail = []
     if not tail:
@@ -449,7 +479,7 @@ def analyse(run_dir: Path, workspace: Path, *, translate_root: Path | None = Non
             fail_reason: str | None = step_fail_text(fail) if fail else None
             failing_step, fail_reason = _apply_stop_rule(run_dir, fail, failing_step, fail_reason)
             recipe_log = _find_recipe_log(kas_log, workspace, translate_root=translate_root)
-            recipe_log_tail = tail_lines(recipe_log, 60) if recipe_log else []
+            recipe_log_tail = tail_lines(recipe_log, 60, keep_errors=FAILURE_LOG_ERROR_LINES) if recipe_log else []
             # Recompute suggestions over combined text (table order) so the fast
             # path produces the same ordering as the live-parse path.
             suggestions = _match_suggestions("\n".join(kas_log_tail + recipe_log_tail))
@@ -485,7 +515,7 @@ def analyse(run_dir: Path, workspace: Path, *, translate_root: Path | None = Non
 
     kas_log_tail = tail_lines(kas_log, 60, text=kas_text)
     recipe_log = _find_recipe_log(kas_log, workspace, text=kas_text, translate_root=translate_root)
-    recipe_log_tail = tail_lines(recipe_log, 60) if recipe_log else []
+    recipe_log_tail = tail_lines(recipe_log, 60, keep_errors=FAILURE_LOG_ERROR_LINES) if recipe_log else []
     recipe_errors = _scan_recipe_errors(kas_log, text=kas_text)
 
     suggestions_text = "\n".join(kas_log_tail + recipe_log_tail)

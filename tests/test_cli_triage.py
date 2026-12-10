@@ -607,3 +607,21 @@ def test_triage_json_fallback_long_linker_line_keeps_its_message(
     tail = doc["recipe_log_tail"]
     assert any(line.endswith(RELOC_MSG) and len(line) == 200 for line in tail)
     assert any(line.endswith(WRONG_FORMAT_MSG) for line in tail)
+
+
+def test_triage_json_keeps_an_error_that_scrolled_out_of_the_window(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    _write_structured(workspace, "/work/" + TASK_LOG_REL)
+    log = workspace / TASK_LOG_REL
+    log.parent.mkdir(parents=True, exist_ok=True)
+    progress = [f"progress {i}" for i in range(150)]
+    log.write_text("\n".join(["error: boom happened", *progress]) + "\n")
+
+    doc = _json(runner, workspace, monkeypatch)
+
+    tail = doc["recipe_log_tail"]
+    assert tail[0] == "error: boom happened"
+    assert len(tail) == 60
+    assert tail[-1] == "progress 149"
