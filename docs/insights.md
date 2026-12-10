@@ -25,6 +25,7 @@ bakar insights [RUN_ID] [OPTIONS]
 | `--top` | | Number of slowest tasks to show in the timing report (default `10`) |
 | `--growth-threshold` | | Warn when disk growth exceeds this size (e.g. `5GB`) |
 | `--natives` | | Show the native/cross rebuild attribution report (opt-in, not in the default view) |
+| `--on` | | Run the report on this host over ssh. Needs a run id; cannot be combined with `--workspace` or `--manifest` |
 
 With no `--sstate`/`--timing`/`--pressure`/`--disk`/`--natives` flag, the four
 default sections render. `--natives` is excluded from that default: pass it
@@ -291,6 +292,35 @@ inject terminal control sequences.
   renders sstate/timing/disk sections normally.
 - `--natives` is not one of the default sections; it renders only when asked
   for.
+
+## Running on a build host
+
+`--on HOST` runs `bakar insights RUN_ID` on the host over ssh and mirrors its stdout
+and exit status; remote stderr is printed locally. It reaches the run through the
+host's detach registry, not through a delivered snapshot, so nothing is pushed
+and nothing is written on the host.
+
+```bash
+bakar insights 20260601-143022-48213 --on pc2 --timing
+```
+
+- **Run id required.** `--on` without a `RUN_ID` is refused with exit 2, as are
+  `--workspace` and `--manifest` with `--on`.
+- **Bound.** The remote command is bounded at 30 s.
+- **Exit codes.** A transport failure (ssh exit 255, a timeout, or a bakar on the
+  host that is missing or of a different base version) exits 2 and names the
+  host. Otherwise the exit status is the remote command's own, passed through.
+  A same-version build with a different content hash prints a warning and
+  continues.
+- **Side effects on the host.** None. The command only reads the run.
+- **Only registered runs are reachable.** A run is registered when it was started
+  with `--detach` (`bakar build --on HOST --detach`). An id the host has not
+  registered exits 1 with a message naming the host and saying only registered
+  runs started with `--detach` are reachable.
+
+Outside a BSP workspace, a run id that the workspace lookup does not find now
+resolves through the local detach registry. An unregistered id there exits 1;
+it used to exit 2.
 
 ## See also
 

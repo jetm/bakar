@@ -35,6 +35,7 @@ be synced and the container image must be available.
 | `--machine` | `-m` | Override the target machine |
 | `--workspace` | `-w` | Workspace root override |
 | `--json` | | Emit a JSON document instead of formatted text |
+| `--on` | | Run the query on this host over ssh against a delivered snapshot of your kas files. See [Running on a build host](#running-on-a-build-host) |
 
 `--flag` is long-only. bakar's `-f` is `--manifest` and always has been; the
 short `-f` that selects a flag belongs to `bitbake-getvar` inside the container,
@@ -234,6 +235,36 @@ not run - it never means "the variable is unset".
 | 1 | The cache mount gate or the stale-lock check refused the launch before any run directory was created - see [Cache mount gate](#cache-mount-gate) |
 | 2 | The query could not be formed or dispatched: no workspace found and no `--workspace` given, `--flag` combined with the inline `VAR[FLAG]` form, a malformed bracket expression, or `--flag` combined with `--history` |
 | other | The underlying `bitbake-getvar` or `bitbake -e` call failed; its exit code is forwarded and the verbatim failure text plus a phase label go to stderr |
+
+## Running on a build host
+
+`--on HOST` (an ssh alias or `user@ip`) runs the query on a build host instead of
+locally. The host is reached with a delivered snapshot: bakar pushes your kas
+files and untracked overlays to the host, then runs the query synchronously in
+the delivered worktree under the host's shared build lock. The host's stdout
+arrives on your stdout and its stderr on your stderr, so `--json` output pipes
+as usual.
+
+```bash
+bakar getvar IMAGE_INSTALL --on pc2 --json
+```
+
+- **Bounds.** The capture is bounded at 900 s; a query that runs longer, or an
+  ssh failure, ends the command.
+- **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
+  the host. Otherwise the exit status is the host command's own, passed through
+  unchanged. A missing bakar on the host, or one with a different base version,
+  is a refusal (exit 2); a build of the same version with a different content
+  hash prints a warning and continues.
+- **Refusals (exit 2).** `-w` with `--on`, a kas file that does not exist, and a
+  kas file that is not a meta-avocado machine file are refused.
+- **Side effects on the host.** Each snapshot leaves a ref
+  `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
+  dispatch. A refusal that happens after the push still leaves the pushed ref.
+  getvar creates no `runs/<timestamp>` directory, locally or on the host.
+- **Limit.** The query resolves against the snapshot you deliver, so it reflects
+  your local kas files, not whatever the host last built. It does not need a
+  registered run.
 
 ## Examples
 
