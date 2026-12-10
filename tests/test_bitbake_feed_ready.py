@@ -91,3 +91,56 @@ def test_without_selection_command_and_result_are_unchanged(nxp_workspace: Path)
     assert not any(Path(o).name.startswith("avocado-feed-ready-") for o in calls[0]["overlays"])
     assert result.codename is None
     assert result.refusal is None
+
+
+def _terminal(run_id: str, workspace: Path) -> tuple[dict, int | None]:
+    """The run's terminal event and the exit code ``bakar wait`` reads from it."""
+    from bakar.commands.status import _terminal_exit_code
+    from bakar.observability import last_run_event
+
+    runs = [p for p in workspace.rglob(run_id) if (p / "events.jsonl").is_file()]
+    assert len(runs) == 1
+    rec = last_run_event(runs[0] / "events.jsonl", lambda r: r.get("event") in ("run_end", "run_error"))
+    assert rec is not None
+    return rec, _terminal_exit_code(runs[0])
+
+
+def test_refused_narrowing_ends_the_run_failed(nxp_workspace: Path) -> None:
+    with (
+        patch("bakar.commands.bitbake.run_shell_live", MagicMock(return_value=0)),
+        patch("bakar.commands.bitbake.verify_narrowing", return_value=NarrowingResult("probe failed", None)),
+        patch("bakar.commands.bitbake.persist_run_artifacts"),
+    ):
+        result = _build(nxp_workspace, feed_selection=_SELECTION)
+
+    rec, wait_code = _terminal(result.run_id, nxp_workspace)
+    assert rec["exit_code"] == 1
+    assert wait_code == 1
+
+
+def test_failing_bitbake_ends_the_run_with_its_status(nxp_workspace: Path) -> None:
+    with (
+        patch("bakar.commands.bitbake.run_shell_live", MagicMock(return_value=3)),
+        patch("bakar.commands.bitbake.verify_narrowing", return_value=NarrowingResult(None, "scarthgap")),
+        patch("bakar.commands.bitbake.persist_run_artifacts"),
+    ):
+        result = _build(nxp_workspace, feed_selection=_SELECTION)
+
+    rec, wait_code = _terminal(result.run_id, nxp_workspace)
+    assert result.exit_code == 3
+    assert rec["exit_code"] == 3
+    assert wait_code == 3
+
+
+def test_passing_run_ends_with_zero(nxp_workspace: Path) -> None:
+    with (
+        patch("bakar.commands.bitbake.run_shell_live", MagicMock(return_value=0)),
+        patch("bakar.commands.bitbake.verify_narrowing", return_value=NarrowingResult(None, "scarthgap")),
+        patch("bakar.commands.bitbake.persist_run_artifacts"),
+    ):
+        result = _build(nxp_workspace, feed_selection=_SELECTION)
+
+    rec, wait_code = _terminal(result.run_id, nxp_workspace)
+    assert rec["event"] == "run_end"
+    assert rec["exit_code"] == 0
+    assert wait_code == 0

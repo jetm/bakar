@@ -390,11 +390,13 @@ def build_targets(
             if narrowing.refusal is not None:
                 persist_run_artifacts(cfg, log)
                 console.print(f"[red]{narrowing.refusal}[/]")
+                log.exit_status = 1
                 return BuildResult(exit_code=1, run_id=log.run_id, refusal=narrowing.refusal)
             codename = narrowing.codename
         rc = run_shell_live(kas_ctx, command)
         persist_run_artifacts(cfg, log)
         if rc != 0:
+            log.exit_status = rc
             console.print(f"[red]{command} failed (exit {rc}, run {log.run_id}).[/]")
         return BuildResult(exit_code=rc, run_id=log.run_id, codename=codename)
 
