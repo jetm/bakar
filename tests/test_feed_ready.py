@@ -34,3 +34,58 @@ def test_split_multiconfig_keeps_refresh_error_type(name: str) -> None:
 def test_split_multiconfig_delegates_valid_names() -> None:
     assert split_multiconfig("mc:a:b") == ("a", "b")
     assert split_multiconfig("htop") == (None, "htop")
+
+
+def test_overlay_per_selection_kind() -> None:
+    import yaml
+
+    from bakar.feed_ready import TARGET, overlay_name, overlay_text, select
+
+    sels = [select(["htop"]), select(["mc:a:b"]), select(["htop", "mc:a:b", "htop"])]
+    assert len({overlay_name(s) for s in sels}) == 3
+    for sel in sels:
+        doc = yaml.safe_load(overlay_text(sel))
+        assert doc["header"]["version"] == 16
+        lines = doc["local_conf_header"]["bakar-feed-ready"].strip().splitlines()
+        assert len(lines) == 5
+        for line in lines:
+            assert f":pn-{TARGET}" in line or line.startswith("BAKAR_FEED_READY_PROBE")
+        assert any(ln.startswith("AVOCADO_ADDON_FEEDS:remove:pn-avocado-distro") for ln in lines)
+        assert "{" not in lines[4].split("${@", 1)[1].split("}|", 1)[0]
+    assert select(["htop", "mc:a:b", "htop"]).names == ("htop", "mc:a:b")
+    first = yaml.safe_load(overlay_text(sels[0]))["local_conf_header"]["bakar-feed-ready"]
+    assert 'AVOCADO_DISTRO_FEED_TASKS:pn-avocado-distro = "htop:do_build"' in first
+    assert 'AVOCADO_MULTIKERNEL_MC_RECIPES:pn-avocado-distro = ""' in first
+
+
+def test_select_empty_refused() -> None:
+    from bakar.feed_ready import select
+
+    with pytest.raises(FeedReadyError, match="name at least one recipe"):
+        select([])
+
+
+def test_parse_probe_skips_note_and_validates_codename() -> None:
+    from bakar.feed_ready import parse_probe
+
+    facts = parse_probe("NOTE: parsing\nhtop:do_build mc::a:b:do_build|2026/edge\n")
+    assert facts.entries == {"htop:do_build", "mc::a:b:do_build"}
+    assert facts.codename == "2026/edge"
+    assert parse_probe("x:do_build|nonsense").codename is None
+    with pytest.raises(FeedReadyError):
+        parse_probe("htop:do_build")
+
+
+def test_judge_cases() -> None:
+    from bakar.feed_ready import judge, parse_probe, select
+
+    sel = select(["htop", "mc:a:b"])
+    base = "htop:do_build mc::a:b:do_build"
+    ok = parse_probe(f"{base} gcc-cross:do_build zlib-native:do_build|2026/edge")
+    assert judge(sel, ok) is None
+    for extra in ("avocado-core:do_build", "foo:do_image_complete"):
+        msg = judge(sel, parse_probe(f"{base} {extra}|2026/edge"))
+        assert msg is not None and extra in msg and "\n" not in msg
+        assert "no longer honors" in msg and "nothing was built" in msg
+    missing = judge(sel, parse_probe("htop:do_build|2026/edge"))
+    assert missing is not None and "mc::a:b:do_build" in missing
