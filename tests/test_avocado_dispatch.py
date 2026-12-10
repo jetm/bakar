@@ -465,6 +465,41 @@ def test_kas_segment_outside_checkout_exits_2(rec: Recorder, checkout: Path, tmp
     assert rec.calls == []
 
 
+def _rewritten_argv(local: list[str], kas_arg: str, checkout: Path, cwd: Path) -> list[str]:
+    return ad.build_remote_argv(local, kas_arg, ad.rewrite_kas_arg(kas_arg, checkout, cwd))
+
+
+def test_getvar_argv_strips_dispatch_options_and_rewrites_every_segment(checkout: Path) -> None:
+    kas_arg = f"{checkout}/kas/machine/m.yml:{checkout}/kas/extra.yml"
+    local = ["--verbose", "getvar", "--on", HOST, "-y", "--detach", "-w", "/ws", kas_arg, "DISTRO_VERSION", "-r", "foo"]
+    assert _rewritten_argv(local, kas_arg, checkout, checkout) == [
+        "--verbose",
+        "getvar",
+        "kas/machine/m.yml:kas/extra.yml",
+        "DISTRO_VERSION",
+        "-r",
+        "foo",
+    ]
+
+
+def test_bitbake_argv_strips_dispatch_options_and_keeps_command_tail(checkout: Path) -> None:
+    kas_arg = str(checkout / "kas" / "machine" / "m.yml")
+    local = ["bitbake", kas_arg, "--yes", "--on=" + HOST, "-c", "cleansstate", "htop"]
+    assert _rewritten_argv(local, kas_arg, checkout, checkout) == [
+        "bitbake",
+        "kas/machine/m.yml",
+        "-c",
+        "cleansstate",
+        "htop",
+    ]
+
+
+def test_build_argv_is_unchanged_by_the_generic_cases(checkout: Path) -> None:
+    kas_arg = str(checkout / "kas" / "machine" / "m.yml")
+    local = ["build", kas_arg, "--on", HOST, "-y", "-w", "/ws"]
+    assert _rewritten_argv(local, kas_arg, checkout, checkout) == ["build", "kas/machine/m.yml"]
+
+
 def test_plan_printed_without_prompt(rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
     rec.snapshot = True
     rec.untracked = ["notes.txt", "kas/new.yml"]
