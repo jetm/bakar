@@ -155,6 +155,32 @@ def test_getvar_colon_overlay_forwarded_to_ctx(
 
 
 @pytest.mark.unit
+def test_getvar_manifest_colon_overlay_forwarded_to_ctx(
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    machine_yaml: Path,
+    overlay_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A colon stack typed through -f lands its overlay in ctx.extra_overlays, as the positional does."""
+    from bakar.user_config import UserConfig
+
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(ccache=False))
+    calls: list[dict] = []
+    fake = _make_fake_capture_ctx([(_GETVAR_OUTPUT, 0)], calls)
+
+    with patch("bakar.commands.getvar.run_shell_capture", fake):
+        result = runner.invoke(
+            app,
+            ["getvar", _VAR, "-f", f"{machine_yaml}:{overlay_yaml}", "--workspace", str(nxp_workspace)],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    assert overlay_yaml.resolve() in {o.resolve() for o in calls[0]["extra_overlays"]}
+
+
+@pytest.mark.unit
 def test_getvar_single_yaml_no_extras(
     runner: _CliRunner,
     nxp_workspace: Path,

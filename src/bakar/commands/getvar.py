@@ -28,12 +28,12 @@ from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _combine_overlays_with_tuning,
-    _normalize_dispatch,
     _overlay_for,
     _resolve_workspace,
+    normalize_stack_dispatch,
     resolve_global_config,
-    split_kas_yaml_arg,
 )
+from bakar.commands._query_on import run_query_on
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.inspect_parse import extract_var_history
 from bakar.kas_errors import classify
@@ -160,7 +160,14 @@ def getvar(
     meta-avocado kas file maps to, and exits with the host command's status.
     """
     if on is not None:
-        _getvar_on(on, kas_yaml, workspace)
+        run_query_on(
+            on,
+            name="getvar",
+            usage="bakar getvar VAR KAS --on HOST",
+            kas_yaml=kas_yaml,
+            manifest=manifest,
+            workspace=workspace,
+        )
     _getvar_impl(
         _GetvarCtx(
             var=var,
@@ -175,24 +182,6 @@ def getvar(
             output_json=output_json,
         )
     )
-
-
-def _getvar_on(host: str, kas_yaml: str | None, workspace: Path | None) -> NoReturn:
-    """Run the query on ``host`` and exit with its status; refusals exit 2 before anything is sent.
-
-    The ladder lives in :mod:`bakar.commands._query_on`; ``dispatch_query``
-    strips ``--on`` from the argv the host runs.
-    """
-    import sys
-
-    from bakar.commands._query_on import refuse_query_on, run_delivered_query
-
-    refusal = refuse_query_on(host, kas_yaml, workspace, "bakar getvar VAR KAS --on HOST")
-    if refusal is not None:
-        console.print(f"[red]{escape(refusal)}[/]")
-        raise typer.Exit(code=2)
-    assert kas_yaml is not None  # refuse_query_on returns a refusal for None
-    raise typer.Exit(code=run_delivered_query(host, kas_yaml, sys.argv[1:]))
 
 
 def _getvar_impl(ctx: _GetvarCtx) -> None:
@@ -211,8 +200,8 @@ def _getvar_impl(ctx: _GetvarCtx) -> None:
         console.print("[red]--history cannot be combined with a variable flag query[/]")
         raise typer.Exit(code=2)
 
-    main_yaml, user_extras = split_kas_yaml_arg(ctx.kas_yaml)
-    family, bsp, main_yaml, manifest = _normalize_dispatch(main_yaml, ctx.manifest)
+    stack = normalize_stack_dispatch(ctx.kas_yaml, ctx.manifest)
+    family, bsp, main_yaml, manifest = stack.family, stack.bsp, stack.kas_yaml, stack.manifest
     ws = _resolve_workspace(ctx.workspace, kas_yaml=main_yaml, family=family)
     cfg = resolve_global_config(
         ResolveRequest(
@@ -224,7 +213,7 @@ def _getvar_impl(ctx: _GetvarCtx) -> None:
         )
     )
     overlay_source = _overlay_for(bsp)
-    extra_overlays = _combine_overlays_with_tuning(user_extras, cfg)
+    extra_overlays = _combine_overlays_with_tuning(stack.extras, cfg)
     # Refuse before RunLogger, not inside it. run_shell_capture performs the
     # same checks, but only after __enter__ has created runs/<timestamp>/ -
     # so a getvar issued against a live build left an empty run directory
