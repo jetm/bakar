@@ -61,12 +61,25 @@ import bakar.commands.triage
 import bakar.commands.wait  # noqa: F401
 from bakar.commands import app
 from bakar.commands._app import console
+from bakar.commands._on_refusals import on_refusal_message
 from bakar.hashserv import NetworkStateDirError
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps.kas_build import BitbakeBinMissingError, BuildtoolsMissingError
 from bakar.steps.repo import RepoSyncError
 
 __all__ = ["app", "main"]
+
+
+def _on_refusal_or(exc: _click_exc.UsageError) -> str:
+    """Replace Click's "No such option: --on" with the reason the command stays local."""
+    if getattr(exc, "option_name", None) == "--on" and exc.ctx is not None:
+        ctx = exc.ctx
+        while ctx.parent is not None and ctx.parent.parent is not None:
+            ctx = ctx.parent
+        message = on_refusal_message(ctx.info_name or "")
+        if message is not None:
+            return message
+    return exc.format_message()
 
 
 def main() -> int:
@@ -81,7 +94,7 @@ def main() -> int:
         if ctx is not None:
             console.print(ctx.get_usage())
             console.print(f"Try '{ctx.command_path} --help' for help.")
-        console.print(f"Error: {exc.format_message()}")
+        console.print(f"Error: {_on_refusal_or(exc)}")
         return exc.exit_code if exc.exit_code is not None else 2
     except _click_exc.ClickException as exc:
         # Non-usage Click errors (e.g. FileError, BadOptionUsage, custom ClickException).
