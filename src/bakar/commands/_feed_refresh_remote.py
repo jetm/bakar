@@ -33,6 +33,7 @@ from bakar.commands._feed_refresh import (
     check_stage_root,
     publish_delta,
     refresh_lock,
+    resolve_publish_pair,
     rpm_files,
     split_multiconfig,
 )
@@ -81,15 +82,12 @@ def _has_package_file(desc: BuildDescription, entry: RecipeEntry) -> bool:
     return any(f.path.rsplit("/", 1)[-1].startswith(prefixes) for f in desc.files)
 
 
-def _resolve_pair(desc: BuildDescription, release: str | None, channel: str | None) -> tuple[str, str]:
-    declared = f"{desc.release}/{desc.channel}"
-    for kind, requested, actual in (
-        ("release", release, desc.release),
-        ("channel", channel, desc.channel),
-    ):
-        if requested is not None and actual and requested != actual:
-            raise _refuse(f"requested {kind} {requested} but the build declares {declared}")
-    pair = (release if release is not None else desc.release, channel if channel is not None else desc.channel)
+def _resolve_pair(desc: BuildDescription, release: str | None, channel: str | None) -> tuple[str, str, tuple[str, ...]]:
+    # Raises with its own "previous delta is untouched" text on a release mismatch.
+    pair_release, pair_channel, warnings = resolve_publish_pair(
+        desc.release or None, desc.channel or None, release, channel
+    )
+    pair = (pair_release, pair_channel)
     if not pair[0] and not pair[1]:
         raise _refuse("the build declares no release and channel; request one with --release and --channel")
     for kind, value in zip(("release", "channel"), pair, strict=True):
@@ -98,7 +96,7 @@ def _resolve_pair(desc: BuildDescription, release: str | None, channel: str | No
         # The host's document is untrusted and these values name directories under the delta root.
         if value in (".", "..") or any(ch in value for ch in "/\\\0"):
             raise _refuse(f"{kind} {value!r} is not a single directory name")
-    return pair
+    return pair_release or "", pair_channel or "", warnings
 
 
 def plan_remote_refresh(
@@ -127,7 +125,7 @@ def plan_remote_refresh(
         if not _has_package_file(desc, entry):
             raise _refuse(f"recipe {recipe} has no package file in run {desc.run_id}")
         chosen.append(entry)
-    pair_release, pair_channel = _resolve_pair(desc, release, channel)
+    pair_release, pair_channel, pair_warnings = _resolve_pair(desc, release, channel)
     # The recipe map records each entry's release; it must be the one the delta is published under.
     chosen = [dataclasses.replace(entry, release=pair_release) for entry in chosen]
     # The host reports bitbake beside the layer list, never in it, yet kas pins it like a layer.
@@ -140,7 +138,7 @@ def plan_remote_refresh(
             f"the host build does not match the pins the kas file declares: {describe_refusal(report)}. "
             f"Pass {OVERRIDE_FLAG} to publish it anyway"
         )
-    warnings = list(desc.warnings)
+    warnings = [*desc.warnings, *pair_warnings]
     if local_head is not None and report.delivered is not None and report.delivered != local_head:
         warnings.append(f"the host built meta-avocado {report.delivered} but the local checkout is at {local_head}")
     return RemotePlan(

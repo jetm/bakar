@@ -147,11 +147,19 @@ def test_requested_release_differs_refused_naming_both() -> None:
     assert msg.endswith(TAIL)
 
 
-def test_requested_channel_differs_refused_naming_both() -> None:
-    msg = _refusal(channel="stable")
-    assert "requested channel stable" in msg
-    assert "declares 2025.1/dev" in msg
-    assert msg.endswith(TAIL)
+def test_requested_channel_differs_is_planned_with_a_warning_naming_both() -> None:
+    plan = _plan(channel="stable")
+    assert (plan.release, plan.channel) == ("2025.1", "stable")
+    assert any("requested channel stable" in w and "declares 2025.1/dev" in w for w in plan.warnings)
+
+
+def test_declared_local_channel_with_typed_channel_plans_the_typed_one() -> None:
+    plan = _plan(_desc(release="2026-wrynose", channel="local"), channel="l4t68")
+    assert (plan.release, plan.channel) == ("2026-wrynose", "l4t68")
+
+
+def test_typed_channel_with_a_slash_is_refused() -> None:
+    assert "is not a single directory name" in _refusal(channel="a/b")
 
 
 def test_requested_pair_equal_to_declared_accepted() -> None:
