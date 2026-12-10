@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from bakar.log_text import MAX_LINE_CHARS, clean_line, error_line, join_bounded, one_line
+from bakar.log_text import MAX_LINE_CHARS, clean_line, error_line, excerpt_line, join_bounded, one_line
 
 
 def _entry(name: str, length: int) -> str:
@@ -56,6 +56,36 @@ def test_error_line_bounded() -> None:
 
 def test_clean_line_keeps_last_carriage_return_segment() -> None:
     assert clean_line("Parsing 10%\rParsing 55%\rParsing 99%") == "Parsing 99%"
+
+
+def test_excerpt_line_keeps_start_and_end_of_long_line() -> None:
+    message = "Relocations in generic ELF (EM: 62)"
+    line = "/w/" + "d" * (700 - 3 - len(message)) + message
+    result = excerpt_line(line)
+    assert len(result) == MAX_LINE_CHARS
+    assert result.startswith(line[:97])
+    assert result[97:102] == " ... "
+    assert result.endswith(line[-98:])
+    assert result.endswith(message)
+
+
+@pytest.mark.parametrize("line", ["x" * MAX_LINE_CHARS, "short line"])
+def test_excerpt_line_leaves_short_lines_unchanged(line: str) -> None:
+    assert excerpt_line("  " + line + "\x1b[0m ") == line
+
+
+def test_excerpt_line_removes_ansi_from_long_line() -> None:
+    result = excerpt_line("\x1b[31m" + "a" * 350 + "\x1b[0m" + "b" * 350 + "\x1b[0m")
+    assert "\x1b" not in result
+    assert len(result) == MAX_LINE_CHARS
+
+
+def test_excerpt_line_keeps_last_carriage_return_segment() -> None:
+    assert excerpt_line("a\rb\rc") == "c"
+
+
+def test_excerpt_line_whitespace_only_is_empty() -> None:
+    assert excerpt_line(" \t  ") == ""
 
 
 @pytest.mark.parametrize(

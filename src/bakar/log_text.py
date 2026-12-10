@@ -9,6 +9,9 @@ from __future__ import annotations
 import re
 
 MAX_LINE_CHARS = 200
+_EXCERPT_MARKER = " ... "
+_EXCERPT_HEAD = (MAX_LINE_CHARS - len(_EXCERPT_MARKER)) // 2
+_EXCERPT_TAIL = MAX_LINE_CHARS - len(_EXCERPT_MARKER) - _EXCERPT_HEAD
 
 _ANSI_CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _ANSI_OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")
@@ -30,6 +33,15 @@ def clean_line(raw: str) -> str:
     """Return the last carriage-return segment of ``raw``, cleaned and bounded."""
     raw = raw.rstrip("\r").rsplit("\r", 1)[-1]
     return clean_text(raw).strip()[:MAX_LINE_CHARS]
+
+
+def excerpt_line(raw: str) -> str:
+    """Return ``raw`` cleaned as ``clean_line`` does, a longer line keeping its start and end."""
+    text = clean_text(raw.rstrip("\r").rsplit("\r", 1)[-1]).strip()
+    if len(text) <= MAX_LINE_CHARS:
+        return text
+    # A linker or compiler prints its message after a long path, so the end carries the cause.
+    return text[:_EXCERPT_HEAD] + _EXCERPT_MARKER + text[-_EXCERPT_TAIL:]
 
 
 def error_line(line: str) -> str | None:
