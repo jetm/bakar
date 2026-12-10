@@ -94,6 +94,8 @@ For a task failure (`failure.recipe` and `failure.task` are set and `failure.err
 
 For any other failure, `failure.error` carries the cause, and the `fail_reason` of the same triage document equals it.
 
+When `failure.step` is an exception name such as `RuntimeError` and `failure.recipe` and `failure.task` are null, the run ended on an uncaught exception before or outside a build step (a refusal raised before kas runs, such as a reuse-policy blocker, reads this way). `failure.error` is the message, `bakar triage <run_id> --json` returns the same text as `fail_reason`, and `bakar log --run <run_id> --which console --no-follow` shows it under a `run_error` header. Clear the named cause before launching again.
+
 A refused build recorded before this version, or dispatched to a build host that runs an older bakar, reads `blocking failure` with no check named. A build host on an older bakar also returns no `recipe_log_tail`. A run ended by `kill` or `systemctl stop` cannot be told from an ordinary failure: its `failure.error` is `exit_code=N` and `failure.step` is never `stopped`.
 
 ## Where to build

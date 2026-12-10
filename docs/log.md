@@ -25,7 +25,7 @@ bakar log [KAS_YAML] [OPTIONS]
 | `--which` | File | Content |
 |-----------|------|---------|
 | `kas` | `kas.log` | stdout+stderr from kas-container (raw knotty output); falls back to `console.log` if build hasn't reached kas_build yet |
-| `console` | `console.log` | Human-readable step progress lines |
+| `console` | `console.log` | Human-readable step progress lines, and the error that ended the run when it ended on an uncaught exception with a message, under a `run_error` header |
 | `events` | `events.jsonl` | Structured JSON events (step_start, step_ok, step_fail) |
 
 ## Examples
@@ -87,6 +87,7 @@ bakar log --on pc3 --which console --run 20260601-143022-48213
 
 - Press Ctrl+C to stop following.
 - When `kas.log` does not exist yet (build is between steps), `bakar log` automatically falls back to `console.log` with a note.
+- A run that ended on an uncaught exception before kas started has no `kas.log`, so the fallback shows that error at the end of the console log.
 - `--which` accepts exactly `kas`, `console`, or `events`; any other value exits 2.
 - Outside a workspace, `bakar log --run ID` finds a run that a detached or dispatched unit registered. A workspace, a positional kas YAML or `-w` always takes precedence over the registry.
 
