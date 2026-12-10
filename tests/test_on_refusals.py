@@ -12,7 +12,7 @@ import pytest
 from typer.main import get_command
 
 import bakar.cli
-from bakar.commands._on_refusals import NOT_SUPPORTED_YET, ON_REFUSALS, on_refusal_message
+from bakar.commands._on_refusals import ON_REFUSALS, on_refusal_message
 
 pytestmark = pytest.mark.unit
 
@@ -60,43 +60,31 @@ def test_group_subcommand_is_keyed_by_the_top_level_name(
     assert "hashserv stays local" in out.out + out.err
 
 
-def _deferred_commands() -> list[str]:
-    return sorted(name for name, reason in ON_REFUSALS.items() if reason == NOT_SUPPORTED_YET)
+_FORMERLY_DEFERRED = {
+    "prefetch": "prefetch stays local: it downloads into the host's shared download directory",
+    "doctor": "doctor stays local: it checks and repairs the machine it runs on",
+    "layers": "layers stays local: the bare form reads this machine's layers; use `layers inspect KAS --on HOST`",
+}
 
 
-_DEFERRED_PARAMS = _deferred_commands() or [
-    pytest.param("", marks=pytest.mark.skip(reason="no command carries the deferred wording"))
-]
-
-
-def _assert_deferred_wording(command: str, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch_argv = ["bakar", command, "--on", "pc2"]
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(sys, "argv", monkeypatch_argv)
-        rc = bakar.cli.main()
-    out = capsys.readouterr()
-    assert rc == 2
-    assert NOT_SUPPORTED_YET in out.out + out.err
-
-
-@pytest.mark.parametrize("command", _DEFERRED_PARAMS)
-def test_deferred_command_says_not_supported_yet(command: str, capsys: pytest.CaptureFixture[str]) -> None:
-    _assert_deferred_wording(command, capsys)
-
-
-def test_deferred_wording_test_survives_removing_an_entry(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("command", sorted(_FORMERLY_DEFERRED))
+def test_formerly_deferred_command_prints_its_reason(
+    command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    before = _deferred_commands()
-    if len(before) < 2:
-        pytest.skip("needs at least two deferred commands to remove one and still assert")
-    removed = before[0]
-    monkeypatch.delitem(ON_REFUSALS, removed)
-    after = _deferred_commands()
-    assert removed not in after
-    assert after == before[1:]
-    for command in after:
-        _assert_deferred_wording(command, capsys)
+    monkeypatch.setattr(sys, "argv", ["bakar", command, "--on", "pc2"])
+    rc = bakar.cli.main()
+    out = capsys.readouterr()
+    text = " ".join((out.out + out.err).split())
+    assert rc == 2, text
+    assert _FORMERLY_DEFERRED[command] in text
+    assert "No such option" not in text
+
+
+def test_no_message_says_not_supported_yet() -> None:
+    for command in ON_REFUSALS:
+        message = on_refusal_message(command)
+        assert message is not None
+        assert "not supported yet" not in message
 
 
 def test_other_unknown_option_keeps_clicks_message(

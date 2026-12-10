@@ -136,7 +136,7 @@ def test_bare_layers_on_is_still_refused_with_a_reason(
     captured = capsys.readouterr()
     text = " ".join((captured.out + captured.err).split())
     assert rc == 2, text
-    assert "layers does not take --on" in text
+    assert "layers stays local" in text
     assert "No such option" not in text
 
 
