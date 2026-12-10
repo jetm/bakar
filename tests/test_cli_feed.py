@@ -956,6 +956,54 @@ def test_refresh_subprocess_failure_says_previous_delta_in_place(cli: CliRunner,
     assert not isinstance(result.exception, subprocess.CalledProcessError)
 
 
+def _local_refresh_run(cfg, tmp_path: Path, *flags: str, notes: tuple[str, ...] = (), declared=("wrynose", "stable")):
+    """Run a local ``feed refresh`` with ``run_refresh`` stubbed; return ``(result, run_refresh mock)``."""
+    project = tmp_path / "proj"
+    project.mkdir(exist_ok=True)
+    resolve, run, preflight, port, present = _refresh_patches(cfg)
+    with (
+        resolve,
+        run as ran,
+        preflight,
+        port,
+        present,
+        mock.patch("bakar.feed_ops.declared_release_channel", return_value=declared),
+    ):
+        ran.return_value = mock.Mock(notes=notes, warnings=(), release=None, channel=None)
+        result = CliRunner().invoke(
+            app,
+            ["feed", "refresh", str(_yaml(tmp_path)), "--recipe", "busybox", "--project", str(project), *flags],
+        )
+    return result, ran
+
+
+def test_local_refresh_forwards_only_the_typed_pair(cfg, tmp_path: Path) -> None:
+    result, ran = _local_refresh_run(cfg, tmp_path, "--release", "2026", "--base-channel", "edge")
+
+    assert result.exit_code == 0, result.output
+    kwargs = ran.call_args.kwargs
+    assert kwargs["requested_release"] == "2026"
+    assert kwargs["requested_channel"] is None
+    assert kwargs["requested_base_release"] is None
+    assert kwargs["requested_base_channel"] == "edge"
+    request = ran.call_args.args[0]
+    assert (request.release, request.channel) == ("2026", "stable")
+
+
+def test_local_refresh_prints_each_note_markup_safe(cfg, tmp_path: Path) -> None:
+    result, _ = _local_refresh_run(cfg, tmp_path, notes=("took [bold]x[/bold] as given",))
+
+    assert result.exit_code == 0, result.output
+    assert "note: took [bold]x[/bold] as given" in result.output
+
+
+def test_local_refresh_does_not_print_the_no_codename_line(cfg, tmp_path: Path) -> None:
+    result, _ = _local_refresh_run(cfg, tmp_path, declared=(None, None))
+
+    assert result.exit_code == 0, result.output
+    assert "build declares no usable codename" not in result.output
+
+
 def test_sync_subprocess_failure_keeps_snapshot_pointer_message(cli: CliRunner, cfg, tmp_path: Path) -> None:
     _with_repo_map(cfg)
 

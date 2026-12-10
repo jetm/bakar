@@ -436,7 +436,7 @@ def refresh(
     # refresh; the defaults filled in below are local guesses.
     requested_release, requested_channel = release, channel
     requested_base_release, requested_base_channel = base_release, base_channel
-    release, channel = _default_release_channel(cfg, release, channel)
+    release, channel, _used_constants = feed_ops.default_release_channel(cfg, release, channel)
     base_release = base_release or release
     base_channel = base_channel or channel
     # Siblings of the feed root, never inside it: the feed root is served, and a
@@ -481,7 +481,13 @@ def refresh(
 
     try:
         if from_host is None:
-            result = _feed_refresh.run_refresh(request)
+            result = _feed_refresh.run_refresh(
+                request,
+                requested_release=requested_release,
+                requested_channel=requested_channel,
+                requested_base_release=requested_base_release,
+                requested_base_channel=requested_base_channel,
+            )
         else:
             result = _feed_refresh_remote.run_refresh_remote(
                 request,
@@ -511,6 +517,8 @@ def refresh(
         console.print(f"feed refresh failed: {markup_safe(feed_ops.describe_failure(exc))}")
         raise typer.Exit(code=1) from exc
 
+    for note in result.notes:
+        console.print(f"note: {markup_safe(note)}")
     for warning in result.warnings:
         console.print(f"warning: {markup_safe(warning)}")
     if result.release is not None and result.channel is not None:
