@@ -85,6 +85,17 @@ def test_parse_repomd_malformed_xml_refused() -> None:
         parse_repomd(b"<repomd><data")
 
 
+def test_parse_repomd_entity_declaration_refused_as_metadata_error() -> None:
+    body = b'<!DOCTYPE repomd [<!ENTITY x "boom">]><repomd>&x;</repomd>'
+    with pytest.raises(MetadataError, match=r"repomd\.xml declares forbidden XML"):
+        parse_repomd(body)
+
+
+def test_parse_repomd_document_type_refused_as_metadata_error() -> None:
+    with pytest.raises(MetadataError, match=r"repomd\.xml declares forbidden XML"):
+        parse_repomd(b"<!DOCTYPE repomd><repomd/>")
+
+
 def test_parse_repomd_wrong_root_refused() -> None:
     with pytest.raises(MetadataError, match="root element"):
         parse_repomd(b"<repomd><data type='primary'/></repomd>")

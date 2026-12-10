@@ -201,8 +201,7 @@ def primary_entries(repo_dir: Path, repo: str) -> list[PrimaryEntry]:
         index = parse_repomd(_read_file(repodata / _REPOMD, label=f"repository {repo!r}"))
         meta = index.primary
         name = confine_metadata_href(meta.href)
-    # parse_repomd catches only ParseError, so a DOCTYPE entity escapes it as DefusedXmlException.
-    except (MetadataError, UnsafePathError, DefusedXmlException) as exc:
+    except (MetadataError, UnsafePathError) as exc:
         raise ComposeError(f"repository {repo!r}: unreadable metadata: {exc}") from None
     raw = _read_file(repodata / name, label=f"repository {repo!r}")
     limit = DEFAULT_OPEN_SIZE_CAP if meta.open_size is None else min(meta.open_size, DEFAULT_OPEN_SIZE_CAP)

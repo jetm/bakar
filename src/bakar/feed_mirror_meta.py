@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, BinaryIO, cast
 
+from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
 try:
@@ -161,9 +162,11 @@ def _parse_data(data: Element) -> MetadataFile:
 def parse_repomd(body: bytes) -> RepoIndex:
     """Parse a ``repomd.xml`` body; every ``<data>`` must carry a location and checksum."""
     try:
-        root = ET.fromstring(body)
+        root = ET.fromstring(body, forbid_dtd=True)
     except ET.ParseError as exc:
         raise MetadataError(f"repomd.xml is not well-formed XML: {exc}") from None
+    except DefusedXmlException as exc:
+        raise MetadataError(f"repomd.xml declares forbidden XML (entity or document type): {exc}") from None
     if root.tag != f"{{{_REPO_NS}}}repomd":
         raise MetadataError(f"repomd.xml root element is {root.tag!r}, expected repomd in {_REPO_NS}")
     revision = (root.findtext(f"{{{_REPO_NS}}}revision") or "").strip()
