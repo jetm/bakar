@@ -626,6 +626,16 @@ ImportScriptsOption = Annotated[
     typer.Option("--scripts", help="meta-avocado scripts directory; alternative to a kas YAML"),
 ]
 ImportLabelOption = Annotated[str | None, typer.Option("--label", help="Label recorded for this import")]
+ImportLayoutOption = Annotated[
+    str,
+    typer.Option(
+        "--layout",
+        help=(
+            "Repository layout: pooled (RPMs shared through the channel's _pkgs pool, the default) or "
+            "self-contained (RPMs inside the repository, usable as an avocado path: repository)"
+        ),
+    ),
+]
 
 
 def _import_scripts(kas_yaml: Path | None, scripts: Path | None) -> Path | None:
@@ -649,6 +659,7 @@ def _print_import_result(result: feed_import.ImportResult) -> None:
     console.print(f"feed: {result.feed_root}", markup=False, soft_wrap=True)
     console.print(f"channel: {result.channel_dir}", markup=False, soft_wrap=True)
     console.print(f"repository: {result.repo} ({result.packages} package(s))")
+    console.print(f"layout: {result.layout}")
     console.print(f"imported: {result.packages}, newly pooled: {result.newly_pooled}")
     console.print(
         f"stale: {result.stale_metadata} metadata file(s), {result.orphan_pool} pool RPM(s) "
@@ -666,6 +677,7 @@ def import_(
     kas_yaml: OptionalKasYaml = None,
     scripts: ImportScriptsOption = None,
     label: ImportLabelOption = None,
+    layout: ImportLayoutOption = feed_import_args.DEFAULT_LAYOUT,
     workspace: WorkspaceOption = None,
 ) -> None:
     """Import a directory of RPMs into one repository of the local feed."""
@@ -684,6 +696,7 @@ def import_(
         stage_root=stage_root,
         scripts=cast("Path", scripts_path),
         label=label,
+        layout=layout,
     )
     try:
         # Before the lock: taking it creates the feed root, and a mistyped option must not do that.

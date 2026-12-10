@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
-_FLAGS = ("--release", "--channel", "--repo", "--scripts", "--label", "--workspace")
+_FLAGS = ("--release", "--channel", "--repo", "--scripts", "--label", "--layout", "--workspace")
 
 
 @pytest.fixture
@@ -231,6 +231,44 @@ def test_a_bad_option_is_refused_before_the_lock_creates_the_feed_root(
 
     assert result.exit_code == 1
     assert "target/<machine>-ext" in result.output
+    library.assert_not_called()
+    assert not (tmp_path / "feed").exists()
+
+
+def test_layout_defaults_to_pooled(cli: CliRunner, cfg, source: Path, scripts: Path) -> None:
+    library = mock.Mock(return_value=_result(cfg))
+    result = _run(cli, cfg, _args(source, scripts), library=library)
+
+    assert result.exit_code == 0, result.output
+    (request,) = library.call_args.args
+    assert request.layout == "pooled"
+
+
+def test_layout_self_contained_is_forwarded_and_printed(cli: CliRunner, cfg, source: Path, scripts: Path) -> None:
+    library = mock.Mock(return_value=_result(cfg, layout="self-contained"))
+    result = _run(cli, cfg, _args(source, scripts, "--layout", "self-contained"), library=library)
+
+    assert result.exit_code == 0, result.output
+    (request,) = library.call_args.args
+    assert request.layout == "self-contained"
+    assert "layout: self-contained" in " ".join(result.output.split())
+
+
+def test_default_layout_line_is_printed(cli: CliRunner, cfg, source: Path, scripts: Path) -> None:
+    library = mock.Mock(return_value=_result(cfg))
+    result = _run(cli, cfg, _args(source, scripts), library=library)
+
+    assert "layout: pooled" in " ".join(result.output.split())
+
+
+def test_unknown_layout_is_refused_before_the_lock_creates_the_feed_root(
+    cli: CliRunner, cfg, source: Path, scripts: Path, tmp_path: Path
+) -> None:
+    library = mock.Mock()
+    result = _run(cli, cfg, _args(source, scripts, "--layout", "flat"), library=library)
+
+    assert result.exit_code == 1
+    assert "feed import failed:" in result.output
     library.assert_not_called()
     assert not (tmp_path / "feed").exists()
 
