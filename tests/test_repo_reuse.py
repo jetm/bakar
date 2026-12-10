@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from bakar.steps.repo_reuse import (
+    PATCHES_BLOCKING,
     RepoFacts,
     RepoReuseError,
     RepoState,
@@ -25,6 +26,7 @@ from bakar.steps.repo_reuse import (
     render_pin_table,
     render_refusal,
     reuse_overlay_text,
+    sync_can_fix,
 )
 
 PIN = "0123456789abcdef0123456789abcdef01234567"
@@ -556,3 +558,120 @@ def test_control_characters_in_names_are_replaced() -> None:
     assert "Using side checkouts: ok?" in text
     assert "with: bakar sync m?.yml" in text
     assert table.startswith("meta-?[2Kx: side")
+
+
+def _patched(entry: dict) -> dict:
+    return {**entry, "patches": {"fix": {"repo": "meta-avocado", "path": "kas/patches/fix"}}}
+
+
+def test_patched_repository_blocked_for_another_reason_gets_no_sync_line(tmp_path: Path) -> None:
+    # A side checkout kas patched on an earlier build sits past its pin; moving the
+    # shared clone to the pin would only leave it frozen and patched.
+    first, second = _make_repo(tmp_path / "meta-x")
+    side = _side_checkout(tmp_path, "meta-x", second)
+    side.rename(side.parent / first[:12])
+    (state,) = classify({"meta-x": _patched(_entry(first))}, tmp_path)
+    assert state.blocking is not None
+    assert state.blocking != PATCHES_BLOCKING
+    assert state.patched is True
+    assert sync_can_fix(state) is False
+    text = render_refusal([state], repair="bakar sync m.yml")
+    assert "fix them by hand: meta-x" in text
+    assert "Move the clean clones to their pins" not in text
+
+
+def test_frozen_repository_with_patches_blocks(tmp_path: Path) -> None:
+    _, second = _make_repo(tmp_path / "meta-x")
+    (patched,) = classify({"meta-x": _patched(_entry(second))}, tmp_path)
+    (plain,) = classify({"meta-x": _entry(second)}, tmp_path)
+    assert patched.state == "frozen"
+    assert patched.blocking == PATCHES_BLOCKING
+    assert plain.state == "frozen"
+    assert plain.blocking is None
+
+
+@pytest.mark.parametrize("patches", [{}, {"fix": None}])
+def test_empty_patch_entries_do_not_count(tmp_path: Path, patches: dict) -> None:
+    _, second = _make_repo(tmp_path / "meta-x")
+    (state,) = classify({"meta-x": {**_entry(second), "patches": patches}}, tmp_path)
+    assert state.state == "frozen"
+    assert state.blocking is None
+
+
+def test_reused_side_checkout_with_patches_blocks(tmp_path: Path) -> None:
+    first, _ = _make_repo(tmp_path / "meta-x")
+    _side_checkout(tmp_path, "meta-x", first)
+    (state,) = classify({"meta-x": _patched(_entry(first))}, tmp_path)
+    assert state.state == "side"
+    assert state.side_exists is True
+    assert state.blocking == PATCHES_BLOCKING
+
+
+def test_missing_clone_and_new_side_checkout_with_patches_stay_open(tmp_path: Path) -> None:
+    (missing,) = classify({"meta-x": _patched(_entry("a" * 40))}, tmp_path)
+    assert missing.state == "missing"
+    assert missing.blocking is None
+
+    first, _ = _make_repo(tmp_path / "meta-y")
+    (new_side,) = classify({"meta-y": _patched(_entry(first))}, tmp_path)
+    assert new_side.state == "side"
+    assert new_side.side_exists is False
+    assert new_side.blocking is None
+
+
+def test_patches_keep_the_earlier_blocking_reasons(tmp_path: Path) -> None:
+    (invalid,) = classify({"meta-x": _patched(_entry("main"))}, tmp_path)
+    assert invalid.blocking == "commit pin is not a hexadecimal commit id"
+
+    first, _ = _make_repo(tmp_path / "meta-y")
+    side = _side_checkout(tmp_path, "meta-y", first)
+    (side / "f.txt").write_text("dirty\n")
+    (dirty,) = classify({"meta-y": _patched(_entry(first))}, tmp_path)
+    assert dirty.blocking is not None
+    assert "has local changes or is not at its pin" in dirty.blocking
+
+
+def test_pinned_entries_marks_only_non_empty_patch_entries(tmp_path: Path) -> None:
+    entries = pinned_entries(
+        {
+            "a": _patched(_entry(PIN)),
+            "b": _entry(PIN),
+            "c": {**_entry(PIN), "patches": {}},
+            "d": {**_entry(PIN), "patches": {"fix": None}},
+        },
+        tmp_path,
+    )
+    assert [e.patched for e in entries] == [True, False, False, False]
+
+
+def _patch_blocked(name: str = "meta-x") -> RepoState:
+    return RepoState(name, Path("/ws") / name, PIN, "frozen", head=PIN, clean=True, blocking=PATCHES_BLOCKING)
+
+
+def test_refusal_for_patches_only_has_fix_line_and_no_sync_repair() -> None:
+    text = render_refusal([_patch_blocked()], repair="bakar sync m.yml")
+    assert PATCHES_BLOCKING in text
+    assert "fix them by hand: meta-x" in text
+    assert "the patches of meta-x would never be applied" in text
+    assert "move them into a recipe or bbappend in the layer" in text
+    assert "BAKAR_REPO_POLICY=kas" in text
+    assert "a build dispatched with --on always runs under the reuse policy" in text
+    assert "Move the clean clones to their pins" not in text
+
+
+def test_refusal_beside_a_syncable_blocker_names_only_the_patched_one_by_hand() -> None:
+    syncable = _blocker("meta-a", head="f" * 40, clean=True)
+    text = render_refusal([syncable, _patch_blocked()], repair="bakar sync m.yml")
+    assert text.count("Move the clean clones to their pins with: bakar sync m.yml") == 1
+    assert "fix them by hand: meta-x" in text
+    assert "patches of meta-x would never" in text
+    assert "meta-a would never" not in text
+
+
+def test_sync_cannot_fix_a_patch_blocked_state() -> None:
+    off_pin = RepoState(
+        "meta-x", Path("/ws/meta-x"), PIN, "frozen", head="f" * 40, clean=True, blocking=PATCHES_BLOCKING, patched=True
+    )
+    ordinary = RepoState("meta-x", Path("/ws/meta-x"), PIN, "side", head="f" * 40, clean=True, blocking="because")
+    assert sync_can_fix(off_pin) is False
+    assert sync_can_fix(ordinary) is True

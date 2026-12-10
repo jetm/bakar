@@ -42,6 +42,8 @@ RepoStateKind = Literal["frozen", "missing", "side", "invalid"]
 # sibling bitbake link then resolves to that same frozen clone.
 NO_SIDE_CHECKOUT = ("bitbake", "openembedded-core")
 
+PATCHES_BLOCKING = "carries kas patches that the reuse policy would leave unapplied"
+
 # kas accepts an abbreviated pin and a SHA-256 commit id as well as a SHA-1 one.
 _HEX_PIN = re.compile(r"[0-9a-fA-F]{4,64}")
 # bakar sync moves a clone only to a full SHA-1 pin, so only those can take its repair line.
@@ -80,6 +82,7 @@ class RepoState:
     pin_present: bool | None = None
     blocking: str | None = None
     paired_bitbake: Path | None = None
+    patched: bool = False
 
 
 @contextmanager
@@ -235,6 +238,7 @@ class PinnedRepo:
     pin: str | None
     path: Path
     side_path: Path | None
+    patched: bool = False
 
 
 @dataclass(frozen=True)
@@ -269,6 +273,12 @@ def _resolve_path(name: str, entry: dict, workspace: Path) -> Path:
     return path if path.is_absolute() else workspace / path
 
 
+def _carries_patches(entry: dict) -> bool:
+    """Whether kas would apply a patch to this entry; it skips a null or empty one."""
+    patches = entry.get("patches")
+    return isinstance(patches, dict) and any(patches.values())
+
+
 def pinned_entries(repos: dict, workspace: Path) -> list[PinnedRepo]:
     """Walk a kas ``repos`` mapping in order, skipping url-less local entries."""
     entries: list[PinnedRepo] = []
@@ -280,7 +290,16 @@ def pinned_entries(repos: dict, workspace: Path) -> list[PinnedRepo]:
         commit = entry.get("commit")
         pin = str(commit) if commit else None
         side_path = workspace / ".bakar" / "pins" / name / pin[:12] if pin else None
-        entries.append(PinnedRepo(name, str(url), pin, _resolve_path(name, entry, workspace), side_path))
+        entries.append(
+            PinnedRepo(
+                name,
+                str(url),
+                pin,
+                _resolve_path(name, entry, workspace),
+                side_path,
+                patched=_carries_patches(entry),
+            )
+        )
     return entries
 
 
@@ -343,7 +362,9 @@ def classify_facts(
     once. Those are a ``url`` without a usable ``commit`` (kas would move the
     clone to a branch tip), an existing side checkout that is not clean at its
     pin, and a side-kind entry named in ``NO_SIDE_CHECKOUT``. The head, clean
-    and pin-commit fields always describe the shared clone.
+    and pin-commit fields always describe the shared clone. A repository that
+    carries kas patches also blocks when it is frozen or reuses an existing
+    side checkout, since kas skips patches where the overlay nulls its url.
 
     With ``pair_core_with_bitbake`` a diverged ``openembedded-core`` is not
     blocking when the ``bitbake`` entry is frozen: it takes a side checkout and
@@ -359,7 +380,12 @@ def classify_facts(
     states: list[RepoState] = []
     for entry, fact in zip(entries, facts, strict=True):
         pin = entry.pin
-        extra: dict[str, Any] = {"head": fact.head, "clean": fact.clean, "pin_present": fact.pin_present}
+        extra: dict[str, Any] = {
+            "head": fact.head,
+            "clean": fact.clean,
+            "pin_present": fact.pin_present,
+            "patched": entry.patched,
+        }
         if not pin or not _HEX_PIN.fullmatch(pin):
             reason = "no commit pin" if not pin else "commit pin is not a hexadecimal commit id"
             states.append(RepoState(entry.name, entry.path, pin, "invalid", blocking=reason, **extra))
@@ -368,7 +394,8 @@ def classify_facts(
             states.append(RepoState(entry.name, entry.path, pin, "missing", **extra))
             continue
         if _at_pin(fact.head, pin) and fact.clean is True:
-            states.append(RepoState(entry.name, entry.path, pin, "frozen", **extra))
+            patches = PATCHES_BLOCKING if entry.patched else None
+            states.append(RepoState(entry.name, entry.path, pin, "frozen", blocking=patches, **extra))
             continue
         if fact.side_exists and not (_at_pin(fact.side_head, pin) and fact.side_clean is True):
             reason = (
@@ -395,6 +422,7 @@ def classify_facts(
                 "side",
                 entry.side_path,
                 fact.side_exists,
+                blocking=PATCHES_BLOCKING if entry.patched and fact.side_exists else None,
                 **extra,
                 paired_bitbake=frozen_bitbake if paired else None,
             )
@@ -463,6 +491,10 @@ def _facts_text(st: RepoState) -> str:
     )
 
 
+def _blocked_by_patches(st: RepoState) -> bool:
+    return st.blocking == PATCHES_BLOCKING
+
+
 def sync_can_fix(st: RepoState) -> bool:
     """Whether ``bakar sync`` moving the shared clone to its pin clears this blocker.
 
@@ -470,6 +502,9 @@ def sync_can_fix(st: RepoState) -> bool:
     that pin; a dirty clone, an unreadable one and an entry with an abbreviated,
     SHA-256 or unusable pin are left alone, so those need a hand edit.
     """
+    if st.patched:
+        # Moving the clone to its pin leaves it frozen, where its patches would be skipped.
+        return False
     return (
         st.state != "invalid"
         and st.pin is not None
@@ -528,6 +563,15 @@ def render_refusal(
     by_hand = [printable(st.name) for st in blockers if not sync_can_fix(st)]
     if by_hand:
         lines.append(f"bakar sync leaves these alone, so fix them by hand: {', '.join(by_hand)}")
+    patched = [printable(st.name) for st in blockers if _blocked_by_patches(st)]
+    if patched:
+        lines.append(
+            "kas applies patches only where it may run version control, and the reuse policy keeps it off a "
+            "clone it leaves untouched, so the patches of "
+            f"{', '.join(patched)} would never be applied: move them into a recipe or bbappend in the layer; "
+            "a local build can instead set BAKAR_REPO_POLICY=kas, which lets kas patch the shared clone, "
+            "but a build dispatched with --on always runs under the reuse policy"
+        )
     sides = [printable(st.name) for st in states if st.state == "side" and st.blocking is None]
     if sides:
         lines.append(f"Using side checkouts: {', '.join(sides)}")
