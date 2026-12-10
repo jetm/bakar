@@ -299,7 +299,7 @@ def _run_task(
             console.print("[red]--detach cannot be combined with --task devshell (interactive).[/]")
             raise typer.Exit(code=2)
         _detach_cmd.detach_and_exit(sys.argv[1:], invoking_cwd())
-    if detach_mode == "offered" and _hints.agent_mode() and task not in ("listtasks", "devshell"):
+    if detach_mode == "offered" and _hints.agent_mode() and task not in (_QUERY_TASK, "devshell"):
         _hints.emit(_hints.foreground_nudge())
 
     cfg, overlay_source, extra_overlays = _prepare_run(
@@ -311,7 +311,7 @@ def _run_task(
     with contextlib.ExitStack() as stack:
         # listtasks is a query, not a build: an ephemeral run dir keeps it from leaving a
         # runs/<id> entry that `report`/`triage` would surface (as `bakar dump` does).
-        runs_dir = Path(stack.enter_context(tempfile.TemporaryDirectory())) if task == "listtasks" else cfg.runs_dir
+        runs_dir = Path(stack.enter_context(tempfile.TemporaryDirectory())) if task == _QUERY_TASK else cfg.runs_dir
         log = stack.enter_context(RunLogger(runs_dir=runs_dir))
         kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=extra_overlays)
 
@@ -321,7 +321,7 @@ def _run_task(
             rc = run_shell(kas_ctx, [], command=command)
             raise typer.Exit(code=rc)
 
-        if task == "listtasks":
+        if task == _QUERY_TASK:
             stdout_path = log.run_dir / f"{step}.log"
             rc = run_shell_capture(kas_ctx, command, ShellCapture(stdout_path=stdout_path, step=step))
             persist_run_artifacts(cfg, log)

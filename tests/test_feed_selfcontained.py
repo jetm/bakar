@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import time
@@ -48,7 +49,7 @@ def test_link_failure_becomes_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(feed_selfcontained, "_run_createrepo", _fake_run([]))
 
     def boom(*_a: object, **_k: object) -> None:
-        raise OSError("cross-device")
+        raise OSError(errno.EXDEV, "cross-device")
 
     monkeypatch.setattr(os, "link", boom)
     a = _src(tmp_path, "a-1.rpm", "payload")
@@ -204,7 +205,7 @@ def test_symlinked_source_never_lands_outside_content(
     if not link_works:
 
         def boom(*_a: object, **_k: object) -> None:
-            raise OSError("cross-device")
+            raise OSError(errno.EXDEV, "cross-device")
 
         monkeypatch.setattr(os, "link", boom)
     outside = tmp_path / "outside.txt"
@@ -220,3 +221,25 @@ def test_symlinked_source_never_lands_outside_content(
     assert [p.name for p in repo.iterdir()] == ["keep-1.rpm"]
     assert (repo / "keep-1.rpm").read_text() == "keep"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["outside.txt", "repo", "src"]
+
+
+def test_link_to_existing_dest_names_the_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", _fake_run([]))
+    a = _src(tmp_path, "a-1.rpm")
+    dest = tmp_path / "dest-1.rpm"
+    dest.write_text("already here")
+    with pytest.raises(SelfContainedError, match=r"a-1\.rpm"):
+        feed_selfcontained._place("a-1.rpm", a, dest)
+    assert dest.read_text() == "already here"
+
+
+def test_link_eperm_is_not_copied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_a: object, **_k: object) -> None:
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "link", refuse)
+    a = _src(tmp_path, "a-1.rpm")
+    dest = tmp_path / "dest-1.rpm"
+    with pytest.raises(SelfContainedError, match=r"a-1\.rpm"):
+        feed_selfcontained._place("a-1.rpm", a, dest)
+    assert not dest.exists()

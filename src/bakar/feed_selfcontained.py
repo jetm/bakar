@@ -30,6 +30,10 @@ CREATEREPO_TIMEOUT = 1800.0
 _OUTPUT_TAIL_BYTES = 1000
 
 
+# os.link failures that mean "no hardlink here", where a copy still works.
+_LINK_UNSUPPORTED = frozenset({errno.EXDEV, errno.EMLINK, errno.ENOSYS})
+
+
 class SelfContainedError(Exception):
     """A self-contained repository could not be written; the message is one line."""
 
@@ -43,9 +47,16 @@ def _place(rpm_name: str, source: Path, dest: Path) -> None:
     ``SelfContainedError`` naming the package.
     """
     try:
-        os.link(source, dest, follow_symlinks=False)
-    except OSError, NotImplementedError:
-        _copy_nofollow(rpm_name, source, dest)
+        try:
+            os.link(source, dest, follow_symlinks=False)
+        except NotImplementedError:
+            _copy_nofollow(rpm_name, source, dest)
+        except OSError as exc:
+            if exc.errno not in _LINK_UNSUPPORTED:
+                raise
+            _copy_nofollow(rpm_name, source, dest)
+    except OSError as exc:
+        raise SelfContainedError(f"cannot place {rpm_name} at {dest}: {exc.strerror or exc}") from exc
     if not stat.S_ISREG(dest.lstat().st_mode):
         raise SelfContainedError(f"{rpm_name} is not a regular file at {source}")
 
