@@ -85,11 +85,22 @@ def test_on_mirrors_stdout_and_forwards_options(capture: MagicMock) -> None:
 
 
 def test_on_unregistered_run_exits_1_naming_the_host(capture: MagicMock) -> None:
-    capture.return_value = _proc(1, "", "not registered\n")
+    capture.return_value = _proc(
+        1,
+        "",
+        "bakar report: run r is not in the run registry; only registered runs (started with --detach) are reachable\n",
+    )
     result = runner.invoke(app, ["report", "r", "--on", "pc2"])
     assert result.exit_code == 1
-    assert "pc2" in result.output
-    assert "only registered runs" in result.output
+    assert "bakar report: pc2 has no registered run r" in result.output
+
+
+def test_on_other_exit_1_is_not_called_unregistered(capture: MagicMock) -> None:
+    capture.return_value = _proc(1, "", "no events for this run\n")
+    result = runner.invoke(app, ["report", "r", "--on", "pc2"])
+    assert result.exit_code == 1
+    assert "no events for this run" in result.output
+    assert "no registered run" not in result.output
 
 
 def test_on_without_run_id_exits_2(capture: MagicMock) -> None:

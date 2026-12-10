@@ -82,7 +82,9 @@ def capture(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
 
 def test_on_mirrors_stdout_and_exit_status(capture: MagicMock) -> None:
-    capture.return_value = _proc(1, "remote text\n")
+    capture.return_value = _proc(
+        1, "remote text\n", "Run r not found on pc2: only registered runs\n(started with --detach) are reachable\n"
+    )
     result = runner.invoke(app, ["insights", "r", "--on", "pc2"])
     assert result.exit_code == 1
     assert result.stdout == "remote text\n"
@@ -90,6 +92,14 @@ def test_on_mirrors_stdout_and_exit_status(capture: MagicMock) -> None:
     host, script = capture.call_args.args
     assert host == "pc2"
     assert script == "bakar insights -- r\n"
+
+
+def test_on_other_exit_1_is_not_called_unregistered(capture: MagicMock) -> None:
+    capture.return_value = _proc(1, "", "no data for this run\n")
+    result = runner.invoke(app, ["insights", "r", "--on", "pc2"])
+    assert result.exit_code == 1
+    assert "no data for this run" in result.output
+    assert "no registered run" not in result.output
 
 
 def test_on_forwards_every_option(capture: MagicMock) -> None:

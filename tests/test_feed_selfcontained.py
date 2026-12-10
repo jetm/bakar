@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -233,13 +234,28 @@ def test_link_to_existing_dest_names_the_package(tmp_path: Path, monkeypatch: py
     assert dest.read_text() == "already here"
 
 
-def test_link_eperm_is_not_copied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("err", [errno.EPERM, errno.EACCES])
+def test_link_protected_falls_back_to_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, err: int) -> None:
+    def refuse(*_a: object, **_k: object) -> None:
+        raise PermissionError(err, "refused")
+
+    monkeypatch.setattr(os, "link", refuse)
+    a = _src(tmp_path, "a-1.rpm", "payload")
+    dest = tmp_path / "dest-1.rpm"
+    feed_selfcontained._place("a-1.rpm", a, dest)
+    assert stat.S_ISREG(dest.lstat().st_mode)
+    assert dest.read_text() == "payload"
+
+
+def test_link_eperm_with_symlinked_source_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_a: object, **_k: object) -> None:
         raise PermissionError(errno.EPERM, "Operation not permitted")
 
     monkeypatch.setattr(os, "link", refuse)
-    a = _src(tmp_path, "a-1.rpm")
+    target = _src(tmp_path, "target.rpm")
+    link = tmp_path / "src" / "a-1.rpm"
+    link.symlink_to(target)
     dest = tmp_path / "dest-1.rpm"
     with pytest.raises(SelfContainedError, match=r"a-1\.rpm"):
-        feed_selfcontained._place("a-1.rpm", a, dest)
+        feed_selfcontained._place("a-1.rpm", link, dest)
     assert not dest.exists()

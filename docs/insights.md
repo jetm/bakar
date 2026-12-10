@@ -315,8 +315,9 @@ bakar insights 20260601-143022-48213 --on pc2 --timing
 - **Side effects on the host.** None. The command only reads the run.
 - **Only registered runs are reachable.** A run is registered when it was started
   with `--detach` (`bakar build --on HOST --detach`). An id the host has not
-  registered exits 1 with a message naming the host and saying only registered
-  runs started with `--detach` are reachable.
+  registered exits 1; when the host says so, the local side adds a line naming the
+  host and saying only registered runs started with `--detach` are reachable.
+  Any other exit 1 from the host is passed through without that line.
 
 Outside a BSP workspace, a run id that the workspace lookup does not find now
 resolves through the local detach registry. An unregistered id there exits 1;

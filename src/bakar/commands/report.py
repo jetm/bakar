@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import io
 import json
 import sys
 from typing import TYPE_CHECKING, Annotated, Literal, NoReturn
@@ -39,6 +41,41 @@ NOT_REGISTERED = (
 )
 
 
+_UNREGISTERED_MARKER = "only registered runs (started with --detach)"
+
+
+def run_on_host_noting_unregistered(
+    command: str, host: str, options: list[str], run_id: str, workspace: Path | None
+) -> int:
+    """Run ``bakar <command>`` on ``host`` and name the host when it reports an unregistered run.
+
+    The host's own message carries ``_UNREGISTERED_MARKER``; any other exit 1
+    (no data, a failed read) gets no host-naming line, so it is not misdiagnosed.
+    """
+    from bakar.commands.status import REMOTE_STATUS_TIMEOUT, run_on_host
+
+    captured = io.StringIO()
+    with contextlib.redirect_stderr(captured):
+        code = run_on_host(
+            host,
+            command,
+            options,
+            run_id,
+            workspace=workspace,
+            capture_timeout=REMOTE_STATUS_TIMEOUT,
+            transport_exit=2,
+        )
+    err = captured.getvalue()
+    print(err, end="", file=sys.stderr)
+    if code == 1 and _UNREGISTERED_MARKER in " ".join(err.split()):
+        print(
+            f"bakar {command}: {host} has no registered run {run_id}; "
+            "only registered runs (started with --detach) are reachable",
+            file=sys.stderr,
+        )
+    return code
+
+
 def _report_on_host(
     host: str, run_id: str | None, manifest: str | None, workspace: Path | None, json_out: bool, show_sstate: bool
 ) -> NoReturn:
@@ -49,24 +86,8 @@ def _report_on_host(
     if run_id is None:
         print("bakar report: --on needs a run id (the host's latest run is not addressable)", file=sys.stderr)
         raise typer.Exit(code=2)
-    from bakar.commands.status import REMOTE_STATUS_TIMEOUT, run_on_host
-
     options = (["--json"] if json_out else []) + (["--show-sstate"] if show_sstate else [])
-    code = run_on_host(
-        host,
-        "report",
-        options,
-        run_id,
-        workspace=workspace,
-        capture_timeout=REMOTE_STATUS_TIMEOUT,
-        transport_exit=2,
-    )
-    if code == 1:
-        print(
-            f"bakar report: {host} has no registered run {run_id}; "
-            "only registered runs (started with --detach) are reachable",
-            file=sys.stderr,
-        )
+    code = run_on_host_noting_unregistered("report", host, options, run_id, workspace)
     raise typer.Exit(code=code)
 
 

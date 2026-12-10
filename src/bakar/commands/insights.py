@@ -627,28 +627,14 @@ def _insights_on_host(
     if run_id is None:
         print("bakar insights: --on needs a run ID: only registered runs are reachable on the host", file=sys.stderr)
         raise typer.Exit(code=2)
-    from bakar.commands.status import REMOTE_STATUS_TIMEOUT, run_on_host
+    from bakar.commands.report import run_on_host_noting_unregistered
 
     options = list(sections)
     if top != _DEFAULT_TOP:
         options += ["--top", str(top)]
     if growth_threshold is not None:
         options += ["--growth-threshold", growth_threshold]
-    code = run_on_host(
-        host,
-        "insights",
-        options,
-        run_id,
-        workspace=workspace,
-        capture_timeout=REMOTE_STATUS_TIMEOUT,
-        transport_exit=2,
-    )
-    if code == 1:
-        print(
-            f"bakar insights: {host} has no registered run {run_id}; "
-            "only registered runs (started with --detach) are reachable",
-            file=sys.stderr,
-        )
+    code = run_on_host_noting_unregistered("insights", host, options, run_id, workspace)
     raise typer.Exit(code=code)
 
 

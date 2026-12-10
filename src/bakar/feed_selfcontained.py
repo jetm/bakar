@@ -30,8 +30,9 @@ CREATEREPO_TIMEOUT = 1800.0
 _OUTPUT_TAIL_BYTES = 1000
 
 
-# os.link failures that mean "no hardlink here", where a copy still works.
-_LINK_UNSUPPORTED = frozenset({errno.EXDEV, errno.EMLINK, errno.ENOSYS})
+# os.link failures that mean "no hardlink here", where a copy still works. EPERM and
+# EACCES cover fs.protected_hardlinks refusing a source the caller does not own.
+_LINK_UNSUPPORTED = frozenset({errno.EXDEV, errno.EMLINK, errno.ENOSYS, errno.EPERM, errno.EACCES})
 
 
 class SelfContainedError(Exception):
