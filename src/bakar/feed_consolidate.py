@@ -119,10 +119,19 @@ def declared_release_channel(deploy_root: Path) -> tuple[str | None, str | None]
     ``2026//srv/x`` would otherwise render, index and gc outside the feed.
     Local reads only.
     """
-    declared = _read_testdata(deploy_root).get(_CODENAME_KEY)
-    if not isinstance(declared, str):
+    return release_channel_of(_read_testdata(deploy_root).get(_CODENAME_KEY))
+
+
+def release_channel_of(codename: object) -> tuple[str | None, str | None]:
+    """Return the ``(release, channel)`` a ``DISTRO_CODENAME`` value names, or ``(None, None)``.
+
+    A value that is not a string, has a missing part, or has a part that is not
+    a single plain path component (``.``, ``..``, or one holding ``/`` or ``\\``)
+    gives ``(None, None)``: the pair becomes ``feed_root/release/channel``.
+    """
+    if not isinstance(codename, str):
         return None, None
-    release, channel = _split_codename(declared)
+    release, channel = _split_codename(codename)
     if release is None or channel is None:
         return None, None
     for part in (release, channel):

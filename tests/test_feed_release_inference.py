@@ -18,7 +18,7 @@ import pytest
 from typer.testing import CliRunner
 
 from bakar import feed as feed_mod
-from bakar import feed_ops
+from bakar import feed_consolidate, feed_ops
 from bakar.commands import app
 
 if TYPE_CHECKING:
@@ -407,3 +407,19 @@ def test_mirror_keeps_the_constant_defaults(cli: CliRunner, cfg) -> None:
 
     request = mirrored.call_args.args[0]
     assert (request.release, request.channel) == (feed_mod.DEFAULT_RELEASE, feed_mod.DEFAULT_CHANNEL)
+
+
+@pytest.mark.parametrize(
+    ("codename", "expected"),
+    [
+        (_WRYNOSE, ("2026-wrynose", "local")),
+        ("", (None, None)),
+        ("2026", (None, None)),
+        (None, (None, None)),
+        (42, (None, None)),
+        ("2026/..", (None, None)),
+        ("../local", (None, None)),
+    ],
+)
+def test_release_channel_of(codename: object, expected: tuple[str | None, str | None]) -> None:
+    assert feed_consolidate.release_channel_of(codename) == expected
