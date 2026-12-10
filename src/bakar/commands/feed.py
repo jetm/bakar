@@ -772,6 +772,9 @@ def _print_compose_result(result: feed_compose.ComposeResult, sources: list[Path
     console.print(f"overlay: {markup_safe(str(result.overlay_dir))} ({result.packages} package(s))")
 
 
+_LOCAL_ONLY_LIMIT = 20
+
+
 def _compose_shadow(
     result: feed_compose.ComposeResult, name: str, against: str, release: str, channel: str, target: str
 ) -> bool:
@@ -790,8 +793,10 @@ def _compose_shadow(
             "install takes the overlay's older version, so the newer public one is hidden; a dependency "
             "or an explicit version still reaches the public package"
         )
-    for pkg in report.local_only:
+    for pkg in report.local_only[:_LOCAL_ONLY_LIMIT]:
         console.print(f"local only: {markup_safe(pkg)} is not in the public feed")
+    if len(report.local_only) > _LOCAL_ONLY_LIMIT:
+        console.print(f"local only: and {len(report.local_only) - _LOCAL_ONLY_LIMIT} more not listed")
     counts = report.counts
     console.print(
         f"shadow report: {counts['overlay']} overlay package(s), {counts['public']} public, "

@@ -164,6 +164,36 @@ def test_local_only_names_and_counts_reported(cli: CliRunner, cfg, src: Path, tm
     assert "only-here" not in result.stdout
 
 
+def test_local_only_lines_capped_with_exact_total(cli: CliRunner, cfg, src: Path, tmp_path: Path) -> None:
+    result = _run(
+        cli,
+        cfg,
+        _base(src, *_AGAINST),
+        compose=mock.Mock(return_value=_result(tmp_path)),
+        public=mock.Mock(return_value=[_Pkg("p", "2.0")]),
+        overlay=[_Pkg("p", "2.0")] + [_Pkg(f"n{i:03d}", "1.0") for i in range(150)],
+    )
+
+    assert result.exit_code == 0
+    assert result.stderr.count("is not in the public feed") == 20
+    assert "local only: and 130 more not listed" in result.stderr
+    assert "151 overlay package(s), 1 public, 0 hidden, 150 local only" in result.stderr
+
+
+def test_local_only_short_list_has_no_more_line(cli: CliRunner, cfg, src: Path, tmp_path: Path) -> None:
+    result = _run(
+        cli,
+        cfg,
+        _base(src, *_AGAINST),
+        compose=mock.Mock(return_value=_result(tmp_path)),
+        public=mock.Mock(return_value=[_Pkg("p", "2.0")]),
+        overlay=[_Pkg("p", "2.0")] + [_Pkg(f"n{i}", "1.0") for i in range(3)],
+    )
+
+    assert result.stderr.count("is not in the public feed") == 3
+    assert "more not listed" not in result.stderr
+
+
 def test_refused_request_creates_nothing_inside_a_source(cli: CliRunner, cfg, tmp_path: Path) -> None:
     # The overlay root (<feed>-overlay) is inside this source: the lock would create it there before the refusal.
     compose = mock.Mock()
