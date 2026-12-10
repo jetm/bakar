@@ -446,6 +446,17 @@ def _unusable_record(host: str, proc: subprocess.CompletedProcess[str]) -> None:
         print(proc.stderr, end="", file=sys.stderr)
 
 
+def _typed_global_flags(command: str) -> list[str]:
+    """The tokens the user typed before ``command`` on the local command line, in typed order.
+
+    These are the global flags (``--host``, ``--container``, ``--mold``, ...) that
+    fold into the config; the remote bakar needs them ahead of the subcommand to
+    resolve the same config. Empty when ``command`` is not on the command line.
+    """
+    argv = sys.argv[1:]
+    return argv[: argv.index(command)] if command in argv else []
+
+
 def run_on_host(
     host: str,
     command: str,
@@ -484,10 +495,13 @@ def run_on_host(
     refused = _preflight(host, transport_exit=transport_exit)
     if refused is not None:
         return refused
-    words = ["bakar", command, *options]
+    words = ["bakar", *_typed_global_flags(command), command, *options]
     if handle is not None:
         words += ["--", handle]
     proc = rd._ssh_bash_capture(host, shlex.join(words) + "\n", timeout=capture_timeout)
+    if isinstance(proc, rd.CaptureTimedOut):
+        print(f"bakar {command}: {host} did not finish within {proc.timeout:g}s", file=sys.stderr)
+        return transport_exit
     if proc.returncode == SSH_TRANSPORT_FAILURE:
         _report_transport(host, proc)
         return transport_exit

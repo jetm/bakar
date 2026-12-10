@@ -231,3 +231,25 @@ def test_host_not_filled_without_json(capture: MagicMock) -> None:
     out = '{"host": null}\n'
     capture.return_value = _proc(0, out)
     assert runner.invoke(app, ["status", "r", "--on", "pc2"]).stdout == out
+
+
+def test_typed_global_flags_precede_the_subcommand(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.argv", ["bakar", "--host", "--mold", "status", "run1", "--on", "pc2"])
+    runner.invoke(app, ["status", "run1", "--json", "--on", "pc2"])
+    assert capture.call_args.args[1] == "bakar --host --mold status --json -- run1\n"
+
+
+def test_no_global_flags_when_none_typed(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.argv", ["bakar", "status", "run1", "--on", "pc2"])
+    runner.invoke(app, ["status", "run1", "--json", "--on", "pc2"])
+    assert capture.call_args.args[1] == "bakar status --json -- run1\n"
+
+
+def test_capture_timeout_names_the_bound_and_keeps_transport_exit(capture: MagicMock) -> None:
+    timed_out = rd.CaptureTimedOut([], 255, stdout="", stderr="could not reach pc2: no response within 30s")
+    timed_out.timeout = 30.0
+    capture.return_value = timed_out
+    result = runner.invoke(app, ["status", "run1", "--on", "pc2"])
+    assert result.exit_code == 2
+    assert "did not finish within 30s" in result.output
+    assert "could not reach" not in result.output
