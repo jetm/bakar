@@ -41,7 +41,6 @@ ON_REFUSALS: dict[str, str] = {
     "sched-triage": _LOCAL_FILES,
     "hashserv": _LOCAL_FILES,
     "prserv": _LOCAL_FILES,
-    "inspect": NOT_SUPPORTED_YET,
     "diffsigs": NOT_SUPPORTED_YET,
     "prefetch": NOT_SUPPORTED_YET,
     "layers": NOT_SUPPORTED_YET,

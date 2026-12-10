@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import json
 import shlex
+import tempfile
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -341,6 +343,14 @@ def inspect(
         bool,
         typer.Option("--recursive", "-r", help="Include transitive forward and reverse dependencies"),
     ] = False,
+    on: Annotated[
+        str | None,
+        typer.Option(
+            "--on",
+            help="Run the inspection on this host (ssh alias or user@ip) in the release workspace the kas file "
+            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
+        ),
+    ] = None,
 ) -> None:
     """Print a deep per-recipe inspection report.
 
@@ -356,6 +366,8 @@ def inspect(
     Exits non-zero when the recipe is unknown, surfacing the bitbake error
     rather than printing an empty report.
     """
+    if on is not None:
+        _inspect_on(on, kas_yaml, workspace)
     family, bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
     ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)
     cfg = resolve_global_config(
@@ -368,9 +380,10 @@ def inspect(
         )
     )
     overlay_source = _overlay_for(bsp)
-    cfg.runs_dir.mkdir(parents=True, exist_ok=True)
 
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
+    # inspect is not a build: an ephemeral run dir keeps it from leaving a bogus
+    # build/runs/<ts>/ entry that `report`/`triage` would surface.
+    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
         kas_ctx = KasBuildContext(
             cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning([], cfg)
         )
@@ -456,3 +469,21 @@ def inspect(
 
     report = _assemble_report(recipe, show_recipes_text, env_text, env_text, recursive_text)
     _print_report(recipe, report, output_json=output_json)
+
+
+def _inspect_on(host: str, kas_yaml: Path | None, workspace: Path | None) -> NoReturn:
+    """Run the inspection on ``host`` and exit with its status; refusals exit 2 before anything is sent.
+
+    The ladder lives in :mod:`bakar.commands._query_on`; ``dispatch_query``
+    strips ``--on`` from the argv the host runs.
+    """
+    import sys
+
+    from bakar.commands._query_on import refuse_query_on, run_delivered_query
+
+    refusal = refuse_query_on(host, kas_yaml, workspace, "bakar inspect RECIPE KAS --on HOST")
+    if refusal is not None:
+        console.print(f"[red]{escape(refusal)}[/]")
+        raise typer.Exit(code=2)
+    assert kas_yaml is not None  # refuse_query_on returns a refusal for None
+    raise typer.Exit(code=run_delivered_query(host, kas_yaml, sys.argv[1:]))
