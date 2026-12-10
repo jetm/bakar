@@ -25,7 +25,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from bakar import feed, feed_delta, feed_filter, feed_lock, feed_ops, feed_preflight, layers, run_discovery
+from bakar import (
+    feed,
+    feed_delta,
+    feed_filter,
+    feed_lock,
+    feed_ops,
+    feed_preflight,
+    feed_ready,
+    layers,
+    run_discovery,
+)
 from bakar.commands import bitbake as bitbake_cmd
 from bakar.gitutil import run_git
 from bakar.kas import _bblayers_bodies
@@ -354,12 +364,10 @@ def split_multiconfig(recipe: str) -> tuple[str | None, str]:
     multiconfig is None. A malformed ``mc:`` name is refused rather than read as
     a recipe called ``mc``.
     """
-    if not recipe.startswith("mc:"):
-        return None, recipe
-    parts = recipe.split(":", 2)
-    if len(parts) != 3 or not parts[1] or not parts[2]:
-        raise RefreshFailedError(f"recipe {recipe} is not of the form mc:<multiconfig>:<recipe>")
-    return parts[1], parts[2]
+    try:
+        return feed_ready.split_recipe_name(recipe)
+    except feed_ready.FeedReadyError as exc:
+        raise RefreshFailedError(str(exc)) from exc
 
 
 def recipe_tmpdir(tmpdir: Path, recipe: str) -> Path:
