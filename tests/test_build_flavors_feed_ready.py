@@ -12,6 +12,7 @@ import typer
 from bakar.commands import _build_flavors as flavors
 from bakar.commands._feed_ready_build import NarrowingResult
 from bakar.feed_ready import select
+from bakar.steps.kas_build import KasBuildContext
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,9 +36,11 @@ def _ctx(tmp_path: Path, *, selection, dry_run: bool = False) -> flavors._BuildC
 
 def _run(tmp_path: Path, ctx, narrowing: NarrowingResult):
     cfg = SimpleNamespace(kas_yaml=tmp_path / "m.yml", machine="m")
+    # A real dataclass, because the probe context is derived from it with replace().
+    kas_ctx = KasBuildContext(cfg, MagicMock(), cfg.kas_yaml, ctx.overlay_source)
     with (
         patch.object(flavors, "_run_doctor_gate"),
-        patch.object(flavors, "_make_kas_ctx", return_value=MagicMock()),
+        patch.object(flavors, "_make_kas_ctx", return_value=kas_ctx),
         patch.object(flavors, "_finish_build"),
         patch.object(flavors, "verify_narrowing", return_value=narrowing) as probe,
         patch.object(flavors.step_kas, "run_build", return_value=0) as run_build,

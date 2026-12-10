@@ -10,10 +10,13 @@ the refresh side share; it imports nothing from ``bakar.commands`` or
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from bakar.feed_consolidate import release_channel_of
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 TARGET = "avocado-distro"
 _PN = f":pn-{TARGET}"

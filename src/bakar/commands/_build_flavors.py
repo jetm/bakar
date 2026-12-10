@@ -52,7 +52,6 @@ from bakar.preset_config import load_presets
 from bakar.steps import bitbake_override as step_override
 from bakar.steps import kas_build as step_kas
 from bakar.steps import qcom_build as step_qcom_build
-from bakar.steps.kas_build import KasBuildContext
 from bakar.workspace import detect
 
 if TYPE_CHECKING:
@@ -263,16 +262,18 @@ def _run_byo_build(
         else:
             step_override.apply(cfg, log)
 
+    kas_ctx = _make_kas_ctx(cfg, log, ctx.overlay_source, ctx)
+
     # After step_override.apply (above) so the probe sees the same recipes the build
-    # will, and before run_build so a refusal never starts a build.
+    # will, and before run_build so a refusal never starts a build. The factory leaves
+    # extra_overlays unset, and the probe needs the generated overlay, so replace()
+    # adds them without a second construction site.
     if ctx.feed_selection is not None and not ctx.dry_run:
-        probe_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, ctx.overlay_source, extra_overlays=ctx.extra_overlays)
-        narrowing = verify_narrowing(probe_ctx, ctx.feed_selection)
+        narrowing = verify_narrowing(replace(kas_ctx, extra_overlays=ctx.extra_overlays), ctx.feed_selection)
         if narrowing.refusal is not None:
             console.print(f"[red]feed-ready:[/] {narrowing.refusal}")
             raise typer.Exit(code=1)
 
-    kas_ctx = _make_kas_ctx(cfg, log, ctx.overlay_source, ctx)
     rc = step_kas.run_build(
         kas_ctx,
         extra_overlays=ctx.extra_overlays,
