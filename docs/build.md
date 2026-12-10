@@ -780,6 +780,13 @@ Every check runs before the first remote write:
     started, on the remote host's UTC clock; see
     [Remote build, streaming and exit codes](#remote-build-streaming-and-exit-codes).
 
+A query delivers the same way. `getvar --on` runs steps 5 to 8 for its snapshot,
+so each distinct snapshot adds the same `refs/bakar/<name>/<commit12>` ref and
+detached worktree that a build does, and neither is ever deleted. The only file
+a query can remove is a stale lock file whose holder is dead (the kas-shell
+family cleanup). See [remote-queries.md](remote-queries.md) for which commands
+deliver and which only read.
+
 ### Layer-repository builds
 
 A layer repository is a git checkout of your own layer, outside `meta-avocado`,

@@ -134,6 +134,7 @@
 - Import externally built RPMs into a private channel of the local feed: [feed.md](feed.md) (`bakar feed import`)
 - Copy a published feed for offline use: [feed.md](feed.md) (`bakar feed mirror`, or `--metadata-only` for metadata alone)
 - Run a build on an idle remote node (deliver the layer or mirror the tree additively, build over ssh): [build.md](build.md) (`--on <host>`)
+- Query a build host instead of the local machine (which commands take `--on`, what each delivers or reads): [remote-queries.md](remote-queries.md)
 
 ---
 

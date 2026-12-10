@@ -100,6 +100,15 @@ A refused build recorded before this version, or dispatched to a build host that
 
 Local versus `--on HOST` is the user's call. Do not pick a node unprompted.
 
+Inspection commands also take `--on HOST` (full table in [remote-queries.md](remote-queries.md)):
+
+- `bakar getvar <var> --on HOST` reads a variable from the delivered snapshot; it has a 900 second bound.
+- `bakar report <run_id> --on HOST` and `bakar insights <run_id> --on HOST` read the host's detach registry with a 30 second bound.
+- `bakar drift --on HOST` is a read-only probe and delivers nothing.
+- `bakar bitbake --on HOST --task listtasks` is the only bitbake task `--on` accepts.
+
+`report --on` and `insights --on` reach only runs registered by a build started with `--detach`; a foreground run is not in the registry and cannot be queried.
+
 Run from the meta-avocado checkout or worktree and pass the kas YAML as a path relative to it. `-t/--target` names the recipe or image to build.
 
 ## Instead of
