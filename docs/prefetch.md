@@ -4,6 +4,8 @@ Pre-fetch all recipe sources into `DL_DIR` without running the build.
 
 Runs `bitbake --runall=fetch <image>` inside the kas environment, populating the download cache ahead of an offline build.
 
+`--on` is refused: prefetch downloads into the host's shared download directory and can run longer than a query's bound. It prints `prefetch stays local: ...` and exits 2. See [remote-queries.md](remote-queries.md).
+
 ## Synopsis
 
 ```text

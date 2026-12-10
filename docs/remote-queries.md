@@ -19,23 +19,14 @@
 | [`insights`](insights.md) | Shows the insights for the build on `HOST` |
 | [`drift`](drift.md#running-on-a-build-host) | Compares the pins with the clones on `HOST`; a read-only probe, nothing is delivered |
 | [`bitbake`](bitbake.md#running-on-a-build-host) | `--task listtasks` only; every other task is refused |
+| [`dump`](dump.md) | Dumps the recipe data on `HOST` |
+| [`inspect`](inspect.md) | Inspects a recipe on `HOST` |
+| [`graph`](graph.md) | Builds the dependency graph on `HOST` |
+| [`diffsigs`](diffsigs.md) | Compares task signatures on `HOST` |
+| [`layers inspect`](layers.md) / [`layers status`](layers.md) | Reads the layers of a kas file on `HOST`; the bare `layers` stays local |
+| [`show`](show.md) | Shows a run or recipe on `HOST` |
 
 `bitbake --on` takes only `--task listtasks` because every other task builds, cleans or is interactive, and a build on a host is `bakar build --on HOST`.
-
-## Deferred
-
-These commands do not take `--on yet`. They are candidates, not refusals by design.
-
-| Command | Status |
-|---------|--------|
-| `inspect` | not supported yet |
-| `diffsigs` | not supported yet |
-| `graph` | not supported yet |
-| `dump` | not supported yet |
-| `prefetch` | not supported yet |
-| `layers` | not supported yet |
-| `show` | not supported yet |
-| `doctor` | not supported yet |
 
 ## Local only
 
@@ -63,6 +54,9 @@ These commands stay local, each for a stated reason. The individual command page
 | `mirror` | same as `gen-kas` |
 | `cache` | same as `gen-kas` |
 | `cluster-info` | same as `gen-kas` |
+| `prefetch` | it downloads into the host's shared download directory and can run longer than a query's bound |
+| `doctor` | it checks and repairs the machine it runs on, and its exit status 2 already means a blocking check |
+| `layers` (bare) | it reads this machine's layers; use `layers inspect KAS --on HOST` or `layers status KAS --on HOST` |
 | `feed` | same as `gen-kas`; `feed refresh` has its own `--from HOST` form (see [feed.md](feed.md)) |
 | `presets` | same as `gen-kas` |
 | `settings` | same as `gen-kas` |
