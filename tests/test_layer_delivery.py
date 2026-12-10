@@ -457,6 +457,9 @@ def test_is_kas_config_requires_header_version(tmp_path: Path) -> None:
     assert not is_kas_config(header_scalar)
     assert not is_kas_config(broken)
     assert not is_kas_config(big)
+    bom = tmp_path / "bom.yml"
+    bom.write_bytes(b"\xef\xbb\xbf" + _KAS.encode())
+    assert is_kas_config(bom)
     assert not is_kas_config(tmp_path / "missing.yml")
 
 

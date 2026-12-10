@@ -126,7 +126,7 @@ def is_kas_config(path: Path) -> bool:
         # A FIFO or device node under a .yml name must not be opened: reading it can block forever.
         if not path.is_file() or path.stat().st_size > _KAS_CONFIG_MAX_BYTES:
             return False
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
         # devtool-debt: a column-zero `header:` line gates the YAML parse, so large non-kas files skip it.
         # Ceiling: a kas file in flow style or with a quoted `header` key is not recognized,
         # so it is delivered instead of held back.
