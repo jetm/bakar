@@ -64,6 +64,23 @@ These commands stay local, each for a stated reason. The individual command page
 | `hashserv` | same as `gen-kas` |
 | `prserv` | same as `gen-kas` |
 
+## Validated on pc2
+
+Run against bakar 0.44.0 on pc2 (qemuarm64, wrynose), all inside the 900 s bound:
+
+- **Snapshot hold-back.** `getvar` with an untracked overlay answered (9 s), named the three untracked kas files the stack does not include on stderr, and left the host's delivered worktree clean and `runs/` unchanged. The delivered worktree held the overlay and the new recipe file and not the unreferenced kas files. `build ... --on pc2 --dry-run` right after was not refused and its plan listed the held-back files.
+- **Wall times.** `dump` 8 s, `inspect busybox` 49 s (`--json` 47 s), `graph` 50 s, `diffsigs busybox do_compile` 181 s, `layers inspect` 9 s, `layers status` 10 s, `show` 8 s, `show --json` 7 s.
+- **Refusals.** `dump -o`, `prefetch`, `doctor`, bare `layers` and `shell` each exit 2 with their stated reason and send nothing.
+- **Left on the host.** One ref per distinct snapshot under `refs/bakar/<release>/`; nothing was deleted.
+
+Not run: the untracked-file control (deleting the unreferenced kas file and re-querying), the `feed refresh` probe refusals, the hardware cases for `feed compose` and `feed import`. They need a project path and a leaf recipe that were not available, so the claims they cover rest on the unit tests only.
+
+Observed limits on pc2:
+
+- `inspect`, `graph`, `diffsigs`, `layers inspect`, `layers status` and `show` take one kas file, locally as well. A colon-joined stack such as `KAS:OVL` exits 2 with `kas YAML not found`; only `dump`, `getvar`, `bitbake` and `build` accept it.
+- `layers inspect`, `layers status` and non-JSON `show` wrote their report to stderr (not checked against a local run).
+- `graph --format dot` printed a kas log line before `digraph` (not checked against a local run); filter stdout from the first `digraph` line.
+
 ## See also
 
 - [build.md](build.md) - building on a host with `--on`
