@@ -50,7 +50,9 @@ recorded core count beside the CPU floor a true statement - see
 from __future__ import annotations
 
 import json
+import platform
 import re
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -63,8 +65,12 @@ from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
     _find_run,
+    _find_workspace_from_cwd,
     _workspace_from_cwd,
     candidate_runs_dirs,
+    registered_run_dir,
+    registered_run_entry,
+    registered_run_root,
     resolve_run_config,
 )
 from bakar.fmt import neutralize
@@ -322,6 +328,8 @@ def _render_pressure(report) -> None:
     console.print(f"  verdict: {report.verdict}")
 
 
+_DEFAULT_TOP = 10
+
 _HASH_PREFIX_RE = re.compile(r"[0-9a-fA-F]{2}")
 
 #: Examples shown per cause group.
@@ -439,10 +447,14 @@ def insights(
     top: Annotated[
         int,
         typer.Option("--top", help="Number of slowest tasks to show in the timing report."),
-    ] = 10,
+    ] = _DEFAULT_TOP,
     growth_threshold: Annotated[
         str | None,
         typer.Option("--growth-threshold", help="Warn when disk growth exceeds this size (e.g. 5GB)."),
+    ] = None,
+    on: Annotated[
+        str | None,
+        typer.Option("--on", help="Report on the run on this host over ssh instead of locally."),
     ] = None,
 ) -> None:
     """Render per-recipe/per-task analytics for a completed run.
@@ -452,10 +464,49 @@ def insights(
     and prints the requested sections. With no ``--sstate``/``--timing``/
     ``--pressure``/``--disk``/``--natives`` flag, the four default sections render. Selects the
     latest run under the workspace's search roots unless an explicit run ID
-    is given, and always names the run it reported on.
+    is given, and always names the run it reported on. Outside any workspace a
+    run ID resolves through the detach registry; ``--on HOST`` runs the same
+    report on that host for a registered run.
     """
+    if on is not None:
+        _insights_on_host(
+            on,
+            run_id,
+            workspace=workspace,
+            manifest=manifest,
+            sections=[
+                flag
+                for flag, enabled in (
+                    ("--sstate", show_sstate),
+                    ("--timing", show_timing),
+                    ("--pressure", show_pressure),
+                    ("--disk", show_disk),
+                    ("--natives", show_natives),
+                )
+                if enabled
+            ],
+            top=top,
+            growth_threshold=growth_threshold,
+        )
+
+    registered = registered_run_dir(run_id)
+    outside_workspace = workspace is None and _find_workspace_from_cwd() is None
+    if run_id is not None and registered is None and outside_workspace:
+        console.print(
+            f"[red]Run {run_id} not found on {platform.node()}: only registered runs (started with --detach) "
+            "are reachable outside a workspace[/]"
+        )
+        raise typer.Exit(code=1)
+
     family: Literal["nxp", "ti", "qcom", "generic", "bbsetup"]
-    if (setup_dir := _bbsetup_workspace(workspace)) is not None:
+    if registered is not None and outside_workspace:
+        # Outside any workspace the registry is the only source; skip workspace
+        # discovery, which would end with "Not inside a BSP workspace".
+        ws = registered_run_root(registered)
+        not_found_label = ""
+        family = "generic"
+        runs_dirs: list = []
+    elif (setup_dir := _bbsetup_workspace(workspace)) is not None:
         ws = setup_dir
         not_found_label = f"{setup_dir / 'build' / 'runs'}"
         family = "bbsetup"
@@ -463,9 +514,14 @@ def insights(
         ws = workspace or _workspace_from_cwd()
         not_found_label = "nxp/build/runs/, ti/build/runs/, or build/runs/"
         family = "nxp"  # provisional default; overwritten by the resolved run's label below
-    runs_dirs = candidate_runs_dirs(ws)
+    if not (registered is not None and outside_workspace):
+        runs_dirs = candidate_runs_dirs(ws)
 
     found = _find_run(runs_dirs, run_id)
+    if found is None and registered is not None:
+        # The workspace lookup keeps precedence; the registry is the fallback.
+        found = registered_run_entry(registered)
+        ws = registered_run_root(registered)
     if found is None:
         if run_id:
             console.print(f"[red]Run {run_id} not found under {not_found_label}[/]")
@@ -552,6 +608,43 @@ def insights(
         _render_natives(natives)
         if natives.error:
             raise typer.Exit(code=1)
+
+
+def _insights_on_host(
+    host: str,
+    run_id: str | None,
+    *,
+    workspace: Path | None,
+    manifest: str | None,
+    sections: list[str],
+    top: int,
+    growth_threshold: str | None,
+) -> None:
+    """Run ``bakar insights`` on ``host`` for a registered run and exit with its status."""
+    if manifest is not None:
+        print("bakar insights: -f/--manifest names a local file and cannot be combined with --on", file=sys.stderr)
+        raise typer.Exit(code=2)
+    if run_id is None:
+        print("bakar insights: --on needs a run ID: only registered runs are reachable on the host", file=sys.stderr)
+        raise typer.Exit(code=2)
+    from bakar.commands.status import REMOTE_STATUS_TIMEOUT, run_on_host
+
+    options = list(sections)
+    if top != _DEFAULT_TOP:
+        options += ["--top", str(top)]
+    if growth_threshold is not None:
+        options += ["--growth-threshold", growth_threshold]
+    raise typer.Exit(
+        code=run_on_host(
+            host,
+            "insights",
+            options,
+            run_id,
+            workspace=workspace,
+            capture_timeout=REMOTE_STATUS_TIMEOUT,
+            transport_exit=2,
+        )
+    )
 
 
 def _natives_for(cfg, run_dir: Path, artifact: dict, lib_workspace: Path | None = None) -> NativesReport:
