@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from typing import Annotated, Literal
+import sys
+from typing import TYPE_CHECKING, Annotated, Literal, NoReturn
 
 import typer
 
@@ -14,14 +15,59 @@ from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
     _find_run,
+    _find_workspace_from_cwd,
     _print_layer_hashes,
     _render_sstate_lines,
     _SstateRender,
     _workspace_from_cwd,
     candidate_runs_dirs,
+    registered_run_dir,
+    registered_run_entry,
     resolve_run_config,
 )
 from bakar.report import assemble_report
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from bakar.commands._helpers import RunFamily
+
+
+NOT_REGISTERED = (
+    "bakar report: run {run_id} is not in the run registry; "
+    "only registered runs (started with --detach) are reachable without a workspace"
+)
+
+
+def _report_on_host(
+    host: str, run_id: str | None, manifest: str | None, workspace: Path | None, json_out: bool, show_sstate: bool
+) -> NoReturn:
+    """Run ``bakar report <run id>`` on ``host`` and exit with its status."""
+    if manifest is not None:
+        print("bakar report: -f/--manifest names a local path and cannot be combined with --on", file=sys.stderr)
+        raise typer.Exit(code=2)
+    if run_id is None:
+        print("bakar report: --on needs a run id (the host's latest run is not addressable)", file=sys.stderr)
+        raise typer.Exit(code=2)
+    from bakar.commands.status import REMOTE_STATUS_TIMEOUT, run_on_host
+
+    options = (["--json"] if json_out else []) + (["--show-sstate"] if show_sstate else [])
+    code = run_on_host(
+        host,
+        "report",
+        options,
+        run_id,
+        workspace=workspace,
+        capture_timeout=REMOTE_STATUS_TIMEOUT,
+        transport_exit=2,
+    )
+    if code == 1:
+        print(
+            f"bakar report: {host} has no registered run {run_id}; "
+            "only registered runs (started with --detach) are reachable",
+            file=sys.stderr,
+        )
+    raise typer.Exit(code=code)
 
 
 @app.command("report")
@@ -43,6 +89,10 @@ def report(
         bool,
         typer.Option("--show-sstate", help="Show the sstate summary section."),
     ] = False,
+    on: Annotated[
+        str | None,
+        typer.Option("--on", help="Report on the run on this host over ssh instead of locally."),
+    ] = None,
 ) -> None:
     """Summarize a completed build run from its structured logs.
 
@@ -51,19 +101,37 @@ def report(
     per-layer SHAs. With ``--json`` the same fields are emitted as one JSON
     object. Kernel version and recipe count are best-effort and omitted when
     unavailable.
+
+    Outside a workspace a run id resolves through the registry of detached
+    runs. ``--on HOST`` runs the same report on the host, which reaches only
+    runs registered there (started with ``--detach``).
     """
+    if on is not None:
+        _report_on_host(on, run_id, manifest, workspace, json_out, show_sstate)
     family: Literal["nxp", "ti", "qcom", "generic", "bbsetup"]
-    if (setup_dir := _bbsetup_workspace(workspace)) is not None:
-        ws = setup_dir
+    registered = registered_run_dir(run_id)
+    in_workspace = workspace is not None or _find_workspace_from_cwd() is not None
+    if registered is None and run_id is not None and not in_workspace:
+        print(NOT_REGISTERED.format(run_id=run_id), file=sys.stderr)
+        raise typer.Exit(code=1)
+    if registered is not None and not in_workspace:
+        # Outside any workspace the registry is the only source.
+        runs_dirs: list[tuple[Path, RunFamily]] = []
+        not_found_label = ""
+        family = "generic"
+    elif (setup_dir := _bbsetup_workspace(workspace)) is not None:
+        runs_dirs = candidate_runs_dirs(setup_dir)
         not_found_label = f"{setup_dir / 'build' / 'runs'}"
         family = "bbsetup"
     else:
-        ws = workspace or _workspace_from_cwd()
+        runs_dirs = candidate_runs_dirs(workspace or _workspace_from_cwd())
         not_found_label = "nxp/build/runs/, ti/build/runs/, or build/runs/"
         family = "nxp"  # provisional default; overwritten by the resolved run's label below
-    runs_dirs = candidate_runs_dirs(ws)
 
     found = _find_run(runs_dirs, run_id)
+    if found is None and registered is not None:
+        # The workspace lookup keeps precedence; the registry is the fallback.
+        found = registered_run_entry(registered)
     if found is None:
         if run_id:
             console.print(f"[red]Run {run_id} not found under {not_found_label}[/]")
