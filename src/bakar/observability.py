@@ -321,6 +321,23 @@ class RunLogger:
             work_mount=_absolute_or_none(work_mount),
         )
 
+    def feed_ready(self, recipes: list[str] | tuple[str, ...], codename: str | None) -> None:
+        """Record the recipes a feed-ready build was narrowed to as one ``feed_ready`` event.
+
+        The host's describe step reads this back to refuse recipes the run did
+        not build. Unlike :meth:`_emit` this raises ``OSError`` when the
+        events file cannot be written: a lost record would make describe accept
+        any recipe, so the build must stop instead.
+        """
+        rec = {"ts": _utc_now_iso(), "event": "feed_ready", "recipes": list(recipes), "codename": codename}
+        if self._events_fh is None:
+            raise OSError(f"cannot record feed_ready: {self.events_path} is not open")
+        try:
+            self._events_fh.write(json.dumps(rec) + "\n")
+            self._events_fh.flush()
+        except ValueError as exc:  # a closed file object
+            raise OSError(f"cannot record feed_ready in {self.events_path}: {exc}") from exc
+
     def check_start(self, check: str) -> None:
         """Emit a ``check_start`` event only - no console output.
 
@@ -561,6 +578,24 @@ def last_build_config(run_dir: Path) -> dict[str, object] | None:
         "mode": rec.get("mode"),
         "work_mount": _recorded_path(rec.get("work_mount")),
     }
+
+
+def last_feed_ready(run_dir: Path) -> dict[str, object] | None:
+    """Return the run's last ``feed_ready`` event as a dict, or None.
+
+    The dict carries ``recipes`` (a non-empty list of non-empty strings) and
+    ``codename`` (None unless a string). A missing ``events.jsonl``, a run
+    that never recorded the event, or a latest event whose ``recipes`` is
+    malformed gives None.
+    """
+    rec = last_run_event(run_dir / "events.jsonl", lambda r: r.get("event") == "feed_ready")
+    if rec is None:
+        return None
+    recipes = rec.get("recipes")
+    if not isinstance(recipes, list) or not recipes or not all(isinstance(r, str) and r for r in recipes):
+        return None
+    codename = rec.get("codename")
+    return {"recipes": list(recipes), "codename": codename if isinstance(codename, str) else None}
 
 
 STOP_REQUEST_FILENAME = "stop-request.json"

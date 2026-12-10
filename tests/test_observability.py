@@ -660,3 +660,93 @@ def test_run_started_epoch_elapsed_time_is_correct_west_of_utc(monkeypatch: pyte
     epoch = _run_started_epoch(run_dir)
     assert epoch is not None
     assert time.time() - epoch == 10.0
+
+
+def _write_events(run_dir: Path, *records: dict[str, Any]) -> None:
+    import json
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+
+
+@pytest.mark.unit
+def test_feed_ready_round_trips_through_last_feed_ready(tmp_path: Path) -> None:
+    from bakar.observability import last_feed_ready
+
+    with RunLogger(tmp_path / "runs") as log:
+        log.feed_ready(["htop", "mc:jetson-l4t:nvidia-kernel-oot"], "2026-wrynose/local")
+        run_dir = log.run_dir
+    assert last_feed_ready(run_dir) == {
+        "recipes": ["htop", "mc:jetson-l4t:nvidia-kernel-oot"],
+        "codename": "2026-wrynose/local",
+    }
+
+
+@pytest.mark.unit
+def test_feed_ready_takes_the_latest_event(tmp_path: Path) -> None:
+    from bakar.observability import last_feed_ready
+
+    run_dir = tmp_path / "run"
+    _write_events(
+        run_dir,
+        {"event": "feed_ready", "recipes": ["vim"], "codename": "2024-scarthgap/local"},
+        {"event": "feed_ready", "recipes": ["htop"], "codename": "2026-wrynose/local"},
+    )
+    assert last_feed_ready(run_dir) == {"recipes": ["htop"], "codename": "2026-wrynose/local"}
+
+
+@pytest.mark.unit
+def test_last_feed_ready_is_none_without_the_event(tmp_path: Path) -> None:
+    from bakar.observability import last_feed_ready
+
+    with RunLogger(tmp_path / "runs") as log:
+        log.build_config("generic", "qemux86-64", "host", None)
+        run_dir = log.run_dir
+    assert last_feed_ready(run_dir) is None
+    assert last_feed_ready(tmp_path / "no-such-run") is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("recipes", [[], ["htop", 3], ["htop", ""], "htop", None, {"htop": 1}])
+def test_last_feed_ready_is_none_for_malformed_recipes(tmp_path: Path, recipes: object) -> None:
+    from bakar.observability import last_feed_ready
+
+    run_dir = tmp_path / "run"
+    _write_events(run_dir, {"event": "feed_ready", "recipes": recipes, "codename": "2026-wrynose/local"})
+    assert last_feed_ready(run_dir) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("codename", [None, 42, ["2026-wrynose/local"]])
+def test_last_feed_ready_codename_is_none_when_not_a_string(tmp_path: Path, codename: object) -> None:
+    from bakar.observability import last_feed_ready
+
+    run_dir = tmp_path / "run"
+    _write_events(run_dir, {"event": "feed_ready", "recipes": ["htop"], "codename": codename})
+    assert last_feed_ready(run_dir) == {"recipes": ["htop"], "codename": None}
+
+
+@pytest.mark.unit
+def test_feed_ready_raises_when_the_events_file_cannot_be_written(tmp_path: Path) -> None:
+    with RunLogger(tmp_path / "runs") as log:
+        real = log._events_fh
+        log._events_fh = _RaisingFH()
+        try:
+            with pytest.raises(OSError, match="disk full"):
+                log.feed_ready(["htop"], None)
+        finally:
+            log._events_fh = real
+
+
+@pytest.mark.unit
+def test_feed_ready_raises_on_a_closed_events_file(tmp_path: Path) -> None:
+    with RunLogger(tmp_path / "runs") as log:
+        log._events_fh.close()
+        with pytest.raises(OSError, match="feed_ready"):
+            log.feed_ready(["htop"], None)
+
+
+@pytest.mark.unit
+def test_feed_ready_raises_before_the_run_is_entered(tmp_path: Path) -> None:
+    with pytest.raises(OSError, match="not open"):
+        RunLogger(tmp_path / "runs").feed_ready(["htop"], None)
