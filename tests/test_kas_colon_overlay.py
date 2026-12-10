@@ -136,6 +136,97 @@ def test_split_kas_yaml_arg_path_input(machine_yaml: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# normalize_stack_dispatch
+# ---------------------------------------------------------------------------
+
+
+def test_normalize_stack_dispatch_two_segments(machine_yaml: Path, overlay_yaml: Path) -> None:
+    """A two-segment stack puts the second file in extras."""
+    from bakar.commands._helpers import normalize_stack_dispatch
+
+    result = normalize_stack_dispatch(f"{machine_yaml}:{overlay_yaml}", None)
+    assert result.kas_yaml == machine_yaml.resolve()
+    assert result.extras == [overlay_yaml.resolve()]
+    assert result.manifest is None
+
+
+def test_normalize_stack_dispatch_three_segments_order(machine_yaml: Path, overlay_yaml: Path, tmp_path: Path) -> None:
+    """Extras keep the typed order."""
+    from bakar.commands._helpers import normalize_stack_dispatch
+
+    third = tmp_path / "third.yml"
+    third.write_text("header:\n  version: 14\n", encoding="utf-8")
+    result = normalize_stack_dispatch(f"{machine_yaml}:{third}:{overlay_yaml}", None)
+    assert result.extras == [third.resolve(), overlay_yaml.resolve()]
+
+
+def test_normalize_stack_dispatch_bare_path_matches_normalize_dispatch(machine_yaml: Path) -> None:
+    """A bare path has no extras and the family and BSP _normalize_dispatch gives."""
+    from bakar.commands._helpers import _normalize_dispatch, normalize_stack_dispatch
+
+    family, bsp, kas_yaml, manifest = _normalize_dispatch(machine_yaml.resolve(), None)
+    result = normalize_stack_dispatch(str(machine_yaml), None)
+    assert result.extras == []
+    assert (result.family, result.bsp, result.kas_yaml, result.manifest) == (family, bsp, kas_yaml, manifest)
+
+
+def test_normalize_stack_dispatch_manifest_yaml_splits_like_positional(machine_yaml: Path, overlay_yaml: Path) -> None:
+    """-f machine.yml:overlay.yml splits like the positional form."""
+    from bakar.commands._helpers import normalize_stack_dispatch
+
+    stack = f"{machine_yaml}:{overlay_yaml}"
+    assert normalize_stack_dispatch(None, stack) == normalize_stack_dispatch(stack, None)
+
+
+def test_normalize_stack_dispatch_positional_and_yaml_manifest_exits(machine_yaml: Path, overlay_yaml: Path) -> None:
+    """A positional file plus -f x.yml exits 2 with the mutual-exclusion message."""
+    import typer
+
+    from bakar.commands._helpers import normalize_stack_dispatch
+
+    with patch("bakar.commands._app.console") as console, pytest.raises(typer.Exit) as exc_info:
+        normalize_stack_dispatch(str(machine_yaml), str(overlay_yaml))
+    assert exc_info.value.exit_code == 2
+    assert "choose either a positional kas YAML or --manifest, not both" in console.print.call_args.args[0]
+
+
+def test_normalize_stack_dispatch_xml_manifest_not_promoted(machine_yaml: Path) -> None:
+    """A .xml manifest beside a positional file keeps the existing exit 2."""
+    import typer
+
+    from bakar.commands._helpers import normalize_stack_dispatch
+
+    with patch("bakar.commands._app.console"), pytest.raises(typer.Exit) as exc_info:
+        normalize_stack_dispatch(str(machine_yaml), "default.xml")
+    assert exc_info.value.exit_code == 2
+
+
+def test_normalize_stack_dispatch_missing_segment_exits_naming_it(machine_yaml: Path, tmp_path: Path) -> None:
+    """A missing segment exits 2 and names the file."""
+    import typer
+
+    from bakar.commands._helpers import normalize_stack_dispatch
+
+    missing = tmp_path / "does-not-exist.yml"
+    with patch("bakar.commands._app.console") as console, pytest.raises(typer.Exit) as exc_info:
+        normalize_stack_dispatch(f"{machine_yaml}:{missing}", None)
+    assert exc_info.value.exit_code == 2
+    assert str(missing) in console.print.call_args.args[0]
+
+
+def test_normalize_stack_dispatch_none_with_xml_manifest_dispatches_by_manifest() -> None:
+    """None plus a .xml manifest dispatches by the manifest, with no extras."""
+    from bakar.commands._helpers import _normalize_dispatch, normalize_stack_dispatch
+
+    xml = "imx-6.6.52-2.2.0.xml"
+    family, bsp, kas_yaml, manifest = _normalize_dispatch(None, xml)
+    result = normalize_stack_dispatch(None, xml)
+    assert result.extras == []
+    assert (result.family, result.bsp, result.kas_yaml, result.manifest) == (family, bsp, kas_yaml, manifest)
+    assert result.manifest == xml
+
+
+# ---------------------------------------------------------------------------
 # _build_kas_arg BYO path: extra_overlays appended after tuning overlay
 # ---------------------------------------------------------------------------
 

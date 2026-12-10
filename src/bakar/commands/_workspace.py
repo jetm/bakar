@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal, overload
+from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, overload
 
 import typer
 
@@ -550,6 +550,38 @@ def _normalize_dispatch(
         family, bsp = _dispatch_bsp(manifest)
 
     return family, bsp, kas_yaml, manifest
+
+
+class StackDispatch(NamedTuple):
+    """Result of :func:`normalize_stack_dispatch`."""
+
+    family: BspFamily
+    bsp: BspModel | None
+    kas_yaml: Path | None
+    extras: list[Path]
+    manifest: str | None
+
+
+def normalize_stack_dispatch(kas_yaml: str | Path | None, manifest: str | None) -> StackDispatch:
+    """Split a colon-joined kas stack, then dispatch on its first file.
+
+    Promotes ``-f <path>.yml`` to the kas argument before splitting so
+    ``-f machine.yml:overlay.yml`` behaves like the positional form. A
+    ``.xml`` manifest is never promoted, so :func:`_normalize_dispatch` keeps
+    its mutual-exclusion exit against a positional file.
+    """
+    if manifest is not None and manifest.endswith((".yml", ".yaml")):
+        if kas_yaml is not None:
+            from bakar.commands._app import console
+
+            console.print("[red]choose either a positional kas YAML or --manifest, not both[/]")
+            raise typer.Exit(code=2)
+        kas_yaml = manifest
+        manifest = None
+
+    main_yaml, extras = split_kas_yaml_arg(kas_yaml)
+    family, bsp, main_yaml, manifest = _normalize_dispatch(main_yaml, manifest)
+    return StackDispatch(family, bsp, main_yaml, extras, manifest)
 
 
 def _resolve_daemon_cfg(workspace: Path | None = None, kas_yaml: Path | None = None) -> BuildConfig:

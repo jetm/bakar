@@ -32,6 +32,7 @@ from bakar.commands._workspace import (
     _INVOCATION,
     _MANIFEST_FAMILIES,
     _WORKSPACE_HELP,
+    StackDispatch,
     WorkspaceOption,
     _bbsetup_workspace,
     _bsp_from_cwd,
@@ -47,6 +48,7 @@ from bakar.commands._workspace import (
     _workspace_from_cwd,
     invoking_cwd,
     logical_path,
+    normalize_stack_dispatch,
     split_kas_yaml_arg,
 )
 from bakar.diagnostics import (
@@ -82,6 +84,7 @@ __all__ = [
     "CheckResult",
     "RunFamily",
     "Severity",
+    "StackDispatch",
     "Status",
     "WorkspaceOption",
     "_SstateRender",
@@ -122,6 +125,7 @@ __all__ = [
     "global_sccache_dist_override",
     "invoking_cwd",
     "logical_path",
+    "normalize_stack_dispatch",
     "registered_run_dir",
     "registered_run_entry",
     "registered_run_root",
