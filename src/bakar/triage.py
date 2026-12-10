@@ -19,7 +19,14 @@ from typing import Literal
 
 from bakar.fork_race_signatures import FORK_RACE_SUGGESTION, scan
 from bakar.log_text import clean_text, excerpt_line
-from bakar.observability import STOPPED_ERROR, STOPPED_STEP, last_run_event, read_stop_request, step_fail_text
+from bakar.observability import (
+    STOPPED_ERROR,
+    STOPPED_STEP,
+    last_run_event,
+    read_stop_request,
+    run_error_failure,
+    step_fail_text,
+)
 
 _ERROR_REPORT_FILENAME = "error-report.json"
 
@@ -426,13 +433,27 @@ def _prepend_recipe_headers(suggestions: list[str], recipe_errors: list[RecipeEr
     return [header, *lines, *suggestions]
 
 
+def _nonzero_exit(rec: dict) -> bool:
+    code = rec.get("exit_code")
+    return isinstance(code, int) and not isinstance(code, bool) and code != 0
+
+
 def _terminal_exit_nonzero(events_path: Path) -> bool:
     """True when the run's last ``run_end``/``run_error`` event has a non-zero exit code."""
     term = last_run_event(events_path, lambda r: r.get("event") in ("run_end", "run_error"))
-    if term is None:
-        return False
-    code = term.get("exit_code")
-    return isinstance(code, int) and not isinstance(code, bool) and code != 0
+    return term is not None and _nonzero_exit(term)
+
+
+def terminal_run_error(events_path: Path) -> tuple[str, str | None] | None:
+    """Return the ``(error_type, error_text)`` of a run that ended on an exception.
+
+    A run that dies on an exception writes a ``run_error`` record and no failing
+    step event. Exit code 0 is a deliberate clean exit, so it is not a failure.
+    """
+    term = last_run_event(events_path, lambda r: r.get("event") in ("run_end", "run_error"))
+    if term is None or term.get("event") != "run_error" or not _nonzero_exit(term):
+        return None
+    return run_error_failure(term)
 
 
 def _apply_stop_rule(
@@ -511,6 +532,8 @@ def analyse(run_dir: Path, workspace: Path, *, translate_root: Path | None = Non
     fail = last_run_event(events_path, is_build_failure_event)
     failing_step = fail.get("step") if fail else None
     fail_reason = step_fail_text(fail) if fail else None
+    if fail is None and (run_error := terminal_run_error(events_path)) is not None:
+        failing_step, fail_reason = run_error
     failing_step, fail_reason = _apply_stop_rule(run_dir, fail, failing_step, fail_reason)
 
     kas_log_tail = tail_lines(kas_log, 60, text=kas_text)

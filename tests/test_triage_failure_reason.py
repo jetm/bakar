@@ -158,3 +158,72 @@ def test_cli_structured_failure_keeps_null_reason(
     doc = _triage_json(runner, tmp_path, monkeypatch)
     assert doc["failing_step"] == "linux-imx:do_compile"
     assert doc["fail_reason"] is None
+
+
+REFUSAL = (
+    "1 repository blocks this build:\n  meta-x (/p): carries kas patches that the reuse policy would leave unapplied"
+)
+
+
+def _run_error(**extra: Any) -> dict:
+    return {"event": "run_error", "error": REFUSAL, "error_type": "RuntimeError", "exit_code": 1, **extra}
+
+
+def test_run_error_without_step_event_is_the_failure(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _make_run(tmp_path, _run_error())
+    report = analyse(run, tmp_path)
+    assert report.failing_step == "RuntimeError"
+    assert report.fail_reason == REFUSAL
+
+    doc = _triage_json(runner, tmp_path, monkeypatch)
+    assert doc["failing_step"] == "RuntimeError"
+    assert doc["fail_reason"] == REFUSAL
+
+    result = runner.invoke(app, ["triage"])
+    assert result.exit_code == 0, result.output
+    assert "✗ step RuntimeError failed:" in result.output
+    assert "reuse policy would leave" in result.output
+
+
+def test_run_error_with_zero_exit_is_no_failure(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _make_run(tmp_path, _run_error(exit_code=0))
+    report = analyse(run, tmp_path)
+    assert report.failing_step is None
+    assert report.fail_reason is None
+
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["triage"])
+    assert result.exit_code == 0, result.output
+    assert "no step_fail events found" in result.output
+
+
+def test_step_fail_wins_over_run_error(tmp_path: Path) -> None:
+    run = _make_run(tmp_path, _step_fail(reason="exit_code=2", error=ERROR_LINE), _run_error())
+    report = analyse(run, tmp_path)
+    assert report.failing_step == "kas_build"
+    assert report.fail_reason == ERROR_LINE
+
+
+def test_stop_request_wins_over_run_error(tmp_path: Path) -> None:
+    run = _make_run(tmp_path, _run_error(), stopped=True)
+    report = analyse(run, tmp_path)
+    assert report.failing_step == "stopped"
+    assert report.fail_reason == "stopped by bakar stop"
+
+
+def test_run_error_without_text_has_no_reason(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _make_run(tmp_path, _run_error(error="", error_type="Exit"))
+    report = analyse(run, tmp_path)
+    assert report.failing_step == "Exit"
+    assert report.fail_reason is None
+
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["triage"])
+    assert result.exit_code == 0, result.output
+    assert "no reason recorded" in result.output

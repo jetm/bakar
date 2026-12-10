@@ -76,6 +76,9 @@ def _triage(runner: CliRunner) -> dict[str, object]:
 
 
 RUN_ERROR = {"event": "run_error", "exit_code": 2}
+BARE_ERROR = (
+    "1 repository blocks this build:\n  meta-x (/p): carries kas patches that the reuse policy would leave unapplied"
+)
 
 
 def _stopped_with_error(env: Path) -> Path:
@@ -96,6 +99,10 @@ def _reason_only(env: Path) -> Path:
 def _no_step_fail_stopped(env: Path) -> Path:
     # dict[str, str | int] is passed where dict[str, object] is declared.
     return _build(env, RUN_ERROR, stopped=True)  # ty: ignore[invalid-argument-type]
+
+
+def _bare_run_error(env: Path) -> Path:
+    return _build(env, {"event": "run_error", "error": BARE_ERROR, "error_type": "RuntimeError", "exit_code": 1})
 
 
 def _structured(env: Path) -> Path:
@@ -122,8 +129,9 @@ def _structured(env: Path) -> Path:
         (_error_line, "kas_build", ERROR_LINE),
         (_reason_only, "kas_build", "exit_code=2"),
         (_no_step_fail_stopped, "stopped", "stopped by bakar stop"),
+        (_bare_run_error, "RuntimeError", BARE_ERROR),
     ],
-    ids=["stopped-with-error", "error-line", "reason-only", "stopped-no-step-fail"],
+    ids=["stopped-with-error", "error-line", "reason-only", "stopped-no-step-fail", "bare-run-error"],
 )
 def test_status_and_triage_name_the_same_reason(env: Path, builder, step: str, error: str) -> None:
     run = builder(env)
@@ -151,8 +159,8 @@ def test_structured_failure_is_named_by_status_and_null_in_triage(env: Path) -> 
 
 @pytest.mark.parametrize(
     "builder",
-    [_stopped_with_error, _error_line, _reason_only, _structured, _no_step_fail_stopped],
-    ids=["stopped-with-error", "error-line", "reason-only", "structured", "stopped-no-step-fail"],
+    [_stopped_with_error, _error_line, _reason_only, _structured, _no_step_fail_stopped, _bare_run_error],
+    ids=["stopped-with-error", "error-line", "reason-only", "structured", "stopped-no-step-fail", "bare-run-error"],
 )
 def test_wait_exits_1_for_every_failed_run(env: Path, builder) -> None:
     builder(env)
@@ -167,4 +175,15 @@ def test_stop_request_does_not_make_a_zero_exit_run_fail(env: Path) -> None:
     assert rec.failure is None
 
     doc = _triage(CliRunner())
+    assert doc["fail_reason"] is None
+
+
+def test_zero_exit_run_error_is_not_a_failure(env: Path) -> None:
+    run = _build(env, {"event": "run_error", "error": BARE_ERROR, "error_type": "RuntimeError", "exit_code": 0})
+    rec = _status(run)
+    assert rec.state == "succeeded"
+    assert rec.failure is None
+
+    doc = _triage(CliRunner())
+    assert doc["failing_step"] is None
     assert doc["fail_reason"] is None
