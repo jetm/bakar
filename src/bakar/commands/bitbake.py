@@ -48,6 +48,7 @@ from bakar.commands._helpers import (
     resolve_global_config,
     split_kas_yaml_arg,
 )
+from bakar.commands._query_on import refuse_query_on, run_delivered_query
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.feed_ready import FeedSelection
 from bakar.observability import RunLogger
@@ -412,17 +413,14 @@ def build_targets(
         return BuildResult(exit_code=rc, run_id=log.run_id, codename=codename)
 
 
-def _refuse_on(
-    host: str, *, target: str, task: str | None, detach: bool, workspace: Path | None, kas_yaml: str | None
-) -> str | None:
+def _refuse_on(host: str, *, target: str, task: str | None, detach: bool, workspace: Path | None) -> str | None:
     """Why ``bitbake --on HOST`` cannot run, as one line, or None when it can.
 
     Only ``--task listtasks`` reads; every other task builds, cleans or is
     interactive, and a build on a host is ``bakar build --on``. Nothing has been
-    sent to the host when this returns.
+    sent to the host when this returns. The host, kas file and workspace checks
+    shared with the other queries are left to ``refuse_query_on``.
     """
-    if host.startswith("-"):
-        return f"--on host {host!r} begins with '-'"
     if task != _QUERY_TASK:
         named = f"--task {task}" if task else "a plain build"
         return f"bitbake {named} does not take --on: the build runs with `bakar build --on {host}` or locally"
@@ -435,77 +433,7 @@ def _refuse_on(
         return f"bitbake --task {task} does not take --detach with --on: it prints the task names and returns"
     if workspace is not None:
         return "-w cannot be combined with --on: the release maps to the workspace on the host"
-    if kas_yaml is None:
-        return (
-            "bitbake --on needs a meta-avocado kas file: bakar bitbake <recipe> <kas file> --task listtasks --on HOST"
-        )
     return None
-
-
-def _listtasks_on(host: str, kas_yaml: str) -> int:
-    """Print the recipe's task names from ``host``, delivering the kas files through the query mode."""
-    from bakar import config as config_mod
-    from bakar.bsp_detect import is_meta_avocado_yaml, meta_avocado_checkout, meta_avocado_worktree
-    from bakar.commands._helpers import logical_path
-    from bakar.commands.build import _NO_ROUTING_MSG, _dispatch_user_config
-    from bakar.release_workspace import ReleaseRoutingError, map_release
-    from bakar.steps import avocado_dispatch, kas_pins
-
-    main_yaml, _ = split_kas_yaml_arg(kas_yaml)
-    checkout = meta_avocado_checkout(main_yaml) if is_meta_avocado_yaml(main_yaml) else None
-    if checkout is None:
-        console.print(f"[red]cannot query {main_yaml} on {host}[/]: only meta-avocado kas files are supported.")
-        return 2
-    user_config = _dispatch_user_config()
-    if user_config is None:
-        return 2
-    if not (user_config.workspaces_template or user_config.workspaces_releases):
-        console.print(f"[red]{_NO_ROUTING_MSG}[/]: it names the release workspace on {host}.")
-        return 2
-    try:
-        release, repos = kas_pins.probe_pins(main_yaml, checkout)
-        routed = map_release(release, user_config.workspaces_template, user_config.workspaces_releases)
-    except ReleaseRoutingError as exc:
-        console.print(f"[red]Cannot route {main_yaml} to a release workspace:[/] {exc}")
-        return 2
-    if routed is None:
-        console.print(
-            f"[red]no release workspace is configured for {release!r}[/]: it names the release workspace on {host}."
-        )
-        return 2
-    worktree_root = user_config.dispatch_worktree_root
-    outcome = avocado_dispatch.dispatch_query(
-        host,
-        avocado_dispatch.AvocadoDispatchRequest(
-            workspace=routed,
-            checkout=logical_path(checkout),
-            worktree=meta_avocado_worktree(main_yaml),
-            kas_yaml=main_yaml,
-            kas_arg=kas_yaml,
-            local_args=sys.argv[1:],
-            release=release,
-            worktree_root=Path(worktree_root) if worktree_root else None,
-            build_dir_template=config_mod.worktree_build_template(user_config),
-            cap_mb=user_config.dispatch_snapshot_untracked_cap_mb,
-            invoking_cwd=invoking_cwd(),
-            pinned_repos=repos,
-            workspace_source="release workspace mapping",
-        ),
-    )
-    if outcome.kind == "preflight":
-        return 2
-    if outcome.kind == "transport":
-        console.print(f"[red]ssh to {host} failed[/] (exit {outcome.rc}).")
-        return 2
-    if outcome.kind == "timeout":
-        limit = avocado_dispatch.QUERY_CAPTURE_TIMEOUT_SECONDS
-        console.print(f"[red]the listtasks query did not finish within {limit} s on {host}.[/]")
-        return 2
-    if outcome.stdout:
-        typer.echo(outcome.stdout, nl=not outcome.stdout.endswith("\n"))
-    if outcome.stderr:
-        typer.echo(outcome.stderr, err=True, nl=not outcome.stderr.endswith("\n"))
-    return outcome.rc
 
 
 @app.command()
@@ -568,12 +496,17 @@ def bitbake(
     than reporting success.
     """
     if on is not None:
-        refusal = _refuse_on(on, target=target, task=task, detach=detach, workspace=workspace, kas_yaml=kas_yaml)
+        refusal = _refuse_on(on, target=target, task=task, detach=detach, workspace=workspace) or refuse_query_on(
+            on,
+            kas_yaml,
+            workspace,
+            "bakar bitbake <recipe> <kas file> --task listtasks --on HOST",
+        )
         if refusal is not None:
             console.print(f"[red]{escape(refusal)}[/]", emoji=False)
             raise typer.Exit(code=2)
-        assert kas_yaml is not None  # _refuse_on returns a refusal without one
-        raise typer.Exit(code=_listtasks_on(on, kas_yaml))
+        assert kas_yaml is not None  # refuse_query_on returns a refusal without one
+        raise typer.Exit(code=run_delivered_query(on, kas_yaml, sys.argv[1:]))
     _run_task(
         target,
         task,
