@@ -46,6 +46,7 @@ from bakar.commands._helpers import (
     _combine_overlays_with_tuning,
     _overlay_for,
     _resolve_workspace,
+    failed_capture_tail,
     normalize_stack_dispatch,
     resolve_global_config,
 )
@@ -242,17 +243,22 @@ def graph(
 
         # --- Step 3: retrieve the two artifacts from ${TOPDIR} ---
         dot_out = log.run_dir / "graph-task-depends.dot"
+        # Own stderr file: without it the capture merges kas's startup lines into
+        # the dot text, and `--format dot` would print them before `digraph`.
+        dot_err = log.run_dir / "graph-task-depends.err"
         rc_dot = run_shell_capture(
             kas_ctx,
             f"cat {shlex.quote(topdir)}/task-depends.dot",
-            ShellCapture(stdout_path=dot_out, step="graph_task_depends"),
+            ShellCapture(stdout_path=dot_out, stderr_path=dot_err, step="graph_task_depends"),
         )
         dot_text = dot_out.read_text(errors="replace") if dot_out.exists() else ""
 
         if rc_dot != 0:
             console.print(f"[red]could not read {topdir}/task-depends.dot (exit {rc_dot}).[/]")
-            if dot_text.strip():
-                console.print(dot_text)
+            dot_err_text = dot_err.read_text(errors="replace") if dot_err.exists() else ""
+            for failed_text in (dot_text, dot_err_text):
+                if failed_text.strip():
+                    console.print(failed_capture_tail(failed_text), markup=False, highlight=False)
             raise typer.Exit(code=rc_dot)
 
         # --format dot needs only the raw graph; skip the pn-buildlist

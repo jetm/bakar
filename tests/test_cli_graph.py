@@ -379,6 +379,97 @@ def test_dot_output_emits_raw_dot(runner: _CliRunner, nxp_workspace: Path) -> No
     assert "digraph depends" in result.output
 
 
+_KAS_STARTUP = "2026-12-10 10:00:00 - INFO     - kas 5.5 started on pc2\n"
+
+
+def _make_kas_noisy_capture(payloads: list[tuple[str, int]], stderr_text: str | None = None):
+    """Fake ``run_shell_capture`` that, like kas, writes a startup line to stderr.
+
+    With ``capture.stderr_path`` set the startup line goes there; without it the
+    line is merged into the stdout file, as the real capture does.
+    """
+    payload_iter = iter(payloads)
+
+    def fake_capture(ctx, command, capture):
+        text, rc = next(payload_iter)
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        noise = stderr_text if stderr_text is not None else _KAS_STARTUP
+        if capture.stderr_path is not None:
+            capture.stderr_path.write_text(noise)
+            capture.stdout_path.write_text(text)
+        else:
+            capture.stdout_path.write_text(noise + text)
+        return rc
+
+    return fake_capture
+
+
+def _invoke_graph(runner: _CliRunner, workspace: Path, fake, *extra: str):
+    with patch("bakar.commands.graph.run_shell_capture", fake):
+        return runner.invoke(
+            app,
+            ["graph", _RECIPE, "--manifest", _MANIFEST, "--workspace", str(workspace), *extra],
+        )
+
+
+@pytest.mark.unit
+def test_dot_stdout_is_only_the_graph(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """A kas startup line never reaches stdout of ``--format dot``."""
+    result = _invoke_graph(runner, nxp_workspace, _make_kas_noisy_capture(_acyclic_payloads()), "--format", "dot")
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout.startswith("digraph")
+    assert "INFO" not in result.stdout
+    assert "kas 5.5 started" not in result.stdout
+
+
+@pytest.mark.unit
+def test_dot_capture_gets_its_own_stderr_file(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """The ``cat`` of the dot is captured with a stderr path distinct from its stdout path."""
+    calls: list[dict] = []
+    fake = _make_fake_capture(_acyclic_payloads(), calls)
+
+    result = _invoke_graph(runner, nxp_workspace, fake, "--format", "dot")
+
+    assert result.exit_code == 0, result.output
+    dot_call = calls[2]
+    assert dot_call["stderr_path"] is not None
+    assert dot_call["stderr_path"] != dot_call["stdout_path"]
+
+
+@pytest.mark.unit
+def test_failed_dot_cat_shows_the_stderr_file(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """A failing ``cat`` of the dot names its error, which lives in the stderr file."""
+    payloads = [(_TOPDIR_OK, 0), (_BITBAKE_G_OK, 0), ("", 1)]
+    fake = _make_kas_noisy_capture(payloads, stderr_text="cat: /build/task-depends.dot: No such file\n")
+
+    result = _invoke_graph(runner, nxp_workspace, fake, "--format", "dot")
+
+    assert result.exit_code == 1
+    assert "could not read /build/task-depends.dot" in result.output
+    assert "cat: /build/task-depends.dot: No such file" in result.output
+    assert result.stdout == ""
+
+
+@pytest.mark.unit
+def test_text_report_goes_to_stderr_with_empty_stdout(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """The default text report is a diagnostic on stderr; stdout stays empty."""
+    result = _invoke_graph(runner, nxp_workspace, _make_kas_noisy_capture(_acyclic_payloads()))
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""
+    assert "packages in scope" in result.stderr
+
+
+@pytest.mark.unit
+def test_json_stdout_is_one_document_despite_startup_line(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """``--format json`` prints one JSON document on stdout when kas emits a startup line."""
+    result = _invoke_graph(runner, nxp_workspace, _make_kas_noisy_capture(_acyclic_payloads()), "--format", "json")
+
+    assert result.exit_code == 0, result.output
+    assert "blast_radius" in json.loads(result.stdout)
+
+
 # ---------------------------------------------------------------------------
 # --depth honored
 # ---------------------------------------------------------------------------
