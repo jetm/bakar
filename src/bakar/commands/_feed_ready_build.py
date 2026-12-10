@@ -37,7 +37,6 @@ from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_captu
 PROBE_TIMEOUT_S = 900.0
 
 _STEP = "feed_ready"
-_PROBE_STEP = "feed_ready_probe"
 
 
 def feed_recipe_refusal(
@@ -112,7 +111,8 @@ def verify_narrowing(
     """Prove avocado-distro waits on exactly ``selection`` and record it in the run.
 
     Never falls back to an unchecked build: every failure is returned as a
-    refusal naming its cause and the capture file.
+    refusal naming its cause and the capture file. The probe's capture logs no
+    step events of its own, so a failed check leaves exactly one failed step.
     """
     log = kas_ctx.log
     log.step_start(_STEP)
@@ -129,10 +129,10 @@ def verify_narrowing(
     capture = ShellCapture(
         stdout_path=out_path,
         stderr_path=err_path,
-        step=_PROBE_STEP,
         env_overrides={"SHELL": "/bin/bash"},
         timeout=timeout,
         isolate_process_group=True,
+        emit_events=False,
     )
     try:
         code = runner(kas_ctx, probe_command(), capture)

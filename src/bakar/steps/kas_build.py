@@ -894,6 +894,11 @@ class ShellCapture:
     env_overrides: dict[str, str] | None = None
     timeout: float | None = None
     isolate_process_group: bool = False
+    #: False when the caller owns the step's events: the capture then logs none of
+    #: its own step_start, step_ok or step_fail (a refusal becomes a warning), so
+    #: a caller that logs one step for the whole check does not leave a second,
+    #: differently named failed step beside it.
+    emit_events: bool = True
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -2386,22 +2391,31 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
     cfg, log, kas_yaml, overlay_source = ctx.cfg, ctx.log, ctx.kas_yaml, ctx.overlay_source
     stdout_path, stderr_path, step = capture.stdout_path, capture.stderr_path, capture.step
     timeout, isolate_process_group = capture.timeout, capture.isolate_process_group
-    log.step_start(step, command=command, stdout_path=str(stdout_path), host_mode=cfg.host_mode)
+    emit = capture.emit_events
+
+    def step_fail(reason: str, **fields: Any) -> None:
+        if emit:
+            log.step_fail(step, reason=reason, **fields)
+        else:
+            log.warn(f"{step}: {reason}")
+
+    if emit:
+        log.step_start(step, command=command, stdout_path=str(stdout_path), host_mode=cfg.host_mode)
 
     refusal = cache_mount_refusal(cfg)
     if refusal is not None:
-        log.step_fail(step, reason=refusal, exit_code=1)
+        step_fail(refusal, exit_code=1)
         return 1
 
     try:
         lock_outcome = clear_stale_bitbake_locks(cfg)
     except LockHeldByPeerError as exc:
-        log.step_fail(step, reason=peer_lock_reason(exc), exit_code=1)
+        step_fail(peer_lock_reason(exc), exit_code=1)
         return 1
     for removed_path in lock_outcome.removed:
         log.warn(f"removed stale bitbake lock: {neutralize(removed_path)} (owning process was gone)")
     if lock_outcome.refusal is not None:
-        log.step_fail(step, reason=_lock_refusal_message(lock_outcome.refusal), exit_code=1)
+        step_fail(_lock_refusal_message(lock_outcome.refusal), exit_code=1)
         return 1
 
     kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
@@ -2473,19 +2487,16 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
                 # the redirected file descriptors open.
                 with suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=_CAPTURE_REAP_TIMEOUT_S)
-                log.step_fail(step, reason=reason, exit_code=proc.returncode)
+                step_fail(reason, exit_code=proc.returncode)
                 raise
     except LockHeldByPeerError as exc:
-        log.step_fail(
-            step,
-            reason=peer_lock_reason(exc),
-            exit_code=1,
-        )
+        step_fail(peer_lock_reason(exc), exit_code=1)
         return 1
     except OSError as exc:
-        log.step_fail(step, reason=f"unexpected {type(exc).__name__}: {neutralize(exc)}", exit_code=1)
+        step_fail(f"unexpected {type(exc).__name__}: {neutralize(exc)}", exit_code=1)
         raise
-    _finish_step(log, step, rc)
+    if emit:
+        _finish_step(log, step, rc)
     return rc
 
 
