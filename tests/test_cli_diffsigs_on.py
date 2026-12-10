@@ -1,6 +1,6 @@
 """``bakar diffsigs RECIPE TASK KAS --on HOST``: the diff is built on the host, never locally.
 
-Same seam as ``test_cli_graph_on``: ``dispatch_query`` is faked and the local
+Same seam as the other delivered-query tests: ``dispatch_query`` is faked and the local
 shell runner raises, so a local fallback cannot pass unnoticed. diffsigs prints
 everything on stderr, so the relayed stderr carries the report. A local run also
 leaves no ``runs/<timestamp>`` directory behind.

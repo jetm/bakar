@@ -36,6 +36,9 @@ from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_captu
 # Output parsing helpers
 # ---------------------------------------------------------------------------
 
+# Lines of a failed capture echoed to the terminal: the capture dies with the ephemeral run directory.
+_FAILED_CAPTURE_TAIL_LINES = 50
+
 _KAS_LOG_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} - (?:INFO|WARNING|ERROR)\s+-")
 _CHAIN_RE = re.compile(r"^(\s*)Hash for task dependency (\S+) changed")
 _CAUSE_RE = re.compile(r"Dependency on (variable|function) (\S+) was (added|removed|changed)")
@@ -219,7 +222,9 @@ def diffsigs(
             # The capture is removed with the ephemeral run directory, so its text is the only record.
             printdiff_text = printdiff_out.read_text(errors="replace") if printdiff_out.exists() else ""
             if printdiff_text.strip():
-                console.print(printdiff_text, markup=False, highlight=False)
+                console.print(
+                    "\n".join(printdiff_text.splitlines()[-_FAILED_CAPTURE_TAIL_LINES:]), markup=False, highlight=False
+                )
             raise typer.Exit(code=rc_printdiff)
 
         # Step 2: render the per-variable differences between sigdata files.

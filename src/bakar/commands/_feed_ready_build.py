@@ -101,6 +101,15 @@ class NarrowingResult:
     codename: str | None
 
 
+PROBE_LOG_NAME = "feed-ready-probe.log"
+PROBE_ERR_NAME = "feed-ready-probe.err"
+
+
+def probe_capture_hint(run_dir: Path) -> str:
+    """Name the probe's captured output files; they hold the codename a publish-pair refusal rests on."""
+    return f"see {run_dir / PROBE_LOG_NAME} and {run_dir / PROBE_ERR_NAME}"
+
+
 def verify_narrowing(
     kas_ctx: KasBuildContext,
     selection: FeedSelection,
@@ -117,8 +126,8 @@ def verify_narrowing(
     log = kas_ctx.log
     log.step_start(_STEP)
     run_dir = log.run_dir
-    out_path = run_dir / "feed-ready-probe.log"
-    err_path = run_dir / "feed-ready-probe.err"
+    out_path = run_dir / PROBE_LOG_NAME
+    err_path = run_dir / PROBE_ERR_NAME
 
     def refuse(cause: str) -> NarrowingResult:
         captured = f"see {out_path} and {err_path}"

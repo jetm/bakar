@@ -31,6 +31,7 @@ from bakar.commands._feed_refresh import (
     RefreshResult,
     check_no_mirror_markers,
     check_stage_root,
+    check_typed_pair,
     publish_delta,
     refresh_lock,
     resolve_publish_pair,
@@ -92,6 +93,8 @@ def _has_package_file(desc: BuildDescription, entry: RecipeEntry) -> bool:
 
 
 def _resolve_pair(desc: BuildDescription, release: str | None, channel: str | None) -> tuple[str, str, tuple[str, ...]]:
+    # A malformed typed value is judged first, so it is not reported as a missing or differing option.
+    check_typed_pair(release, channel)
     refusal = publish_pair_refusal(desc.release or None, desc.channel or None, release, channel)
     if refusal is not None:
         raise _refuse(refusal)

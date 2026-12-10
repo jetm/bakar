@@ -19,12 +19,12 @@
 | [`insights`](insights.md) | Shows the insights for the build on `HOST` |
 | [`drift`](drift.md#running-on-a-build-host) | Compares the pins with the clones on `HOST`; a read-only probe, nothing is delivered |
 | [`bitbake`](bitbake.md#running-on-a-build-host) | `--task listtasks` only; every other task is refused |
-| [`dump`](dump.md) | Dumps the recipe data on `HOST` |
+| [`dump`](dump.md) | Prints the resolved kas configuration as `HOST` resolves it |
 | [`inspect`](inspect.md) | Inspects a recipe on `HOST` |
 | [`graph`](graph.md) | Builds the dependency graph on `HOST` |
 | [`diffsigs`](diffsigs.md) | Compares task signatures on `HOST` |
 | [`layers inspect`](layers.md) / [`layers status`](layers.md) | Reads the layers of a kas file on `HOST`; the bare `layers` stays local |
-| [`show`](show.md) | Shows a run or recipe on `HOST` |
+| [`show`](show.md) | Shows the resolved build picture (config, overlays, layers, command) on `HOST` |
 
 `bitbake --on` takes only `--task listtasks` because every other task builds, cleans or is interactive, and a build on a host is `bakar build --on HOST`.
 

@@ -65,7 +65,7 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str]) 
     from bakar.steps import avocado_dispatch, kas_pins
 
     def refuse(message: str) -> int:
-        console.print(f"[red]{message}[/]")
+        console.print(f"[red]{message}[/]", soft_wrap=True)
         return 2
 
     typed = _typed_kas_arg(kas_arg, command)

@@ -36,7 +36,7 @@ from rich.markup import escape
 import bakar.commands._app as _state
 from bakar.commands import _detach_cmd, _hints
 from bakar.commands._app import app, console
-from bakar.commands._feed_ready_build import verify_narrowing, write_overlay
+from bakar.commands._feed_ready_build import probe_capture_hint, verify_narrowing, write_overlay
 from bakar.commands._helpers import (
     WorkspaceOption,
     _combine_overlays_with_tuning,
@@ -401,7 +401,11 @@ def build_targets(
             if pair_check is not None:
                 pair_refusal = pair_check(codename)
                 if pair_refusal is not None:
-                    log.step_fail("feed_ready", reason="publish pair refused", error=pair_refusal)
+                    log.step_fail(
+                        "feed_ready",
+                        reason="publish pair refused",
+                        error=f"{pair_refusal} ({probe_capture_hint(log.run_dir)})",
+                    )
                     persist_run_artifacts(cfg, log)
                     console.print(f"[red]{pair_refusal}[/]")
                     log.exit_status = 1

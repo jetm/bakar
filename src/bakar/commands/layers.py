@@ -31,6 +31,9 @@ from bakar.observability import RunLogger
 from bakar.steps import kas_build as step_kas
 from bakar.steps.kas_build import KasBuildContext
 
+# Lines of a failed capture echoed to the terminal: the capture dies with the ephemeral run directory.
+_FAILED_CAPTURE_TAIL_LINES = 50
+
 # ---------------------------------------------------------------------------
 # Sub-app
 # ---------------------------------------------------------------------------
@@ -352,7 +355,8 @@ def _echo_failed_capture(command: str, rc: int, capture_path: Path) -> None:
     console.print(f"[red]{command} failed (exit {rc}).[/]")
     text = capture_path.read_text(errors="replace") if capture_path.is_file() else ""
     if text.strip():
-        console.print(text, markup=False, highlight=False)
+        # The error sits at the end; a failed `bitbake -e` can have dumped the whole environment first.
+        console.print("\n".join(text.splitlines()[-_FAILED_CAPTURE_TAIL_LINES:]), markup=False, highlight=False)
 
 
 def _detect_provides(layer_path: Path) -> str:

@@ -143,7 +143,10 @@ def held_back_kas_files(checkout: Path, untracked: Iterable[str], included: Coll
     return [
         path
         for path in untracked
-        if (checkout / path).resolve() not in included_resolved and is_kas_config(checkout / path)
+        # The suffix test is is_kas_config's own; run first it spares a resolve() per untracked path.
+        if Path(path).suffix in _KAS_CONFIG_SUFFIXES
+        and (checkout / path).resolve() not in included_resolved
+        and is_kas_config(checkout / path)
     ]
 
 
@@ -207,10 +210,14 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
 
 
 def _drop_from_index(checkout: Path, paths: list[str], env: dict[str, str]) -> None:
-    """Remove ``paths`` from the temporary index in ``env``; the worktree and real index stay untouched."""
+    """Remove ``paths`` from the temporary index in ``env``; the worktree and real index stay untouched.
+
+    ``-f`` because the index is private: git's lost-content check would only fail the delivery
+    when a held-back file is rewritten between ``add -A`` and this call.
+    """
     literal = {**env, "GIT_LITERAL_PATHSPECS": "1"}
     for start in range(0, len(paths), 200):
-        _git(checkout, "rm", "--cached", "-q", "--ignore-unmatch", "--", *paths[start : start + 200], env=literal)
+        _git(checkout, "rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", *paths[start : start + 200], env=literal)
 
 
 def snapshot_commit(checkout: Path, *, cap_mb: int, held_back: Collection[str] = ()) -> tuple[str, bool]:

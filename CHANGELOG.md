@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **BREAKING** Changed the local `bakar feed refresh` to require both `--release` and `--channel` when the build declares no usable release and channel pair. One typed option plus leftover image test data used to be enough
 - Changed the local `bakar feed refresh` to decide the release and channel pair when the probe reports the codename, before bitbake runs, so a refusal costs no build
-- Changed a refused or failed feed-ready build to record one failed `feed_ready` step instead of a `feed_ready_probe` step, and the run now ends failed with a non-zero `run_end`
+- Changed a refused or failed feed-ready build to record one failed `feed_ready` step instead of a separate probe step, and the run now ends failed with a non-zero `run_end`
 - Changed `bakar inspect`, `bakar graph`, `bakar diffsigs`, `bakar layers inspect` and `bakar layers status` to stop creating a run directory locally
 - Changed a local `bakar feed refresh --recipe` to build avocado-distro narrowed to those recipes with the `--feed-recipe` check, instead of building the bare recipes, so a fresh build directory yields `avocado-repo.map`. A failed check ends the refresh before any build task and leaves the previous delta untouched
 - Changed `bakar feed refresh --from HOST --run RUN` to refuse a `--recipe` that a feed-ready run did not build, naming the recipes it was built for; a run with no feed-ready record accepts any recipe as before

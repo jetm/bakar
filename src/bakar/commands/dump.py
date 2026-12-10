@@ -110,7 +110,8 @@ def _dump_on(host: str, kas_yaml: str | None, workspace: Path | None, output: Pa
     if output is not None:
         console.print(
             "[red]-o/--output cannot be combined with --on: the file would be written on the host; "
-            "redirect stdout instead (bakar dump KAS --on HOST > file)[/]"
+            "redirect stdout instead (bakar dump KAS --on HOST > file)[/]",
+            soft_wrap=True,
         )
         raise typer.Exit(code=2)
     refusal = refuse_query_on(host, kas_yaml, workspace, "bakar dump KAS --on HOST")

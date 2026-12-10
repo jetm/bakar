@@ -1,6 +1,6 @@
 """``bakar show KAS --on HOST``: the host's configuration is printed, never this machine's.
 
-Same seam as ``test_cli_graph_on``: ``dispatch_query`` is faked and local
+Same seam as the other delivered-query tests: ``dispatch_query`` is faked and local
 workspace resolution raises, so a local fallback cannot pass unnoticed.
 """
 

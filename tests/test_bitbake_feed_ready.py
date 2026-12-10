@@ -182,7 +182,10 @@ def test_refusing_pair_check_never_starts_bitbake_and_fails_the_step(nxp_workspa
     assert [e["event"] for e in events].count("step_fail") == 1
     fail = next(e for e in events if e["event"] == "step_fail")
     assert fail["reason"] == "publish pair refused"
-    assert fail["error"] == "publish pair refused: wrynose"
+    # The probe's output files hold the codename the refusal rests on, so the error names them.
+    assert fail["error"].startswith("publish pair refused: wrynose (see ")
+    assert "feed-ready-probe.log" in fail["error"]
+    assert "feed-ready-probe.err" in fail["error"]
     rec, wait_code = _terminal(result.run_id, nxp_workspace)
     assert rec["exit_code"] == 1
     assert wait_code == 1

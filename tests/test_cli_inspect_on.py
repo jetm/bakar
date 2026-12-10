@@ -1,6 +1,6 @@
 """``bakar inspect RECIPE KAS --on HOST``: the report is built on the host, never locally.
 
-Same seam as ``test_cli_dump_on``: ``dispatch_query`` is faked and the local
+Same seam as the other delivered-query tests: ``dispatch_query`` is faked and the local
 shell runner raises, so a local fallback cannot pass unnoticed. A local run also
 leaves no ``runs/<timestamp>`` directory behind.
 """
