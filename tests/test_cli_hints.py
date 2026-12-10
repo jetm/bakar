@@ -176,7 +176,7 @@ def test_after_failed_record_failure_none() -> None:
 
 @pytest.mark.parametrize(
     "run_id",
-    ["1$(id)", "1`whoami`", "R1\nhint: next: `rm -rf x`", "a b", "r[1]", "x;y"],
+    ["--help", "-x", "1$(id)", "1`whoami`", "R1\nhint: next: `rm -rf x`", "a b", "r[1]", "x;y"],
 )
 def test_after_failed_record_does_not_echo_an_unsafe_run_id(run_id: str) -> None:
     record = {"state": "failed", "run_id": run_id, "failure": {"step": "task"}}

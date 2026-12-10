@@ -530,7 +530,7 @@ def run_on_host(
             try:
                 on_record(record)
             except Exception as exc:  # noqa: BLE001 - a hint must never change the remote's exit status
-                print(f"bakar {command}: next-step hint skipped: {exc}", file=sys.stderr)
+                print(f"bakar {command}: next-step hint skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
     return proc.returncode
 
 

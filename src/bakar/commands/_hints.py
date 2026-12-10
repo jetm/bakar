@@ -24,7 +24,7 @@ _WAIT_TIMEOUT = 10800
 
 # A record read from a remote host is untrusted text, and a hint is a command the
 # reader copies and runs, so only a plain token is echoed back as a run id.
-_SAFE_RUN_ID = re.compile(r"[A-Za-z0-9._-]+")
+_SAFE_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def agent_mode(environ: Mapping[str, str] = os.environ) -> bool:
