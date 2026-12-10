@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from bakar import feed, feed_describe, run_discovery
+from bakar import feed, feed_describe, feed_filter, run_discovery
 from bakar.commands import _app as app_state
 from bakar.commands import _feed_describe as describe
 from bakar.commands import _feed_refresh as refresh
@@ -869,3 +869,54 @@ def test_multiconfig_recipe_describes_its_own_version_of_shared_package_names(ho
         "rpm/core2_64/kernel-6.8.12-r1.0.core2_64.rpm",
         "rpm/core2_64/kernel-dev-6.8.12-r1.0.core2_64.rpm",
     ]
+
+
+def _feed_ready(host: Host, recipes: list[str], codename: str | None = None) -> None:
+    event: dict[str, object] = {"event": "feed_ready", "recipes": recipes}
+    if codename is not None:
+        event["codename"] = codename
+    with (host.run_dir / "events.jsonl").open("a") as fh:
+        fh.write(json.dumps(event) + "\n")
+
+
+def test_recipe_outside_the_feed_ready_record_is_refused_with_the_rebuild_command(host: Host) -> None:
+    _feed_ready(host, ["htop"])
+    with pytest.raises(describe.DescribeError) as exc:
+        host.describe("htop", "nano", "vim")
+    message = str(exc.value)
+    assert "\n" not in message
+    assert RUN_ID in message
+    assert f"bakar build {KAS} --feed-recipe nano --feed-recipe vim --on <host>" in message
+
+
+def test_recipe_inside_the_feed_ready_record_is_described(host: Host) -> None:
+    _feed_ready(host, ["htop", "nano"])
+    assert host.describe("htop").entries[0].recipe == "htop"
+
+
+def test_no_feed_ready_record_keeps_describing_any_recipe(host: Host) -> None:
+    assert host.describe("htop").state == "succeeded"
+
+
+def test_record_codename_gives_release_and_channel_without_testdata(host: Host) -> None:
+    (host.deploy_root / "images" / "qemux86-64" / "avocado-qemux86-64.testdata.json").unlink()
+    _feed_ready(host, ["htop"], "2026-wrynose/local")
+    doc = host.describe()
+    assert (doc.release, doc.channel) == ("2026-wrynose", "local")
+    assert doc.entries[0].release == "2026-wrynose"
+
+
+def test_record_codename_wins_over_stale_testdata(host: Host) -> None:
+    _feed_ready(host, ["htop"], "2026-wrynose/local")
+    doc = host.describe()
+    assert (doc.release, doc.channel) == ("2026-wrynose", "local")
+
+
+def test_missing_map_message_is_one_line_and_carries_the_writers_hint(host: Host) -> None:
+    (host.deploy_root / "rpm" / feed_filter.REPO_MAP_NAME).unlink()
+    with pytest.raises(describe.DescribeError) as exc:
+        host.describe("htop")
+    message = str(exc.value)
+    assert "\n" not in message
+    assert "avocado-feed-index" in message
+    assert "--feed-recipe htop" in message

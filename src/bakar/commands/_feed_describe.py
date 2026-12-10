@@ -185,6 +185,9 @@ def describe_build(
     if tmpdir is None:
         raise DescribeError(f"run {run_id} recorded no build output location, so there is nothing to describe")
     recorded = _require_dispatch_env(run_dir, run_id)
+    ready = observability.last_feed_ready(run_dir)
+    if ready is not None:
+        _require_feed_ready(run_id, recipes, ready, recorded["BAKAR_DISPATCH_KAS"].split(":")[0])
     live, live_reason = _liveness(run_dir, deps)
     deploy_root = tmpdir / "deploy"
     files, pkgdata, rpms = _files(run_id, tmpdir, deploy_root, recipes)
@@ -197,7 +200,10 @@ def describe_build(
         mode=mode if mode in ("host", "container") else None,
         build_dir=recorded.get(BUILD_DIR_ENV),
     )
-    declared_release, channel = feed_consolidate.declared_release_channel(deploy_root)
+    # A narrowed build never rebuilds images, so testdata may be left from an older full build.
+    declared_release, channel = feed_consolidate.release_channel_of(ready["codename"] if ready else None)
+    if declared_release is None:
+        declared_release, channel = feed_consolidate.declared_release_channel(deploy_root)
     entries, warnings = _entries(
         cfg,
         kas_yaml,
@@ -226,6 +232,19 @@ def describe_build(
         bitbake_commit=bitbake_commit,
         warnings=warnings,
     )
+
+
+def _require_feed_ready(run_id: str, recipes: tuple[str, ...], ready: dict[str, object], kas: str) -> None:
+    """Refuse a recipe the run was not built feed-ready for; the message is one line."""
+    built = ready["recipes"]
+    assert isinstance(built, list)
+    missing = [r for r in recipes if r not in built]
+    if missing:
+        flags = " ".join(f"--feed-recipe {r}" for r in missing)
+        raise DescribeError(
+            f"run {run_id} was built feed-ready for {', '.join(built)} only, not {', '.join(missing)}; "
+            f"build them with: bakar build {kas} {flags} --on <host>"
+        )
 
 
 def _entries(
@@ -427,7 +446,10 @@ def _files(
     rpm_dir = deploy_root / "rpm"
     repo_map = rpm_dir / feed_filter.REPO_MAP_NAME
     if not repo_map.is_file():
-        raise DescribeError(f"{repo_map} does not exist, so the build has no avocado package output to pull")
+        raise DescribeError(
+            f"{repo_map} does not exist, so the build has no avocado package output to pull; "
+            f"{feed_filter.map_writers_hint(recipes)}"
+        )
     run_start = observability.run_id_epoch(run_id)
     if run_start is None:
         raise DescribeError(f"run id {run_id} does not start with a UTC timestamp, so its start time is unknown")
