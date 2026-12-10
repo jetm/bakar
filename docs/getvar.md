@@ -5,7 +5,7 @@ Resolve a BitBake variable inside kas-container and show where it was set.
 ## Synopsis
 
 ```text
-bakar getvar <VAR> [OPTIONS]
+bakar getvar <VAR> [KAS_YAML[:OVERLAY...]] [OPTIONS]
 ```
 
 ## Description
@@ -268,6 +268,9 @@ bakar getvar IMAGE_INSTALL --on pc2 --json
   content hash prints a warning and continues.
 - **Refusals (exit 2).** `-w` with `--on`, a kas file that does not exist, and a
   kas file that is not a meta-avocado machine file are refused.
+- **The kas file.** Type it positionally or as `-f FILE.yml`. Typing both exits 2,
+  and `--manifest=FILE.yml` and `-fFILE.yml` are refused with one line (type the
+  file as `-f FILE.yml` or positionally), because the host re-parses the typed line.
 - **Side effects on the host.** Each snapshot leaves a ref
   `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
   dispatch. A refusal that happens after the push still leaves the pushed ref.

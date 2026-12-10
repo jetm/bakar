@@ -30,7 +30,7 @@ Two task names are special-cased:
 
 | `--task` value | Behavior |
 |----------------|----------|
-| `listtasks` | Runs `bitbake -c listtasks <target>`, captures the output, and pretty-prints the parsed `do_*` task names |
+| `listtasks` | Runs `bitbake -c listtasks <target>`, captures the output, and prints the parsed `do_*` task names on stdout, one per line, with the `Tasks for <target>:` heading on stderr (`(none)` on stderr when there are none) |
 | `devshell` | Routes through the interactive path (TTY attached); output is not captured to a log |
 
 Every other invocation captures bitbake's output to a log file under the run dir.
@@ -196,6 +196,14 @@ bakar bitbake busybox meta-avocado/kas/machine/qemux86-64.yml --task listtasks -
 ```
 
 `--on HOST` lists a recipe's tasks on `HOST`, and only `--task listtasks` takes it. Every other task builds, cleans or is interactive, and a build on a host is [`bakar build --on HOST`](build.md). A meta-avocado kas file is required, and the release maps to the workspace on the host through the same workspace configuration `build --on` uses.
+
+Type the kas file positionally or as `-f FILE.yml`. Typing both exits 2, and `--manifest=FILE.yml` and `-fFILE.yml` are refused with one line (type the file as `-f FILE.yml` or positionally), because the host re-parses the typed line.
+
+```bash
+bakar bitbake busybox -f meta-avocado/kas/machine/qemux86-64.yml --task listtasks --on build-host
+```
+
+The `--on` form mirrors the local one: the task names print on stdout, one per line, and the `Tasks for <target>:` heading goes to stderr, so `bakar bitbake busybox KAS --task listtasks --on build-host 2>/dev/null` yields only the names.
 
 These are refused with exit 2 before anything is sent: any other `--task`, `--task devshell` (interactive), `--detach` (the query prints the task names and returns), `-w` (the release maps to the workspace on the host), a target that names a task (`recipe:do_cleansstate`, `mc:name:recipe:do_build`: bitbake runs it whatever `-c` says, so only `listtasks` of a recipe runs on a host), and a kas file that is not meta-avocado.
 

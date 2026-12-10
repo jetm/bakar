@@ -7,7 +7,7 @@ Runs `kas dump` on the build-YAML-plus-overlay argument. Useful for inspecting e
 ## Synopsis
 
 ```text
-bakar dump [KAS_YAML] [OPTIONS]
+bakar dump [KAS_YAML[:OVERLAY...]] [OPTIONS]
 ```
 
 ## Options
@@ -70,6 +70,9 @@ bakar dump my-project.yml --on pc2 > resolved.yml
   content hash prints a warning and continues.
 - **Refusals (exit 2).** `-w` with `--on`, a missing kas file, and a kas file that
   is not a meta-avocado machine file, and `-o`/`--output` is refused.
+- **The kas file.** Type it positionally or as `-f FILE.yml`. Typing both exits 2,
+  and `--manifest=FILE.yml` and `-fFILE.yml` are refused with one line (type the
+  file as `-f FILE.yml` or positionally), because the host re-parses the typed line.
 - **Side effects on the host.** Each snapshot leaves a ref
   `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
   dispatch, and nothing else. A refusal that happens after the push still leaves
