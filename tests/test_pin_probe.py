@@ -45,9 +45,14 @@ def _make_repo(path: Path, commits: int = 1) -> list[str]:
     return shas
 
 
-def _probe_local_raw(entries: list[PinnedRepo]) -> str:
+def _probe_local_raw(entries: list[PinnedRepo], *, with_distances: bool = True) -> str:
     proc = subprocess.run(
-        ["bash", "-s"], input=probe_script(entries), capture_output=True, text=True, check=True, env=_ENV
+        ["bash", "-s"],
+        input=probe_script(entries, with_distances=with_distances),
+        capture_output=True,
+        text=True,
+        check=True,
+        env=_ENV,
     )
     return proc.stdout
 
@@ -371,10 +376,21 @@ def test_probe_distance_takes_no_lock_and_writes_nothing(tmp_path: Path) -> None
     ws.mkdir()
     first, *_ = _make_repo(ws / "r", commits=3)
     entries = pinned_entries({"r": {"url": "https://x/r", "commit": first}}, ws)
-    assert "--no-optional-locks rev-list" in probe_script(entries)
+    assert "--no-optional-locks rev-list" in probe_script(entries, with_distances=True)
     before = sorted(p.relative_to(ws) for p in ws.rglob("*"))
     _probe_local_raw(entries)
     assert sorted(p.relative_to(ws) for p in ws.rglob("*")) == before
+
+
+def test_probe_computes_no_distance_unless_asked(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    first, *_ = _make_repo(ws / "r", commits=3)
+    entries = pinned_entries({"r": {"url": "https://x/r", "commit": first}}, ws)
+    assert "rev-list" not in probe_script(entries)
+    out = _probe_local_raw(entries, with_distances=False)
+    assert parse_distances(out) == {0: None}
+    assert parse_probe(out, entries) == gather_local_facts(entries)
 
 
 def test_parse_probe_accepts_nine_field_rows(tmp_path: Path) -> None:

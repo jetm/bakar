@@ -52,8 +52,12 @@ bakar_head_clean() {
 """
 
 
-def probe_script(entries: list[PinnedRepo]) -> str:
-    """Build the read-only bash script that reports on every probeable entry."""
+def probe_script(entries: list[PinnedRepo], *, with_distances: bool = False) -> str:
+    """Build the read-only bash script that reports on every probeable entry.
+
+    The commit distance costs a ``rev-list`` per clone, so only a caller that
+    reads it asks for it; otherwise the tenth field is ``-``.
+    """
     lines = [_HELPERS, "n=0"]
     for index, entry in enumerate(entries):
         if not _probeable(entry) or entry.pin is None:
@@ -76,12 +80,14 @@ def probe_script(entries: list[PinnedRepo]) -> str:
         else:
             lines.append("  se=0; sh=-; sc=-")
         lines.append("  d=-")
-        lines.append('  if [ "$pp" = 1 ] && [ "$h" != - ]; then')
-        lines.append(
-            f'    if D=$(git -C "$p" --no-optional-locks rev-list --left-right --count HEAD...{pin_ref} 2>/dev/null)'
-            " && [ -n \"$D\" ]; then d=$(printf '%s' \"$D\" | tr -s '[:space:]' ','); fi"
-        )
-        lines.append("  fi")
+        if with_distances:
+            lines.append('  if [ "$pp" = 1 ] && [ "$h" != - ]; then')
+            lines.append(
+                '    if D=$(git -C "$p" --no-optional-locks rev-list --left-right --count '
+                f"HEAD...{pin_ref} 2>/dev/null)"
+                " && [ -n \"$D\" ]; then d=$(printf '%s' \"$D\" | tr -s '[:space:]' ','); fi"
+            )
+            lines.append("  fi")
         row = "\\t".join(["BAKAR_PIN", str(index), "1", *["%s"] * 7])
         lines.append(f'  printf \'{row}\\n\' "$h" "$c" "$pp" "$se" "$sh" "$sc" "$d"')
         lines.append("else")

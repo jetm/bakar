@@ -164,14 +164,11 @@ def _local_host_mode(workspace: Path, main_yaml: Path) -> bool:
     return resolve_global_config(request).host_mode
 
 
-# check_remote_workspace words a failed ssh run this way and no other check.
-_SSH_FAILED_PREFIX = "could not inspect"
-
-
 def _resolve_host(host: str, main_yaml: Path, checkout: Path, *, inspect: bool = False) -> _Target | int:
     """Resolve the host workspace exactly as ``bakar build --on`` does, then check it.
 
-    ``inspect`` is the read-only ``drift`` form: a host ssh could not reach is a
+    ``inspect`` is the read-only ``drift`` form: any host-side failure of the
+    workspace check (unreachable, no such workspace, not a git checkout) is a
     usage error (2) there, since exit 1 already means a clone is off its pin.
     """
     from bakar.commands.build import _NO_ROUTING_MSG, _dispatch_user_config
@@ -198,7 +195,7 @@ def _resolve_host(host: str, main_yaml: Path, checkout: Path, *, inspect: bool =
         remote_dispatch.check_remote_workspace(host, str(routed), release)
     except remote_dispatch.DispatchError as exc:
         _emit(f"cannot {'inspect' if inspect else 'sync'} on {host}: {exc}")
-        return EXIT_USAGE if inspect and str(exc).startswith(_SSH_FAILED_PREFIX) else EXIT_INCOMPLETE
+        return EXIT_USAGE if inspect else EXIT_INCOMPLETE
     # The host's own build mode (its config, its BAKAR_CONTAINER) is not visible
     # from here, so pair as a host-mode build does; a container build there may
     # still refuse a diverged openembedded-core this check lets through.
@@ -223,7 +220,7 @@ def probe_with_distances(target: _Target) -> tuple[list[RepoFacts], dict[int, tu
 
     timeout = repo_reuse._GIT_READ_TIMEOUT_S
     rc, out, err, timed_out = pin_probe.run_bash(
-        pin_probe.probe_script(target.entries), host=target.host, timeout=timeout
+        pin_probe.probe_script(target.entries, with_distances=True), host=target.host, timeout=timeout
     )
     try:
         if timed_out:

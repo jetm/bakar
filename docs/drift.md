@@ -108,7 +108,7 @@ It is a probe and nothing else. bakar runs read-only git queries in the host's c
 |------|---------|
 | `0` | Every source is on its pin |
 | `1` | At least one source is not on its pin |
-| `2` | A refusal or an unreachable host |
+| `2` | A refusal, an unreachable host, or a host workspace that is missing or not a git checkout |
 
 The refusals, each printed before anything is sent: no kas file, `--manifest` together with a kas file, `-w` (the release maps to the workspace on the host, so a named one would be ignored), and a host name that starts with `-`. See [remote-queries.md](remote-queries.md) for the commands that take `--on`.
 

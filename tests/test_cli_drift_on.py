@@ -179,7 +179,7 @@ def test_drift_on_unreachable_host_exits_2(
     assert scripts == []
 
 
-def test_drift_on_missing_workspace_exits_1(
+def test_drift_on_missing_workspace_exits_2(
     runner: CliRunner, meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from bakar.steps import remote_dispatch
@@ -195,5 +195,5 @@ def test_drift_on_missing_workspace_exits_1(
 
     result = runner.invoke(app, ["drift", str(lay.kas_yaml), "--on", "pc2"])
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 2, result.output
     assert "does not exist on pc2" in _norm(result.output)
