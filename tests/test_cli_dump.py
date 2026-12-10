@@ -155,3 +155,23 @@ def test_dump_sccache_dist_flag_applies_overlay(
     assert len(stub.calls) == 1
     names = [p.name for p in stub.calls[0]["extra_overlays"]]
     assert "bakar-tuning-sccache.yml" in names, names
+
+
+@pytest.mark.unit
+def test_dump_manifest_stack_lands_overlay_in_extra_overlays(
+    runner: _CliRunner, nxp_workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``-f machine.yml:overlay.yml`` splits like the positional stack instead of failing as one path."""
+    machine = tmp_path / "machine.yml"
+    machine.write_text("header:\n  version: 16\nmachine: qemux86-64\n")
+    overlay = tmp_path / "overlay.yml"
+    overlay.write_text("header:\n  version: 16\n")
+    stub = _Stub(rc=0)
+    monkeypatch.setattr(dump_module.step_kas, "run_kas_subcommand", stub)
+
+    result = runner.invoke(app, ["dump", "-f", f"{machine}:{overlay}", "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 0, result.output
+    ((call,),) = [(c,) for c in stub.calls]
+    assert overlay in call["extra_overlays"]
+    assert call["kas_yaml"] == machine

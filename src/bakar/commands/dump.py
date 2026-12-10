@@ -4,21 +4,19 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated
 
 import typer
-from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _combine_overlays_with_tuning,
-    _normalize_dispatch,
     _overlay_for,
     _resolve_workspace,
+    normalize_stack_dispatch,
     resolve_global_config,
-    split_kas_yaml_arg,
 )
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.observability import RunLogger
@@ -66,9 +64,24 @@ def dump(
     cannot be combined with ``--output`` (redirect stdout instead).
     """
     if on is not None:
-        _dump_on(on, kas_yaml, workspace, output)
-    main_yaml, user_extras = split_kas_yaml_arg(kas_yaml)
-    family, bsp, main_yaml, manifest = _normalize_dispatch(main_yaml, manifest)
+        from bakar.commands._query_on import run_query_on
+
+        run_query_on(
+            on,
+            name="dump",
+            usage="bakar dump KAS --on HOST",
+            kas_yaml=kas_yaml,
+            manifest=manifest,
+            workspace=workspace,
+            refusal=(
+                "-o/--output cannot be combined with --on: the file would be written on the host; "
+                "redirect stdout instead (bakar dump KAS --on HOST > file)"
+                if output is not None
+                else None
+            ),
+        )
+    stack = normalize_stack_dispatch(kas_yaml, manifest)
+    family, bsp, main_yaml, manifest = stack.family, stack.bsp, stack.kas_yaml, stack.manifest
     ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family)
     cfg = resolve_global_config(
         ResolveRequest(
@@ -80,7 +93,7 @@ def dump(
         )
     )
     overlay_source = _overlay_for(bsp)
-    extra_overlays = _combine_overlays_with_tuning(user_extras, cfg)
+    extra_overlays = _combine_overlays_with_tuning(stack.extras, cfg)
     # dump is not a build: use an ephemeral run dir so it does not leave a
     # bogus build/runs/<ts>/ entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
@@ -95,28 +108,3 @@ def dump(
             console.print(f"[red]{exe} not found[/]; pass --host to use plain kas, or install kas-container")
             raise typer.Exit(code=2) from None
     raise typer.Exit(code=rc)
-
-
-def _dump_on(host: str, kas_yaml: str | None, workspace: Path | None, output: Path | None) -> NoReturn:
-    """Run the dump on ``host`` and exit with its status; refusals exit 2 before anything is sent.
-
-    The ladder lives in :mod:`bakar.commands._query_on`; ``dispatch_query``
-    strips ``--on`` from the argv the host runs.
-    """
-    import sys
-
-    from bakar.commands._query_on import refuse_query_on, run_delivered_query
-
-    if output is not None:
-        console.print(
-            "[red]-o/--output cannot be combined with --on: the file would be written on the host; "
-            "redirect stdout instead (bakar dump KAS --on HOST > file)[/]",
-            soft_wrap=True,
-        )
-        raise typer.Exit(code=2)
-    refusal = refuse_query_on(host, kas_yaml, workspace, "bakar dump KAS --on HOST")
-    if refusal is not None:
-        console.print(f"[red]{escape(refusal)}[/]")
-        raise typer.Exit(code=2)
-    assert kas_yaml is not None  # refuse_query_on returns a refusal for None
-    raise typer.Exit(code=run_delivered_query(host, kas_yaml, sys.argv[1:]))
