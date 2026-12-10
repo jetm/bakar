@@ -1,0 +1,273 @@
+"""Read the packages of a source channel for ``bakar feed compose``.
+
+Read-only by construction: this module opens files for reading and walks
+directories, and never writes, locks, creates, chmods or removes anything. It
+never follows a symlink: a symlinked repository, metadata file, package
+directory or package is an error, not something to skip, because a link can
+point anywhere and the caller will copy or link what this returns.
+
+A source package's location comes from the source's own metadata, so it is
+confined by ``feed_mirror_paths.confine_package_href`` (the pooled
+``../../_pkgs/...`` form is the only way out of a repository directory) and then
+checked file by file under the channel.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import stat
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
+
+from bakar.feed_mirror_meta import (
+    DEFAULT_OPEN_SIZE_CAP,
+    MetadataError,
+    _decompressor,
+    parse_repomd,
+)
+from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href, confine_package_href
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+_COMMON_NS = "http://linux.duke.edu/metadata/common"
+_RPM_NS = "http://linux.duke.edu/metadata/rpm"
+_XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
+_PACKAGE_TAG = f"{{{_COMMON_NS}}}package"
+_METADATA_TAG = f"{{{_COMMON_NS}}}metadata"
+
+_REPODATA = "repodata"
+_REPOMD = "repomd.xml"
+_POOL = "_pkgs"
+_SNAPSHOTS = "snapshots"
+
+
+class ComposeError(Exception):
+    """A source channel that cannot be read safely, naming the package or repository at fault."""
+
+
+@dataclass(frozen=True, slots=True)
+class PrimaryEntry:
+    """One ``<package>`` of a primary listing, as the listing declares it."""
+
+    name: str
+    epoch: str
+    version: str
+    release: str
+    arch: str
+    checksum: str
+    href: str
+    base: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SourcePackage:
+    """A package of a source repository, with the file that holds it."""
+
+    name: str
+    epoch: str
+    version: str
+    release: str
+    arch: str
+    checksum: str
+    path: Path
+    repo: str
+
+
+def _text(package: ET.Element, tag: str) -> str:
+    return (package.findtext(f"{{{_COMMON_NS}}}{tag}") or "").strip()
+
+
+def _entry(package: ET.Element, index: int) -> PrimaryEntry:
+    name = _text(package, "name")
+    label = f"package {name or f'#{index}'!r}"
+    version = package.find(f"{{{_COMMON_NS}}}version")
+    checksum = package.find(f"{{{_COMMON_NS}}}checksum")
+    location = package.find(f"{{{_COMMON_NS}}}location")
+    digest = (checksum.text or "").strip() if checksum is not None else ""
+    href = location.get("href", "") if location is not None else ""
+    ver = version.get("ver", "") if version is not None else ""
+    rel = version.get("rel", "") if version is not None else ""
+    arch = _text(package, "arch")
+    for what, value in (("name", name), ("arch", arch), ("version", ver), ("release", rel)):
+        if not value:
+            raise ComposeError(f"{label} has no {what}")
+    if not digest:
+        raise ComposeError(f"{label} has no checksum")
+    if not href:
+        raise ComposeError(f"{label} has no location href")
+    return PrimaryEntry(
+        name=name,
+        epoch=(version.get("epoch", "0") if version is not None else "0") or "0",
+        version=ver,
+        release=rel,
+        arch=arch,
+        checksum=digest,
+        href=href,
+        base=location.get(_XML_BASE) if location is not None else None,
+    )
+
+
+def parse_primary(xml: bytes) -> list[PrimaryEntry]:
+    """Parse an uncompressed primary listing into its packages, in listing order."""
+    entries: list[PrimaryEntry] = []
+    last = None
+    try:
+        for _event, element in ET.iterparse(io.BytesIO(xml), events=("end",)):
+            last = element
+            if element.tag == _PACKAGE_TAG:
+                entries.append(_entry(element, len(entries) + 1))
+                element.clear()
+    except ET.ParseError as exc:
+        raise ComposeError(f"primary listing is not well-formed XML: {exc}") from None
+    if last is None or last.tag != _METADATA_TAG:
+        raise ComposeError(f"primary listing root element is not metadata in {_COMMON_NS}")
+    return entries
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink()
+
+
+def _read_file(path: Path, *, label: str) -> bytes:
+    """Read ``path`` without following a symlink; ``label`` names it in errors."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise ComposeError(f"{label}: cannot read {path}: {exc.strerror or exc}") from None
+    with os.fdopen(fd, "rb") as fh:
+        try:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                raise ComposeError(f"{label}: {path} is not a regular file")
+            return fh.read()
+        except OSError as exc:
+            raise ComposeError(f"{label}: cannot read {path}: {exc.strerror or exc}") from None
+
+
+def _find_repositories(channel_dir: Path) -> list[Path]:
+    """Return every repository directory under ``channel_dir``, sorted, never following links."""
+    repos: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(channel_dir):
+        here = Path(dirpath)
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            if name in (_POOL, _SNAPSHOTS) or name.startswith("."):
+                continue
+            child = here / name
+            if _is_link(child) and (child / _REPODATA / _REPOMD).exists():
+                raise ComposeError(f"repository {child} is a symlink; refusing to follow it")
+            kept.append(name)
+        dirnames[:] = kept
+        if here.name == _REPODATA and _REPOMD in filenames:
+            repos.append(here.parent)
+    return sorted(repos)
+
+
+def _wanted(machines: Iterable[str]) -> frozenset[str]:
+    wanted = {"sdk/all"}
+    for machine in machines:
+        wanted.update((f"sdk/{machine}", f"target/{machine}", f"target/{machine}-ext"))
+    return frozenset(wanted)
+
+
+def _primary_entries(repo_dir: Path, repo: str) -> list[PrimaryEntry]:
+    repodata = repo_dir / _REPODATA
+    if _is_link(repodata):
+        raise ComposeError(f"repository {repo!r}: {repodata} is a symlink")
+    try:
+        index = parse_repomd(_read_file(repodata / _REPOMD, label=f"repository {repo!r}"))
+        meta = index.primary
+        name = confine_metadata_href(meta.href)
+    except (MetadataError, UnsafePathError) as exc:
+        raise ComposeError(f"repository {repo!r}: unreadable metadata: {exc}") from None
+    raw = _read_file(repodata / name, label=f"repository {repo!r}")
+    limit = DEFAULT_OPEN_SIZE_CAP if meta.open_size is None else min(meta.open_size, DEFAULT_OPEN_SIZE_CAP)
+    try:
+        stream = _decompressor(io.BytesIO(raw), meta.href)
+        try:
+            xml = stream.read(limit + 1)
+        finally:
+            stream.close()
+    except (MetadataError, OSError, EOFError, ValueError) as exc:
+        raise ComposeError(f"repository {repo!r}: cannot read primary listing {meta.href}: {exc}") from None
+    except Exception as exc:  # noqa: BLE001 - codec-specific errors (zlib, lzma, zstd) are not one family
+        raise ComposeError(f"repository {repo!r}: cannot decompress primary listing {meta.href}: {exc}") from None
+    if len(xml) > limit:
+        raise ComposeError(f"repository {repo!r}: primary listing {meta.href} exceeds {limit} bytes decompressed")
+    try:
+        return parse_primary(xml)
+    except ComposeError as exc:
+        raise ComposeError(f"repository {repo!r}: {exc}") from None
+
+
+def _package_path(channel_dir: Path, entry: PrimaryEntry, repo: str) -> Path:
+    label = f"package {entry.name!r} in repository {repo!r}"
+    try:
+        relative = confine_package_href(entry.href, repo=repo, base=entry.base)
+    except UnsafePathError as exc:
+        raise ComposeError(f"{label}: {exc}") from None
+    current = channel_dir
+    for part in relative.parts:
+        current = current / part
+        if _is_link(current):
+            raise ComposeError(f"{label}: {current} is a symlink; refusing to follow it")
+    try:
+        mode = current.lstat().st_mode
+    except OSError as exc:
+        raise ComposeError(f"{label}: file {current} is missing or unreadable: {exc.strerror or exc}") from None
+    if not stat.S_ISREG(mode):
+        raise ComposeError(f"{label}: {current} is not a regular file")
+    try:
+        fd = os.open(current, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise ComposeError(f"{label}: file {current} is unreadable: {exc.strerror or exc}") from None
+    os.close(fd)
+    return current
+
+
+def read_source(channel_dir: Path, machines: Iterable[str] = ()) -> list[SourcePackage]:
+    """Return the packages of every (or each selected machine's) repository under ``channel_dir``.
+
+    With ``machines`` non-empty only ``sdk/all``, ``sdk/<m>``, ``target/<m>`` and
+    ``target/<m>-ext`` are read; otherwise every repository is, so a channel that
+    mixes machines fails on a same-version checksum clash instead of blending.
+    ``snapshots/`` is never read: its old versions must not enter the overlay.
+    """
+    wanted = _wanted(machines) if (machines := tuple(machines)) else None
+    found: dict[tuple[str, str, str, str], SourcePackage] = {}
+    repos = 0
+    for repo_dir in _find_repositories(channel_dir):
+        repo = PurePosixPath(*repo_dir.relative_to(channel_dir).parts).as_posix()
+        if repo == ".":
+            raise ComposeError(f"{channel_dir} holds repository metadata at its root; expected repositories below it")
+        if wanted is not None and repo not in wanted:
+            continue
+        repos += 1
+        for entry in _primary_entries(repo_dir, repo):
+            path = _package_path(channel_dir, entry, repo)
+            key = (entry.name, entry.version, entry.release, entry.arch)
+            package = SourcePackage(
+                name=entry.name,
+                epoch=entry.epoch,
+                version=entry.version,
+                release=entry.release,
+                arch=entry.arch,
+                checksum=entry.checksum,
+                path=path,
+                repo=repo,
+            )
+            previous = found.get(key)
+            if previous is None:
+                found[key] = package
+            elif previous.checksum != package.checksum:
+                raise ComposeError(
+                    f"package {entry.name}-{entry.version}-{entry.release}.{entry.arch} has different checksums in "
+                    f"repositories {previous.repo!r} and {repo!r}"
+                )
+    if repos == 0:
+        raise ComposeError(f"no repository found under {channel_dir}")
+    return list(found.values())
