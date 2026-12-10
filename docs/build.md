@@ -69,6 +69,7 @@ bakar build -m imx8mp-var-dart    # machine override in bbsetup workspace
 | `--cve` | | On build success, run `avocado-cve-report` to correlate the runtime packages with unpatched CVEs. Needs `kas/feature/cve-check.yml` stacked onto the build; skips with a note when the build carries no cve-check results. Neither a failed build nor `--dry-run` produces a report |
 | `--sbom` | | On build success, filter the per-image SPDX document into a publishable inventory under `deploy/avocado-sbom`. Needs `kas/feature/sbom.yml` stacked onto the build and a meta-avocado checkout carrying the publication filter; refuses up front when the filter is absent, because the unfiltered document carries vulnerability data |
 | `--no-capture-graph` | | Skip the post-build `bitbake -g` dependency-graph capture, including the cooker-idle wait before it. Same effect as `[build] capture_graph = false` |
+| `--feed-recipe` | | Build `avocado-distro` narrowed to the named recipes so a leaf build still writes the repo map and merges multiconfig RPMs; repeatable, `mc:<multiconfig>:<recipe>` names an alternate-multiconfig recipe. Runs a narrowing check first (one extra recipe parse). Refused with `--feed`, `--cve`, `--sbom`, `--target`, `--image` and `--dry-run-script`. See [Feed-ready builds](#feed-ready-builds---feed-recipe) |
 
 `--container` (route the build through `kas-container` instead of the default
 host `kas build`), `--host` (forces the host path, overriding a container toggle
@@ -1172,6 +1173,79 @@ rm -rf "$ws/.bakar/pins/meta-raspberrypi/6295d0b1d51d"
 Remove a worktree before its refs: the worktree's HEAD also keeps its commit
 reachable. Objects of deleted refs stay until you run `git gc` in
 `$ws/meta-avocado` yourself, because dispatch disables automatic gc on push.
+
+## Feed-ready builds (`--feed-recipe`)
+
+`--feed-recipe <recipe>` builds just the named recipes and still produces what a
+package feed needs. It is repeatable. A plain name belongs to the primary
+multiconfig; `mc:<multiconfig>:<recipe>` names a recipe of an alternate
+multiconfig.
+
+Without it, a leaf build such as `bakar build <kas> --target <recipe>` leaves the
+feed incomplete: the `avocado-repo.map` file is written only by the
+`avocado-distro` meta-target, and the RPMs of an alternate multiconfig stay in
+their own deploy tree. With it, bakar builds `avocado-distro` narrowed to the
+named recipes. The meta-target then writes the map and merges the multiconfig
+RPMs, including the kernels of a multi-kernel machine, into the primary deploy
+tree, so `bakar feed refresh` can publish the result. See [feed.md](feed.md).
+
+The narrowing is a kas overlay, `avocado-feed-ready-<hash>.yml`, written into the
+build's workspace directory beside the kas files. `--dry-run` previews the
+overlay name but writes nothing.
+
+```bash
+# Build one recipe feed-ready on the remote host pc2
+bakar build meta-avocado/kas/machine/qemux86-64.yml --feed-recipe python3-lgpio --on pc2
+
+# A recipe of an alternate multiconfig, plus its companions named explicitly
+bakar build <kas-file> \
+    --feed-recipe mc:jetson-l4t:linux-noble-nvidia-tegra \
+    --feed-recipe mc:jetson-l4t:nvidia-kernel-oot
+```
+
+Companion recipes are not inferred. The narrowed build waits on exactly the
+recipes you name, so name every recipe that belongs in the feed, as in the
+second example.
+
+### Refused combinations
+
+`--feed-recipe` exits 2 before anything runs when it is combined with:
+
+| With | Reason |
+|------|--------|
+| `--feed` | a narrowed deploy tree would replace the feed head with a partial package set |
+| `--cve` or `--sbom` | a feed report needs the full feed |
+| `--target` or `--image` | the feed-ready build owns the target |
+| `--dry-run-script` | the script would not carry the narrowing check |
+| a multi-release preset | the narrowing applies to one release |
+| `KAS_TASK` other than `build` | only a build task is narrowed |
+
+It also needs a meta-avocado kas file or a layer entry, because the narrowing
+variables exist only in avocado builds. A malformed `mc:` name is refused too.
+
+### The narrowing check
+
+A layer that ignores the narrowing variables would build the full feed while
+looking like a narrowed build. So before building, bakar runs one probe query
+(`bitbake-getvar` on `avocado-distro`) and compares what `avocado-distro` waits
+on with the recipes you named. This adds one extra recipe parse: about 2 minutes
+on pc2 before a narrowed build of 4 to 5 minutes (measured on pc2 on
+2026-12-09; a measurement, not a promise). `--dry-run` skips the check.
+
+When the check fails, nothing is built. The run records a failed `feed_ready`
+step, the build prints `feed-ready:` followed by the reason, and the message
+names the probe's capture files (`feed-ready-probe.log` and
+`feed-ready-probe.err` in the run directory). On success the run records a
+`feed_ready` event with the recipes and the release codename.
+
+### Which layers work
+
+The layer must read the narrowing variables for `avocado-distro`. Wrynose and
+scarthgap meta-avocado do so from commit 268e7396 on. A meta-avocado older than
+268e7396 hard-codes its six dependencies, so the check refuses it with the
+`avocado-distro waits on different entries than requested` reason and nothing is
+built. Scarthgap at its current head has been read from the recipe but not yet
+built.
 
 ## On failure
 
