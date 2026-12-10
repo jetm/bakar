@@ -35,6 +35,8 @@ import typer
 
 from bakar import feed as feed_mod
 from bakar import (
+    feed_compose,
+    feed_compose_source,
     feed_describe,
     feed_import,
     feed_import_args,
@@ -45,6 +47,7 @@ from bakar import (
     feed_preflight,
     feed_retention,
     feed_serve,
+    feed_shadow,
 )
 from bakar.commands import _feed_refresh, _feed_refresh_output, _feed_refresh_remote
 from bakar.commands._app import app, console
@@ -708,6 +711,119 @@ def import_(
         console.print(f"feed import failed: {exc}", markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from exc
     _print_import_result(result)
+
+
+ComposeNameOption = Annotated[
+    str, typer.Option("--name", help="Overlay name; the repository lands at <feed>-overlay/<name>")
+]
+ComposeSourceOption = Annotated[
+    list[Path],
+    typer.Option(
+        "--source",
+        exists=True,
+        file_okay=False,
+        resolve_path=True,
+        help="Source channel directory (repeatable, highest priority first); only read",
+    ),
+]
+ComposeAgainstOption = Annotated[
+    str | None,
+    typer.Option(
+        "--against",
+        help="Root URL of the public feed to check the overlay against; needs --release, --channel and one --target",
+    ),
+]
+ComposeReleaseOption = Annotated[str | None, typer.Option("--release", help="Public feed release for --against")]
+ComposeChannelOption = Annotated[str | None, typer.Option("--channel", help="Public feed channel for --against")]
+ComposeTargetOption = Annotated[
+    list[str] | None,
+    typer.Option("--target", help="Machine whose repositories are taken from the sources (repeatable)"),
+]
+ComposeStrictOption = Annotated[
+    bool,
+    typer.Option("--strict", help="With --against, exit 1 when a package is hidden or the report was skipped"),
+]
+
+
+def _compose_usage(against: str | None, release: str | None, channel: str | None, targets: tuple[str, ...]) -> None:
+    if against is not None and (release is None or channel is None or len(targets) != 1):
+        console.print("--against needs --release, --channel and exactly one --target")
+        raise typer.Exit(code=2)
+
+
+def _print_compose_result(result: feed_compose.ComposeResult, sources: list[Path]) -> None:
+    counts = dict.fromkeys(range(len(sources)), 0)
+    for index in result.taken_from.values():
+        counts[index] += 1
+    for index, source in enumerate(sources):
+        console.print(f"source {index}: {markup_safe(str(source))} ({counts[index]} package(s) taken)")
+    for name, winner, losers in result.shadowed:
+        hidden_from = ", ".join(markup_safe(str(sources[i])) for i in losers)
+        console.print(
+            f"shadowed: {markup_safe(name)} taken from {markup_safe(str(sources[winner]))}, ignored in {hidden_from}"
+        )
+    if result.shadowed:
+        console.print("list the overlay entry before avocado in distro.feeds so the winning source is used")
+    console.print(f"overlay: {markup_safe(str(result.overlay_dir))} ({result.packages} package(s))")
+
+
+def _compose_shadow(
+    result: feed_compose.ComposeResult, name: str, against: str, release: str, channel: str, target: str
+) -> bool:
+    """Print the shadow report; return whether it found a hidden package or was skipped."""
+    try:
+        overlay = feed_compose_source._primary_entries(result.overlay_dir, name)
+        public = feed_shadow.fetch_public(against, release, channel, (target,))
+        report = feed_shadow.shadow_report(overlay, public)
+    except (feed_shadow.ShadowSkipped, feed_compose.ComposeError) as exc:
+        reason = exc.reason if isinstance(exc, feed_shadow.ShadowSkipped) else str(exc)
+        console.print(f"shadow report skipped: {markup_safe(reason)}")
+        return True
+    for pkg, local, remote in report.hidden:
+        console.print(
+            f"hidden: {markup_safe(pkg)} {local} (overlay) is older than {remote} (public); hidden for "
+            "plain-name installs only, a dependency or an explicit version still reaches the public package"
+        )
+    return bool(report.hidden)
+
+
+@feed_app.command("compose")
+def compose(
+    name: ComposeNameOption,
+    source: ComposeSourceOption,
+    against: ComposeAgainstOption = None,
+    release: ComposeReleaseOption = None,
+    channel: ComposeChannelOption = None,
+    target: ComposeTargetOption = None,
+    strict: ComposeStrictOption = False,
+    workspace: WorkspaceOption = None,
+) -> None:
+    """Compose source channels into one overlay repository and print the avocado snippet."""
+    targets = tuple(target or ())
+    _compose_usage(against, release, channel, targets)
+    cfg = _resolve_daemon_cfg(workspace, None)
+    feed_root = feed_mod.resolve_feed_root(cfg)
+    overlay_root = feed_root.parent / f"{feed_root.name}-overlay"
+    request = feed_compose.ComposeRequest(name=name, sources=tuple(source), overlay_root=overlay_root, machines=targets)
+    try:
+        with _locked(overlay_root):
+            result = feed_compose.compose(request)
+    except (feed_compose.ComposeError, OSError) as exc:
+        console.print(f"feed compose failed: {markup_safe(str(exc))}", soft_wrap=True)
+        raise typer.Exit(code=1) from exc
+    _print_compose_result(result, source)
+    typer.echo(
+        "distro:\n"
+        f"  feeds: [bakar-overlay-{name}, avocado]\n"
+        "repos:\n"
+        f"  bakar-overlay-{name}:\n"
+        f"    path: {result.overlay_dir.resolve()}"
+    )
+    if against is not None and _compose_shadow(
+        result, name, against, cast("str", release), cast("str", channel), targets[0]
+    ):
+        if strict:
+            raise typer.Exit(code=1)
 
 
 @feed_app.command("index")
