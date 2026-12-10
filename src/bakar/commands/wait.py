@@ -11,7 +11,7 @@ import math
 import sys
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
@@ -113,6 +113,12 @@ def wait(
             print(f"bakar wait: {name} must be a finite number, got {value}", file=sys.stderr)
             raise typer.Exit(code=EXIT_UNRESOLVED)
     if on is not None:
+        host = on
+
+        def hint(record: dict[str, Any]) -> None:
+            if _hints.agent_mode():
+                _hints.emit(_hints.after_failed_record(record, host))
+
         # The remote always prints its record so a crash cannot pass for an
         # outcome; --json only decides whether it reaches this stdout.
         options = ["--timeout", str(timeout)] if timeout is not None else []
@@ -129,6 +135,7 @@ def wait(
                 transport_exit=EXIT_UNKNOWN,
                 status_record=True,
                 show_stdout=json_out,
+                on_record=hint,
             )
         )
     code, rec = run_wait(handle, timeout=timeout, interval=interval, workspace=workspace)

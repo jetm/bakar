@@ -253,3 +253,67 @@ def test_capture_timeout_names_the_bound_and_keeps_transport_exit(capture: Magic
     assert result.exit_code == 2
     assert "did not finish within 30s" in result.output
     assert "could not reach" not in result.output
+
+
+_FAILED = '{"state": "failed", "run_id": "R", "failure": {"recipe": "x", "task": "do_compile", "step": null}}\n'
+
+
+def test_wait_failed_remote_hints_after_remote_stderr_once(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    result = _wait_with(capture, _proc(1, _FAILED, "remote note\n"), "--json")
+    assert result.exit_code == 1
+    assert result.stdout == _FAILED
+    hint = "bakar triage R --on pc2 --json"
+    assert result.stderr.count(hint) == 1
+    assert result.stderr.index("remote note") < result.stderr.index(hint)
+    assert capture.call_count == 1
+
+
+def test_wait_stopped_remote_prints_the_stopped_line(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    rec = '{"state": "failed", "run_id": "R", "failure": {"step": "stopped"}}\n'
+    result = _wait_with(capture, _proc(1, rec))
+    assert result.exit_code == 1
+    assert "stopped on purpose" in result.stderr
+    assert "bakar triage" not in result.stderr
+
+
+def test_wait_failed_remote_prints_no_hint_outside_agent_mode(
+    capture: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    result = _wait_with(capture, _proc(1, _FAILED))
+    assert result.exit_code == 1
+    assert "hint:" not in result.stderr
+
+
+def test_wait_crash_prints_no_hint(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    result = _wait_with(capture, _proc(1, "", "Traceback boom\n"))
+    assert result.exit_code == 3
+    assert "hint:" not in result.stderr
+
+
+def test_callers_without_on_record_keep_behavior(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    capture.return_value = _proc(1, _FAILED)
+    result = runner.invoke(app, ["status", "R", "--json", "--on", "pc2"])
+    assert result.exit_code == 1
+    assert "hint:" not in result.stderr
+
+
+def test_on_record_skipped_when_refused_or_not_json(capture: MagicMock) -> None:
+    seen: list[dict[str, object]] = []
+
+    def call(options: list[str]) -> int:
+        return status_mod.run_on_host(
+            "pc2", "status", options, "r", capture_timeout=1, transport_exit=3, on_record=seen.append
+        )
+
+    capture.return_value = _proc(2, '{"state": "failed"}\n')
+    assert call(["--json"]) == 2
+    capture.return_value = _proc(1, '{"state": "failed"}\n')
+    assert call([]) == 1
+    assert seen == []
+    assert call(["--json"]) == 1
+    assert seen == [{"state": "failed"}]

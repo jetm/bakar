@@ -14,7 +14,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from click.exceptions import Exit as ClickExit
@@ -29,6 +29,9 @@ from bakar.commands.triage import _read_structured_failures, _resolve_triage_dir
 from bakar.observability import frontend_alive as _frontend_alive
 from bakar.observability import frontend_pid as _frontend_pid  # noqa: F401 - tests reach it as status._frontend_pid
 from bakar.observability import iter_run_events, last_run_event
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _IS_ACTIVE_TIMEOUT = 5
 
@@ -468,6 +471,7 @@ def run_on_host(
     transport_exit: int,
     status_record: bool = False,
     show_stdout: bool = True,
+    on_record: Callable[[dict[str, Any]], None] | None = None,
 ) -> int:
     """Run ``bakar <command> <options> [-- <handle>]`` on ``host`` and mirror its exit status.
 
@@ -486,6 +490,8 @@ def run_on_host(
     status 2 (handle not resolved) carries no record and passes through, and
     remote status 1 is only believed when the record says ``failed``.
     ``show_stdout`` False keeps that record off the local stdout.
+    ``on_record`` receives the parsed record last, after the remote's stdout and
+    stderr were mirrored, when the remote printed one; it never changes the result.
     """
     from bakar.steps import remote_dispatch as rd
 
@@ -505,6 +511,7 @@ def run_on_host(
     if proc.returncode == SSH_TRANSPORT_FAILURE:
         _report_transport(host, proc)
         return transport_exit
+    record: dict[str, Any] | None = None
     if status_record and proc.returncode != EXIT_REFUSED:
         record = _status_record(proc.stdout)
         if record is None or (proc.returncode == 1 and record["state"] != "failed"):
@@ -515,6 +522,11 @@ def run_on_host(
         print(_fill_host(proc.stdout, host) if fill else proc.stdout, end="")
     if proc.stderr:
         print(proc.stderr, end="", file=sys.stderr)
+    if on_record is not None:
+        if record is None and "--json" in options and proc.returncode != EXIT_REFUSED:
+            record = _status_record(proc.stdout)
+        if record is not None:
+            on_record(record)
     return proc.returncode
 
 
