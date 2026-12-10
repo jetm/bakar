@@ -21,6 +21,9 @@ _REPO_FORM = f"{_REPO_ROOT}/<machine>{_REPO_SUFFIX}"
 _LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
+LAYOUTS = ("pooled", "self-contained")
+DEFAULT_LAYOUT = "pooled"
+
 
 class ImportRefused(Exception):  # noqa: N818 - the name is the import's specified error type
     """An import cannot proceed; the message is the one-line reason."""
@@ -51,6 +54,13 @@ def validate_segment(value: str, *, what: str) -> str:
             "and holding only letters, digits, '.', '_' and '-'"
         )
     return value
+
+
+def validate_layout(layout: str) -> str:
+    """Return ``layout`` when it is one of :data:`LAYOUTS`."""
+    if layout not in LAYOUTS:
+        raise ImportRefused(f"layout {layout!r} must be one of pooled, self-contained")
+    return layout
 
 
 def resolve_label(source_dir: Path, label: str | None) -> str:

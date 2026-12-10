@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from bakar.feed_import_args import ImportRefused, resolve_label, validate_repo, validate_segment
+from bakar.feed_import_args import (
+    DEFAULT_LAYOUT,
+    ImportRefused,
+    resolve_label,
+    validate_layout,
+    validate_repo,
+    validate_segment,
+)
 
 
 def test_validate_repo_accepts_target_machine_ext() -> None:
@@ -63,3 +70,18 @@ def test_validate_segment_refuses_anything_that_could_leave_the_feed_root(value:
 def test_resolve_label_refuses(label: str) -> None:
     with pytest.raises(ImportRefused, match="label"):
         resolve_label(Path("/x/y"), label)
+
+
+@pytest.mark.parametrize("layout", ["pooled", "self-contained"])
+def test_validate_layout_accepts(layout: str) -> None:
+    assert validate_layout(layout) == layout
+
+
+def test_default_layout_is_pooled() -> None:
+    assert DEFAULT_LAYOUT == "pooled"
+
+
+@pytest.mark.parametrize("layout", ["flat", "", "Pooled"])
+def test_validate_layout_refuses(layout: str) -> None:
+    with pytest.raises(ImportRefused, match="pooled, self-contained"):
+        validate_layout(layout)
