@@ -934,7 +934,7 @@ def publish_delta(
         _wipe(fresh)
     try:
         try:
-            view_dir = feed_filter.build_filtered_view(deploy, view, own_names)
+            view_dir = feed_filter.build_filtered_view(deploy, view, own_names, recipes=recipes)
         except FileNotFoundError as exc:
             raise RefreshFailedError(f"{exc}; the previous delta is untouched") from exc
         for linked in view_dir.glob("*/*.rpm"):

@@ -119,3 +119,26 @@ def test_map_writers_hint_names_one_flag_per_recipe() -> None:
     assert "--feed-recipe htop --feed-recipe bash" in hint
     assert "avocado-feed-index" in hint
     assert "--feed-recipe <recipe>" in feed_filter.map_writers_hint()
+
+
+def test_hint_lists_each_recipe_once_without_a_placeholder_for_more() -> None:
+    hint = feed_filter.map_writers_hint(["htop", "bash", "htop"])
+
+    assert hint.count("--feed-recipe htop") == 1
+    assert "[--feed-recipe" not in hint
+
+
+def test_remote_hint_keeps_on_host_and_local_hint_drops_it() -> None:
+    assert feed_filter.map_writers_hint(["htop"]).endswith("--feed-recipe htop --on <host>")
+    assert "--on" not in feed_filter.map_writers_hint(["htop"], local=True)
+
+
+def test_local_missing_map_refusal_names_the_recipes_and_not_on_host(tmp_path: Path) -> None:
+    deploy = tmp_path / "deploy"
+    deploy.mkdir()
+
+    with pytest.raises(FileNotFoundError) as info:
+        feed_filter.build_filtered_view(deploy, tmp_path / "view", {"foo"}, recipes=("htop",))
+
+    assert "--feed-recipe htop" in str(info.value)
+    assert "--on" not in str(info.value)

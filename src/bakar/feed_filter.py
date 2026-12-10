@@ -26,19 +26,22 @@ if TYPE_CHECKING:
 REPO_MAP_NAME = "avocado-repo.map"
 
 
-def map_writers_hint(recipes: Iterable[str] = (), *, staging: bool = False) -> str:
+def map_writers_hint(recipes: Iterable[str] = (), *, staging: bool = False, local: bool = False) -> str:
     """Say which targets write the repo map and how to build recipes feed-ready.
 
-    One ``--feed-recipe`` is named per recipe given, else a ``<recipe>`` placeholder.
+    One ``--feed-recipe`` is named per distinct recipe given, else a ``<recipe>``
+    placeholder. The command ends in ``--on <host>`` unless ``local`` is set, for
+    the local refusal whose build runs here.
     ``staging`` is for the callers that stage a whole deploy tree (``feed sync``):
     a feed-ready build leaves only the named recipes there, so it must go out
     through ``feed refresh``, never as the feed head.
     """
-    flags = " ".join(f"--feed-recipe {r}" for r in recipes) or "--feed-recipe <recipe>"
+    flags = " ".join(f"--feed-recipe {r}" for r in dict.fromkeys(recipes)) or "--feed-recipe <recipe>"
+    on = "" if local else " --on <host>"
     hint = (
         "only the avocado-distro, avocado-sdk, avocado-complete and avocado-feed-index "
         "meta-targets write it; build the recipes feed-ready with "
-        f"bakar build <kas> {flags} [--feed-recipe <name> ...] --on <host>"
+        f"bakar build <kas> {flags}{on}"
     )
     if staging:
         hint += (
@@ -60,17 +63,21 @@ def link_or_copy(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
-def build_filtered_view(deploy_dir: Path, view_dir: Path, only_packages: set[str] | frozenset[str]) -> Path:
+def build_filtered_view(
+    deploy_dir: Path, view_dir: Path, only_packages: set[str] | frozenset[str], *, recipes: Iterable[str] = ()
+) -> Path:
     """Populate ``view_dir`` with the RPMs in ``deploy_dir`` whose name is in ``only_packages``.
 
     Matching is on the NEVRA-parsed package name, never a prefix, so ``bar``
     does not select ``bar-lib``. A file whose name does not parse is skipped.
     Raises ``FileNotFoundError`` when ``deploy_dir`` has no repo map, since the
-    staging script would fail on the view anyway.
+    staging script would fail on the view anyway; its hint names ``recipes``.
     """
     repo_map = deploy_dir / REPO_MAP_NAME
     if not repo_map.is_file():
-        raise FileNotFoundError(f"{repo_map} is missing; cannot build a filtered view: {map_writers_hint()}")
+        raise FileNotFoundError(
+            f"{repo_map} is missing; cannot build a filtered view: {map_writers_hint(recipes, local=True)}"
+        )
     for arch_dir in sorted(p for p in deploy_dir.iterdir() if p.is_dir()):
         target = view_dir / arch_dir.name
         target.mkdir(parents=True, exist_ok=True)
