@@ -147,7 +147,7 @@ def plan_remote_refresh(
             f"Pass {OVERRIDE_FLAG} to publish it anyway"
         )
     warnings = [*desc.warnings, *pair_warnings]
-    notes: list[str] = []
+    notes: list[str] = [*desc.notes]
     delivered_overridden = False
     if delivered.kind == "snapshot":
         notes.append(delivered.message)

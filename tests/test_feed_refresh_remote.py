@@ -244,6 +244,12 @@ def test_same_verdict_adds_nothing() -> None:
     assert plan.notes == ()
 
 
+def test_description_notes_are_notes_not_warnings() -> None:
+    plan = _plan(_desc(notes=("release 2025.1 comes from the build's DISTRO_CODENAME",)))
+    assert plan.warnings == ()
+    assert plan.notes == ("release 2025.1 comes from the build's DISTRO_CODENAME",)
+
+
 def test_snapshot_verdict_adds_a_note_not_a_warning() -> None:
     plan = _plan(delivered=SNAPSHOT)
     assert plan.warnings == ()
