@@ -150,10 +150,16 @@ def test_after_failed_record_doctor(on: str | None, suffix: str) -> None:
     (line,) = _hints.after_failed_record(record, on)
     assert f"`bakar ps{suffix} --json`" in line
     assert "failure.error" in line
-    assert f"`bakar status <handle>{suffix} --json`" in line
+    assert f"`bakar status r1{suffix} --json`" in line
     assert "ask the user before stopping it" in line
     assert "bakar triage" not in line
     assert "SECRET-ERR" not in line
+
+
+def test_after_failed_record_doctor_without_a_safe_run_id_keeps_the_placeholder() -> None:
+    record = {"state": "failed", "run_id": "1$(id)", "failure": {"step": "doctor"}}
+    (line,) = _hints.after_failed_record(record)
+    assert "`bakar status <handle> --json`" in line
 
 
 @pytest.mark.parametrize("run_id", [None, ""])

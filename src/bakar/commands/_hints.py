@@ -58,9 +58,11 @@ def after_failed_record(record: Mapping[str, Any], on: str | None = None) -> lis
         return ["hint: stopped on purpose by `bakar stop`: report it; do not triage or relaunch unless asked"]
     if step == "doctor":
         suffix = f" --on {on}" if on else ""
+        run_id = record.get("run_id")
+        handle = run_id if isinstance(run_id, str) and _SAFE_RUN_ID.fullmatch(run_id) else "<handle>"
         return [
             "hint: the pre-flight checks refused this build: read failure.error with"
-            f" `bakar status <handle>{suffix} --json`, clear that check, then launch again"
+            f" `bakar status {handle}{suffix} --json`, clear that check, then launch again"
             f" (if it names a held lock, `bakar ps{suffix} --json` finds the build holding it;"
             " ask the user before stopping it)"
         ]
