@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
 
@@ -36,6 +36,9 @@ from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.layers import discover_source_repos
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_pins, repo_reuse
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # Reuse the authoritative constant from pin_state so the two modules stay in sync.
 _MANIFEST_FAMILIES = pin_state._MANIFEST_FAMILIES
@@ -80,6 +83,10 @@ def drift(
         bool,
         typer.Option("--all", help="Include clean (non-drifted) sources in output."),
     ] = False,
+    on: Annotated[
+        str | None,
+        typer.Option("--on", help="Inspect the release workspace on this ssh host (needs a meta-avocado kas file)."),
+    ] = None,
 ) -> None:
     """Compare each cloned source repo's HEAD against its pinned revision.
 
@@ -91,10 +98,15 @@ def drift(
 
     Exits 0 when no sources have drifted (or when ``--all`` is used).
     Exits 2 when the pin input required by the family is not found.
+
+    With ``--on HOST`` the pins come from a meta-avocado kas file read here and
+    the clones are inspected read-only on the host's release workspace.
     """
     if fmt not in ("text", "md"):
         console.print(f"[red]Unknown format:[/] {fmt!r}. Valid values: text, md")
         raise typer.Exit(code=2)
+    if on is not None:
+        _drift_on_host(on, kas_yaml, manifest, workspace, show_json, fmt, show_all)
 
     family, _bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
     ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)
@@ -204,20 +216,41 @@ def _meta_avocado_rows(
     facts = repo_reuse.gather_local_facts(entries)
     # A clone the build refuses (dirty bitbake, a missing or malformed pin) drifts even at its pin.
     states = repo_reuse.classify_facts(entries, facts, pair_core_with_bitbake=host_mode)
+
+    def ahead(entry: repo_reuse.PinnedRepo, fact: repo_reuse.RepoFacts) -> int | None:
+        if entry.pin is None or not fact.pin_present or fact.head is None:
+            return None
+        return pin_state.commit_distance(entry.path, entry.pin, fact.head)
+
+    def behind(entry: repo_reuse.PinnedRepo, fact: repo_reuse.RepoFacts) -> int | None:
+        if entry.pin is None or fact.head is None:
+            return None
+        return pin_state.commit_distance(entry.path, fact.head, entry.pin)
+
+    return _build_rows(entries, facts, states, show_all, ahead, behind)
+
+
+def _build_rows(
+    entries: list[repo_reuse.PinnedRepo],
+    facts: list[repo_reuse.RepoFacts],
+    states: list[repo_reuse.RepoState],
+    show_all: bool,
+    ahead_of: Callable[[repo_reuse.PinnedRepo, repo_reuse.RepoFacts], int | None],
+    behind_of: Callable[[repo_reuse.PinnedRepo, repo_reuse.RepoFacts], int | None],
+) -> list[dict[str, object]]:
+    """Turn classified clones into drift rows; ``ahead_of``/``behind_of`` count commits against the pin."""
     rows: list[dict[str, object]] = []
     for entry, fact, state in zip(entries, facts, states, strict=True):
         missing = not fact.exists
         pinned = entry.pin
         actual = fact.head if fact.exists else None
-        distance: int | None = None
-        if pinned is not None and fact.pin_present and actual is not None:
-            distance = pin_state.commit_distance(entry.path, pinned, actual)
+        distance = ahead_of(entry, fact) if actual is not None else None
         at_pin = pinned is not None and (actual or "").lower().startswith(pinned.lower())
         drifted = missing or (pinned is not None and not at_pin) or state.blocking is not None
         if drifted and distance == 0 and not at_pin and pinned is not None and actual is not None:
             # pinned..actual is empty when the clone sits behind its pin: count the other way, negative.
-            behind = pin_state.commit_distance(entry.path, actual, pinned)
-            distance = -behind if behind else None
+            back = behind_of(entry, fact)
+            distance = -back if back else None
         if drifted or show_all:
             rows.append(
                 {
@@ -230,6 +263,58 @@ def _meta_avocado_rows(
                 }
             )
     return rows
+
+
+def _drift_on_host(
+    host: str,
+    kas_yaml: Path | None,
+    manifest: str | None,
+    workspace: Path | None,
+    show_json: bool,
+    fmt: str,
+    show_all: bool,
+) -> NoReturn:
+    """``bakar drift KAS --on HOST``: the same report, read from the host's release workspace."""
+    from bakar.commands._sync_pins import probe_with_distances, resolve_inspection_host
+    from bakar.steps import repo_reuse
+
+    problem = None
+    if kas_yaml is None:
+        problem = "--on needs a kas file: bakar drift <kas file> --on HOST"
+    elif manifest is not None:
+        problem = "a kas file cannot be combined with --manifest"
+    elif workspace is not None:
+        problem = (
+            "-w cannot be combined with --on: the release maps to the workspace on the host, "
+            "so naming one here would be ignored"
+        )
+    elif host.startswith("-"):
+        problem = f"--on host {host!r} begins with '-'"
+    if problem is not None or kas_yaml is None:
+        console.print(problem, style="red", markup=False, highlight=False, soft_wrap=True)
+        raise typer.Exit(code=2)
+    resolved = resolve_inspection_host(str(kas_yaml), host)
+    if isinstance(resolved, int):
+        raise typer.Exit(code=resolved)
+    target, _main_yaml = resolved
+    probed = probe_with_distances(target)
+    if isinstance(probed, int):
+        raise typer.Exit(code=probed)
+    facts, distances = probed
+    states = repo_reuse.classify_facts(target.entries, facts, pair_core_with_bitbake=target.pair_core_with_bitbake)
+    index_of = {id(entry): i for i, entry in enumerate(target.entries)}
+
+    def ahead(entry: repo_reuse.PinnedRepo, _fact: repo_reuse.RepoFacts) -> int | None:
+        found = distances.get(index_of[id(entry)])
+        return None if found is None else found[0]
+
+    def behind(entry: repo_reuse.PinnedRepo, _fact: repo_reuse.RepoFacts) -> int | None:
+        found = distances.get(index_of[id(entry)])
+        return None if found is None else found[1]
+
+    rows = _build_rows(target.entries, facts, states, show_all, ahead, behind)
+    _emit(rows, show_json, fmt, show_all, meta_avocado=True)
+    raise typer.Exit(code=0)  # unreachable: _emit always exits
 
 
 def _emit(rows: list[dict[str, object]], show_json: bool, fmt: str, show_all: bool, *, meta_avocado: bool) -> None:

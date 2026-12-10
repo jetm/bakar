@@ -164,8 +164,16 @@ def _local_host_mode(workspace: Path, main_yaml: Path) -> bool:
     return resolve_global_config(request).host_mode
 
 
-def _resolve_host(host: str, main_yaml: Path, checkout: Path) -> _Target | int:
-    """Resolve the host workspace exactly as ``bakar build --on`` does, then check it."""
+# check_remote_workspace words a failed ssh run this way and no other check.
+_SSH_FAILED_PREFIX = "could not inspect"
+
+
+def _resolve_host(host: str, main_yaml: Path, checkout: Path, *, inspect: bool = False) -> _Target | int:
+    """Resolve the host workspace exactly as ``bakar build --on`` does, then check it.
+
+    ``inspect`` is the read-only ``drift`` form: a host ssh could not reach is a
+    usage error (2) there, since exit 1 already means a clone is off its pin.
+    """
     from bakar.commands.build import _NO_ROUTING_MSG, _dispatch_user_config
     from bakar.release_workspace import ReleaseRoutingError, map_release
     from bakar.steps import kas_pins, remote_dispatch
@@ -189,12 +197,43 @@ def _resolve_host(host: str, main_yaml: Path, checkout: Path) -> _Target | int:
     try:
         remote_dispatch.check_remote_workspace(host, str(routed), release)
     except remote_dispatch.DispatchError as exc:
-        _emit(f"cannot sync on {host}: {exc}")
-        return EXIT_INCOMPLETE
+        _emit(f"cannot {'inspect' if inspect else 'sync'} on {host}: {exc}")
+        return EXIT_USAGE if inspect and str(exc).startswith(_SSH_FAILED_PREFIX) else EXIT_INCOMPLETE
     # The host's own build mode (its config, its BAKAR_CONTAINER) is not visible
     # from here, so pair as a host-mode build does; a container build there may
     # still refuse a diverged openembedded-core this check lets through.
     return _Target(routed, host, pinned_entries(repos, routed), pair_core_with_bitbake=True)
+
+
+def resolve_inspection_host(kas_arg: str, host: str) -> tuple[_Target, Path] | int:
+    """Resolve ``bakar drift KAS --on HOST`` to its host target and kas file; an int is the exit code."""
+    found = _meta_avocado_target(kas_arg)
+    if isinstance(found, str):
+        return _fail(found)
+    main_yaml, checkout = found
+    target = _resolve_host(host, main_yaml, checkout, inspect=True)
+    if isinstance(target, int):
+        return target
+    return target, main_yaml
+
+
+def probe_with_distances(target: _Target) -> tuple[list[RepoFacts], dict[int, tuple[int, int] | None]] | int:
+    """Probe ``target`` read-only; returns the facts and each clone's (ahead, behind), or the exit code."""
+    from bakar.steps import pin_probe, repo_reuse
+
+    timeout = repo_reuse._GIT_READ_TIMEOUT_S
+    rc, out, err, timed_out = pin_probe.run_bash(
+        pin_probe.probe_script(target.entries), host=target.host, timeout=timeout
+    )
+    try:
+        if timed_out:
+            raise pin_probe.PinProbeIncomplete(f"pin probe on {target.host} timed out after {timeout:g}s")
+        if rc != 0:
+            raise pin_probe.PinProbeIncomplete(f"pin probe on {target.host} failed (exit {rc}): {err.strip()}")
+        facts = pin_probe.parse_probe(out, target.entries)
+    except pin_probe.PinProbeIncomplete as exc:
+        return _fail(f"cannot inspect the clones: {exc}")
+    return facts, pin_probe.parse_distances(out)
 
 
 def _resolve_target(req: SyncPinsRequest) -> _Target | int:
