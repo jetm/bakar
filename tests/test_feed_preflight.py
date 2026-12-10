@@ -168,6 +168,8 @@ def test_a_deploy_dir_without_a_repo_map_is_a_different_failure(deploy: Path) ->
 
     assert result.status is Status.FAIL
     assert result.name == "avocado-repo.map"
+    assert "avocado-distro" in (result.fix_hint or "")
+    assert "--feed-recipe" in (result.fix_hint or "")
 
 
 def test_a_complete_build_passes(deploy: Path) -> None:

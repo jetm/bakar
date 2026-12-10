@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING
 from bakar import feed_sbom
 from bakar.bsp_detect import detect_kas_workspace, meta_avocado_worktree
 from bakar.config import FEED_STAGE_SUFFIX
+from bakar.feed_filter import map_writers_hint
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -240,7 +241,7 @@ def parse_repo_map(map_path: Path) -> list[str]:
         raise FileNotFoundError(
             f"avocado-repo.map not found at {map_path}. It is written by the build "
             "into its RPM deploy directory; a build that has not produced one has "
-            "nothing to stage."
+            f"nothing to stage: {map_writers_hint()}"
         )
 
     roots: list[str] = []

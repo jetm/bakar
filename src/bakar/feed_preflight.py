@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from bakar.diagnostics import CheckResult, Severity, Status
+from bakar.feed_filter import map_writers_hint
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -145,7 +146,8 @@ def check_build_output(deploy_dir: Path) -> CheckResult:
         return _fail(
             "avocado-repo.map",
             f"missing from {deploy_dir}",
-            "this build produced no package feed. Build an image, or point --workspace at the build that did.",
+            "this build produced no package feed. Build an image, or point --workspace at the build that did. "
+            f"The map: {map_writers_hint()}",
         )
     return _ok("avocado-repo.map", str(repo_map))
 

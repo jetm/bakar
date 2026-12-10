@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed_filter
+from bakar import feed, feed_filter
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -83,5 +83,25 @@ def test_filtered_view_without_map_is_an_error(tmp_path: Path) -> None:
     deploy = _deploy(tmp_path)
     (deploy / "avocado-repo.map").unlink()
 
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError) as info:
         feed_filter.build_filtered_view(deploy, tmp_path / "view", {"foo"})
+
+    assert str(deploy / "avocado-repo.map") in str(info.value)
+    assert "avocado-distro" in str(info.value)
+    assert "--feed-recipe" in str(info.value)
+
+
+def test_parse_repo_map_missing_names_the_writers_and_flag(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError) as info:
+        feed.parse_repo_map(tmp_path / "avocado-repo.map")
+
+    assert "avocado-distro" in str(info.value)
+    assert "--feed-recipe" in str(info.value)
+
+
+def test_map_writers_hint_names_one_flag_per_recipe() -> None:
+    hint = feed_filter.map_writers_hint(["htop", "bash"])
+
+    assert "--feed-recipe htop --feed-recipe bash" in hint
+    assert "avocado-feed-index" in hint
+    assert "--feed-recipe <recipe>" in feed_filter.map_writers_hint()

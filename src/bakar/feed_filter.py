@@ -20,9 +20,23 @@ from typing import TYPE_CHECKING
 from bakar.feed_delta import parse_nevra
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
 REPO_MAP_NAME = "avocado-repo.map"
+
+
+def map_writers_hint(recipes: Iterable[str] = ()) -> str:
+    """Say which targets write the repo map and how to build recipes feed-ready.
+
+    One ``--feed-recipe`` is named per recipe given, else a ``<recipe>`` placeholder.
+    """
+    flags = " ".join(f"--feed-recipe {r}" for r in recipes) or "--feed-recipe <recipe>"
+    return (
+        "only the avocado-distro, avocado-sdk, avocado-complete and avocado-feed-index "
+        "meta-targets write it; build the recipes feed-ready with "
+        f"bakar build <kas> {flags} [--feed-recipe <name> ...] --on <host>"
+    )
 
 
 def _link_or_copy(src: Path, dst: Path) -> None:
@@ -47,7 +61,7 @@ def build_filtered_view(deploy_dir: Path, view_dir: Path, only_packages: set[str
     """
     repo_map = deploy_dir / REPO_MAP_NAME
     if not repo_map.is_file():
-        raise FileNotFoundError(f"{repo_map} is missing; cannot build a filtered view")
+        raise FileNotFoundError(f"{repo_map} is missing; cannot build a filtered view: {map_writers_hint()}")
     for arch_dir in sorted(p for p in deploy_dir.iterdir() if p.is_dir()):
         target = view_dir / arch_dir.name
         target.mkdir(parents=True, exist_ok=True)
