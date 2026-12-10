@@ -571,6 +571,15 @@ def test_dispatch_snapshot_of_local_head_publishes_with_a_note_and_no_warning(
     assert "dispatch snapshot" in result.notes[0]
 
 
+def test_dispatch_snapshot_of_local_head_records_no_pin_override(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git_stub(monkeypatch, subject="bakar dispatch snapshot of /x")
+    result = _go(world, host)
+    delta = json.loads((result.channel_dir / feed_delta.DELTA_NAME).read_text())
+    assert delta["source"]["pin_override"] is False
+
+
 def test_unreadable_git_refuses_unknown_and_publishes_nothing(
     world: World, host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
