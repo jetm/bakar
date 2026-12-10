@@ -126,7 +126,14 @@ def is_kas_config(path: Path) -> bool:
         # A FIFO or device node under a .yml name must not be opened: reading it can block forever.
         if not path.is_file() or path.stat().st_size > _KAS_CONFIG_MAX_BYTES:
             return False
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        # devtool-debt: a column-zero `header:` line gates the YAML parse, so large non-kas files skip it.
+        # Ceiling: a kas file in flow style or with a quoted `header` key is not recognized,
+        # so it is delivered instead of held back.
+        # Upgrade trigger: a kas file is delivered that should have been held back.
+        if not re.search(r"^header\s*:", text, re.MULTILINE):
+            return False
+        data = yaml.safe_load(text)
     except OSError, UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError:
         return False
     header = data.get("header") if isinstance(data, dict) else None

@@ -472,6 +472,41 @@ def test_is_kas_config_survives_odd_files(tmp_path: Path) -> None:
     assert not is_kas_config(fifo)
 
 
+def _fail_parse(*_a: object, **_k: object) -> None:
+    raise AssertionError("yaml.safe_load must not be called")
+
+
+def test_is_kas_config_skips_the_parse_without_a_header_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bakar.steps.layer_delivery.yaml.safe_load", _fail_parse)
+    big = tmp_path / "big.yml"
+    big.write_text("items:\n" + "  - value\n" * (900 * 1024 // 10))
+    commented = tmp_path / "commented.yml"
+    commented.write_text("# header:\n#   version: 14\nitems: 1\n")
+    indented = tmp_path / "indented.yml"
+    indented.write_text("outer:\n  header:\n    version: 14\n")
+    assert not is_kas_config(big)
+    assert not is_kas_config(commented)
+    assert not is_kas_config(indented)
+
+
+def test_is_kas_config_accepts_block_style_with_leading_comments(tmp_path: Path) -> None:
+    kas = tmp_path / "kas.yml"
+    kas.write_text("# a comment\n# another\n\nheader:\n  version: 14\nmachine: qemux86-64\n")
+    no_version = tmp_path / "nv.yml"
+    no_version.write_text("# c\nheader:\n  other: 1\n")
+    assert is_kas_config(kas)
+    assert not is_kas_config(no_version)
+
+
+def test_is_kas_config_rejects_latin1_and_fifo(tmp_path: Path) -> None:
+    latin = tmp_path / "latin.yml"
+    latin.write_bytes(b"header:\n  version: 14\nname: caf\xe9\n")
+    fifo = tmp_path / "x.yml"
+    os.mkfifo(fifo)
+    assert not is_kas_config(latin)
+    assert not is_kas_config(fifo)
+
+
 def test_a_non_utf8_file_name_does_not_break_the_snapshot(tmp_path: Path) -> None:
     # `git status -z` prints a path unquoted, so a Latin-1 name reaches the listing as raw bytes.
     repo = tmp_path / "repo"
