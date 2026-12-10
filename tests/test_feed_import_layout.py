@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -131,3 +132,38 @@ def test_self_contained_converts_pooled(tmp_path, run) -> None:
     assert _tree(_chan(tmp_path) / "_pkgs") == pool
     assert sorted(p.name for p in (_chan(tmp_path) / REPO).glob("*.rpm")) == sorted(src.rpms)
     assert _marker(tmp_path)["layout"] == "self-contained"
+
+
+_NEEDS_TOOLS = pytest.mark.skipif(
+    shutil.which("createrepo_c") is None or shutil.which("rpmbuild") is None,
+    reason="createrepo_c and rpmbuild are required to index real RPMs and neither is installed",
+)
+
+
+def _real_source(root: Path, name: str) -> Path:
+    """A source directory holding one real noarch RPM indexed by the real ``createrepo_c``."""
+    top = root / "rpmbuild"
+    spec = root / f"{name}.spec"
+    root.mkdir(parents=True)
+    spec.write_text(
+        f"Name: {name}\nVersion: 1.0\nRelease: 1\nSummary: s\nLicense: MIT\nBuildArch: noarch\n%description\nd\n"
+        "%install\nmkdir -p %{buildroot}/usr/share\necho x > %{buildroot}/usr/share/f\n%files\n/usr/share/f\n"
+    )
+    subprocess.run(["rpmbuild", "-bb", "--define", f"_topdir {top}", str(spec)], check=True, capture_output=True)
+    source = root / "source"
+    source.mkdir()
+    for rpm in top.rglob("*.rpm"):
+        shutil.copy(rpm, source)
+    subprocess.run(["createrepo_c", "--general-compress-type", "gz", str(source)], check=True, capture_output=True)
+    return source
+
+
+@_NEEDS_TOOLS
+def test_conversion_reports_orphaned_pool_entries(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("bakar.feed_import.feed.render_repo", FakeRender())
+    import_directory(_request(tmp_path, _real_source(tmp_path / "s1", "pa"), layout="pooled"))
+    pooled = len(list((_chan(tmp_path) / "_pkgs").rglob("*.rpm")))
+    assert pooled == 1
+    result = import_directory(_request(tmp_path, _real_source(tmp_path / "s2", "pb")))
+    assert result.layout == "self-contained"
+    assert result.orphan_pool == pooled
