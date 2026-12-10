@@ -410,3 +410,86 @@ def test_depth_flag_accepted(runner: _CliRunner, nxp_workspace: Path) -> None:
     assert result.exit_code == 0, result.output
     doc = json.loads(result.output)
     assert doc["depth"] == 1
+
+
+# ---------------------------------------------------------------------------
+# colon-joined kas stack
+# ---------------------------------------------------------------------------
+
+
+def _make_fake_capture_ctx(payloads: list[tuple[str, int]], calls: list[dict]):
+    """Like the shared fake but also records ``ctx.extra_overlays`` per call."""
+    payload_iter = iter(payloads)
+
+    def fake_capture(ctx, command, capture):
+        text, rc = next(payload_iter)
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text(text)
+        calls.append({"command": command, "extra_overlays": list(ctx.extra_overlays)})
+        return rc
+
+    return fake_capture
+
+
+@pytest.fixture
+def machine_yaml(tmp_path: Path) -> Path:
+    p = tmp_path / "machine.yml"
+    p.write_text("header:\n  version: 14\nmachine: imx8mp-var-dart\n", encoding="utf-8")
+    return p
+
+
+@pytest.fixture
+def overlay_yaml(tmp_path: Path) -> Path:
+    p = tmp_path / "bringup.yml"
+    p.write_text("header:\n  version: 14\n", encoding="utf-8")
+    return p
+
+
+@pytest.mark.unit
+def test_colon_stack_lands_in_extra_overlays_ahead_of_tuning(
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    machine_yaml: Path,
+    overlay_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stack's overlay precedes the tuning overlays in the first capture's ctx."""
+    from bakar.user_config import UserConfig
+
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(ccache=False))
+    calls: list[dict] = []
+    fake = _make_fake_capture_ctx(_acyclic_payloads(), calls)
+
+    with patch("bakar.commands.graph.run_shell_capture", fake):
+        result = runner.invoke(
+            app,
+            ["graph", _RECIPE, f"{machine_yaml}:{overlay_yaml}", "--workspace", str(nxp_workspace)],
+        )
+
+    assert result.exit_code == 0, result.output
+    overlays = [o.resolve() for o in calls[0]["extra_overlays"]]
+    assert overlays[0] == overlay_yaml.resolve()
+    assert len(overlays) > 1
+
+
+@pytest.mark.unit
+def test_colon_stack_missing_segment_exits_2_without_capture(
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    machine_yaml: Path,
+    tmp_path: Path,
+) -> None:
+    """A missing overlay segment exits 2 naming it and runs no capture."""
+    missing = tmp_path / "missing-overlay.yml"
+    calls: list[dict] = []
+    fake = _make_fake_capture_ctx(_acyclic_payloads(), calls)
+
+    with patch("bakar.commands.graph.run_shell_capture", fake):
+        result = runner.invoke(
+            app,
+            ["graph", _RECIPE, f"{machine_yaml}:{missing}", "--workspace", str(nxp_workspace)],
+        )
+
+    assert result.exit_code == 2
+    assert "missing-overlay.yml" in " ".join(result.output.split())
+    assert calls == []

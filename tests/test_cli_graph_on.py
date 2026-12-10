@@ -155,3 +155,41 @@ def test_local_run_creates_no_run_directory(runner: CliRunner, nxp_workspace: Pa
     assert result.exit_code == 0, result.output
     runs = list(nxp_workspace.rglob("runs"))
     assert [d for r in runs for d in r.iterdir()] == []
+
+
+def test_colon_stack_reaches_the_host_as_typed(runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch) -> None:
+    extra = host_run.kas_yaml.parent / "extra.yml"
+    extra.write_text("header:\n  version: 16\n")
+    typed = f"{host_run.kas_yaml}:{extra}"
+
+    result = _invoke(runner, monkeypatch, "busybox", typed, "--on", "pc2")
+
+    assert result.exit_code == 0, result.output
+    ((_host, request),) = host_run.calls
+    assert request.local_args == ["graph", "busybox", typed, "--on", "pc2"]
+    assert request.kas_arg == typed
+
+
+def test_manifest_kas_file_reaches_the_host_as_typed(
+    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _invoke(runner, monkeypatch, "busybox", "-f", str(host_run.kas_yaml), "--on", "pc2")
+
+    assert result.exit_code == 0, result.output
+    ((_host, request),) = host_run.calls
+    assert request.kas_arg == str(host_run.kas_yaml)
+
+
+def test_non_meta_avocado_refusal_names_graph_when_host_is_typed_first(
+    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    other = tmp_path / "other" / "byo.yml"
+    other.parent.mkdir()
+    other.write_text("header:\n  version: 16\n")
+    monkeypatch.setattr(sys, "argv", ["bakar", "--host", "graph", "busybox", str(other), "--on", "pc2"])
+
+    result = runner.invoke(app, ["--host", "graph", "busybox", str(other), "--on", "pc2"])
+
+    assert result.exit_code == 2
+    assert "graph --on supports meta-avocado machine kas files only" in " ".join(result.output.split())
+    assert host_run.calls == []
