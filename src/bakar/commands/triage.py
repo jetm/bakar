@@ -27,7 +27,7 @@ from bakar.commands._helpers import (
 )
 from bakar.config import layer_reuse_applies, meta_avocado_build_dir_name, worktree_build_template
 from bakar.diagnostics import markup_safe
-from bakar.log_text import clean_line
+from bakar.log_text import excerpt_line
 from bakar.observability import STOPPED_STEP, last_build_config, last_run_event
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.triage import analyse, is_build_failure_event, read_failure_log
@@ -265,7 +265,7 @@ def _emit_triage_json(
         "failing_step": failing_step,
         "fail_reason": fail_reason,
         "recipe_log": recipe_log,
-        "recipe_log_tail": [text for raw in recipe_log_tail if (text := clean_line(raw))],
+        "recipe_log_tail": [text for raw in recipe_log_tail if (text := excerpt_line(raw))],
         "recipe_log_note": recipe_log_note,
         "suggestions": suggestions,
     }

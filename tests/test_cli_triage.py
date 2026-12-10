@@ -543,3 +543,67 @@ def test_triage_json_fallback_carries_recipe_log_tail(
     assert doc["recipe_log_tail"][-1] == DISK_FULL_LINE
     assert not any("\x1b" in line for line in doc["recipe_log_tail"])
     assert doc["recipe_log_note"] is None
+
+
+RELOC_MSG = "Relocations in generic ELF (EM: 62)"
+WRONG_FORMAT_MSG = "error adding symbols: file in wrong format"
+
+
+def _linker_failure_lines() -> list[str]:
+    path = "/w/" + "d" * 290 + "/ld"
+    start = f"{path}: {path}/librustc_llvm-0123.rlib(X86AsmParser.cpp.o): "
+    lines = [f"Compiling crate_{i} v0.0.0 ({path})" for i in range(3)]
+    lines.append(f"error: linking with `{path}/target-rust-ccld` failed: exit status: 1")
+    lines.append(f"  = note: {start}{RELOC_MSG}")
+    lines.extend([f"{start}{RELOC_MSG}"] * 100)
+    lines.append(f"{start}{WRONG_FORMAT_MSG}")
+    lines.append("collect2: error: ld returned 1 exit status")
+    lines.extend(f"short {i}" for i in range(25))
+    return lines
+
+
+def test_triage_json_long_linker_lines_keep_their_message(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    _write_structured(workspace, "/work/" + TASK_LOG_REL)
+    log = workspace / TASK_LOG_REL
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("\n".join(_linker_failure_lines()) + "\n")
+
+    doc = _json(runner, workspace, monkeypatch)
+
+    tail = doc["recipe_log_tail"]
+    assert len(tail) <= 60
+    assert any(line.endswith(RELOC_MSG) for line in tail)
+    assert any(line.endswith(WRONG_FORMAT_MSG) for line in tail)
+    assert all(len(line) <= 200 for line in tail)
+    assert not any("\x1b" in line for line in tail)
+    for line in tail:
+        if " ... " in line:
+            assert len(line) == 200
+            assert line[97:102] == " ... "
+    assert any(" ... " in line for line in tail)
+    assert not any(" ... " in line for line in tail if line.startswith(("short", "collect2")))
+    assert set(doc) == EIGHT_KEYS
+
+
+def test_triage_json_fallback_long_linker_line_keeps_its_message(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    _make_run(
+        workspace,
+        "20260529-120000",
+        SAMPLE_EVENTS_JSONL,
+        SAMPLE_KAS_LOG + f"\nERROR: Logfile of failure stored in: /work/{TASK_LOG_REL}\n",
+    )
+    log = workspace / TASK_LOG_REL
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("\n".join(_linker_failure_lines()) + "\n")
+
+    doc = _json(runner, workspace, monkeypatch)
+
+    tail = doc["recipe_log_tail"]
+    assert any(line.endswith(RELOC_MSG) and len(line) == 200 for line in tail)
+    assert any(line.endswith(WRONG_FORMAT_MSG) for line in tail)
