@@ -912,14 +912,37 @@ def test_record_codename_wins_over_stale_testdata(host: Host) -> None:
     assert (doc.release, doc.channel) == ("2026-wrynose", "local")
 
 
-def test_the_codename_source_is_named_in_the_description_warnings(host: Host) -> None:
+def test_the_codename_source_is_named_in_the_description_notes(host: Host) -> None:
     # A remote refresh reads the pair from here, so this is where it learns the codename supplied it.
     _feed_ready(host, ["htop"], "2026-wrynose/local")
-    assert any("DISTRO_CODENAME (2026-wrynose/local)" in w for w in host.describe().warnings)
+    doc = host.describe()
+    assert any("DISTRO_CODENAME (2026-wrynose/local)" in n for n in doc.notes)
+    assert not any("DISTRO_CODENAME" in w for w in doc.warnings)
 
 
 def test_testdata_supplied_pair_names_no_codename_source(host: Host) -> None:
-    assert not any("DISTRO_CODENAME" in w for w in host.describe().warnings)
+    doc = host.describe()
+    assert doc.notes == ()
+    assert not any("DISTRO_CODENAME" in w for w in doc.warnings)
+
+
+def test_a_document_without_notes_parses_with_empty_notes(host: Host) -> None:
+    import json
+
+    raw = json.loads(feed_describe.encode(host.describe()))
+    del raw["notes"]
+    parsed = feed_describe.parse(json.dumps(raw))
+    assert parsed.notes == ()
+    assert parsed.schema_version == 1
+
+
+def test_notes_must_hold_strings(host: Host) -> None:
+    import json
+
+    raw = json.loads(feed_describe.encode(host.describe()))
+    raw["notes"] = [1]
+    with pytest.raises(feed_describe.DescriptionError, match="notes must hold strings"):
+        feed_describe.parse(json.dumps(raw))
 
 
 def test_missing_map_message_is_one_line_and_carries_the_writers_hint(host: Host) -> None:

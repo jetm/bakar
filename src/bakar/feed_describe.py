@@ -60,6 +60,8 @@ class BuildDescription:
     layers: tuple[LayerCommit, ...]
     bitbake_commit: str | None
     warnings: tuple[str, ...]
+    # Optional on the wire: a document from before the field existed omits it.
+    notes: tuple[str, ...] = ()
 
 
 def encode(description: BuildDescription) -> str:
@@ -72,7 +74,12 @@ def parse(text: str) -> BuildDescription:
     if len(text.encode("utf-8", "surrogatepass")) > MAX_DOCUMENT_BYTES:
         raise DescriptionError("document is larger than 4 MiB")
     doc = _load(text)
-    top = _object(doc, "document", [f.name for f in fields(BuildDescription)])
+    top = _object(
+        doc,
+        "document",
+        [f.name for f in fields(BuildDescription) if f.name != "notes"],
+        optional=["notes"],
+    )
     if type(top["schema_version"]) is not int or top["schema_version"] != SCHEMA_VERSION:
         raise DescriptionError(f"schema_version must be {SCHEMA_VERSION}, got {top['schema_version']!r}")
     state = _str(top, "state")
@@ -101,6 +108,7 @@ def parse(text: str) -> BuildDescription:
         layers=tuple(_layer(item) for item in _list(top, "layers")),
         bitbake_commit=_commit(top, "bitbake_commit"),
         warnings=tuple(_str_items(top, "warnings")),
+        notes=tuple(_str_items(top, "notes")) if "notes" in top else (),
     )
 
 
@@ -131,13 +139,13 @@ def _load(text: str) -> object:
     return doc
 
 
-def _object(value: object, where: str, keys: list[str]) -> dict[str, Any]:
+def _object(value: object, where: str, keys: list[str], optional: list[str] | None = None) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise DescriptionError(f"{where} must be a JSON object")
     missing = [k for k in keys if k not in value]
     if missing:
         raise DescriptionError(f"{where} is missing key {missing[0]!r}")
-    unknown = sorted(k for k in value if k not in keys)
+    unknown = sorted(k for k in value if k not in keys and k not in (optional or []))
     if unknown:
         raise DescriptionError(f"{where} has unknown key {unknown[0]!r}")
     return value

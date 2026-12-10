@@ -217,11 +217,11 @@ def describe_build(
         resolve_provider=deps.resolve_provider,
     )
     layer_commits, bitbake_commit = _layer_commits(cfg)
+    notes: tuple[str, ...] = ()
     if from_codename and ready:
-        warnings = (
+        notes = (
             f"release {declared_release} and channel {channel} come from the build's DISTRO_CODENAME "
             f"({ready['codename']}), not from image test data",
-            *warnings,
         )
     return _document(
         run_id,
@@ -238,6 +238,7 @@ def describe_build(
         layer_commits=layer_commits,
         bitbake_commit=bitbake_commit,
         warnings=warnings,
+        notes=notes,
     )
 
 
@@ -349,6 +350,7 @@ def _document(
     layer_commits: tuple[feed_describe.LayerCommit, ...] = (),
     bitbake_commit: str | None = None,
     warnings: tuple[str, ...] = (),
+    notes: tuple[str, ...] = (),
 ) -> feed_describe.BuildDescription:
     return feed_describe.BuildDescription(
         schema_version=feed_describe.SCHEMA_VERSION,
@@ -367,6 +369,7 @@ def _document(
         layers=layer_commits,
         bitbake_commit=bitbake_commit,
         warnings=warnings,
+        notes=notes,
     )
 
 
