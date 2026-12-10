@@ -910,3 +910,96 @@ def test_real_kas_layer_read_uses_the_pinned_content(tmp_path: Path) -> None:
     assert merged["distro"] == "pinned"
     assert merged["machine"] == "m"
     assert _clone_state(clone) == before
+
+
+# ---------------------------------------------------------------------------
+# included_kas_files: every file a kas stack reads, plus lock siblings
+# ---------------------------------------------------------------------------
+
+
+def _inc(path: Path, *entries: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = "header:\n  version: 16\n"
+    if entries:
+        body += "  includes:\n" + "".join(entries)
+    path.write_text(body)
+
+
+def test_included_files_follow_a_chain_of_three(tmp_path: Path) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+    a, b = checkout / "kas" / "a.yml", checkout / "kas" / "b.yml"
+    _inc(kas_yaml, "    - kas/a.yml\n")
+    _inc(a, "    - kas/b.yml\n")
+    _inc(b)
+
+    result = kas_pins.included_kas_files([kas_yaml], checkout)
+
+    assert set(result) == {kas_yaml.resolve(), a.resolve(), b.resolve()}
+
+
+def test_included_files_fall_back_to_the_including_directory(tmp_path: Path) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+    sibling = kas_yaml.parent / "sibling.yml"
+    _inc(kas_yaml, "    - sibling.yml\n")
+    _inc(sibling)
+
+    assert sibling.resolve() in kas_pins.included_kas_files([kas_yaml], checkout)
+
+
+def test_included_files_resolve_an_own_repo_dict_entry(tmp_path: Path) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+    target = checkout / "kas" / "own.yml"
+    _inc(kas_yaml, "    - repo: meta-avocado\n      file: kas/own.yml\n")
+    _inc(target)
+
+    assert target.resolve() in kas_pins.included_kas_files([kas_yaml], checkout)
+
+
+def test_included_files_skip_a_foreign_entry(tmp_path: Path) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+    _inc(kas_yaml, "    - repo: meta-extra\n      file: conf.yml\n")
+
+    assert kas_pins.included_kas_files([kas_yaml], checkout) == [kas_yaml.resolve()]
+
+
+def test_included_files_add_the_lock_sibling_when_present(tmp_path: Path) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+    inc = checkout / "kas" / "a.yml"
+    _inc(kas_yaml, "    - kas/a.yml\n")
+    _inc(inc)
+    entry_lock = kas_yaml.with_name("m.lock.yml")
+    inc_lock = inc.with_name("a.lock.yml")
+    entry_lock.write_text("overrides: {}\n")
+    inc_lock.write_text("overrides: {}\n")
+
+    result = kas_pins.included_kas_files([kas_yaml], checkout)
+
+    assert entry_lock.resolve() in result
+    assert inc_lock.resolve() in result
+
+
+def test_included_files_have_no_lock_entry_when_none_exists(tmp_path: Path) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+
+    assert kas_pins.included_kas_files([kas_yaml], checkout) == [kas_yaml.resolve()]
+
+
+def test_included_files_terminate_on_a_cycle(tmp_path: Path) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+    other = checkout / "kas" / "other.yml"
+    _inc(kas_yaml, "    - kas/other.yml\n")
+    _inc(other, "    - kas/machine/m.yml\n")
+
+    result = kas_pins.included_kas_files([kas_yaml], checkout)
+
+    assert sorted(result) == sorted([kas_yaml.resolve(), other.resolve()])
+
+
+def test_included_files_skip_a_missing_file(tmp_path: Path) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+    _inc(kas_yaml, "    - kas/missing.yml\n")
+    ghost = checkout / "kas" / "ghost.yml"
+
+    result = kas_pins.included_kas_files([kas_yaml, ghost], checkout)
+
+    assert result == [kas_yaml.resolve()]
