@@ -18,6 +18,7 @@ from bakar import bsp_detect as bsp_detect_mod
 from bakar.release_workspace import sanitize_delivered_name
 from bakar.steps import avocado_dispatch as ad
 from bakar.steps import layer_delivery, layer_delivery_remote, remote_dispatch
+from bakar.steps.repo_reuse import PATCHES_BLOCKING
 
 pytestmark = pytest.mark.unit
 
@@ -869,6 +870,38 @@ def test_stale_pins_refused_before_push(rec: Recorder, checkout: Path, capsys: p
     assert f"kas/machine/m.yml --on {HOST}" in out.replace("/ kas", "/kas")
 
 
+PATCHED = {
+    "meta-a": {
+        **PINNED["meta-a"],
+        "patches": {"rust-lints": {"repo": "meta-avocado", "path": "kas/patches/meta-a/rust-lints"}},
+    },
+    "meta-b": PINNED["meta-b"],
+}
+NULLED = {"meta-a": {**PINNED["meta-a"], "patches": {"rust-lints": None}}, "meta-b": PINNED["meta-b"]}
+
+
+def test_patched_frozen_clone_refused_before_push(
+    rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rec.probe_rows = {0: _frozen(PIN_A), 1: _frozen(PIN_B)}
+    rc = _dispatch(checkout, "kas/machine/m.yml", ARGV, pinned_repos=PATCHED)
+    out = " ".join(capsys.readouterr().err.split())
+    assert rc == 1
+    assert not {"push", "ensure", "stream"} & set(rec.names())
+    assert "meta-a" in out
+    assert PATCHES_BLOCKING in out
+    assert "bbappend" in out
+    assert "always runs under the reuse policy" in out
+    assert "Move the clean clones to their pins" not in out
+    assert "meta-b (" not in out
+
+
+def test_nulled_patch_entries_do_not_stop_dispatch(rec: Recorder, checkout: Path) -> None:
+    rec.probe_rows = {0: _frozen(PIN_A), 1: _frozen(PIN_B)}
+    assert _dispatch(checkout, "kas/machine/m.yml", ARGV, pinned_repos=NULLED) == 0
+    assert "push" in rec.names()
+
+
 def test_pins_ok_dispatch_proceeds(rec: Recorder, checkout: Path) -> None:
     rec.probe_rows = {0: _frozen(PIN_A), 1: _frozen(PIN_B)}
     assert _dispatch(checkout, "kas/machine/m.yml", ARGV, pinned_repos=PINNED) == 0
@@ -953,6 +986,18 @@ def test_dry_run_stale_prints_table_and_exits_1_without_push(
     assert "dry run: nothing was pushed" not in out
     # The plan, with its workspace line, is printed before the refusal.
     assert f"{WORKSPACE} (release routing)" in out
+
+
+def test_dry_run_patched_frozen_clone_prints_table_and_refuses(
+    rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rec.probe_rows = {0: _frozen(PIN_A), 1: _frozen(PIN_B)}
+    rc = _dispatch(checkout, "kas/machine/m.yml", ARGV, pinned_repos=PATCHED, dry_run=True)
+    out = " ".join(capsys.readouterr().err.split())
+    assert rc == 1
+    assert not _WRITES & set(rec.names())
+    assert "shared-clone pin states on the host:" in out
+    assert PATCHES_BLOCKING in out
 
 
 def test_dry_run_clean_exits_0_without_push(rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
