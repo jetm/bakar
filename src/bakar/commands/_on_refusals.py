@@ -43,7 +43,6 @@ ON_REFUSALS: dict[str, str] = {
     "prserv": _LOCAL_FILES,
     "prefetch": NOT_SUPPORTED_YET,
     "layers": NOT_SUPPORTED_YET,
-    "show": NOT_SUPPORTED_YET,
     "doctor": NOT_SUPPORTED_YET,
 }
 

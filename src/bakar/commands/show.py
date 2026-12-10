@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -75,6 +76,14 @@ def show(
         str,
         typer.Option("--format", help="Output format: text (default) or md"),
     ] = "text",
+    on: Annotated[
+        str | None,
+        typer.Option(
+            "--on",
+            help="Show the configuration on this host (ssh alias or user@ip) for the release workspace the "
+            "kas file maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
+        ),
+    ] = None,
 ) -> None:
     """Print the resolved build picture from local data only (no kas-container).
 
@@ -85,6 +94,8 @@ def show(
     Exits 0 even when the workspace has not been built yet - the Layers and
     Sources sections will appear empty. Exits 2 when no workspace can be found.
     """
+    if on is not None:
+        _show_on(on, kas_yaml, workspace)
     family, bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
     ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family, strict_routing=False)
     cfg = resolve_global_config(
@@ -180,3 +191,21 @@ def show(
     # Command
     console.print(_heading("Command"), highlight=False)
     console.print(f"  {command_str}", highlight=False)
+
+
+def _show_on(host: str, kas_yaml: Path | None, workspace: Path | None) -> NoReturn:
+    """Run show on ``host`` and exit with its status; refusals exit 2 before anything is sent.
+
+    The ladder lives in :mod:`bakar.commands._query_on`; ``dispatch_query``
+    strips ``--on`` from the argv the host runs.
+    """
+    import sys
+
+    from bakar.commands._query_on import refuse_query_on, run_delivered_query
+
+    refusal = refuse_query_on(host, kas_yaml, workspace, "bakar show KAS --on HOST")
+    if refusal is not None:
+        console.print(f"[red]{escape(refusal)}[/]")
+        raise typer.Exit(code=2)
+    assert kas_yaml is not None  # refuse_query_on returns a refusal for None
+    raise typer.Exit(code=run_delivered_query(host, kas_yaml, sys.argv[1:]))
