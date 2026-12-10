@@ -374,6 +374,36 @@ class RemoteScriptSpec:
     detach: bool = False
 
 
+def _guarded_bakar_command(spec: RemoteScriptSpec) -> str:
+    """Return ``[guard] env <forwarded vars> bakar <argv>`` as one shell-quoted command line.
+
+    ``BAKAR_SCCACHE_DIST=0`` is appended last when ``sccache_off`` so it wins over a
+    forwarded value (env(1) applies ``NAME=value`` tokens left to right).
+    """
+    env_tokens = ["env"]
+    env_tokens += [shlex.quote(f"{name}={spec.env_vars[name]}") for name in sorted(spec.env_vars)]
+    if spec.sccache_off:
+        env_tokens.append("BAKAR_SCCACHE_DIST=0")
+    return " ".join([*([spec.guard] if spec.guard else []), *env_tokens, "bakar", shlex.join(spec.remote_argv)])
+
+
+def build_query_script(spec: RemoteScriptSpec) -> str:
+    """Generate the host script that runs one command inside the delivered worktree.
+
+    It changes into ``spec.cwd`` and ``exec``s the command under ``spec.guard``, so
+    it holds the shared build lock a delivered build holds (a later delivery that
+    must move the worktree waits for it) and refuses with the guard's own statuses
+    when the worktree moved. The environment is the one a delivered build gets.
+
+    Unlike :func:`build_remote_script` it prints no markers and launches no unit:
+    stdout and stderr are the command's own and the exit status is its status.
+    It deletes nothing.
+    """
+    if not spec.guard:
+        raise ValueError("a query script needs the delivered worktree's build guard")
+    return "\n".join([f"cd {shlex.quote(str(spec.cwd))} || exit 1", "exec " + _guarded_bakar_command(spec)])
+
+
 def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> str:
     """Generate the bash script fed to ``ssh <host> bash -s`` over stdin.
 
@@ -405,15 +435,10 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
     pass while ``--user`` cannot reach the manager bus); when it fails the script
     falls through to the original ``exec`` form rather than failing the dispatch.
     """
-    remote_argv, cwd, env_vars = spec.remote_argv, spec.cwd, spec.env_vars
-    sccache_off, guard = spec.sccache_off, spec.guard
+    cwd = spec.cwd
     unit = unit or dispatch_unit_name()
     log = remote_log_expr(unit)
-    env_tokens = ["env"]
-    env_tokens += [shlex.quote(f"{name}={env_vars[name]}") for name in sorted(env_vars)]
-    if sccache_off:
-        env_tokens.append("BAKAR_SCCACHE_DIST=0")
-    build_cmd = " ".join([*([guard] if guard else []), *env_tokens, "bakar", shlex.join(remote_argv)])
+    build_cmd = _guarded_bakar_command(spec)
     exec_line = "exec " + build_cmd
     # The unit is `--collect`ed the moment it exits, so `systemctl show` cannot
     # be relied on to still carry ExecMainStatus - the wrapper writes the exit
