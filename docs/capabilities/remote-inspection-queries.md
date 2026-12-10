@@ -5,10 +5,10 @@
 
 ## Delivery Note
 
-Invocation: `bakar inspect busybox kas/machine/qemuarm64.yml --json --on pc2` (the same shape for `dump`, `graph`, `diffsigs`, `layers inspect`, `layers status` and `show`; `bakar getvar AVOCADO_DISTRO_FEED_TASKS --recipe avocado-distro kas/machine/jetson-agx-thor.yml:kas/local-overlay.yml --on pc2` for a query that names an untracked overlay)
+Invocation: `bakar show kas/machine/qemuarm64.yml:kas/scratch-overlay.yml --json --on pc2` (the same stack form for `dump`, `inspect busybox`, `graph`, `diffsigs`, `layers inspect` and `layers status`; `bakar getvar AVOCADO_DISTRO_FEED_TASKS --recipe avocado-distro kas/machine/jetson-agx-thor.yml:kas/local-overlay.yml --on pc2` for a query that names an untracked overlay; a single kas file or `-f FILE.yml` also works)
 Precondition: the same bakar base version on both machines (installed with `fleet repos update`), ssh key access to the host, a release workspace for the kas file's release on the host, `[workspaces]` routing configured locally as for `bakar build --on`, a kas file that sits in a meta-avocado checkout, and for `report` and `insights` a run started under a detach or dispatch unit
 Success signal: exit 0 with the host's answer on stdout and its diagnostics on stderr, the host's delivered worktree still clean, and no run directory created in the host's build directory
-Silent failure: a run started in the foreground on the host is invisible to `report` and `insights` through the registry and reads as not found; an untracked kas file that no included file references is held back from the snapshot, so a query that needs it answers without it (one stderr line names the file); a host with the same base version but a different content hash only warns
+Silent failure: a run started in the foreground on the host is invisible to `report` and `insights` through the registry and reads as not found; an untracked kas overlay that is not named in the stack is held back from the snapshot, so a query that needs it answers without it (one stderr line names the file), while an overlay named in the stack is delivered; a text report answers on stderr and only `--json` or `--format dot` reaches stdout; a host with the same base version but a different content hash only warns
 
 ## Purpose
 

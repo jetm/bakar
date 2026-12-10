@@ -28,6 +28,19 @@
 
 `bitbake --on` takes only `--task listtasks` because every other task builds, cleans or is interactive, and a build on a host is `bakar build --on HOST`.
 
+A stack such as `KAS:OVL` and a `-f FILE.yml` kas file are accepted by every command in the table that reads a kas configuration, with `--on` and without it.
+
+## Where each answer arrives
+
+| Command | stdout | stderr |
+|---------|--------|--------|
+| `dump` | the resolved YAML | progress lines |
+| `getvar` | the value (the JSON document with `--json`) | diagnostics and the failure phase label |
+| `bitbake --task listtasks` | the task names, one per line | the `Tasks for <target>:` heading |
+| `inspect`, `diffsigs`, `layers inspect`, `layers status`, `show` | the JSON document with `--json` | the text report |
+| `graph` | only the graph, with `--format dot` or `--format json` | the text report and the kas startup lines |
+| `report`, `insights`, `drift` | `--json` where the command has it ([report](report.md), [insights](insights.md), [drift](drift.md)) | the human-readable output |
+
 ## Local only
 
 These commands stay local, each for a stated reason. The individual command pages do not repeat it.
@@ -77,9 +90,7 @@ Not run: the untracked-file control (deleting the unreferenced kas file and re-q
 
 Observed limits on pc2:
 
-- `inspect`, `graph`, `diffsigs`, `layers inspect`, `layers status` and `show` take one kas file, locally as well. A colon-joined stack such as `KAS:OVL` exits 2 with `kas YAML not found`; only `dump`, `getvar`, `bitbake` and `build` accept it.
-- `layers inspect`, `layers status` and non-JSON `show` wrote their report to stderr (not checked against a local run).
-- `graph --format dot` printed a kas log line before `digraph` (not checked against a local run); filter stdout from the first `digraph` line.
+- The stderr and stdout split in the table above was observed on pc2 for `layers inspect`, `layers status`, `show` and `graph --format dot`, and was not compared against a local run on the same checkout.
 
 ## See also
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added a kas stack (`KAS:OVL`) for `bakar inspect`, `bakar graph`, `bakar diffsigs`, `bakar layers inspect`, `bakar layers status` and `bakar show`, locally and with `--on`, and `-f FILE.yml` accepted by every `--on` query
 - Added a next-step hint on stderr after a failed `bakar wait` or `bakar status` read under `CLAUDECODE=1`: the `bakar triage <run_id> --json` line (with `--on <host>` for a remote run, and for `bakar status --on` only with `--json`), a stopped-on-purpose line for a stopped run, or a clear-the-check line for a run the pre-flight refused. Stdout and exit statuses are unchanged
 - Added `bakar feed import SOURCE_DIR`, which publishes a directory of externally built RPMs and their rpm-md metadata into one `target/<machine>-ext` repository of the local feed, from a kas YAML or `--scripts` (a meta-avocado scripts directory), with required `--release`, `--channel` and `--repo` and an optional `--label`. It refuses an unlisted RPM, a symlink, a location that is not a bare file name, a non-sha256 checksum, a digest mismatch, and a channel holding a repository it did not create, so it needs a channel of its own. It writes the head repository only, with the RPMs pooled and a `.bakar-import.json` marker recording the kind, label, UTC import time and each RPM's file name and sha256; it mints no snapshot, leaves `targets.json` alone, and leaves stale files for `bakar feed gc`. bakar applies no access control, so share such a feed only inside a trusted local network
 - Added `bakar build --feed-recipe RECIPE` (repeatable; `mc:<multiconfig>:<recipe>` for an alternate multiconfig), which builds avocado-distro narrowed to exactly the named recipes, so a build writes `avocado-repo.map` without building the whole distro. The narrowing is checked before kas starts, and a layer that ignores it fails the run at step `feed_ready` naming each missing and unexpected dependency. It exits 2 before resolving a workspace when combined with `--feed`, `--cve`, `--sbom`, `--target`, `--image`, `--dry-run-script`, a multi-release preset, a `KAS_TASK` other than `build`, or a build that is not a meta-avocado one. `--on HOST` applies the same refusals locally and forwards the option unchanged
@@ -22,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Changed `bakar graph --format dot` to print only the graph on stdout, with the kas startup lines on stderr
+- Changed `bakar bitbake --task listtasks` to print its task names on stdout, with the heading on stderr
+- Changed the `--on` refusals to name the command typed
+- Changed the snapshot hold-back to skip the parse of files that cannot be kas files
+- **BREAKING** Changed `bakar layers inspect` and `bakar layers status` to exit with a failed capture's status instead of 0
 - Changed the wait bound named by the detached-launch and foreground hints and by the agent documentation to 10800 seconds for a background wait (`bakar wait <handle> --timeout 10800`, run in the background); 540 stays as the foreground bound
 - **BREAKING** Changed the local `bakar feed refresh` to require both `--release` and `--channel` when the build declares no usable release and channel pair. One typed option plus leftover image test data used to be enough
 - Changed the local `bakar feed refresh` to decide the release and channel pair when the probe reports the codename, before bitbake runs, so a refusal costs no build
