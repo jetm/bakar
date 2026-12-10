@@ -16,24 +16,19 @@ from bakar.commands._on_refusals import NOT_SUPPORTED_YET, ON_REFUSALS, on_refus
 
 pytestmark = pytest.mark.unit
 
-# Commands whose ``--on`` form is added by later tasks of the change that
-# introduced this table. Delete an entry once its command declares ``--on``.
-_ON_PENDING = {"getvar", "report", "insights", "drift", "bitbake"}
-
-
 def _top_level_commands() -> dict[str, object]:
-    return dict(get_command(bakar.cli.app).commands)  # ty: ignore[unresolved-attribute]
+    return dict(get_command(bakar.cli.app).commands)  # ty: ignore[missing-attribute]
 
 
 def _declares_on(command: object) -> bool:
-    return any("--on" in param.opts for param in command.params)  # ty: ignore[unresolved-attribute]
+    return any("--on" in param.opts for param in command.params)  # ty: ignore[missing-attribute]
 
 
 def test_every_top_level_command_has_on_or_a_table_entry() -> None:
     uncovered = {
         name for name, cmd in _top_level_commands().items() if not _declares_on(cmd) and name not in ON_REFUSALS
     }
-    assert uncovered <= _ON_PENDING, f"add an --on option or a table entry for: {sorted(uncovered - _ON_PENDING)}"
+    assert not uncovered, f"add an --on option or a table entry for: {sorted(uncovered)}"
 
 
 def test_table_names_only_commands_that_exist_and_refuse_on() -> None:
@@ -42,7 +37,6 @@ def test_table_names_only_commands_that_exist_and_refuse_on() -> None:
     assert unknown <= {"bitbake-override"}, sorted(unknown)
     declaring = {name for name in ON_REFUSALS if name in commands and _declares_on(commands[name])}
     assert not declaring, f"in the table but declares --on: {sorted(declaring)}"
-    assert not set(ON_REFUSALS) & _ON_PENDING
 
 
 def test_shell_on_exits_2_with_the_reason(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
