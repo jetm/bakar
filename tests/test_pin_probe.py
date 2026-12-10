@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from bakar.steps import pin_probe, remote_dispatch
-from bakar.steps.pin_probe import PinProbeIncomplete, parse_probe, probe_host, probe_script
+from bakar.steps.pin_probe import PinProbeIncomplete, parse_distances, parse_probe, probe_host, probe_script
 from bakar.steps.repo_reuse import PinnedRepo, RepoFacts, gather_local_facts, pinned_entries
 
 _ENV = {
@@ -341,3 +341,49 @@ def test_probe_script_is_read_only(tmp_path: Path) -> None:
     pin_probe_out = _probe_local_raw(entries)
     assert "BAKAR_PIN\t0\t1" in pin_probe_out
     assert _snapshot(ws / "r") == before
+
+
+def test_probe_reports_distance_from_pin(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    first, _mid, newest = _make_repo(ws / "r", commits=3)
+    entries = pinned_entries({"r": {"url": "https://x/r", "commit": first}}, ws)
+    out = _probe_local_raw(entries)
+    assert parse_distances(out) == {0: (2, 0)}
+    assert parse_probe(out, entries) == gather_local_facts(entries)
+    # HEAD behind the pin: the pin is the newest commit, the clone sits two back.
+    _git(ws / "r", "checkout", "-q", "--detach", first)
+    behind_entries = pinned_entries({"r": {"url": "https://x/r", "commit": newest}}, ws)
+    assert parse_distances(_probe_local_raw(behind_entries)) == {0: (0, 2)}
+
+
+def test_probe_distance_is_none_without_pin_object_or_clone(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    entries = pinned_entries(_off_pin_without_object(ws), ws)
+    assert parse_distances(_probe_local_raw(entries)) == {0: None}
+    missing = pinned_entries(_missing(tmp_path / "other"), tmp_path / "other")
+    assert parse_distances(_probe_local_raw(missing)) == {0: None}
+
+
+def test_probe_distance_takes_no_lock_and_writes_nothing(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    first, *_ = _make_repo(ws / "r", commits=3)
+    entries = pinned_entries({"r": {"url": "https://x/r", "commit": first}}, ws)
+    assert "--no-optional-locks rev-list" in probe_script(entries)
+    before = sorted(p.relative_to(ws) for p in ws.rglob("*"))
+    _probe_local_raw(entries)
+    assert sorted(p.relative_to(ws) for p in ws.rglob("*")) == before
+
+
+def test_parse_probe_accepts_nine_field_rows(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    entries = pinned_entries(_clean_at_pin(ws), ws)
+    old = "\n".join(
+        "\t".join(ln.split("\t")[:9]) if ln.startswith("BAKAR_PIN\t") else ln
+        for ln in _probe_local_raw(entries).splitlines()
+    )
+    assert parse_probe(old, entries) == gather_local_facts(entries)
+    assert parse_distances(old) == {}

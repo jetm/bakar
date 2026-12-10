@@ -23,6 +23,8 @@ from bakar.steps import remote_dispatch, repo_reuse
 from bakar.steps.repo_reuse import PinnedRepo, RepoFacts
 
 _FIELDS = 9
+# The tenth field, the commit distance, is optional so an older probe's rows still parse.
+_FIELDS_WITH_DISTANCE = 10
 # How long a killed script's pipes get to drain before its partial output is
 # taken from the timeout alone.
 _DRAIN_TIMEOUT_S = 5.0
@@ -73,11 +75,17 @@ def probe_script(entries: list[PinnedRepo]) -> str:
             lines.append("  else se=0; sh=-; sc=-; fi")
         else:
             lines.append("  se=0; sh=-; sc=-")
+        lines.append("  d=-")
+        lines.append('  if [ "$pp" = 1 ] && [ "$h" != - ]; then')
         lines.append(
-            f'  printf \'BAKAR_PIN\\t{index}\\t1\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n\' "$h" "$c" "$pp" "$se" "$sh" "$sc"'
+            f'    if D=$(git -C "$p" --no-optional-locks rev-list --left-right --count HEAD...{pin_ref} 2>/dev/null)'
+            " && [ -n \"$D\" ]; then d=$(printf '%s' \"$D\" | tr -s '[:space:]' ','); fi"
         )
+        lines.append("  fi")
+        row = "\\t".join(["BAKAR_PIN", str(index), "1", *["%s"] * 7])
+        lines.append(f'  printf \'{row}\\n\' "$h" "$c" "$pp" "$se" "$sh" "$sc" "$d"')
         lines.append("else")
-        lines.append(f"  printf 'BAKAR_PIN\\t{index}\\t0\\t-\\t-\\t-\\t0\\t-\\t-\\n'")
+        lines.append(f"  printf 'BAKAR_PIN\\t{index}\\t0\\t-\\t-\\t-\\t0\\t-\\t-\\t-\\n'")
         lines.append("fi")
     lines.append("printf 'BAKAR_PIN_DONE\\t%s\\n' \"$n\"")
     return "\n".join(lines) + "\n"
@@ -115,7 +123,7 @@ def parse_probe(stdout: str, entries: list[PinnedRepo]) -> list[RepoFacts]:
             continue
         if parts[0] != "BAKAR_PIN":
             continue
-        if len(parts) != _FIELDS or not parts[1].isdigit():
+        if len(parts) not in (_FIELDS, _FIELDS_WITH_DISTANCE) or not parts[1].isdigit():
             raise PinProbeIncomplete(f"malformed probe line: {line!r}")
         index = int(parts[1])
         if index not in expected:
@@ -138,6 +146,24 @@ def parse_probe(stdout: str, entries: list[PinnedRepo]) -> list[RepoFacts]:
             f"probe reported {len(facts)} repositories (done={done}) but {len(expected)} were asked about"
         )
     return [facts.get(i, RepoFacts.unknown()) for i in range(len(entries))]
+
+
+def parse_distances(stdout: str) -> dict[int, tuple[int, int] | None]:
+    """Map entry index to (ahead, behind) of HEAD against its pin.
+
+    Call after :func:`parse_probe` accepted ``stdout``. An entry whose row has no
+    distance field (an older probe) or reports ``-`` (no HEAD, pin object absent,
+    or the count failed) maps to ``None``; a malformed value is treated the same,
+    since the distance is informational and never gates a sync.
+    """
+    distances: dict[int, tuple[int, int] | None] = {}
+    for line in stdout.splitlines():
+        parts = line.split("\t")
+        if parts[0] != "BAKAR_PIN" or len(parts) != _FIELDS_WITH_DISTANCE or not parts[1].isdigit():
+            continue
+        ahead, _, behind = parts[9].partition(",")
+        distances[int(parts[1])] = (int(ahead), int(behind)) if ahead.isdigit() and behind.isdigit() else None
+    return distances
 
 
 def run_bash(script: str, *, host: str | None, timeout: float) -> tuple[int, str, str, bool]:
