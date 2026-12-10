@@ -17,10 +17,12 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from typing import Any
 
-# `bakar wait` has no upper bound on --timeout and the longest build seen takes
-# 2 hours, so 10800 covers it in one background wait. A foreground shell call
-# keeps the 540 bound.
-_WAIT_TIMEOUT = 10800
+# `bakar wait` has no upper bound on --timeout and the longest build measured
+# took 10104 seconds (about 2.8 hours, a cold chromium build on pc3, run
+# 20261210-145013-1430968, `bakar report` duration_s), so 18000 (5 hours)
+# covers it in one background wait with margin. A foreground shell call keeps
+# the 540 bound.
+_WAIT_TIMEOUT = 18000
 
 # A record read from a remote host is untrusted text, and a hint is a command the
 # reader copies and runs, so only a plain token is echoed back as a run id.

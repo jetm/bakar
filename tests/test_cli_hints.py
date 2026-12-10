@@ -59,7 +59,7 @@ def test_agent_mode_only_for_one(value: str | None, expected: bool) -> None:
 def test_foreground_nudge_names_detach_and_wait() -> None:
     (line,) = _hints.foreground_nudge()
     assert "--detach" in line
-    assert "bakar wait <run_id> --timeout 10800" in line
+    assert "bakar wait <run_id> --timeout 18000" in line
 
 
 def test_after_finish_by_rc() -> None:
@@ -73,7 +73,7 @@ def test_after_finish_by_rc() -> None:
 
 def test_after_detach_with_run_id() -> None:
     text = "\n".join(_hints.after_detach("h", "r1"))
-    assert "bakar wait h --timeout 10800" in text
+    assert "bakar wait h --timeout 18000" in text
     assert "bakar status h --json" in text
     assert "bakar stop <kas.yml> --run r1" in text
     assert "--on" not in text
@@ -87,7 +87,7 @@ def test_after_detach_without_run_id() -> None:
 
 def test_after_detach_with_on_drops_run_from_stop() -> None:
     text = "\n".join(_hints.after_detach("h", "r1", on="pc3"))
-    assert "bakar wait h --timeout 10800 --on pc3" in text
+    assert "bakar wait h --timeout 18000 --on pc3" in text
     assert "bakar status h --json --on pc3" in text
     assert "bakar stop --on pc3" in text
     assert "--run" not in text
@@ -97,7 +97,7 @@ def test_after_detach_with_on_drops_run_from_stop() -> None:
 def test_after_detach_wait_line_says_background(on: str | None) -> None:
     lines = _hints.after_detach("R", "r1", on=on)
     wait = next(line for line in lines if line.startswith("hint: wait:"))
-    expected = "bakar wait R --timeout 10800" + (f" --on {on}" if on else "")
+    expected = "bakar wait R --timeout 18000" + (f" --on {on}" if on else "")
     assert expected in wait
     assert "background" in wait
     assert "124" in wait

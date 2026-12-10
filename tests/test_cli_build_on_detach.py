@@ -134,7 +134,7 @@ def test_meta_avocado_dispatch_carries_detach_and_hints(
     flags = avocado[0][0][2]
     assert flags.detach is True
     hints = list(flags.hint_lines("bakar-dispatch-x", "20260101-000000-abcdef", ON))
-    assert hints[0].startswith("hint: wait: `bakar wait bakar-dispatch-x --timeout 10800 --on pc2`")
+    assert hints[0].startswith("hint: wait: `bakar wait bakar-dispatch-x --timeout 18000 --on pc2`")
     assert "background" in hints[0]
     assert "124" in hints[0]
     assert hints[1:] == [
@@ -182,7 +182,7 @@ def test_generic_dispatch_flags_carry_detach(  # noqa: PLR0913
     flags = mirror[0][0][2]
     assert flags.detach is expected
     wait_line = next(iter(flags.hint_lines("u", None, ON)))
-    assert wait_line.startswith("hint: wait: `bakar wait u --timeout 10800 --on pc2`")
+    assert wait_line.startswith("hint: wait: `bakar wait u --timeout 18000 --on pc2`")
     assert "background" in wait_line
     assert "124" in wait_line
     assert no_local_unit == []
