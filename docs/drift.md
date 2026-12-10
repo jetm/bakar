@@ -94,8 +94,27 @@ With `--json`, output is a JSON array. Each object contains:
 - `1`: drift detected - at least one source has advanced past its pin
 - `2`: the family could not be resolved, or the pin input (manifest/lockfile) is missing for the resolved family
 
+## Running on a build host
+
+```bash
+bakar drift meta-avocado/kas/machine/qemux86-64.yml --on build-host
+```
+
+`--on HOST` reports the drift of the release workspace on `HOST` instead of the local one. Only a meta-avocado kas file is accepted: the pins come from that file here, and the workspace is the one the release maps to on the host.
+
+It is a probe and nothing else. bakar runs read-only git queries in the host's clones over ssh, so bakar does not need to be installed there, and nothing is delivered, written or fetched on the host. The report matches the local one, including the commit distance per row (`+N`, `-N` or `?`). The table goes to stderr and `--json` goes to stdout.
+
+| Exit | Meaning |
+|------|---------|
+| `0` | Every source is on its pin |
+| `1` | At least one source is not on its pin |
+| `2` | A refusal or an unreachable host |
+
+The refusals, each printed before anything is sent: no kas file, `--manifest` together with a kas file, `-w` (the release maps to the workspace on the host, so a named one would be ignored), and a host name that starts with `-`. See [remote-queries.md](remote-queries.md) for the commands that take `--on`.
+
 ## See also
 
+- [remote-queries.md](remote-queries.md) - which commands take `--on HOST`
 - [diff.md](diff.md) - compare two manifest or kas config versions directly
 - [lock.md](lock.md) - pin current SHAs to a lockfile
 - [layers.md](layers.md) - inspect current layer SHAs without comparing to a pin
