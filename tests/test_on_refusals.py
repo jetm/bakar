@@ -60,14 +60,43 @@ def test_group_subcommand_is_keyed_by_the_top_level_name(
     assert "hashserv stays local" in out.out + out.err
 
 
-def test_deferred_command_says_not_supported_yet(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(sys, "argv", ["bakar", "graph", "kas.yml", "--on", "pc2"])
-    rc = bakar.cli.main()
+def _deferred_commands() -> list[str]:
+    return sorted(name for name, reason in ON_REFUSALS.items() if reason == NOT_SUPPORTED_YET)
+
+
+_DEFERRED_PARAMS = _deferred_commands() or [
+    pytest.param("", marks=pytest.mark.skip(reason="no command carries the deferred wording"))
+]
+
+
+def _assert_deferred_wording(command: str, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch_argv = ["bakar", command, "--on", "pc2"]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sys, "argv", monkeypatch_argv)
+        rc = bakar.cli.main()
     out = capsys.readouterr()
     assert rc == 2
     assert NOT_SUPPORTED_YET in out.out + out.err
+
+
+@pytest.mark.parametrize("command", _DEFERRED_PARAMS)
+def test_deferred_command_says_not_supported_yet(command: str, capsys: pytest.CaptureFixture[str]) -> None:
+    _assert_deferred_wording(command, capsys)
+
+
+def test_deferred_wording_test_survives_removing_an_entry(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = _deferred_commands()
+    if len(before) < 2:
+        pytest.skip("needs at least two deferred commands to remove one and still assert")
+    removed = before[0]
+    monkeypatch.delitem(ON_REFUSALS, removed)
+    after = _deferred_commands()
+    assert removed not in after
+    assert after == before[1:]
+    for command in after:
+        _assert_deferred_wording(command, capsys)
 
 
 def test_other_unknown_option_keeps_clicks_message(
