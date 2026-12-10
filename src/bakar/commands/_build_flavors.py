@@ -23,6 +23,7 @@ import bakar.commands._app as _state
 from bakar.bsp_detect import machine_from_yaml
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
+from bakar.commands._feed_ready_build import verify_narrowing
 from bakar.commands._helpers import (
     _clean_build_dir,
     _combine_overlays_with_tuning,
@@ -45,11 +46,13 @@ from bakar.commands._helpers import (
 # so the guard deferred nothing.
 from bakar.commands._post_build import _CveRequest, _FeedRequest, _SbomRequest
 from bakar.config import DEFAULT_CONTAINER_IMAGE, BSPSpec, ResolveRequest, compose_preset_output_path
+from bakar.feed_ready import FeedSelection
 from bakar.kas import translate_bbsetup_config, write_bbsetup_yaml
 from bakar.preset_config import load_presets
 from bakar.steps import bitbake_override as step_override
 from bakar.steps import kas_build as step_kas
 from bakar.steps import qcom_build as step_qcom_build
+from bakar.steps.kas_build import KasBuildContext
 from bakar.workspace import detect
 
 if TYPE_CHECKING:
@@ -233,6 +236,8 @@ class _BuildCtx:
     # its prerequisite is checked before the build, so the check has already run
     # by the time this is assembled.
     sbom: _SbomRequest | None = None
+    # The recipes a feed-ready build waits on, or None for an ordinary build.
+    feed_selection: FeedSelection | None = None
 
 
 def _run_byo_build(
@@ -257,6 +262,15 @@ def _run_byo_build(
             log.step_skip("bitbake_override", reason="generic mode")
         else:
             step_override.apply(cfg, log)
+
+    # After step_override.apply (above) so the probe sees the same recipes the build
+    # will, and before run_build so a refusal never starts a build.
+    if ctx.feed_selection is not None and not ctx.dry_run:
+        probe_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, ctx.overlay_source, extra_overlays=ctx.extra_overlays)
+        narrowing = verify_narrowing(probe_ctx, ctx.feed_selection)
+        if narrowing.refusal is not None:
+            console.print(f"[red]feed-ready:[/] {narrowing.refusal}")
+            raise typer.Exit(code=1)
 
     kas_ctx = _make_kas_ctx(cfg, log, ctx.overlay_source, ctx)
     rc = step_kas.run_build(

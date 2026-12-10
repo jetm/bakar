@@ -1,0 +1,79 @@
+"""``_run_byo_build`` proves the feed-ready narrowing before it starts kas."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock, patch
+
+import pytest
+import typer
+
+from bakar.commands import _build_flavors as flavors
+from bakar.commands._feed_ready_build import NarrowingResult
+from bakar.feed_ready import select
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = pytest.mark.unit
+
+
+def _ctx(tmp_path: Path, *, selection, dry_run: bool = False) -> flavors._BuildCtx:
+    return flavors._BuildCtx(
+        overlay_source=tmp_path / "overlay.yml",
+        extra_overlays=[tmp_path / "feed-ready.yml"],
+        bsp=None,
+        family="generic",
+        effective_show_layers=False,
+        dry_run=dry_run,
+        keep_going=False,
+        skip_sync=False,
+        feed_selection=selection,
+    )
+
+
+def _run(tmp_path: Path, ctx, narrowing: NarrowingResult):
+    cfg = SimpleNamespace(kas_yaml=tmp_path / "m.yml", machine="m")
+    with (
+        patch.object(flavors, "_run_doctor_gate"),
+        patch.object(flavors, "_make_kas_ctx", return_value=MagicMock()),
+        patch.object(flavors, "_finish_build"),
+        patch.object(flavors, "verify_narrowing", return_value=narrowing) as probe,
+        patch.object(flavors.step_kas, "run_build", return_value=0) as run_build,
+    ):
+        try:
+            flavors._run_byo_build(cfg, MagicMock(), ctx)
+            exit_code = None
+        except typer.Exit as exc:
+            exit_code = exc.exit_code
+    return probe, run_build, exit_code
+
+
+def test_refusal_exits_one_without_building(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, selection=select(["curl"]))
+    probe, run_build, code = _run(tmp_path, ctx, NarrowingResult("nope", None))
+    assert code == 1
+    probe.assert_called_once()
+    run_build.assert_not_called()
+
+
+def test_pass_keeps_overlays_and_builds(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, selection=select(["curl"]))
+    probe, run_build, code = _run(tmp_path, ctx, NarrowingResult(None, "scarthgap"))
+    assert code is None
+    assert probe.call_args.args[0].extra_overlays == ctx.extra_overlays
+    assert run_build.call_args.kwargs["extra_overlays"] == ctx.extra_overlays
+
+
+def test_dry_run_never_probes(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, selection=select(["curl"]), dry_run=True)
+    probe, run_build, _ = _run(tmp_path, ctx, NarrowingResult("nope", None))
+    probe.assert_not_called()
+    run_build.assert_called_once()
+
+
+def test_no_selection_never_probes(tmp_path: Path) -> None:
+    probe, run_build, _ = _run(tmp_path, _ctx(tmp_path, selection=None), NarrowingResult("nope", None))
+    probe.assert_not_called()
+    run_build.assert_called_once()
