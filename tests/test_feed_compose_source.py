@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import os
+import shutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -197,6 +198,48 @@ def test_symlinked_intermediate_directory_raises_instead_of_dropping_its_reposit
     (channel / "target").symlink_to(elsewhere)
     with pytest.raises(ComposeError, match="symlink"):
         read_source(channel)
+
+
+def _channel_with_symlinked_machine(tmp_path: Path, linked: str) -> Path:
+    elsewhere = tmp_path / "elsewhere"
+    write_repo(elsewhere, "r", [Pkg(name="out")])
+    channel = tmp_path / "channel"
+    write_repo(channel, "sdk/all", [Pkg(name="in")])
+    write_repo(channel, "target/m1", [Pkg(name="one")])
+    write_repo(channel, "target/m2", [Pkg(name="two")])
+    shutil.rmtree(channel / "target" / linked)
+    (channel / "target" / linked).symlink_to(elsewhere / "r")
+    return channel
+
+
+def test_targeted_compose_ignores_a_symlink_outside_its_machines(tmp_path: Path) -> None:
+    channel = _channel_with_symlinked_machine(tmp_path, "m2")
+    assert {p.name for p in read_source(channel, ["m1"])} == {"in", "one"}
+
+
+def test_targeted_compose_still_refuses_a_symlink_on_its_own_machine(tmp_path: Path) -> None:
+    channel = _channel_with_symlinked_machine(tmp_path, "m1")
+    with pytest.raises(ComposeError, match="symlink"):
+        read_source(channel, ["m1"])
+
+
+def test_untargeted_compose_refuses_any_symlinked_directory(tmp_path: Path) -> None:
+    channel = _channel_with_symlinked_machine(tmp_path, "m2")
+    with pytest.raises(ComposeError, match="symlink"):
+        read_source(channel)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can list any directory")
+def test_targeted_compose_ignores_an_unlistable_directory_outside_its_machines(tmp_path: Path) -> None:
+    write_repo(tmp_path, "sdk/all", [Pkg(name="a")])
+    write_repo(tmp_path, "target/m1", [Pkg(name="b")])
+    write_repo(tmp_path, "target/m2", [Pkg(name="c")])
+    locked = tmp_path / "target" / "m2"
+    locked.chmod(0)
+    try:
+        assert {p.name for p in read_source(tmp_path, ["m1"])} == {"a", "b"}
+    finally:
+        locked.chmod(0o755)
 
 
 _COMMON = "http://linux.duke.edu/metadata/common"

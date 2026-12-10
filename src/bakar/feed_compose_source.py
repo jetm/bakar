@@ -155,18 +155,24 @@ def _read_file(path: Path, *, label: str) -> bytes:
         except OSError as exc:
             raise ComposeError(f"{label}: cannot read {path}: {exc.strerror or exc}") from None
 
-
-def _find_repositories(channel_dir: Path) -> list[Path]:
+def _find_repositories(channel_dir: Path, wanted: frozenset[str] | None = None) -> list[Path]:
     """Return every repository directory under ``channel_dir``, sorted, never following links.
 
     A directory that cannot be listed and a symlinked directory are errors, not
     gaps: ``os.walk`` would skip either without a word, and every repository
     below it would vanish from the source, letting a lower-priority source or
-    the public feed supply those names instead.
+    the public feed supply those names instead. With ``wanted`` the walk is
+    pruned to those repositories (and the directories leading to them) before
+    either check, so a directory the compose never reads cannot abort it.
     """
 
     def unreadable(exc: OSError) -> None:
         raise ComposeError(f"cannot list {exc.filename}: {exc.strerror or exc}")
+
+    def in_scope(rel: str) -> bool:
+        if wanted is None:
+            return True
+        return any(rel == w or w.startswith(rel + "/") or rel.startswith(w + "/") for w in wanted)
 
     repos: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(channel_dir, onerror=unreadable):
@@ -176,6 +182,8 @@ def _find_repositories(channel_dir: Path) -> list[Path]:
             if name in (_POOL, _SNAPSHOTS) or name.startswith("."):
                 continue
             child = here / name
+            if not in_scope(child.relative_to(channel_dir).as_posix()):
+                continue
             if _is_link(child):
                 raise ComposeError(f"{child} is a symlink; refusing to follow it")
             kept.append(name)
@@ -259,7 +267,7 @@ def read_source(channel_dir: Path, machines: Iterable[str] = ()) -> list[SourceP
     wanted = _wanted(machines) if (machines := tuple(machines)) else None
     found: dict[tuple[str, str, str, str, str], SourcePackage] = {}
     repos = 0
-    for repo_dir in _find_repositories(channel_dir):
+    for repo_dir in _find_repositories(channel_dir, wanted):
         repo = PurePosixPath(*repo_dir.relative_to(channel_dir).parts).as_posix()
         if repo == ".":
             raise ComposeError(f"{channel_dir} holds repository metadata at its root; expected repositories below it")
