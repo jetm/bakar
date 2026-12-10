@@ -33,6 +33,10 @@ from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href, conf
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+
+    # Type-only, never executed at runtime: parsing goes through defusedxml above,
+    # which does not re-export the Element class the parsed elements are instances of.
+    # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
     from xml.etree.ElementTree import Element
 
 _COMMON_NS = "http://linux.duke.edu/metadata/common"
