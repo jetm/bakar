@@ -130,6 +130,9 @@ class RunLogger:
     # shared module-level Console. Plain mode supplies a no-color one so all run output
     # (status lines, out-of-Live summary/hint lines, layer tables) is ANSI-free.
     render_console: Console | None = None
+    # Recorded in ``run_end`` when the block ends without raising, so a caller that
+    # returns a failure instead of raising still ends the run failed.
+    exit_status: int = 0
     _logger: logging.Logger = field(init=False, repr=False)
 
     @property
@@ -217,7 +220,7 @@ class RunLogger:
         if exc is not None:
             self._emit("run_error", error=str(exc), error_type=exc_type.__name__, exit_code=_exit_code_for(exc))
         else:
-            self._emit("run_end", exit_code=0)
+            self._emit("run_end", exit_code=self.exit_status)
         if self._events_fh is not None:
             self._events_fh.close()
         for h in list(self._logger.handlers):

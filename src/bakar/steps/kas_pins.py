@@ -64,8 +64,9 @@ def _include_targets(path: Path, checkout: Path) -> tuple[list[Path], list[str]]
     """Return the include files ``path`` names inside ``checkout`` and the foreign repos it names."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except OSError, yaml.YAMLError:
-        # kas reads the same file and reports the problem in its own words.
+    except OSError, UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError:
+        # kas reads the same file and reports the problem in its own words. ValueError is what
+        # yaml.safe_load raises for a scalar that looks like a date but is not one (2026-02-30).
         return [], []
     header = data.get("header") if isinstance(data, dict) else None
     includes = header.get("includes") if isinstance(header, dict) else None
@@ -89,21 +90,45 @@ def _include_targets(path: Path, checkout: Path) -> tuple[list[Path], list[str]]
     return files, foreign
 
 
-def _foreign_include_repos(kas_yaml: Path, checkout: Path) -> list[str]:
-    """Return every repository other than the checkout that ``kas_yaml``'s includes need."""
-    checkout = checkout.resolve()
+def _walk_includes(roots: Sequence[Path], checkout: Path) -> tuple[list[Path], list[str]]:
+    """Walk the includes of ``roots``; return every visited path (roots first) and the foreign repos named."""
+    order: list[Path] = []
     seen: set[Path] = set()
     foreign: list[str] = []
-    pending = [kas_yaml.resolve()]
+    pending = [r.resolve() for r in reversed(roots)]
     while pending:
         path = pending.pop()
         if path in seen:
             continue
         seen.add(path)
+        order.append(path)
         files, repos = _include_targets(path, checkout)
         foreign += [r for r in repos if r not in foreign]
         pending += reversed(files)
-    return foreign
+    return order, foreign
+
+
+def _foreign_include_repos(kas_yaml: Path, checkout: Path) -> list[str]:
+    """Return every repository other than the checkout that ``kas_yaml``'s includes need."""
+    return _walk_includes([kas_yaml], checkout.resolve())[1]
+
+
+def included_kas_files(kas_files: Sequence[Path], checkout: Path) -> list[Path]:
+    """Return the resolved ``kas_files`` and every file they include transitively, with lock siblings.
+
+    A ``<stem>.lock<suffix>`` file beside an existing file is added when it exists. Foreign-repository
+    entries and files that do not exist are skipped.
+    """
+    visited, _foreign = _walk_includes(kas_files, checkout.resolve())
+    result: list[Path] = []
+    for path in visited:
+        if not path.is_file():
+            continue
+        result.append(path)
+        lock = path.with_name(f"{path.stem}.lock{path.suffix}")
+        if lock.is_file():
+            result.append(lock)
+    return result
 
 
 def _missing_repos(stderr: str) -> str:

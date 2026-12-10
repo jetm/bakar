@@ -31,12 +31,14 @@ from bakar.commands._feed_refresh import (
     RefreshResult,
     check_no_mirror_markers,
     check_stage_root,
+    check_typed_pair,
     publish_delta,
     refresh_lock,
     resolve_publish_pair,
     rpm_files,
     split_multiconfig,
 )
+from bakar.feed_consolidate import publish_pair_refusal
 from bakar.feed_describe import LayerCommit
 from bakar.feed_pins import (
     DELIVERED_REPO,
@@ -91,18 +93,22 @@ def _has_package_file(desc: BuildDescription, entry: RecipeEntry) -> bool:
 
 
 def _resolve_pair(desc: BuildDescription, release: str | None, channel: str | None) -> tuple[str, str, tuple[str, ...]]:
-    # Raises with its own "previous delta is untouched" text on a release mismatch.
+    # A malformed typed value is judged first, so it is not reported as a missing or differing option.
+    try:
+        check_typed_pair(release, channel)
+    except RefreshFailedError as exc:
+        # The local wording ends "nothing was built"; on this path the build ran earlier, on the host.
+        raise _refuse(str(exc).removesuffix("; nothing was built")) from exc
+    refusal = publish_pair_refusal(desc.release or None, desc.channel or None, release, channel)
+    if refusal is not None:
+        raise _refuse(refusal)
     pair_release, pair_channel, warnings = resolve_publish_pair(
         desc.release or None, desc.channel or None, release, channel
     )
     pair = (pair_release, pair_channel)
-    if not pair[0] and not pair[1]:
-        raise _refuse("the build declares no release and channel; request one with --release and --channel")
     for kind, value in zip(("release", "channel"), pair, strict=True):
-        if not value:
-            raise _refuse(f"the build declares no {kind}; request one with --{kind}")
         # The host's document is untrusted and these values name directories under the delta root.
-        if value in (".", "..") or any(ch in value for ch in "/\\\0"):
+        if value in (".", "..") or any(ch in (value or "") for ch in "/\\\0"):
             raise _refuse(f"{kind} {value!r} is not a single directory name")
     return pair_release or "", pair_channel or "", warnings
 

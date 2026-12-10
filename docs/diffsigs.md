@@ -5,7 +5,7 @@ Show why a task missed sstate and rebuilt by comparing the current and prior tas
 ## Synopsis
 
 ```text
-bakar diffsigs <recipe> <task> [OPTIONS]
+bakar diffsigs RECIPE TASK [KAS_YAML] [OPTIONS]
 ```
 
 ## How it works
@@ -39,6 +39,7 @@ Run `bakar build` for the workspace first, then re-run `diffsigs` after a subseq
 | `--machine` | `-m` | Override the target machine |
 | `--raw` | | Print the full unprocessed `bitbake-diffsigs` output (including kas startup lines) instead of the structured summary |
 | `--workspace` | `-w` | Workspace root override |
+| `--on` | | Run the diff on this host over ssh against a delivered snapshot of your kas files. Needs `KAS_YAML`. See [Running on a build host](#running-on-a-build-host) |
 
 ## Examples
 
@@ -80,11 +81,49 @@ With `--raw`, the full unprocessed `bitbake-diffsigs` output is printed instead
 (`basehash changed from ... to ...`, `Variable X changed:` with old/new values),
 including the kas startup lines.
 
+## Running on a build host
+
+`--on HOST` (an ssh alias or `user@ip`) runs the diff on a build host instead of
+locally. The host is reached with a delivered snapshot: bakar pushes your kas
+files and untracked overlays to the host, then runs `diffsigs` synchronously in
+the delivered worktree under the host's shared build lock. The host's stdout
+arrives on your stdout and its stderr on your stderr. The kas file is required:
+
+```bash
+bakar diffsigs busybox do_compile meta-avocado/kas/machine/qemux86-64.yml --on pc2
+```
+
+- **Needs sigdata on the host.** The comparison reads the sigdata of an earlier
+  build of the same checkout on the host. Without one, the host run fails with
+  the "Required sigdata ... does not exist" message and a non-zero status; run a
+  build there first.
+- **Bounds.** The capture is bounded at 900 s; a diff that runs longer, or an
+  ssh failure, ends the command. When the bound is hit only the local ssh client
+  is stopped: the host command may keep running and keep holding the shared build
+  lock until it ends.
+- **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
+  the host. A refusal while delivering the snapshot (for example untracked key material, the
+  untracked-size cap, a failed workspace check, blocked pins) exits 1 and names
+  its reason. Otherwise the exit status is the host command's own, passed through
+  unchanged. A missing bakar on the host, or one with a different base version,
+  is a failed preflight (exit 2); a build of the same version with a different
+  content hash prints a warning and continues.
+- **Refusals (exit 2).** `-w` with `--on`, no `KAS_YAML` (the message shows
+  `bakar diffsigs RECIPE TASK KAS --on HOST`), a kas file that does not exist,
+  and a kas file that is not a meta-avocado machine file are refused.
+- **Side effects on the host.** Each snapshot leaves a ref
+  `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
+  dispatch, and nothing else. A refusal that happens after the push still leaves
+  the pushed ref.
+- **Limit.** The new signatures come from the snapshot you deliver, so they
+  reflect your local kas files; the reference signatures come from the host's
+  earlier build.
+
 ## Notes
 
 - Both steps run inside kas-container - a synced workspace and a working container image are required.
 - The `printdiff` step may take several minutes for complex recipes because bitbake parses the full recipe environment before computing signatures.
-- Run logs for both steps are written to `<bsp_root>/build/runs/<YYYYMMDD-HHMMSS-PID>/` as `diffsigs-printdiff.log` and `diffsigs-render.log`. Use `bakar log` to inspect them.
+- A local run writes its two step logs (`diffsigs-printdiff.log`, `diffsigs-render.log`) to a temporary directory that is removed on exit, so `diffsigs` creates no `runs/<timestamp>` directory for `report` or `triage` to surface.
 - `diffsigs` is read-only with respect to deploy artifacts and sstate. The `.sigdata` stamps written by the `printdiff` step are normal bitbake build state, not mutations of existing build outputs.
 
 ## See also

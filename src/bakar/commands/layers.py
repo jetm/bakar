@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+import sys
+import tempfile
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -18,6 +21,7 @@ from bakar.commands._helpers import (
     _overlay_for,
     _print_layer_hashes,
     _resolve_workspace,
+    failed_capture_tail,
     resolve_global_config,
 )
 from bakar.config import BSPSpec, ResolveRequest
@@ -133,6 +137,14 @@ def layers_inspect(
         bool,
         typer.Option("--json", help="Emit JSON instead of human-readable text"),
     ] = False,
+    on: Annotated[
+        str | None,
+        typer.Option(
+            "--on",
+            help="Run this on a host (ssh alias or user@ip) in the release workspace the kas file "
+            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
+        ),
+    ] = None,
 ) -> None:
     """Print a per-layer report: name, path, priority, compat releases, version.
 
@@ -143,10 +155,11 @@ def layers_inspect(
 
     Container-backed: requires a synced workspace.
     """
+    if on is not None:
+        _layers_on(on, kas_yaml, workspace, "bakar layers inspect KAS --on HOST")
     _family, bsp, _ws, cfg = _common_options(kas_yaml, manifest, workspace)
 
     overlay_source = _overlay_for(bsp)
-    cfg.runs_dir.mkdir(parents=True, exist_ok=True)
 
     # Build the per-layer data from local layer.conf files
     # bblayers.conf lists paths like /work/sources/<repo>/meta-<layer>
@@ -176,19 +189,22 @@ def layers_inspect(
         layer_records.append(record)
 
     # Run bitbake-layers show-layers inside the container for authoritative data
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
+    # inspect is not a build: an ephemeral run dir (capture file included) keeps it
+    # from leaving a run entry that `report`/`triage` would surface.
+    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
         kas_ctx = KasBuildContext(
             cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning([], cfg)
         )
-        capture_path = cfg.runs_dir / "layers_inspect.txt"
+        capture_path = Path(runs_tmp) / "layers_inspect.txt"
         rc = step_kas.run_shell_capture(
             kas_ctx,
             "bitbake-layers show-layers",
             step_kas.ShellCapture(stdout_path=capture_path, step="layers_inspect"),
         )
-
-    if rc == 0 and capture_path.is_file():
-        _merge_show_layers(capture_path.read_text(), layer_records)
+        if rc == 0 and capture_path.is_file():
+            _merge_show_layers(capture_path.read_text(), layer_records)
+        elif rc != 0:
+            _echo_failed_capture("bitbake-layers show-layers", rc, capture_path)
 
     # distro_codename is intentionally "" here: inspect runs without a container
     # call so DISTRO_CODENAME is not available. _check_compat_mismatch returns []
@@ -261,6 +277,14 @@ def layers_status(
         bool,
         typer.Option("--json", help="Emit JSON instead of human-readable text"),
     ] = False,
+    on: Annotated[
+        str | None,
+        typer.Option(
+            "--on",
+            help="Run this on a host (ssh alias or user@ip) in the release workspace the kas file "
+            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
+        ),
+    ] = None,
 ) -> None:
     """Print a project-level build summary.
 
@@ -270,21 +294,23 @@ def layers_status(
 
     Container-backed: requires a synced workspace.
     """
+    if on is not None:
+        _layers_on(on, kas_yaml, workspace, "bakar layers status KAS --on HOST")
     _family, bsp, _ws, cfg = _common_options(kas_yaml, manifest, workspace)
 
     overlay_source = _overlay_for(bsp)
-    cfg.runs_dir.mkdir(parents=True, exist_ok=True)
 
     var_values: dict[str, str] = {}
 
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
+    # status is not a build: ephemeral run dir, capture file included.
+    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
         kas_ctx = KasBuildContext(
             cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning([], cfg)
         )
         # bitbake -e dumps every variable at once, so one container invocation
         # replaces the eight per-var bitbake-getvar calls (getvar takes exactly
         # one positional). Same values: getvar is a subset of the -e dump.
-        capture_path = cfg.runs_dir / "layers_status_env.txt"
+        capture_path = Path(runs_tmp) / "layers_status_env.txt"
         rc = step_kas.run_shell_capture(
             kas_ctx,
             "bitbake -e",
@@ -294,6 +320,8 @@ def layers_status(
             var_values = {
                 var: value for var, value in parse_env_vars(capture_path.read_text(), _STATUS_VARS).items() if value
             }
+        elif rc != 0:
+            _echo_failed_capture("bitbake -e", rc, capture_path)
 
     if output_json:
         summary = _build_status_summary(var_values)
@@ -306,6 +334,27 @@ def layers_status(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _layers_on(host: str, kas_yaml: Path | None, workspace: Path | None, usage: str) -> NoReturn:
+    """Run the subcommand on ``host`` and exit with its status; refusals exit 2 before anything is sent."""
+    from bakar.commands._query_on import refuse_query_on, run_delivered_query
+
+    refusal = refuse_query_on(host, kas_yaml, workspace, usage)
+    if refusal is not None:
+        console.print(f"[red]{escape(refusal)}[/]")
+        raise typer.Exit(code=2)
+    assert kas_yaml is not None  # refuse_query_on returns a refusal for None
+    raise typer.Exit(code=run_delivered_query(host, kas_yaml, sys.argv[1:]))
+
+
+def _echo_failed_capture(command: str, rc: int, capture_path: Path) -> None:
+    """Say why a capture failed; its file is removed with the ephemeral run directory."""
+    console.print(f"[red]{command} failed (exit {rc}).[/]")
+    text = capture_path.read_text(errors="replace") if capture_path.is_file() else ""
+    if text.strip():
+        # The error sits at the end; a failed `bitbake -e` can have dumped the whole environment first.
+        console.print(failed_capture_tail(text), markup=False, highlight=False)
 
 
 def _detect_provides(layer_path: Path) -> str:

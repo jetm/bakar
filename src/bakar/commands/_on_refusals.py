@@ -9,8 +9,6 @@ nor an entry here.
 
 from __future__ import annotations
 
-NOT_SUPPORTED_YET = "not supported yet"
-
 _DELETES_OR_RUNS_ANY = "it deletes data or runs arbitrary commands, which remote dispatch refuses by design"
 _LOCAL_FILES = "it acts on local files or on the machine it runs on"
 
@@ -41,14 +39,11 @@ ON_REFUSALS: dict[str, str] = {
     "sched-triage": _LOCAL_FILES,
     "hashserv": _LOCAL_FILES,
     "prserv": _LOCAL_FILES,
-    "inspect": NOT_SUPPORTED_YET,
-    "diffsigs": NOT_SUPPORTED_YET,
-    "graph": NOT_SUPPORTED_YET,
-    "dump": NOT_SUPPORTED_YET,
-    "prefetch": NOT_SUPPORTED_YET,
-    "layers": NOT_SUPPORTED_YET,
-    "show": NOT_SUPPORTED_YET,
-    "doctor": NOT_SUPPORTED_YET,
+    "prefetch": "it downloads into the host's shared download directory and can run longer than a query's bound",
+    "doctor": "it checks and repairs the machine it runs on, and its exit status 2 already means a blocking check",
+    "layers": (
+        "the bare form reads this machine's layers; use `layers inspect KAS --on HOST` or `layers status KAS --on HOST`"
+    ),
 }
 
 
@@ -57,6 +52,4 @@ def on_refusal_message(command: str) -> str | None:
     reason = ON_REFUSALS.get(command)
     if reason is None:
         return None
-    if reason == NOT_SUPPORTED_YET:
-        return f"{command} does not take --on: {reason}"
     return f"{command} stays local: {reason}"

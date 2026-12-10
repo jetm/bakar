@@ -415,6 +415,24 @@ class _Delivered:
     root: Path
     name: str
     commit: str
+    # Untracked kas files the stack does not include, left out of the snapshot (meta-avocado only).
+    held_back: list[str]
+
+
+def _held_back_kas(request: AvocadoDispatchRequest, remote_kas: str) -> tuple[list[str], list[str]]:
+    """Return ``(held_back, untracked)`` for a meta-avocado delivery; both empty for a layer delivery.
+
+    The stack is the colon-joined segments of ``remote_kas`` (already relative to
+    the checkout) and what they include. An untracked kas file outside it is held
+    back, so a stray file in the working tree does not reach the host.
+    """
+    if request.checkout_label == _LAYER_LABEL:
+        return [], []
+    checkout = request.checkout
+    untracked = layer_delivery.snapshot_untracked_paths(checkout)
+    stack = [checkout / segment for segment in remote_kas.split(":")]
+    included = kas_pins.included_kas_files(stack, checkout)
+    return layer_delivery.held_back_kas_files(checkout, untracked, included), untracked
 
 
 def _deliver(
@@ -468,9 +486,11 @@ def _deliver(
         remote_repo = _remote_repo(target, workspace)
         if target.forward_workspace:
             remote_argv = with_workspace_option(remote_argv, workspace)
+        held_back, listing = _held_back_kas(request, remote_kas)
+        hold = {"held_back": held_back} if request.checkout_label != _LAYER_LABEL else {}
         if flags.dry_run:
             # Same refusal checks as snapshot_commit, but no git object is written.
-            preview = layer_delivery.snapshot_preview(checkout, cap_mb=cap_mb)
+            preview = layer_delivery.snapshot_preview(checkout, cap_mb=cap_mb, **hold)
             commit, snapshot, untracked = preview.head, preview.dirty, preview.untracked
             ref_name = (
                 f"refs/bakar/{name}/<snapshot of HEAD {commit[:12]}, computed at dispatch>"
@@ -478,8 +498,14 @@ def _deliver(
                 else f"refs/bakar/{name}/{commit[:12]}"
             )
         else:
-            commit, snapshot = layer_delivery.snapshot_commit(checkout, cap_mb=cap_mb)
-            untracked = layer_delivery.snapshot_untracked_paths(checkout) if snapshot else []
+            commit, snapshot = layer_delivery.snapshot_commit(checkout, cap_mb=cap_mb, **hold)
+            if not snapshot:
+                untracked = []
+            elif hold:
+                held = set(held_back)
+                untracked = [path for path in listing if path not in held]
+            else:
+                untracked = layer_delivery.snapshot_untracked_paths(checkout)
             ref_name = f"refs/bakar/{name}/{commit[:12]}"
     except ReleaseRoutingError as exc:
         console.print(f"[red]cannot dispatch:[/] {exc}")
@@ -520,6 +546,12 @@ def _deliver(
                 console.print(f"    {path}", markup=False)
             if len(untracked) > _PLAN_UNTRACKED_SHOWN:
                 console.print(f"    and {len(untracked) - _PLAN_UNTRACKED_SHOWN} more")
+        if held_back:
+            console.print("  untracked kas files the stack does not include, not delivered:")
+            for path in held_back[:_PLAN_UNTRACKED_SHOWN]:
+                console.print(f"    {path}", markup=False)
+            if len(held_back) > _PLAN_UNTRACKED_SHOWN:
+                console.print(f"    and {len(held_back) - _PLAN_UNTRACKED_SHOWN} more")
 
     if query:
         if not _query_preflight(host):
@@ -576,6 +608,15 @@ def _deliver(
             return 1
     if not query:
         show_plan([st for st in states if st.state == "side" and st.blocking is None])
+    elif held_back:
+        shown = ", ".join(held_back[:_PLAN_UNTRACKED_SHOWN])
+        more = len(held_back) - _PLAN_UNTRACKED_SHOWN
+        tail = f" and {more} more" if more > 0 else ""
+        console.print(
+            f"untracked kas files the stack does not include, not delivered: {shown}{tail}",
+            markup=False,
+            soft_wrap=True,
+        )
 
     if flags.dry_run:
         if states:
@@ -673,6 +714,7 @@ def _deliver(
         root=root,
         name=name,
         commit=commit,
+        held_back=held_back,
     )
 
 

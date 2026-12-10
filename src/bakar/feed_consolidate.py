@@ -140,6 +140,35 @@ def release_channel_of(codename: object) -> tuple[str | None, str | None]:
     return release, channel
 
 
+def publish_pair_refusal(
+    declared_release: str | None,
+    declared_channel: str | None,
+    typed_release: str | None,
+    typed_channel: str | None,
+) -> str | None:
+    """Return why a delta cannot be published under this pair, or ``None`` when it can.
+
+    The one rule shared by the local and the ``--from`` refresh. A typed release
+    that differs from a declared one is refused: repository metadata stays
+    separate per release. A half the build does not declare must be typed, and
+    each missing half is named. A differing typed channel is not refused.
+    """
+    if typed_release is not None and declared_release and typed_release != declared_release:
+        declared = f"{declared_release}/{declared_channel or '-'}"
+        return (
+            f"requested release {typed_release} but the build declares {declared}; "
+            "repository metadata stays separate per release"
+        )
+    release = typed_release if typed_release is not None else declared_release
+    channel = typed_channel if typed_channel is not None else declared_channel
+    if not release and not channel:
+        return "the build declares no release and channel; request one with --release and --channel"
+    for kind, value in (("release", release), ("channel", channel)):
+        if not value:
+            return f"the build declares no {kind}; request one with --{kind}"
+    return None
+
+
 def discover_trees(search_roots: list[Path]) -> list[DiscoveredTree]:
     """Return every distinct build tree under ``search_roots``, in path order.
 

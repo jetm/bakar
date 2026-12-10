@@ -1064,7 +1064,34 @@ def run_refresh(
         tmpdir = req.cfg.resolved_tmpdir
         deploy = feed_ops.deploy_dir(req.cfg)
         before = _rpm_snapshot(deploy)
-        result = build([feed_ready.TARGET], kas_yaml=str(req.kas_yaml), workspace=workspace, feed_selection=selection)
+
+        def pair_check(codename: str | None) -> str | None:
+            # Runs inside build_targets' open RunLogger, so check_no_live_build would refuse this very run.
+            # A build with no usable codename arrives as None: the rule then needs both options typed.
+            declared = feed_consolidate.release_channel_of(codename)
+            refusal = feed_consolidate.publish_pair_refusal(*declared, requested_release, requested_channel)
+            if refusal is not None:
+                return refusal
+            release = requested_release if requested_release is not None else declared[0]
+            channel = requested_channel if requested_channel is not None else declared[1]
+            if (release, channel) == (req.release, req.channel):
+                return None
+            assert release is not None and channel is not None  # publish_pair_refusal accepted the pair
+            try:
+                for root in (req.delta_root, req.work_root):
+                    check_stage_root(root, feed_root=req.feed_root, sync_stage_root=req.sync_stage_root)
+                    check_no_mirror_markers(feed.channel_root(root, release=release, channel=channel))
+            except (RefreshRefusedError, RefreshFailedError) as exc:
+                return str(exc)
+            return None
+
+        result = build(
+            [feed_ready.TARGET],
+            kas_yaml=str(req.kas_yaml),
+            workspace=workspace,
+            feed_selection=selection,
+            pair_check=pair_check,
+        )
         if result.refusal:
             raise RefreshFailedError(f"{result.refusal}; the previous delta is untouched")
         if result.exit_code != 0:
@@ -1097,12 +1124,12 @@ def run_refresh(
             ) from exc
         guarded = (req.release, req.channel)
         from_codename = feed_consolidate.release_channel_of(result.codename)
-        if not result.codename and requested_release is None and requested_channel is None:
-            # The build was feed-ready, so image test data may be left from an older full build; do not read it.
-            raise RefreshFailedError(
-                "the build recorded no usable DISTRO_CODENAME, so it names no release or channel; "
-                "pass --release or --channel; the previous delta is untouched"
-            )
+        if not result.codename:
+            # pair_check refused this before bitbake started; kept as a backstop for a builder that skips it. The
+            # build was feed-ready, so image test data may be left from an older full build; do not read it.
+            backstop = feed_consolidate.publish_pair_refusal(None, None, requested_release, requested_channel)
+            if backstop is not None:
+                raise RefreshFailedError(f"{backstop}; the previous delta is untouched")
         declared_release, declared_channel = (
             from_codename
             if from_codename[0] is not None or not result.codename

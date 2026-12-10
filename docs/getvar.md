@@ -249,15 +249,23 @@ as usual.
 bakar getvar IMAGE_INSTALL --on pc2 --json
 ```
 
+- **Held-back kas files.** The snapshot holds back untracked kas files the
+  named stack does not include; other untracked files still ride. bakar prints
+  `untracked kas files the stack does not include, not delivered: <paths>` (up
+  to 20 paths, then `and N more`) on stderr. To deliver a held-back file, name it
+  in the stack (colon-joined overlay); `.gitignore` or the checkout's exclude
+  file keeps any other file out. See [build](build.md#held-back-kas-files).
 - **Bounds.** The capture is bounded at 900 s; a query that runs longer, or an
   ssh failure, ends the command. When the bound is hit only the local ssh client
   is stopped: the host command may keep running and keep holding the shared build
   lock until it ends.
 - **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
-  the host. Otherwise the exit status is the host command's own, passed through
+  the host. A refusal while delivering the snapshot (for example untracked key material, the
+  untracked-size cap, a failed workspace check, blocked pins) exits 1 and names
+  its reason. Otherwise the exit status is the host command's own, passed through
   unchanged. A missing bakar on the host, or one with a different base version,
-  is a refusal (exit 2); a build of the same version with a different content
-  hash prints a warning and continues.
+  is a failed preflight (exit 2); a build of the same version with a different
+  content hash prints a warning and continues.
 - **Refusals (exit 2).** `-w` with `--on`, a kas file that does not exist, and a
   kas file that is not a meta-avocado machine file are refused.
 - **Side effects on the host.** Each snapshot leaves a ref

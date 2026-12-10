@@ -1381,27 +1381,57 @@ def test_probe_codename_wins_over_stale_testdata(world: World) -> None:
     assert world.run().release == "2027"
 
 
-@pytest.mark.parametrize("codename", [None, ""])
-def test_an_unusable_codename_is_refused_without_reading_testdata(world: World, codename: str | None) -> None:
+def test_an_unusable_codename_is_refused_before_bitbake_without_reading_testdata(world: World) -> None:
+    # parse_probe reports an unusable DISTRO_CODENAME as None, so None is what reaches pair_check.
     world.recipe("htop")
     _declare(world, "2025/stable")
-    world.codename = codename
+    world.codename = None
 
-    with pytest.raises(refresh.RefreshFailedError, match=r"--release or --channel.*previous delta is untouched"):
+    with pytest.raises(refresh.RefreshFailedError, match=r"--release and --channel.*previous delta is untouched"):
         world.run()
 
+    assert world.bitbake_runs == 0
     assert not world.req.delta_root.exists()
 
 
-@pytest.mark.parametrize("typed", [{"requested_release": "2027"}, {"requested_channel": "stable"}])
-def test_a_typed_value_satisfies_the_unusable_codename_refusal(world: World, typed: dict[str, str]) -> None:
+@pytest.mark.parametrize(
+    ("typed", "missing"),
+    [({"requested_release": "2027"}, "--channel"), ({"requested_channel": "stable"}, "--release")],
+)
+def test_one_typed_option_is_not_enough_for_an_unusable_codename(
+    world: World, typed: dict[str, str], missing: str
+) -> None:
     world.recipe("htop")
-    _declare(world, "2025/other")
+    _declare(world, "2025/other")  # leftover test data must not fill the missing half
     world.codename = None
 
-    result = world.run(**typed)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(refresh.RefreshFailedError, match=rf"request one with {missing}.*previous delta is untouched"):
+        world.run(**typed)  # ty: ignore[invalid-argument-type]
 
-    assert (result.release, result.channel) != ("2025", "other")
+    assert world.bitbake_runs == 0
+    assert not world.req.delta_root.exists()
+
+
+def test_both_typed_options_satisfy_an_unusable_codename(world: World) -> None:
+    world.recipe("htop")
+    world.codename = None
+
+    result = world.run(requested_release="2027", requested_channel="stable")
+
+    assert (result.release, result.channel) == ("2027", "stable")
+
+
+def test_the_post_build_backstop_refuses_when_a_builder_skips_pair_check(world: World) -> None:
+    # build_targets always calls pair_check; the backstop covers a builder that does not.
+    world.recipe("htop")
+
+    def skipping_builder(targets: list[str], **kw: Any) -> Any:
+        return SimpleNamespace(exit_code=0, run_id="run-1", codename=None, refusal=None)
+
+    with pytest.raises(refresh.RefreshFailedError, match=r"request one with --channel.*previous delta is untouched"):
+        refresh.run_refresh(world.req, builder=skipping_builder, requested_release="2027")
+
+    assert not world.req.delta_root.exists()
 
 
 def test_stale_testdata_does_not_block_a_build_for_a_newer_release(world: World) -> None:
@@ -1429,13 +1459,15 @@ def test_a_malformed_typed_pair_is_refused_before_the_build(
     assert world.build_calls == []
 
 
-def test_typed_release_differing_from_the_probe_codename_is_refused_after_the_build(world: World) -> None:
+def test_typed_release_differing_from_the_probe_codename_is_refused_before_bitbake(world: World) -> None:
     world.recipe("htop")
     world.codename = "2027/stable"
 
     with pytest.raises(refresh.RefreshFailedError, match="requested release 2026"):
         world.run(requested_release="2026")
 
+    assert world.build_calls == [["avocado-distro"]]
+    assert world.bitbake_runs == 0
     assert not world.req.delta_root.exists()
 
 
@@ -1456,27 +1488,32 @@ def test_typed_channel_publishes_with_a_warning_and_a_matching_delta_path(world:
 
 
 @pytest.mark.parametrize("which", ["delta_root", "work_root"])
-def test_changed_pair_reruns_the_mirror_guard(world: World, monkeypatch: pytest.MonkeyPatch, which: str) -> None:
+def test_changed_pair_reruns_the_mirror_guard(world: World, which: str) -> None:
     world.recipe("htop")
     world.codename = "2027/stable"
     root = getattr(world.req, which)
     chan = feed.channel_root(root, release="2027", channel="stable") / "target" / "qemux86-64"
     chan.mkdir(parents=True)
     (chan / feed.MIRROR_MARKER).write_text("{}")
-    real_guards = refresh.check_guards
-    guarded: list[tuple[Path, str, str]] = []
 
-    def recording_guards(**kw: Any) -> None:
-        guarded.append((kw["delta_stage_root"], kw["release"], kw["channel"]))
-        real_guards(**kw)
-
-    monkeypatch.setattr(refresh, "check_guards", recording_guards)
-
-    with pytest.raises(refresh.RefreshRefusedError, match="mirror"):
+    with pytest.raises(refresh.RefreshFailedError, match="mirror"):
         world.run()
 
-    # The swap-time guard would also refuse this marker, so pin the early re-run itself:
-    # it ran for the marked root of the new pair and refused before anything was published.
-    assert (root, "2027", "stable") in guarded
+    # The pair_check path refuses before bitbake starts, so a refused guard costs no build.
+    assert world.bitbake_runs == 0
     assert "sync" not in world.events
     assert (chan / feed.MIRROR_MARKER).is_file()
+
+
+def test_pair_check_does_not_run_the_live_build_guard(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.recipe("htop")
+    world.codename = "2027/stable"
+    calls: list[str] = []
+    real = refresh.check_no_live_build
+    monkeypatch.setattr(refresh, "check_no_live_build", lambda *a, **k: (calls.append("live"), real(*a, **k))[1])
+
+    world.during_build.append(lambda: calls.append("build"))
+    world.run()
+
+    # The guard runs before the build (once per root) and never from the pair check, which is inside it.
+    assert calls[:3] == ["live", "live", "build"]

@@ -250,10 +250,13 @@ build: the release codename the feed-ready build reports (its
 `--release` that differs from the declared one is refused, because repository
 metadata stays separate per release. A channel you typed that differs from the
 declared one is kept, with a warning that consumers must name this delta's path.
-A pair you left out is taken from the build. When the build declares none and
-none was typed, the refresh publishes under the local default and prints a note
-saying so. The `--from` refresh applies the same rule to the pair its host build
-declares ([below](#pulling-a-remote-build---from)).
+A pair you left out is taken from the build. The local refresh decides the pair
+as soon as the probe reports the codename, before bitbake starts, so a refused
+pair costs no build. A build that declares no usable pair (no codename, or one
+that names no release or channel) is not published under a local default: you
+must type both `--release` and `--channel`, and one typed option is not enough.
+The `--from` refresh applies the same rule to the pair its host build declares
+([below](#pulling-a-remote-build---from)).
 
 **Guards.** Each of these refuses with exit `1` before anything is written, or
 (for the build-dependent ones) before the delta is wiped, and names the way out:
@@ -266,6 +269,16 @@ declares ([below](#pulling-a-remote-build---from)).
 - A repository under the delta channel directory carries `.bakar-mirror.json`,
   so `bakar feed mirror` created it. A refresh would replace another publisher's
   metadata; choose another feed root or remove the mirrored repository.
+- The probe reports a codename that cannot give a publish pair: a `--release` you
+  typed that differs from the declared one, or a build that declares no usable
+  release or channel while you typed less than both options. The refusal names
+  each missing option (`request one with --release and --channel` when neither
+  was typed) and comes before bitbake starts, so it costs no build.
+- The pair decided from the codename differs from the one the refresh was set up
+  with, and a repository under the delta or work channel directory of the new
+  pair carries `.bakar-mirror.json`, or a stage root of the new pair resolves to
+  the synced feed root. The same mirror and stage-root guards above are
+  re-checked for the changed pair before bitbake starts.
 - The delta stage root resolves (symlinks followed) to the synced feed root or
   to the stage root `feed sync` uses. A refresh would wipe the packages those
   hold.
@@ -447,9 +460,9 @@ stays separate per release. A `--channel` you typed that disagrees is kept, with
 a warning that consumers must name this delta's path. A release or channel you
 left out is taken from the build, and the local defaults are not held against
 the build. When the run records no usable codename (null or empty) and you typed
-neither `--release` nor `--channel`, the refresh is refused naming both options;
-type them to publish. A pair taken from the codename has its provenance printed
-as a note, not a warning. The printed stanzas and the `--serve` URL use the pair
+less than both `--release` and `--channel`, the refresh is refused naming each
+missing option; one typed option is not enough, so type both to publish. A pair
+taken from the codename has its provenance printed as a note, not a warning. The printed stanzas and the `--serve` URL use the pair
 the delta was published under, and the `base` in `delta.json` is the
 `--base-release`/`--base-channel` you typed, else that same pair.
 

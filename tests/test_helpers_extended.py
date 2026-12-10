@@ -32,6 +32,7 @@ from bakar.commands._helpers import (
     _find_run,
     _print_diagnosis,
     _workspace_from_cwd,
+    failed_capture_tail,
 )
 from bakar.config import DEFAULT_NXP_MANIFEST
 from bakar.diagnostics import CheckResult, Severity, Status
@@ -468,3 +469,22 @@ def test_dispatch_bsp_does_not_mutate_environment(monkeypatch: pytest.MonkeyPatc
     _dispatch_bsp(manifest_arg=None)
 
     assert dict(os.environ) == before
+
+
+# ---------------------------------------------------------------------------
+# failed_capture_tail
+# ---------------------------------------------------------------------------
+
+
+def test_failed_capture_tail_keeps_a_short_capture_whole() -> None:
+    text = "\n".join(f"line {i}" for i in range(10))
+    assert failed_capture_tail(text) == text
+
+
+def test_failed_capture_tail_keeps_the_last_lines_and_says_it_cut() -> None:
+    text = "\n".join(f"line {i}" for i in range(80))
+    out = failed_capture_tail(text).splitlines()
+    assert out[0] == "(last 50 of 80 lines)"
+    assert out[1] == "line 30"
+    assert out[-1] == "line 79"
+    assert len(out) == 51

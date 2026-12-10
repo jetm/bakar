@@ -2,6 +2,8 @@
 
 Run every diagnostic check and report PASS/WARN/BLOCK status. Exits non-zero when any BLOCK-severity check fails.
 
+`--on` is refused: doctor checks and repairs the machine it runs on, and its exit status 2 already means a blocking check. It prints `doctor stays local: ...` and exits 2. See [remote-queries.md](remote-queries.md).
+
 ## Synopsis
 
 ```text

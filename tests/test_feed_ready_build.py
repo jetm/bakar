@@ -138,7 +138,7 @@ def test_match_records_feed_ready(tmp_path: Path) -> None:
     cap = run.seen["capture"]
     assert cap.stdout_path.parent == tmp_path
     assert cap.stderr_path != cap.stdout_path
-    assert cap.step == "feed_ready_probe"
+    assert cap.emit_events is False
     assert cap.env_overrides == {"SHELL": "/bin/bash"}
     assert cap.timeout == 5.0
     assert cap.isolate_process_group is True
@@ -198,3 +198,119 @@ def test_record_write_failure_refuses(tmp_path: Path) -> None:
     assert res.refusal is not None
     assert "disk full" in res.refusal
     assert _kinds(ctx) == ["start", "fail"]
+
+
+# --- one failed step, as the real emitters write it ---------------------------------
+
+
+class _FakePopen:
+    """Writes the probe's output to the redirected files and exits as told."""
+
+    code = 0
+    hang = False
+    text = "htop:do_build|2026-wrynose/local\n"
+
+    def __init__(self, cmd, *, stdout, stderr, **_kw) -> None:
+        self.pid = 4242
+        self.returncode: int | None = None
+        stdout.write(type(self).text.encode())
+
+    def wait(self, timeout=None) -> int:
+        if type(self).hang and self.returncode is None:
+            self.returncode = -9
+            raise subprocess.TimeoutExpired("kas", timeout or 0.0)
+        self.returncode = type(self).code
+        return self.returncode
+
+
+def _real_probe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    code: int = 0,
+    hang: bool = False,
+    cache_refusal: str | None = None,
+):
+    """Run verify_narrowing with the real run_shell_capture and a real RunLogger."""
+    from contextlib import nullcontext
+
+    from bakar.observability import RunLogger
+    from bakar.steps import kas_build
+
+    cfg: Any = SimpleNamespace(host_mode=True, bsp_root=tmp_path, workspace=tmp_path)
+    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg: cache_refusal)
+    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: SimpleNamespace(removed=[], refusal=None))
+    monkeypatch.setattr(kas_build, "_build_kas_arg", lambda *_a, **_k: "kas.yml")
+    monkeypatch.setattr(kas_build, "_ccache_args", lambda *_a, **_k: [])
+    monkeypatch.setattr(kas_build, "_build_env", lambda *_a, **_k: {})
+    monkeypatch.setattr(kas_build, "_container_eventlog_path", lambda *_a, **_k: None)
+    monkeypatch.setattr(kas_build, "lock_owner_marker", lambda *_a, **_k: nullcontext())
+    monkeypatch.setattr(kas_build.repo_reuse, "keep_in_use_until_exit", lambda *_a, **_k: None)
+    monkeypatch.setattr(kas_build.build_stop, "escalate_process_tree", lambda *_a, **_k: None)
+    monkeypatch.setattr(kas_build.subprocess, "Popen", _FakePopen)
+    monkeypatch.setattr(_FakePopen, "code", code)
+    monkeypatch.setattr(_FakePopen, "hang", hang)
+    with RunLogger(runs_dir=tmp_path / "runs") as log:
+        ctx = kas_build.KasBuildContext(cfg=cfg, log=log, kas_yaml=tmp_path / "k.yml", overlay_source=tmp_path)
+        res = mod.verify_narrowing(ctx, select(["htop"]), timeout=5.0)
+        run_dir = log.run_dir
+    return res, run_dir
+
+
+def _events(run_dir: Path) -> list[dict]:
+    import json
+
+    return [json.loads(line) for line in (run_dir / "events.jsonl").read_text().splitlines() if line]
+
+
+def _step_events(run_dir: Path, kind: str) -> list[dict]:
+    return [e for e in _events(run_dir) if e.get("event") == kind]
+
+
+@pytest.mark.parametrize("mode", ["exit2", "timeout"])
+def test_failed_probe_leaves_one_failed_feed_ready_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    from bakar import triage
+    from bakar.commands import status
+
+    res, run_dir = _real_probe(tmp_path, monkeypatch, code=2, hang=mode == "timeout")
+    assert res.refusal is not None
+    fails = _step_events(run_dir, "step_fail")
+    assert [e["step"] for e in fails] == ["feed_ready"]
+    assert "feed-ready-probe.log" in fails[0]["error"]
+    assert "feed-ready-probe.err" in fails[0]["error"]
+
+    reported = status._event_failure(run_dir)
+    assert reported is not None
+    assert reported["step"] == "feed_ready"
+    report = triage.analyse(run_dir, tmp_path)
+    assert report.failing_step == "feed_ready"
+    assert report.fail_reason == reported["error"] == fails[0]["error"]
+
+
+def test_a_refusal_before_the_probe_starts_keeps_its_cause_in_the_failed_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bakar import triage
+    from bakar.commands import status
+
+    cause = "cache mount /srv/sstate is unresponsive"
+    res, run_dir = _real_probe(tmp_path, monkeypatch, cache_refusal=cause)
+    assert res.refusal is not None
+    assert cause in res.refusal
+    fails = _step_events(run_dir, "step_fail")
+    assert [e["step"] for e in fails] == ["feed_ready"]
+    assert cause in fails[0]["error"]
+    reported = status._event_failure(run_dir)
+    assert reported is not None
+    assert cause in str(reported["error"])
+    assert cause in str(triage.analyse(run_dir, tmp_path).fail_reason)
+
+
+def test_passing_probe_logs_one_step_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    res, run_dir = _real_probe(tmp_path, monkeypatch)
+    assert res.refusal is None
+    assert [e["step"] for e in _step_events(run_dir, "step_ok")] == ["feed_ready"]
+    assert _step_events(run_dir, "step_fail") == []
+    assert [e["step"] for e in _step_events(run_dir, "step_start")] == ["feed_ready"]

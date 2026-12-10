@@ -42,9 +42,10 @@ The bitbake calls issued are:
 2. `bitbake -e <recipe>` - full environment dump (Identity `FILE`, Sources, Paths, Inherits, Packages, Dependencies). `bitbake -e` is a superset of `bitbake-getvar`, so WORKDIR/S/B/D/T are read from this dump rather than a separate getvar call
 3. `bitbake -g <recipe>` - transitive dep graph (`--recursive` only)
 
-Run logs for each step are written to `<bsp_root>/build/runs/<YYYYMMDD-HHMMSS-PID>/` as
-`inspect-show-recipes.log`, `inspect-env.log`, and (when `--recursive`)
-`inspect-recursive.log`. Use `bakar log` to inspect them.
+The step logs (`inspect-show-recipes.log`, `inspect-env.log`, and with `--recursive`
+`inspect-recursive.log`) go to an ephemeral run directory that is discarded when
+the command ends. `inspect` creates no `build/runs/<timestamp>` directory, so
+`bakar log`, `bakar report` and `bakar triage` do not see it.
 
 ## Options
 
@@ -55,6 +56,7 @@ Run logs for each step are written to `<bsp_root>/build/runs/<YYYYMMDD-HHMMSS-PI
 | `--workspace` | `-w` | Workspace root override |
 | `--json` | | Emit the report as a single JSON document |
 | `--recursive` | `-r` | Add transitive forward and reverse dependencies to the Dependencies section |
+| `--on` | | Run the inspection on this host over ssh against a delivered snapshot of your kas files. See [Running on a build host](#running-on-a-build-host) |
 
 ## --recursive note
 
@@ -109,10 +111,48 @@ bakar inspect busybox
 bakar inspect busybox -f imx-6.12.49-2.2.0.xml -w /path/to/workspace
 ```
 
+## Running on a build host
+
+`--on HOST` (an ssh alias or `user@ip`) runs `bakar inspect` on a build host instead of
+locally. The host is reached with a delivered snapshot: bakar pushes your kas
+files and untracked overlays to the host, then runs the command synchronously in
+the delivered worktree under the host's shared build lock. The host's stdout
+arrives on your stdout and its stderr on your stderr. The kas file must be a
+meta-avocado machine file, and the release workspace it maps to must be
+configured in `[workspaces]`, as for `bakar getvar --on`.
+
+```bash
+bakar inspect busybox my-project.yml --on pc2 --json | jq .identity
+```
+
+- **Bounds.** The capture is bounded at 900 s; a command that runs longer, or an
+  ssh failure, ends the command. When the bound is hit only the local ssh client
+  is stopped: the host command may keep running and keep holding the shared build
+  lock until it ends.
+- **Exit codes.** An argument refusal, a failed preflight, or an unreachable
+  host (ssh error or timeout, which names the host) exits 2. A refusal while
+  delivering the snapshot (for example untracked key material, the untracked-size cap, a
+  failed workspace check, blocked pins) exits 1 and names its reason. Otherwise
+  the exit status is the host command's own, passed through unchanged. A
+  missing bakar on the host, or one with a different base version, is a
+  failed preflight (exit 2); a build of the same version with a different
+  content hash prints a warning and continues.
+- **Refusals (exit 2).** `-w` with `--on`, a missing kas file, and a kas file that
+  is not a meta-avocado machine file.
+- **Side effects on the host.** Each snapshot leaves a ref
+  `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
+  dispatch, and nothing else. A refusal that happens after the push still leaves
+  the pushed ref.
+- **Untracked kas files.** The snapshot holds back untracked kas files the named
+  stack does not include; see
+  [Running on a build host](getvar.md#running-on-a-build-host) for what counts as
+  included and how to deliver a file that is held back.
+- **No run directory.** `bakar inspect` creates no `runs/<timestamp>` directory, locally
+  or on the host, so `bakar report` and `bakar triage` never surface it.
+
 ## See also
 
 - [getvar.md](getvar.md) - resolve a single variable with full assignment history
 - [layers.md](layers.md) - per-layer detail and project-level status via bitbake
 - [shell.md](shell.md) - drop into the container to run bitbake tooling directly
-- [log.md](log.md) - tail the inspect run logs
 - [sync.md](sync.md) - sync sources before running container-backed commands

@@ -94,7 +94,8 @@ def main() -> int:
         if ctx is not None:
             console.print(ctx.get_usage())
             console.print(f"Try '{ctx.command_path} --help' for help.")
-        console.print(f"Error: {_on_refusal_or(exc)}")
+        # soft_wrap: a refusal reason is one line however narrow the terminal (or the width Rich assumes without one).
+        console.print(f"Error: {_on_refusal_or(exc)}", soft_wrap=True)
         return exc.exit_code if exc.exit_code is not None else 2
     except _click_exc.ClickException as exc:
         # Non-usage Click errors (e.g. FileError, BadOptionUsage, custom ClickException).

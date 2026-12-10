@@ -641,6 +641,19 @@ def _run_doctor_gate(cfg: BuildConfig, log, bsp: BspModel | None, *, dry_run: bo
     log.step_ok("doctor", checks=len(results))
 
 
+#: Lines of a failed capture echoed to the terminal; the capture dies with an ephemeral run directory.
+FAILED_CAPTURE_TAIL_LINES = 50
+
+
+def failed_capture_tail(text: str) -> str:
+    """Return the last ``FAILED_CAPTURE_TAIL_LINES`` lines of ``text``, saying so when earlier ones are cut."""
+    lines = text.splitlines()
+    if len(lines) <= FAILED_CAPTURE_TAIL_LINES:
+        return text
+    tail = "\n".join(lines[-FAILED_CAPTURE_TAIL_LINES:])
+    return f"(last {FAILED_CAPTURE_TAIL_LINES} of {len(lines)} lines)\n{tail}"
+
+
 def _print_layer_hashes(cfg: BuildConfig, hashes: list[LayerHash] | None = None) -> None:
     """Print a ``layers:`` table of repo, short hash, and branch.
 

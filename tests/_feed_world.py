@@ -80,6 +80,7 @@ class World:
             base_snapshot_id="snap-1",
         )
         self.build_calls: list[list[str]] = []
+        self.bitbake_runs = 0
         self.build_workspaces: list[object] = []
         self.guard_workspaces: list[object] = []
         self.build_exit = 0
@@ -170,6 +171,12 @@ class World:
         for hook in self.during_build:
             hook()
         self.feed_selections.append(kw.get("feed_selection"))
+        pair_check = kw.get("pair_check")
+        if pair_check is not None and self.refusal is None:
+            pair_refusal = pair_check(self.codename)
+            if pair_refusal is not None:
+                return SimpleNamespace(exit_code=1, run_id="run-1", codename=None, refusal=pair_refusal)
+        self.bitbake_runs += 1
         return SimpleNamespace(exit_code=self.build_exit, run_id="run-1", codename=self.codename, refusal=self.refusal)
 
     def run(self, req: refresh.RefreshRequest | None = None, **kw: Any) -> refresh.RefreshResult:

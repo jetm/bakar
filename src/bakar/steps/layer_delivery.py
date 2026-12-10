@@ -23,9 +23,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import yaml
+
 from bakar.release_workspace import is_valid_delivered_name, sanitize_delivered_name
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Iterable
+
     from bakar.bsp_detect import LayerRepo, LinkedWorktree
 
 _RECEIVE_PACK = "git -c receive.autogc=false receive-pack"
@@ -63,6 +67,8 @@ _KEY_EXEMPT_PATTERNS = (
     ".env.sample",
     ".env.template",
 )
+_KAS_CONFIG_MAX_BYTES = 1024 * 1024
+_KAS_CONFIG_SUFFIXES = (".yml", ".yaml")
 
 
 class DeliveryError(Exception):
@@ -112,6 +118,55 @@ def _key_material(paths: list[str]) -> list[str]:
     return [p for p in paths if _looks_like_key(p)]
 
 
+def is_kas_config(path: Path) -> bool:
+    """Whether ``path`` is a kas configuration: a YAML mapping whose ``header`` has a ``version``."""
+    if path.suffix not in _KAS_CONFIG_SUFFIXES:
+        return False
+    try:
+        # A FIFO or device node under a .yml name must not be opened: reading it can block forever.
+        if not path.is_file() or path.stat().st_size > _KAS_CONFIG_MAX_BYTES:
+            return False
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError, UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError:
+        return False
+    header = data.get("header") if isinstance(data, dict) else None
+    return isinstance(header, dict) and "version" in header
+
+
+def held_back_kas_files(checkout: Path, untracked: Iterable[str], included: Collection[Path]) -> list[str]:
+    """Return the untracked kas configurations of ``checkout`` that ``included`` does not name.
+
+    Both sides are compared resolved, so a checkout reached through a symlink
+    holds back only the files the stack really does not include.
+    """
+    included_resolved = {p.resolve() for p in included}
+    return [
+        path
+        for path in untracked
+        # The suffix test is is_kas_config's own; run first it spares a resolve() per untracked path.
+        if Path(path).suffix in _KAS_CONFIG_SUFFIXES
+        and (checkout / path).resolve() not in included_resolved
+        and is_kas_config(checkout / path)
+    ]
+
+
+def _has_carried_changes(status_z: bytes, held_back: frozenset[str]) -> bool:
+    """Whether a ``status --porcelain -z`` listing holds anything besides held-back untracked files.
+
+    The listing is bytes: ``-z`` stops git quoting a path, so a name that is not
+    valid UTF-8 reaches us raw and is compared in the same fsdecoded form as
+    ``snapshot_untracked_paths``.
+    """
+    for raw in status_z.split(b"\0"):
+        if not raw:
+            continue
+        entry = os.fsdecode(raw)
+        if entry.startswith("?? ") and entry[3:] in held_back:
+            continue
+        return True
+    return False
+
+
 @dataclass(frozen=True)
 class SnapshotPreview:
     """What a dispatch snapshot would capture, computed without writing anything."""
@@ -121,18 +176,21 @@ class SnapshotPreview:
     untracked: list[str]
 
 
-def snapshot_preview(checkout: Path, *, cap_mb: int) -> SnapshotPreview:
+def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] = ()) -> SnapshotPreview:
     """Run ``snapshot_commit``'s refusal checks without writing any git object.
+
+    ``held_back`` paths are ignored by the dirty decision and every check.
 
     Raises the same ``DeliveryError`` for key material and for the untracked-size
     cap; never runs ``read-tree``, ``add``, ``write-tree`` or ``commit-tree``.
     """
     head = _git(checkout, "rev-parse", "HEAD").stdout.strip()
-    status = _git(checkout, "status", "--porcelain", "--untracked-files=all").stdout
-    if not status.strip():
+    held = frozenset(held_back)
+    status = _git(checkout, "status", "--porcelain", "-z", "--untracked-files=all", text=False).stdout
+    if not _has_carried_changes(status, held):
         return SnapshotPreview(head=head, dirty=False, untracked=[])
 
-    untracked_paths = snapshot_untracked_paths(checkout)
+    untracked_paths = [p for p in snapshot_untracked_paths(checkout) if p not in held]
     # The snapshot lands in a permanent ref on a shared build host, so key
     # material must never ride along just because nobody ignored it.
     keys = _key_material(untracked_paths)
@@ -151,15 +209,27 @@ def snapshot_preview(checkout: Path, *, cap_mb: int) -> SnapshotPreview:
     return SnapshotPreview(head=head, dirty=True, untracked=list(untracked_paths))
 
 
-def snapshot_commit(checkout: Path, *, cap_mb: int) -> tuple[str, bool]:
+def _drop_from_index(checkout: Path, paths: list[str], env: dict[str, str]) -> None:
+    """Remove ``paths`` from the temporary index in ``env``; the worktree and real index stay untouched.
+
+    ``-f`` because the index is private: git's lost-content check would only fail the delivery
+    when a held-back file is rewritten between ``add -A`` and this call.
+    """
+    literal = {**env, "GIT_LITERAL_PATHSPECS": "1"}
+    for start in range(0, len(paths), 200):
+        _git(checkout, "rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", *paths[start : start + 200], env=literal)
+
+
+def snapshot_commit(checkout: Path, *, cap_mb: int, held_back: Collection[str] = ()) -> tuple[str, bool]:
     """Return ``(commit, is_snapshot)`` for delivering ``checkout``.
 
     A clean checkout yields HEAD. A dirty one yields a snapshot commit holding
     every tracked change and every untracked non-ignored file, refused when an
     untracked file looks like key material or the untracked files together
-    exceed ``cap_mb`` MiB.
+    exceed ``cap_mb`` MiB. ``held_back`` untracked paths are left out of the
+    snapshot and out of those checks.
     """
-    preview = snapshot_preview(checkout, cap_mb=cap_mb)
+    preview = snapshot_preview(checkout, cap_mb=cap_mb, held_back=held_back)
     head = preview.head
     if not preview.dirty:
         return head, False
@@ -175,6 +245,7 @@ def snapshot_commit(checkout: Path, *, cap_mb: int) -> tuple[str, bool]:
         }
         _git(checkout, "read-tree", "HEAD", env=env)
         _git(checkout, "add", "-A", env=env)
+        _drop_from_index(checkout, sorted(held_back), env)
         tree = _git(checkout, "write-tree", env=env).stdout.strip()
         sha = _git(
             checkout,

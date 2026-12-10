@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.feed import FeedRoots
-from bakar.feed_consolidate import ConsolidatePlan, consolidate, discover_trees
+from bakar.feed_consolidate import ConsolidatePlan, consolidate, discover_trees, publish_pair_refusal
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -190,3 +190,35 @@ def test_consolidate_reports_the_machine_for_each_result(tmp_path, monkeypatch) 
     )
 
     assert results[0]["machine"] == "avocado-qemux86-64"
+
+
+_NO_BOTH = "the build declares no release and channel; request one with --release and --channel"
+
+
+@pytest.mark.parametrize(
+    ("declared", "typed", "expected"),
+    [
+        # No declared pair (null codename, or a remote run with no feed-ready record).
+        ((None, None), (None, None), _NO_BOTH),
+        ((None, None), ("2026", None), "the build declares no channel; request one with --channel"),
+        ((None, None), (None, "local"), "the build declares no release; request one with --release"),
+        ((None, None), ("2026", "local"), None),
+        # A declared pair needs nothing typed.
+        (("2027", "stable"), (None, None), None),
+        (("2027", "stable"), ("2027", "stable"), None),
+        (("2027", "stable"), (None, "dev"), None),
+        (("2027", "stable"), ("2027", "dev"), None),
+        # A typed release that differs is refused naming both.
+        (("2027", "stable"), ("2025", None), "requested release 2025 but the build declares 2027/stable"),
+        (("2027", "stable"), ("2025", "stable"), "requested release 2025 but the build declares 2027/stable"),
+    ],
+)
+def test_publish_pair_refusal_table(
+    declared: tuple[str | None, str | None], typed: tuple[str | None, str | None], expected: str | None
+) -> None:
+    got = publish_pair_refusal(declared[0], declared[1], typed[0], typed[1])
+    if expected is None:
+        assert got is None
+    else:
+        assert got is not None
+        assert expected in got

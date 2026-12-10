@@ -715,6 +715,9 @@ Every check runs before the first remote write:
 5. **Commit to deliver** - a clean checkout delivers its HEAD. A dirty one
    (tracked changes, or untracked files that are not ignored) delivers a
    snapshot commit whose parent is HEAD, built through a temporary index file.
+   Untracked files that are not ignored ride in the snapshot, with one
+   exception: an untracked kas file the named stack does not include is held
+   back (see "Held-back kas files" below).
    Your branch, index, working tree and stash stack are untouched. The snapshot
    is authored with your git identity, its message is
    `bakar dispatch snapshot of <branch>@<head12>`, and its dates are pinned to
@@ -1017,6 +1020,26 @@ the workspace check, push and worktree script). On a high-latency link, a
 `~/.ssh/config` entry with `ControlMaster auto` and a `ControlPersist` window
 amortizes them onto one shared connection.
 
+### Held-back kas files
+
+A delivered snapshot holds back every untracked kas file that the named stack
+does not include, so a stray experiment in the checkout cannot change what the
+host builds. A kas configuration is a YAML file of at most 1 MiB whose root has a
+`header` mapping with a `version`. The stack is the files you named (the
+colon-joined overlay form `base.yml:overlay.yml`), every file they include
+transitively, and the `<stem>.lock<suffix>` sibling of each. Everything else
+untracked still rides: only kas configurations outside the stack are held back.
+
+- **Deliver a held-back file** by naming it in the stack, for example
+  `bakar build base.yml:my-overlay.yml --on pc3`.
+- **Keep any other file out** with `.gitignore` or the checkout's exclude file
+  (`.git/info/exclude`); ignored files are never delivered.
+- **The plan names what was held back.** The dispatch plan (and `--dry-run`)
+  prints `untracked kas files the stack does not include, not delivered:`
+  followed by up to 20 paths and `and N more` when there are more. A query
+  (`getvar`, `show` and the other `--on` inspection commands) prints the same
+  line on one row on stderr, so stdout stays clean.
+
 ### Remote dry run
 
 `bakar build <kas> --on HOST --dry-run` previews a meta-avocado dispatch without
@@ -1243,11 +1266,15 @@ on pc2 before a narrowed build of 4 to 5 minutes (measured on pc2 on
 2026-12-09; a measurement, not a promise; a second run took 137 s).
 `--dry-run` skips the check.
 
-When the check fails, nothing is built. The run records a failed `feed_ready`
-step, the build prints `feed-ready:` followed by the reason, and the message
-names the probe's capture files (`feed-ready-probe.log` and
-`feed-ready-probe.err` in the run directory). On success the run records a
-`feed_ready` event with the recipes and the release codename.
+When the check refuses or fails, nothing is built. The run records exactly one
+failed `feed_ready` step whose error carries the whole cause, the build prints
+`feed-ready:` followed by the reason, and the message names the probe's capture
+files (`feed-ready-probe.log` and `feed-ready-probe.err` in the run directory).
+The run ends with a failed outcome, so `bakar status`, `bakar triage` and
+`bakar wait` report the same step, the same error text and a failed run (`wait`
+exits 1). A local refresh that refuses its publish pair at the probe leaves the
+same failed step. On success the run records one successful `feed_ready` step
+and a `feed_ready` event with the recipes and the release codename.
 
 ### Which layers work
 
