@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed `bakar triage` reporting no failing step and no reason for a run that ended on an uncaught exception, such as the reuse policy's refusal before kas runs: it now returns the exception type as `failing_step` and the message as `fail_reason`, the pair `bakar status` shows, and the default run selection counts such a run as failed; the run logger also writes the message to the console log under a `run_error` header, so `bakar log --which console` shows it
 - Fixed `bakar feed import` and `bakar feed mirror` accepting a `repomd.xml` that carries XML entities; both now refuse it as a metadata error
 - Fixed a multiconfig name that starts with a digit being accepted by the feed-ready check; it is now refused
 - Fixed an interrupted `bakar feed` repository write leaving a partial repository behind; the indexer now cleans up on interrupt

@@ -96,6 +96,12 @@ run: the captured error line, else `exit_code=N`. For a run ended by
 `bakar stop` it is `stopped by bakar stop` and `failing_step` is `stopped`. For
 a build the pre-flight checks refused it is the doctor text, with
 `failing_step` `doctor` on the same line.
+For a run that ended on an uncaught exception, which records no failing step (a
+refusal raised before kas runs, such as a reuse-policy blocker, is one),
+`failing_step` is the exception type (`RuntimeError` for that refusal) and
+`fail_reason` is the exception's whole message, the same step and error
+`bakar status` reports; a terminal error with exit code 0 reports neither. The
+text form prints `✗ step RuntimeError failed:` and the message.
 For a structured task failure it is null, because the failing recipe and task
 already name the cause. A run that carries a stop request but recorded neither
 a failing step nor a non-zero terminal event reports no failure here, although
@@ -182,7 +188,8 @@ workspace for run directories across all BSP families:
 When no `RUN_ID` is given and a single run dir candidate exists, that run is
 used (today's single-build behavior). When several candidates exist - the
 typical case under a multi-release preset fan-out - the default is the
-most-recent run dir that recorded a failure. Override the default with `--run`
+most-recent run dir that recorded a failure; a run that ended on an uncaught
+exception counts as having recorded one. Override the default with `--run`
 (or the positional run ID) for an exact run, or with `--preset`/`--release` to
 restrict selection to the matching preset build subdir.
 
