@@ -588,9 +588,12 @@ def test_running_succeeded_and_unknown_runs_print_no_hint(env: Path, monkeypatch
     ok = _run_dir(env, "20261019-120002-1")
     _terminal(ok, 0)
     unknown = _run_dir(env, "20261019-120003-2")
-    monkeypatch.setattr(status_cmd, "_frontend_alive", lambda _rd: True)
     running = _run_dir(env, "20261019-120004-3")
-    for run in (ok, unknown, running):
+    monkeypatch.setattr(status_cmd, "_frontend_alive", lambda rd: str(rd).endswith(running.name))
+    for run, state in ((ok, "succeeded"), (unknown, "unknown"), (running, "running")):
+        as_json = CliRunner().invoke(app, ["status", run.name, "--json"])
+        assert json.loads(as_json.stdout)["state"] == state
+        assert "hint:" not in as_json.stderr
         result = CliRunner().invoke(app, ["status", run.name])
         assert result.exit_code == 0
         assert "hint:" not in result.stderr

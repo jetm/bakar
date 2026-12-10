@@ -338,3 +338,13 @@ def test_on_record_skipped_when_refused_or_not_json(capture: MagicMock) -> None:
     assert seen == []
     assert call(["--json"]) == 1
     assert seen == [{"state": "failed"}]
+
+
+def test_on_record_failure_keeps_the_remote_exit_status(capture: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
+    def boom(_record: dict[str, object]) -> None:
+        raise RuntimeError("boom")
+
+    capture.return_value = _proc(0, '{"state": "failed"}\n')
+    code = status_mod.run_on_host("pc2", "status", ["--json"], "r", capture_timeout=1, transport_exit=3, on_record=boom)
+    assert code == 0
+    assert "next-step hint skipped: boom" in capsys.readouterr().err

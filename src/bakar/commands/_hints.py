@@ -7,9 +7,11 @@ console so stdout stays machine-readable (``--json`` payloads, piped output).
 from __future__ import annotations
 
 import os
+import re
 from typing import TYPE_CHECKING
 
 from bakar.commands._app import console
+from bakar.observability import STOPPED_STEP
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -19,6 +21,10 @@ if TYPE_CHECKING:
 # 2 hours, so 10800 covers it in one background wait. A foreground shell call
 # keeps the 540 bound.
 _WAIT_TIMEOUT = 10800
+
+# A record read from a remote host is untrusted text, and a hint is a command the
+# reader copies and runs, so only a plain token is echoed back as a run id.
+_SAFE_RUN_ID = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def agent_mode(environ: Mapping[str, str] = os.environ) -> bool:
@@ -46,19 +52,22 @@ def after_failed_record(record: Mapping[str, Any], on: str | None = None) -> lis
     """Follow-up for a run record read as failed: triage a task failure, stop short for stop and doctor."""
     if record.get("state") != "failed":
         return []
-    step = (record.get("failure") or {}).get("step")
-    if step == "stopped":
+    failure = record.get("failure")
+    step = failure.get("step") if isinstance(failure, dict) else None
+    if step == STOPPED_STEP:
         return ["hint: stopped on purpose by `bakar stop`: report it; do not triage or relaunch unless asked"]
     if step == "doctor":
         suffix = f" --on {on}" if on else ""
         return [
-            "hint: the pre-flight checks refused this build: clear the check named in failure.error,"
-            f" then launch again (`bakar ps{suffix} --json` finds a build holding the lock)"
+            "hint: the pre-flight checks refused this build: read failure.error with"
+            f" `bakar status <handle>{suffix} --json`, clear that check, then launch again"
+            f" (if it names a held lock, `bakar ps{suffix} --json` finds the build holding it;"
+            " ask the user before stopping it)"
         ]
     run_id = record.get("run_id")
-    if run_id:
-        return after_finish(str(run_id), 1, on)
-    return []
+    if not isinstance(run_id, str) or not run_id:
+        return []
+    return after_finish(run_id if _SAFE_RUN_ID.fullmatch(run_id) else "<run_id>", 1, on)
 
 
 def after_detach(handle: str, run_id: str | None, on: str | None = None) -> list[str]:
@@ -83,4 +92,4 @@ def after_detach(handle: str, run_id: str | None, on: str | None = None) -> list
 def emit(lines: Iterable[str]) -> None:
     """Write hint lines to stderr, verbatim (no markup, no wrapping)."""
     for line in lines:
-        console.print(line, markup=False, highlight=False, soft_wrap=True)
+        console.print(line, markup=False, highlight=False, emoji=False, soft_wrap=True)

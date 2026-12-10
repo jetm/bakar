@@ -527,7 +527,10 @@ def run_on_host(
         if record is None and "--json" in options and proc.returncode != EXIT_REFUSED:
             record = _status_record(proc.stdout)
         if record is not None:
-            on_record(record)
+            try:
+                on_record(record)
+            except Exception as exc:  # noqa: BLE001 - a hint must never change the remote's exit status
+                print(f"bakar {command}: next-step hint skipped: {exc}", file=sys.stderr)
     return proc.returncode
 
 
