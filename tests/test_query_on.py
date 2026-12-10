@@ -73,7 +73,7 @@ def test_run_passes_streams_and_status(host_run, capsys: pytest.CaptureFixture[s
     host_run.outcome = avocado_dispatch.QueryOutcome(kind="ran", rc=3, stdout="out\n", stderr="err\n")
     command = ["graph", "busybox", str(host_run.kas_yaml), "--on", "pc2"]
 
-    rc = _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), command)
+    rc = _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), command, name="graph")
 
     assert rc == 3
     captured = capsys.readouterr()
@@ -94,7 +94,7 @@ def test_dot_slash_form_matches(host_run) -> None:
     cwd = os.getcwd()
     os.chdir(kas.parent)
     try:
-        rc = _query_on.run_delivered_query("pc2", str(kas.name), command)
+        rc = _query_on.run_delivered_query("pc2", str(kas.name), command, name="inspect")
     finally:
         os.chdir(cwd)
 
@@ -109,7 +109,7 @@ def test_transport_and_timeout_exit_2_with_one_line(
 ) -> None:
     host_run.outcome = avocado_dispatch.QueryOutcome(kind=kind, rc=255, stderr="")
 
-    rc = _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), ["graph", str(host_run.kas_yaml)])
+    rc = _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), ["graph", str(host_run.kas_yaml)], name="graph")
 
     assert rc == 2
     err = capsys.readouterr().err
@@ -122,14 +122,14 @@ def test_transport_and_timeout_exit_2_with_one_line(
 def test_preflight_is_2_without_a_message(host_run, capsys: pytest.CaptureFixture[str]) -> None:
     host_run.outcome = avocado_dispatch.QueryOutcome(kind="preflight", rc=2)
 
-    assert _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), ["x", str(host_run.kas_yaml)]) == 2
+    assert _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), ["x", str(host_run.kas_yaml)], name="x") == 2
     assert capsys.readouterr().err == ""
 
 
 def test_refused_keeps_its_status(host_run) -> None:
     host_run.outcome = avocado_dispatch.QueryOutcome(kind="refused", rc=1)
 
-    assert _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), ["x", str(host_run.kas_yaml)]) == 1
+    assert _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), ["x", str(host_run.kas_yaml)], name="x") == 1
 
 
 def test_non_meta_avocado_file_is_refused_with_nothing_sent(host_run, tmp_path: Path) -> None:
@@ -137,7 +137,7 @@ def test_non_meta_avocado_file_is_refused_with_nothing_sent(host_run, tmp_path: 
     other.parent.mkdir()
     other.write_text("header:\n  version: 16\n")
 
-    rc = _query_on.run_delivered_query("pc2", str(other), ["x", str(other)])
+    rc = _query_on.run_delivered_query("pc2", str(other), ["x", str(other)], name="x")
 
     assert rc == 2
     assert host_run.calls == []
@@ -146,7 +146,7 @@ def test_non_meta_avocado_file_is_refused_with_nothing_sent(host_run, tmp_path: 
 def test_never_raises_typer_exit_on_a_refusal(host_run, tmp_path: Path) -> None:
     missing = tmp_path / "nope.yml"
     try:
-        rc = _query_on.run_delivered_query("pc2", str(missing), ["x", str(missing)])
+        rc = _query_on.run_delivered_query("pc2", str(missing), ["x", str(missing)], name="x")
     except typer.Exit:  # pragma: no cover
         pytest.fail("raised typer.Exit")
     assert rc == 2
@@ -256,11 +256,3 @@ def test_timeout_line_carries_the_given_name(host_run, capsys: pytest.CaptureFix
 
     assert rc == 2
     assert capsys.readouterr().err.startswith("layers inspect --on pc2")
-
-
-def test_without_a_name_the_first_token_still_names_the_command(host_run, capsys: pytest.CaptureFixture[str]) -> None:
-    host_run.outcome = avocado_dispatch.QueryOutcome(kind="timeout", rc=255, stderr="")
-
-    _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), ["graph", str(host_run.kas_yaml)])
-
-    assert capsys.readouterr().err.startswith("graph --on pc2")

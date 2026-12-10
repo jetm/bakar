@@ -49,7 +49,7 @@ def _typed_kas_arg(kas_arg: str | Path, command: Sequence[str]) -> str:
     return str(kas_arg)
 
 
-def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], *, name: str | None = None) -> int:
+def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], *, name: str) -> int:
     """Run ``command`` (the typed arguments after the program name) on ``host``; return the exit status.
 
     Argument refusals and preflight failures return 2, a transport failure or
@@ -74,7 +74,6 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], 
         main_yaml, _extras = split_kas_yaml_arg(typed)
     except typer.Exit as exc:  # it printed why; the helper reports a status instead of raising
         return int(exc.exit_code) or 2
-    name = name or (command[0] if command else "query")
     if not is_meta_avocado_yaml(main_yaml):
         return refuse(f"{escape(name)} --on supports meta-avocado machine kas files only, not {escape(str(main_yaml))}")
     checkout = meta_avocado_checkout(main_yaml)
