@@ -45,7 +45,8 @@ def _run_createrepo(repo_dir: Path, pkglist: Path, timeout: float) -> None:
         child = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             child.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
+        except BaseException:
+            # A timeout or a keyboard interrupt: kill the group and reap before it propagates.
             with contextlib.suppress(OSError):
                 if os.getpgid(child.pid) == child.pid:
                     os.killpg(child.pid, signal.SIGKILL)
@@ -111,6 +112,12 @@ def write_repository(
             old.rename(repo_dir)
         _cleanup(new, pkglist)
         raise SelfContainedError(f"cannot write {repo_dir}: {exc}") from exc
+    except BaseException:
+        # An interrupt propagates, but the previous repository and the temporary names are put right first.
+        if old.exists() and not repo_dir.exists():
+            old.rename(repo_dir)
+        _cleanup(new, pkglist)
+        raise
     pkglist.unlink(missing_ok=True)
     shutil.rmtree(old, ignore_errors=True)
 

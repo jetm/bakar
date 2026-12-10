@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -129,6 +130,60 @@ def test_createrepo_failure_carries_the_tools_output(tmp_path: Path, monkeypatch
     assert str(raised.value) == "createrepo_c exited with status 3: cannot read header of a.rpm second line"
     assert not (tmp_path / "repo").exists()
     assert not (tmp_path / ".repo.new").exists()
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_keyboard_interrupt_kills_the_group_and_leaves_no_new_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    pids = tmp_path / "pids"
+    tool = bin_dir / "createrepo_c"
+    tool.write_text(f'#!/bin/sh\nsleep 60 &\necho "$$ $!" > {pids}.tmp\nmv {pids}.tmp {pids}\nwait\n')
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    real_popen = subprocess.Popen
+
+    class InterruptedPopen(real_popen):  # type: ignore[type-arg, misc]
+        interrupted = False
+
+        def wait(self, timeout: float | None = None) -> int:
+            if not InterruptedPopen.interrupted:
+                InterruptedPopen.interrupted = True
+                for _ in range(500):
+                    if pids.exists():
+                        break
+                    time.sleep(0.01)
+                raise KeyboardInterrupt
+            return super().wait(timeout)
+
+    monkeypatch.setattr(feed_selfcontained.subprocess, "Popen", InterruptedPopen)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "keep-1.rpm").write_text("keep")
+    rpm = _src(tmp_path, "a.rpm")
+    with pytest.raises(KeyboardInterrupt):
+        write_repository(repo, {"a.rpm": rpm})
+    shell_pid, helper_pid = (int(p) for p in pids.read_text().split())
+    assert not _alive(shell_pid)
+    assert not _alive(helper_pid)
+    assert [p.name for p in repo.iterdir()] == ["keep-1.rpm"]
+    assert not (tmp_path / ".repo.new").exists()
+    assert not (tmp_path / ".repo.pkglist").exists()
+
+    monkeypatch.setattr(feed_selfcontained.subprocess, "Popen", real_popen)
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", _fake_run([]))
+    write_repository(repo, {"a.rpm": rpm})
+    assert sorted(p.name for p in repo.iterdir()) == ["a.rpm", "repodata"]
 
 
 def test_unusable_repo_dir_refused() -> None:
