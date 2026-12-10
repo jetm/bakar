@@ -54,7 +54,8 @@ class _GetvarCtx:
     """The ten ``getvar`` CLI parameters, packed for :func:`_getvar_impl`.
 
     Typer cannot bind a dataclass-annotated parameter, so the command keeps
-    its ten annotated parameters and packs them here in its body. Field names
+    its annotated parameters and packs these ten here in its body (``--on``
+    is handled before the pack and is not a field). Field names
     match the parameter names one-for-one; a transposition is caught by
     ``test_getvar_ctx_carries_every_flag_unchanged``.
     """
@@ -122,6 +123,14 @@ def getvar(
         bool,
         typer.Option("--json", help="Emit a JSON document with keys var, recipe, value/history."),
     ] = False,
+    on: Annotated[
+        str | None,
+        typer.Option(
+            "--on",
+            help="Run the query on this host (ssh alias or user@ip) in the release workspace the kas file "
+            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
+        ),
+    ] = None,
 ) -> None:
     """Resolve a BitBake variable inside kas-container.
 
@@ -145,7 +154,12 @@ def getvar(
     Exits non-zero when the underlying bitbake call fails. Empty output
     from a failing bitbake call is surfaced as an error rather than printed
     as success.
+
+    ``--on HOST`` runs the same query on HOST, in the release workspace the
+    meta-avocado kas file maps to, and exits with the host command's status.
     """
+    if on is not None:
+        _getvar_on(on, kas_yaml, workspace)
     _getvar_impl(
         _GetvarCtx(
             var=var,
@@ -160,6 +174,81 @@ def getvar(
             output_json=output_json,
         )
     )
+
+
+def _getvar_on(host: str, kas_yaml: str | None, workspace: Path | None) -> NoReturn:
+    """Run the query on ``host`` and exit with its status; refusals exit 2 before anything is sent.
+
+    Built as ``build._dispatch_meta_avocado`` builds its request, minus the
+    local workspace: the routed directory need not exist on this machine.
+    ``dispatch_query`` strips ``--on`` from the argv the host runs.
+    """
+    import sys
+
+    from bakar import config as config_mod
+    from bakar.bsp_detect import is_meta_avocado_yaml, meta_avocado_checkout, meta_avocado_worktree
+    from bakar.commands._helpers import invoking_cwd, logical_path
+    from bakar.commands.build import _NO_ROUTING_MSG, _dispatch_user_config
+    from bakar.release_workspace import ReleaseRoutingError, map_release
+    from bakar.steps import avocado_dispatch, kas_pins
+
+    def refuse(message: str) -> NoReturn:
+        console.print(f"[red]{message}[/]")
+        raise typer.Exit(code=2)
+
+    if host.startswith("-"):
+        refuse(f"--on host {escape(host)!r} begins with '-'")
+    if workspace is not None:
+        refuse("-w cannot be combined with --on: the release maps to the workspace on the host")
+    if kas_yaml is None:
+        refuse("--on needs a meta-avocado kas file: bakar getvar VAR KAS --on HOST")
+    main_yaml, _extras = split_kas_yaml_arg(kas_yaml)
+    if not is_meta_avocado_yaml(main_yaml):
+        refuse(f"getvar --on supports meta-avocado machine kas files only, not {escape(str(main_yaml))}")
+    checkout = meta_avocado_checkout(main_yaml)
+    if checkout is None:
+        refuse(f"cannot dispatch {escape(str(main_yaml))}: no meta-avocado checkout holds it.")
+    user_config = _dispatch_user_config()
+    if user_config is None:
+        raise typer.Exit(code=2)
+    if not (user_config.workspaces_template or user_config.workspaces_releases):
+        refuse(f"{_NO_ROUTING_MSG}: it names the release workspace on {escape(host)}.")
+    try:
+        release, repos = kas_pins.probe_pins(main_yaml, checkout)
+        routed = map_release(release, user_config.workspaces_template, user_config.workspaces_releases)
+    except ReleaseRoutingError as exc:
+        refuse(f"Cannot route {escape(str(main_yaml))} to a release workspace: {escape(str(exc))}")
+    if routed is None:
+        refuse(
+            f"{_NO_ROUTING_MSG} (or a \\[workspaces.releases] entry for {release!r}): "
+            f"it names the release workspace on {escape(host)}."
+        )
+    worktree_root = user_config.dispatch_worktree_root
+    outcome = avocado_dispatch.dispatch_query(
+        host,
+        avocado_dispatch.AvocadoDispatchRequest(
+            workspace=routed,
+            checkout=logical_path(checkout),
+            worktree=meta_avocado_worktree(main_yaml),
+            kas_yaml=main_yaml,
+            kas_arg=kas_yaml,
+            local_args=sys.argv[1:],
+            release=release,
+            worktree_root=Path(worktree_root) if worktree_root else None,
+            build_dir_template=config_mod.worktree_build_template(user_config),
+            cap_mb=user_config.dispatch_snapshot_untracked_cap_mb,
+            invoking_cwd=invoking_cwd(),
+            pinned_repos=repos,
+            workspace_source="[workspaces] template",
+        ),
+    )
+    if outcome.kind in ("transport", "timeout"):
+        detail = outcome.stderr.strip().splitlines()[0] if outcome.kind == "timeout" else "ssh failed"
+        typer.echo(f"getvar --on {host}: {detail}", err=True)
+        raise typer.Exit(code=2)
+    typer.echo(outcome.stdout, nl=False)
+    typer.echo(outcome.stderr, nl=False, err=True)
+    raise typer.Exit(code=outcome.rc)
 
 
 def _getvar_impl(ctx: _GetvarCtx) -> None:
