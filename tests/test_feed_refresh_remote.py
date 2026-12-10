@@ -898,3 +898,11 @@ def test_chosen_entries_carry_the_release_they_are_published_under() -> None:
     assert plan.release == "2027"
     assert [e.release for e in plan.entries] == ["2027"]
     assert plan.entries == (dataclasses.replace(_entry(), release="2027"),)
+
+
+def test_a_malformed_typed_release_is_refused_as_malformed_with_the_untouched_suffix() -> None:
+    # Against a declared release, the typed value must be judged as malformed first, not as a differing release.
+    msg = _refusal(release="../x")
+    assert "is not a single directory name" in msg
+    assert "nothing was built" not in msg
+    assert msg.endswith(TAIL)

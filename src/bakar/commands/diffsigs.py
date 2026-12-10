@@ -25,6 +25,7 @@ from bakar.commands._helpers import (
     _normalize_dispatch,
     _overlay_for,
     _resolve_workspace,
+    failed_capture_tail,
     resolve_global_config,
 )
 from bakar.config import BSPSpec, ResolveRequest
@@ -35,9 +36,6 @@ from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_captu
 # ---------------------------------------------------------------------------
 # Output parsing helpers
 # ---------------------------------------------------------------------------
-
-# Lines of a failed capture echoed to the terminal: the capture dies with the ephemeral run directory.
-_FAILED_CAPTURE_TAIL_LINES = 50
 
 _KAS_LOG_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} - (?:INFO|WARNING|ERROR)\s+-")
 _CHAIN_RE = re.compile(r"^(\s*)Hash for task dependency (\S+) changed")
@@ -219,12 +217,10 @@ def diffsigs(
                 f"[red]bitbake -S printdiff {recipe} failed (exit {rc_printdiff}).[/]\n"
                 "Check that the workspace is synced and the recipe name is correct."
             )
-            # The capture is removed with the ephemeral run directory, so its text is the only record.
+            # The capture is removed with the ephemeral run directory, so only its tail survives, on the terminal.
             printdiff_text = printdiff_out.read_text(errors="replace") if printdiff_out.exists() else ""
             if printdiff_text.strip():
-                console.print(
-                    "\n".join(printdiff_text.splitlines()[-_FAILED_CAPTURE_TAIL_LINES:]), markup=False, highlight=False
-                )
+                console.print(failed_capture_tail(printdiff_text), markup=False, highlight=False)
             raise typer.Exit(code=rc_printdiff)
 
         # Step 2: render the per-variable differences between sigdata files.

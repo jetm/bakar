@@ -94,7 +94,11 @@ def _has_package_file(desc: BuildDescription, entry: RecipeEntry) -> bool:
 
 def _resolve_pair(desc: BuildDescription, release: str | None, channel: str | None) -> tuple[str, str, tuple[str, ...]]:
     # A malformed typed value is judged first, so it is not reported as a missing or differing option.
-    check_typed_pair(release, channel)
+    try:
+        check_typed_pair(release, channel)
+    except RefreshFailedError as exc:
+        # The local wording ends "nothing was built"; on this path the build ran earlier, on the host.
+        raise _refuse(str(exc).removesuffix("; nothing was built")) from exc
     refusal = publish_pair_refusal(desc.release or None, desc.channel or None, release, channel)
     if refusal is not None:
         raise _refuse(refusal)
