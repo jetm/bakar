@@ -24,7 +24,7 @@ from bakar.commands._helpers import (
     _workspace_from_cwd,
     resolve_global_config,
 )
-from bakar.config import DEFAULT_CONTAINER_IMAGE, BSPSpec, ResolveRequest
+from bakar.config import BSPSpec, ResolveRequest
 from bakar.observability import RunLogger
 from bakar.workspace import detect
 
@@ -209,7 +209,7 @@ def sync(
     Equivalent to the first half of ``bakar build``: doctor, then
     repo init+sync (NXP) or oe-layertool populate (TI), then var-setup-release
     or local.conf fixup. Useful when you want to refresh ``sources/``
-    without kicking off a kas-container build.
+    without kicking off a kas build.
 
     bitbake-setup workspaces are initialized externally via
     ``bitbake-setup init``; ``bakar sync`` fails fast for them.
@@ -308,9 +308,6 @@ def _sync_impl(ctx: _SyncCtx) -> None:
         else:
             Path(ctx.dry_run_script).write_text(script, encoding="utf-8")
         raise typer.Exit(code=0)
-
-    if "KAS_CONTAINER_IMAGE" not in os.environ and cfg.kas_container_image != DEFAULT_CONTAINER_IMAGE:
-        console.print(f"[dim]container image from config: {cfg.kas_container_image}[/]")
 
     effective_show_layers = ctx.show_layers or (_state._USER_CONFIG is not None and _state._USER_CONFIG.show_hashes)
 

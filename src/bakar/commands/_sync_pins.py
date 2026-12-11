@@ -61,7 +61,7 @@ class _Target:
     workspace: Path
     host: str | None
     entries: list[PinnedRepo]
-    # Whether the build pairs a diverged openembedded-core with a frozen bitbake (host mode).
+    # Whether the build pairs a diverged openembedded-core with a frozen bitbake.
     pair_core_with_bitbake: bool = True
 
 
@@ -145,23 +145,7 @@ def _resolve_local(req: SyncPinsRequest, main_yaml: Path, checkout: Path) -> _Ta
         _release, repos = kas_pins.probe_pins(main_yaml, checkout)
     except ReleaseRoutingError as exc:
         return _fail(f"Cannot read the pins of {main_yaml}: {exc}")
-    return _Target(workspace, None, pinned_entries(repos, workspace), _local_host_mode(workspace, main_yaml))
-
-
-def _local_host_mode(workspace: Path, main_yaml: Path) -> bool:
-    """Whether a local ``bakar build`` of ``main_yaml`` would run in host mode.
-
-    The build pairs a diverged openembedded-core with a frozen bitbake only in
-    host mode, so the re-check and the dry run resolve the mode the same way.
-    """
-    import bakar.commands._app as _state
-    from bakar.commands._helpers import resolve_global_config
-    from bakar.config import ResolveRequest
-
-    request = ResolveRequest(
-        workspace=workspace, bsp_family="generic", kas_yaml=main_yaml, user_config=_state._USER_CONFIG
-    )
-    return resolve_global_config(request).host_mode
+    return _Target(workspace, None, pinned_entries(repos, workspace), pair_core_with_bitbake=True)
 
 
 def _resolve_host(host: str, main_yaml: Path, checkout: Path, *, inspect: bool = False) -> _Target | int:
@@ -196,9 +180,6 @@ def _resolve_host(host: str, main_yaml: Path, checkout: Path, *, inspect: bool =
     except remote_dispatch.DispatchError as exc:
         _emit(f"cannot {'inspect' if inspect else 'sync'} on {host}: {exc}")
         return EXIT_USAGE if inspect else EXIT_INCOMPLETE
-    # The host's own build mode (its config, its BAKAR_CONTAINER) is not visible
-    # from here, so pair as a host-mode build does; a container build there may
-    # still refuse a diverged openembedded-core this check lets through.
     return _Target(routed, host, pinned_entries(repos, routed), pair_core_with_bitbake=True)
 
 
