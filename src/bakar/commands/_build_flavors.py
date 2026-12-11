@@ -11,7 +11,6 @@ helpers the dispatchers call live in ``_build_common`` so no import cycle exists
 
 from __future__ import annotations
 
-import os
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -45,7 +44,7 @@ from bakar.commands._helpers import (
 # pre-split ``build.py``. ``_CveRequest`` already makes this a runtime import,
 # so the guard deferred nothing.
 from bakar.commands._post_build import _CveRequest, _FeedRequest, _SbomRequest
-from bakar.config import DEFAULT_CONTAINER_IMAGE, BSPSpec, ResolveRequest, compose_preset_output_path
+from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
 from bakar.feed_ready import FeedSelection
 from bakar.kas import translate_bbsetup_config, write_bbsetup_yaml
 from bakar.preset_config import load_presets
@@ -130,9 +129,6 @@ def _run_bbsetup_build(
             "fragment to the bitbake-setup config"
         )
         raise typer.Exit(code=2)
-
-    if "KAS_CONTAINER_IMAGE" not in os.environ and cfg.kas_container_image != DEFAULT_CONTAINER_IMAGE:
-        console.print(f"[dim]container image from config: {cfg.kas_container_image}[/]")
 
     console.print(f"[bold]::[/] bakar build [bbsetup] {setup_dir}")
 

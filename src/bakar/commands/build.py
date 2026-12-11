@@ -108,7 +108,7 @@ from bakar.commands._post_build import (
     _SbomRequest,  # noqa: F401
     _sync_feed,  # noqa: F401
 )
-from bakar.config import DEFAULT_CONTAINER_IMAGE, BSPSpec, ResolveRequest, compose_preset_output_path
+from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
 from bakar.feed_ready import overlay_name
 from bakar.preset_config import load_presets
 
@@ -884,8 +884,6 @@ def build(
         extra_overlays = [*extra_overlays, overlay]
 
     overlay_source = _overlay_for(bsp)
-    if "KAS_CONTAINER_IMAGE" not in os.environ and cfg.kas_container_image != DEFAULT_CONTAINER_IMAGE:
-        console.print(f"[dim]container image from config: {cfg.kas_container_image}[/]")
 
     effective_show_layers = show_layers or (_state._USER_CONFIG is not None and _state._USER_CONFIG.show_hashes)
 

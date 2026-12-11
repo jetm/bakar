@@ -111,11 +111,10 @@ def _finish_build(
     alone cannot tell "built" from "never ran".
     """
     if rc != 0:
-        exe = "kas" if cfg.host_mode else "kas-container"
         # The wording is load-bearing: remote_dispatch._RUN_ID_RE reads the run id
         # off `bakar triage <id>` on ONE line, and a non-TTY remote console wraps at
         # 80 columns. Do not put the run id earlier in the line.
-        console.print(f"[red]{exe} build failed (exit {rc}).[/] Run `bakar triage {log.run_id}` for details.")
+        console.print(f"[red]kas build failed (exit {rc}).[/] Run `bakar triage {log.run_id}` for details.")
         if _hints.agent_mode():
             _hints.emit(_hints.after_finish(log.run_id, rc))
         raise typer.Exit(code=rc)
