@@ -1,14 +1,14 @@
 """bakar graph subcommand - recipe dependency-graph analysis.
 
-Runs ``bitbake -g <recipe>`` inside kas-container and analyzes the emitted
+Runs ``bitbake -g <recipe>`` inside kas and analyzes the emitted
 ``task-depends.dot`` and ``pn-buildlist`` artifacts with the pure
 :mod:`bakar.graph_analyze` module.
 
-The artifacts land in ``${TOPDIR}`` inside the container, so the command first
+The artifacts land in ``${TOPDIR}`` inside the kas environment, so the command first
 resolves ``${TOPDIR}`` via ``bitbake-getvar -r <recipe> TOPDIR`` (the same path
 as ``bakar getvar``), then ``cat``s the two files. Resolving ``TOPDIR`` rather
 than reading a fixed host subpath keeps retrieval family-agnostic: the bbsetup
-family's ``bsp_root`` is the workspace root, so no fixed in-container build dir
+family's ``bsp_root`` is the workspace root, so no fixed build dir
 maps back to the host across families.
 
 Output is selectable with ``--format``:

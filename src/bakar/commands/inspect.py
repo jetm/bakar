@@ -1,6 +1,6 @@
 """bakar inspect subcommand - deep per-recipe report.
 
-Combines two bitbake calls inside kas-container to produce a structured
+Combines two bitbake calls inside kas to produce a structured
 report for a single recipe:
 
 1. ``bitbake-layers show-recipes <recipe>`` - the providing layer and version.

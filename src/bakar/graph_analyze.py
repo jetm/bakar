@@ -1,9 +1,9 @@
 """Pure analysis of ``bitbake -g`` dependency-graph artifacts.
 
-No Typer, no subprocess, no container exec.  Every function takes text as
+No Typer, no subprocess, no kas exec.  Every function takes text as
 input (the contents of ``task-depends.dot``, ``pn-buildlist``, or a
 buildhistory ``depends.dot``) and returns plain Python values.  The command
-module (``commands/graph.py``) handles container retrieval and printing.
+module (``commands/graph.py``) handles retrieval and printing.
 
 The ``task-depends.dot`` graph from ``bitbake -g`` has one node per *task*
 (``"busybox.do_compile"``).  An edge ``A -> B`` means task ``A`` depends on
@@ -58,7 +58,7 @@ from networkx.drawing.nx_pydot import from_pydot
 
 
 def _strip_kas_preamble(text: str) -> str:
-    """Strip kas-container startup log lines that precede the DOT graph content.
+    """Strip kas startup log lines that precede the DOT graph content.
 
     ``run_shell_capture`` merges stderr into the captured file, so kas startup
     messages like ``2026-06-03 15:03:32 - INFO - kas 5.2 started ...`` appear
@@ -71,7 +71,7 @@ def _strip_kas_preamble(text: str) -> str:
 
 
 def _is_log_line(line: str) -> bool:
-    """Return True for kas-container log lines that appear in captured output.
+    """Return True for kas log lines that appear in captured output.
 
     Log lines start with a timestamp digit (``2026-...``) or a known log-level
     keyword.  Yocto recipe names never contain spaces or start with a digit
@@ -111,7 +111,7 @@ def read_graph(dot_text: str) -> tuple[nx.MultiDiGraph, bool]:
     if not dot_text or not dot_text.strip():
         return nx.MultiDiGraph(), True
 
-    # Strip kas-container startup log noise that precedes the DOT content.
+    # Strip kas startup log noise that precedes the DOT content.
     dot_text = _strip_kas_preamble(dot_text)
 
     try:
@@ -201,7 +201,7 @@ def to_task_digraph(graph: nx.MultiDiGraph) -> nx.DiGraph:
 
 
 def package_count(buildlist_text: str) -> int:
-    """Count the recipes in ``pn-buildlist``, skipping kas-container log lines.
+    """Count the recipes in ``pn-buildlist``, skipping kas log lines.
 
     Recipe names never contain spaces; log lines (timestamps, INFO/WARNING
     notices) always do, so the space check reliably separates them.
