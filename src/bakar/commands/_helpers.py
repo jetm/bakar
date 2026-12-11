@@ -118,8 +118,6 @@ __all__ = [
     "apply_scope_override",
     "candidate_runs_dirs",
     "declare_global_mode_exclusion",
-    "global_container_mode",
-    "global_host_mode",
     "global_no_scope",
     "global_output_mode_override",
     "global_sccache_dist_override",
@@ -132,26 +130,6 @@ __all__ = [
     "resolve_global_config",
     "split_kas_yaml_arg",
 ]
-
-
-def global_host_mode() -> bool:
-    """Return the global ``--host`` flag set on the top-level callback.
-
-    A late import avoids a circular dependency between ``_helpers`` and ``_app``.
-    """
-    import bakar.commands._app as _state
-
-    return _state._GLOBAL_OPTIONS.host
-
-
-def global_container_mode() -> bool:
-    """Return the global ``--container`` flag set on the top-level callback.
-
-    A late import avoids a circular dependency between ``_helpers`` and ``_app``.
-    """
-    import bakar.commands._app as _state
-
-    return _state._GLOBAL_OPTIONS.container
 
 
 def global_output_mode_override() -> OutputMode | None:
@@ -261,8 +239,7 @@ def apply_mold_overrides(cfg: BuildConfig) -> BuildConfig:
 # mapped to the reason. tests/test_global_container_flag.py walks every
 # registered command and requires it to either reach the helper or appear here,
 # so a new command that calls plain ``resolve()`` fails the suite until its
-# author picks one. Only commands that neither launch kas nor read
-# ``host_mode``/``container_mode`` belong here.
+# author picks one. Only commands that do not launch kas belong here.
 GLOBAL_MODE_EXCLUSIONS: dict[str, str] = {
     "bitbake-override": "edits the bitbake override repo and reports its status; launches no kas",
     "changelog": "diffs pinned layer SHAs from local repo data; launches no kas",
@@ -301,23 +278,15 @@ def declare_global_mode_exclusion(command: str, reason: str) -> None:
 def resolve_global_config(request: ResolveRequest) -> BuildConfig:
     """Resolve ``request`` with every global build-mode flag folded in.
 
-    Sets ``host_mode``/``container_mode`` on the request's ``BSPSpec`` and the
-    sccache-dist override, resolves, then applies the sccache, scope and mold
-    overrides. A flag that is unset leaves the request's own value alone, so a
-    run with no global flag equals a plain ``resolve(request)``.
+    Sets the sccache-dist override, resolves, then applies the sccache, scope
+    and mold overrides. A flag that is unset leaves the request's own value
+    alone, so a run with no global flag equals a plain ``resolve(request)``.
     """
-    from bakar.config import BSPSpec, resolve
+    from bakar.config import resolve
 
-    spec = request.spec or BSPSpec()
-    spec = replace(
-        spec,
-        host_mode=spec.host_mode or global_host_mode(),
-        container_mode=spec.container_mode or global_container_mode(),
-    )
     dist = global_sccache_dist_override()
     request = replace(
         request,
-        spec=spec,
         sccache_dist_override=request.sccache_dist_override if dist is None else dist,
     )
     cfg = resolve(request)

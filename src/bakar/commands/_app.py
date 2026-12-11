@@ -95,8 +95,6 @@ class _GlobalOptions:
     """
 
     hide_doctor_report: bool
-    host: bool
-    container: bool
     no_scope: bool
     sccache_dist: bool
     sccache_scheduler: str | None
@@ -110,8 +108,6 @@ class _GlobalOptions:
 # The options of the latest callback invocation.
 _GLOBAL_OPTIONS: _GlobalOptions = _GlobalOptions(
     hide_doctor_report=False,
-    host=False,
-    container=False,
     no_scope=False,
     sccache_dist=False,
     sccache_scheduler=None,
@@ -163,7 +159,7 @@ def _install_warning_format() -> None:
 def _main_impl(opts: _GlobalOptions) -> None:
     """Validate the global flags and publish them as ``_GLOBAL_OPTIONS``.
 
-    Readers go through ``_GLOBAL_OPTIONS`` (``global_host_mode()`` and friends in
+    Readers go through ``_GLOBAL_OPTIONS`` (``global_no_scope()`` and friends in
     commands/_helpers.py), so the object must be published here or every reader
     stays on defaults.
     """
@@ -202,21 +198,6 @@ def _main(
         typer.Option(
             "--hide-doctor-report",
             help="Run pre-flight checks but show output only for build-blocking issues.",
-        ),
-    ] = False,
-    host: Annotated[
-        bool,
-        typer.Option(
-            "--host",
-            help="Force the host path, overriding a container toggle from BAKAR_CONTAINER or config "
-            "(host is the default, so alone this changes nothing; --container outranks it).",
-        ),
-    ] = False,
-    container: Annotated[
-        bool,
-        typer.Option(
-            "--container",
-            help="Opt into kas-container instead of the host path (applies to build and all kas subcommands).",
         ),
     ] = False,
     no_scope: Annotated[
@@ -270,8 +251,6 @@ def _main(
     _main_impl(
         _GlobalOptions(
             hide_doctor_report=hide_doctor_report,
-            host=host,
-            container=container,
             no_scope=no_scope,
             sccache_dist=sccache_dist,
             sccache_scheduler=sccache_scheduler,

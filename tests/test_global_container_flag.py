@@ -33,27 +33,32 @@ def _request(ws: Path) -> ResolveRequest:
     return ResolveRequest(workspace=ws, bsp_family="generic", kas_yaml=ws / "k.yml", spec=BSPSpec())
 
 
-def test_global_container_flag_yields_container_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, container=True))
-    cfg = resolve_global_config(_request(tmp_path))
-    assert cfg.host_mode is False
+@pytest.mark.parametrize("flag", ["--container", "--host"])
+def test_removed_global_flag_is_rejected(flag: str, runner: CliRunner) -> None:
+    from bakar.cli import app
+
+    result = runner.invoke(app, [flag, "build", "--help"])
+
+    assert result.exit_code == 2
+    assert "No such option" in result.output
+    assert flag in result.output
 
 
-def test_no_global_flag_equals_plain_resolve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, container=False, host=False))
+def test_removed_flags_are_gone_from_the_helpers() -> None:
+    assert not hasattr(_helpers, "global_host_mode")
+    assert not hasattr(_helpers, "global_container_mode")
+    assert "global_host_mode" not in _helpers.__all__
+    assert "global_container_mode" not in _helpers.__all__
+
+
+def test_no_global_flag_equals_plain_resolve(tmp_path: Path) -> None:
     req = _request(tmp_path)
     assert resolve_global_config(req) == resolve(req)
 
 
-def test_global_host_flag_forces_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, host=True))
-    assert resolve_global_config(_request(tmp_path)).host_mode is True
-
-
-def test_request_without_spec_is_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, container=True))
+def test_request_without_spec_is_accepted(tmp_path: Path) -> None:
     req = replace(_request(tmp_path), spec=None)
-    assert resolve_global_config(req).host_mode is False
+    assert resolve_global_config(req) == resolve(req)
 
 
 def test_exclusion_registry_records_reason(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -182,7 +187,7 @@ def test_walked_commands_reach_the_helper_and_do_not_call_plain_resolve() -> Non
 
 
 @pytest.mark.parametrize("command", sorted(_WALKED))
-def test_kas_launching_command_honours_global_container(
+def test_kas_launching_command_reaches_resolve_global_config(
     command: str, monkeypatch: pytest.MonkeyPatch, runner: CliRunner, nxp_workspace: Path
 ) -> None:
     from bakar.cli import app
@@ -191,17 +196,15 @@ def test_kas_launching_command_honours_global_container(
     module = import_module(f"bakar.commands.{module_name}")
     assert command not in _helpers.GLOBAL_MODE_EXCLUSIONS
     real = module.resolve_global_config
-    seen: list[bool] = []
+    seen: list[object] = []
 
     def recording(request: ResolveRequest) -> Any:
-        cfg = real(request)
-        seen.append(cfg.host_mode)
+        seen.append(real(request))
         raise _StoppedError
 
     monkeypatch.setattr(module, "resolve_global_config", recording)
-    monkeypatch.setattr(_state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, container=False, host=False))
     extra = [] if command in _NO_MANIFEST_OPTION else ["--manifest", _MANIFEST]
-    result = runner.invoke(app, ["--container", *argv, *extra, "--workspace", str(nxp_workspace)])
+    result = runner.invoke(app, [*argv, *extra, "--workspace", str(nxp_workspace)])
 
     assert isinstance(result.exception, _StoppedError), (result.output, result.exception)
-    assert seen == [False]
+    assert len(seen) == 1
