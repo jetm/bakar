@@ -32,7 +32,6 @@ def test_valid_full_entry() -> None:
         family="ti",
         manifest_regex=r"am62x-.*\.xml",
         repo_url="https://github.com/example/bsp",
-        kas_container_image="example/kas:latest",
         default_machine="am62x-var-som",
         default_distro="arago",
         default_image="arago-base-tisdk-image",
