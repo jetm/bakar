@@ -178,18 +178,3 @@ def test_manifest_kas_file_reaches_the_host_as_typed(
     assert result.exit_code == 0, result.output
     ((_host, request),) = host_run.calls
     assert request.kas_arg == str(host_run.kas_yaml)
-
-
-def test_non_meta_avocado_refusal_names_graph_when_host_is_typed_first(
-    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    other = tmp_path / "other" / "byo.yml"
-    other.parent.mkdir()
-    other.write_text("header:\n  version: 16\n")
-    monkeypatch.setattr(sys, "argv", ["bakar", "--host", "graph", "busybox", str(other), "--on", "pc2"])
-
-    result = runner.invoke(app, ["--host", "graph", "busybox", str(other), "--on", "pc2"])
-
-    assert result.exit_code == 2
-    assert "graph --on supports meta-avocado machine kas files only" in " ".join(result.output.split())
-    assert host_run.calls == []

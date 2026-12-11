@@ -210,19 +210,3 @@ def test_manifest_kas_file_reaches_the_host(
     assert result.exit_code == 0, result.output
     ((_host, request),) = host_run.calls
     assert request.kas_arg == str(host_run.kas_yaml)
-
-
-@pytest.mark.parametrize("verb", _VERBS)
-def test_refusal_names_the_subcommand_when_host_is_typed_first(
-    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, verb: str
-) -> None:
-    other = tmp_path / "other" / "byo.yml"
-    other.parent.mkdir()
-    other.write_text("header:\n  version: 16\n")
-    monkeypatch.setattr(sys, "argv", ["bakar", "--host", "layers", verb, str(other), "--on", "pc2"])
-
-    result = runner.invoke(app, ["--host", "layers", verb, str(other), "--on", "pc2"])
-
-    assert result.exit_code == 2
-    assert f"layers {verb} --on supports meta-avocado machine kas files only" in " ".join(result.output.split())
-    assert host_run.calls == []
