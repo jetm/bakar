@@ -29,18 +29,11 @@ from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.setup import plan as plan_mod
 from bakar.setup.actions.cache import CacheDirsAction
 from bakar.setup.actions.config_write import ConfigWriteAction
-from bakar.setup.actions.docker import (
-    DockerDaemonAction,
-    DockerGroupAction,
-    DockerStorageDriverAction,
-    DockerUlimitsAction,
-)
 from bakar.setup.actions.git import GitConfigAction
 from bakar.setup.actions.sysctl import SysctlAction
 from bakar.setup.actions.tools import (
     BuildtoolsConfigPersistAction,
     BuildtoolsInstallAction,
-    DockerPullAction,
     KasInstallAction,
 )
 from tests.conftest import make_host_profile
@@ -77,10 +70,6 @@ def test_prepared_host_yields_empty_plan(monkeypatch: pytest.MonkeyPatch) -> Non
     """Every host check PASS -> no actions, even for unconditionally-False actions."""
     results = [
         _ok("host-tools"),
-        _ok("docker-daemon"),
-        _ok("container-image"),
-        _ok("docker-ulimits"),
-        _ok("docker-storage-driver"),
         _ok("sysctl"),
         _ok("git-global-config"),
         _ok("cache-dirs"),
@@ -94,23 +83,17 @@ def test_failing_checks_map_to_their_actions(monkeypatch: pytest.MonkeyPatch) ->
     """Each FAILing host check contributes its remediation action(s)."""
     results = [
         _fail("host-tools"),
-        _fail("docker-daemon"),
-        _fail("container-image"),
-        _fail("docker-ulimits"),
-        _fail("docker-storage-driver"),
         _fail("sysctl"),
         _fail("git-global-config"),
         _fail("cache-dirs"),
     ]
     _patch_results(monkeypatch, results)
     # Force every is_satisfied False so nothing is dropped at stage two: a host
-    # with no docker group, low knobs, and missing cache dirs.
+    # with low knobs and missing cache dirs.
     profile = make_host_profile(
-        in_docker_group=False,
         inotify_instances=1024,
         inotify_watches=8192,
         swappiness=60,
-        docker_nofile_soft=1024,
     )
     monkeypatch.setattr(KasInstallAction, "is_satisfied", lambda _self, _p: False)
     monkeypatch.setattr(CacheDirsAction, "is_satisfied", lambda _self, _p: False)
@@ -123,11 +106,6 @@ def test_failing_checks_map_to_their_actions(monkeypatch: pytest.MonkeyPatch) ->
 
     present = _types(result.actions)
     assert KasInstallAction in present
-    assert DockerDaemonAction in present
-    assert DockerGroupAction in present
-    assert DockerPullAction in present
-    assert DockerUlimitsAction in present
-    assert DockerStorageDriverAction in present
     assert SysctlAction in present
     assert GitConfigAction in present
     assert CacheDirsAction in present
@@ -160,13 +138,12 @@ def test_advisory_checks_are_reported_never_actions(monkeypatch: pytest.MonkeyPa
         _fail("memory"),
         _fail("disk-free"),
         _fail("workspace-filesystem"),
-        _fail("docker-version"),
     ]
     _patch_results(monkeypatch, results)
     result = plan_mod.build(make_host_profile(), cfg=_CFG)
     assert result.actions == []
     joined = " ".join(result.advisories)
-    for advisory in ("memory", "disk-free", "workspace-filesystem", "docker-version"):
+    for advisory in ("memory", "disk-free", "workspace-filesystem"):
         assert advisory in joined
 
 
@@ -198,42 +175,6 @@ def test_no_persist_without_a_value_applying_action(monkeypatch: pytest.MonkeyPa
     present = _types(result.actions)
     assert CacheDirsAction in present
     assert ConfigWriteAction not in present
-
-
-def test_container_image_action_gets_cfg_image(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The docker-pull action is constructed with cfg.container_image."""
-    _patch_results(monkeypatch, [_fail("container-image")])
-    cfg = SimpleNamespace(kas_container_image="example/image:9.9")
-    # SimpleNamespace stands in for BuildConfig | None.
-    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
-    pulls = [a for a in result.actions if isinstance(a, DockerPullAction)]
-    assert len(pulls) == 1
-    assert pulls[0].image == "example/image:9.9"
-
-
-def test_docker_absent_suppresses_docker_actions_and_adds_advice(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No docker engine -> no docker-dependent action; advisory install text instead."""
-    results = [
-        _fail("host-tools"),
-        _fail("docker-daemon"),
-        _fail("container-image"),
-        _fail("docker-ulimits"),
-        _fail("docker-storage-driver"),
-    ]
-    _patch_results(monkeypatch, results)
-    monkeypatch.setattr(KasInstallAction, "is_satisfied", lambda _self, _p: False)
-    profile = make_host_profile(docker_installed=False, in_docker_group=False, docker_nofile_soft=None)
-    result = plan_mod.build(profile, cfg=_CFG)
-    present = _types(result.actions)
-    # kas is bakar-owned and still installs; no docker action survives.
-    assert KasInstallAction in present
-    assert DockerDaemonAction not in present
-    assert DockerGroupAction not in present
-    assert DockerPullAction not in present
-    assert DockerUlimitsAction not in present
-    assert DockerStorageDriverAction not in present
-    # The advisory docker-engine install hint is present.
-    assert any("docker" in a.lower() for a in result.advisories)
 
 
 def test_git_action_omitted_without_identity(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -285,8 +226,8 @@ def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -
         return _ResolvedCfg(kas_container_image="resolved/image:1.0")
 
     monkeypatch.setattr(plan_mod.config, "resolve", _fake_resolve)
-    _patch_results(monkeypatch, [_fail("container-image")])
-    result = plan_mod.build(make_host_profile())
+    _patch_results(monkeypatch, [])
+    plan_mod.build(make_host_profile())
 
     assert "workspace" in captured
     # The pre-repack stub was `lambda *, workspace, user_config, **_kw`, so
@@ -300,30 +241,6 @@ def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -
         "plan.py must pass user_config into ResolveRequest; dropping it resolves "
         "against defaults and nothing at runtime distinguishes that from a None value"
     )
-    pulls = [a for a in result.actions if isinstance(a, DockerPullAction)]
-    assert pulls and pulls[0].image == "resolved/image:1.0"
-
-
-def test_build_forces_host_mode_off_so_docker_checks_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A self-resolved cfg has host_mode forced False; otherwise run_all filters
-    out every docker check and no docker remediation could ever be produced."""
-    seen: dict[str, Any] = {}
-
-    monkeypatch.setattr(
-        plan_mod.config,
-        "resolve",
-        lambda _request: _ResolvedCfg(kas_container_image="img:1", host_mode=True),
-    )
-
-    def _capturing_run_all(cfg: _ResolvedCfg, _bsp: object) -> list[CheckResult]:
-        seen["host_mode"] = cfg.host_mode
-        return []
-
-    monkeypatch.setattr(plan_mod, "run_all", _capturing_run_all)
-    plan_mod.build(make_host_profile())
-
-    assert seen["host_mode"] is False
-
 
 # ---------------------------------------------------------------------------
 # host-preflight -> buildtools provisioning
@@ -363,19 +280,6 @@ def test_host_preflight_failing_in_host_mode_adds_buildtools_actions(monkeypatch
     assert installs[0].install_buildtools.endswith("openembedded-core/scripts/install-buildtools")
 
 
-def test_host_preflight_in_container_mode_adds_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    """Host mode NOT the effective default -> no buildtools action even with the installer present."""
-    _patch_results(monkeypatch, [_fail("host-preflight")])
-    monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: False)
-    monkeypatch.setattr(BuildtoolsConfigPersistAction, "is_satisfied", lambda _self, _p: False)
-    cfg = SimpleNamespace(kas_container_image="img:1", host_mode=False, workspace=_workspace_with_installer(tmp_path))
-    # SimpleNamespace stands in for BuildConfig | None.
-    result = plan_mod.build(make_host_profile(), cfg=cfg)  # ty: ignore[invalid-argument-type]
-    present = _types(result.actions)
-    assert BuildtoolsInstallAction not in present
-    assert BuildtoolsConfigPersistAction not in present
-
-
 def test_host_preflight_toolchain_already_present_is_dropped(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """An already-present toolchain (is_satisfied True) drops both buildtools actions."""
     _patch_results(monkeypatch, [_fail("host-preflight")])
@@ -399,32 +303,6 @@ def test_host_preflight_without_installer_adds_nothing(monkeypatch: pytest.Monke
     present = _types(result.actions)
     assert BuildtoolsInstallAction not in present
     assert BuildtoolsConfigPersistAction not in present
-
-
-def test_host_preflight_skipped_by_clobber_is_reevaluated_in_host_mode(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """run_all skips host-preflight under the forced-host_mode-False docker clobber;
-    build() must re-evaluate it under the effective host mode so an absent toolchain
-    still provisions. Regression guard: without the re-evaluation the buildtools
-    actions never fire on the real setup path, because the dispatch loop only maps
-    FAILing checks and the clobbered run_all returns host-preflight as SKIP."""
-    # What real run_all returns under the clobber: host-preflight SKIPPED.
-    skipped = CheckResult(name="host-preflight", severity=Severity.INFO, status=Status.SKIP, message="container build")
-    _patch_results(monkeypatch, [skipped])
-    # The re-evaluation under host_mode=True finds the toolchain absent -> FAIL.
-    monkeypatch.setattr(plan_mod, "check_host_preflight", lambda _cfg: _fail("host-preflight"))
-    monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: False)
-    monkeypatch.setattr(BuildtoolsConfigPersistAction, "is_satisfied", lambda _self, _p: False)
-    cfg = _host_cfg(_workspace_with_installer(tmp_path))
-    result = plan_mod.build(make_host_profile(), cfg=cfg)
-    present = _types(result.actions)
-    assert BuildtoolsInstallAction in present
-    assert BuildtoolsConfigPersistAction in present
-    # f0001: the install target and the persisted location share one dir.
-    installs = [a for a in result.actions if isinstance(a, BuildtoolsInstallAction)]
-    persists = [a for a in result.actions if isinstance(a, BuildtoolsConfigPersistAction)]
-    assert installs[0].install_dir == persists[0].install_dir
 
 
 def _workspace_with_installer_and_release_codename(tmp_path) -> tuple[object, str]:

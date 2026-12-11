@@ -8,7 +8,6 @@ proving it is never called during detection.
 
 from __future__ import annotations
 
-import grp
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -74,22 +73,6 @@ def test_parse_os_release_strips_quotes_and_comments() -> None:
     assert "# comment" not in parsed
 
 
-def test_docker_installed_true_when_binary_present(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``docker_installed`` is True when ``docker`` is on PATH."""
-    monkeypatch.setattr(profile_mod.shutil, "which", lambda name: "/usr/bin/docker" if name == "docker" else None)
-    monkeypatch.setattr(profile_mod, "_detect_pkg_manager", lambda: ("arch", "pacman"))
-    prof = HostProfile.detect()
-    assert prof.docker_installed is True
-
-
-def test_docker_installed_false_when_binary_absent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``docker_installed`` is False when the docker binary is missing."""
-    monkeypatch.setattr(profile_mod.shutil, "which", lambda _name: None)
-    monkeypatch.setattr(profile_mod, "_detect_pkg_manager", lambda: ("arch", "pacman"))
-    prof = HostProfile.detect()
-    assert prof.docker_installed is False
-
-
 def test_detect_performs_no_mutation(monkeypatch: pytest.MonkeyPatch) -> None:
     """``detect()`` must spawn no subprocess - read-only profiling only.
 
@@ -108,13 +91,3 @@ def test_detect_performs_no_mutation(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert isinstance(prof, HostProfile)
     assert prof.pkg_manager == "pacman"
-
-
-def test_in_docker_group_false_without_group(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No ``docker`` group on the host means the user is not a member."""
-
-    def _raise(_name: str) -> Any:
-        raise KeyError(_name)
-
-    monkeypatch.setattr(grp, "getgrnam", _raise)
-    assert profile_mod._in_docker_group() is False
