@@ -39,8 +39,6 @@ class PresetEntry:
     branches: list[str] = field(default_factory=list)
     kas_yaml: str | None = None
     kas_yamls: list[str] = field(default_factory=list)
-    container_image: str | None = None
-    tuning_overlay: str | None = None
 
     def __post_init__(self) -> None:
         if self.family not in _VALID_FAMILIES:

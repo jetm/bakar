@@ -29,9 +29,6 @@ class WorkspaceConfig:
     # [defaults.generic]
     generic_kas_yaml: str | None = None
     generic_machine: str | None = None
-    # [build] - workspace-tier override; None means "not set" (falls back to
-    # the user config then the built-in default in config.resolve()).
-    kas_container_image: str | None = None
     # [build] booleans, workspace tier. None = not set -> user config -> default
     # in config.resolve() (rm_work default False; ccache's "nothing set
     # anywhere" default follows the resolved sccache_dist value instead of a
@@ -41,17 +38,11 @@ class WorkspaceConfig:
     # Live build UI drift coloring, workspace tier. None = not set -> user config
     # -> default False in config.resolve().
     show_baseline_drift: bool | None = None
-    # [build] container opt-in, workspace tier. None = not set -> user config
-    # (default False) -> host (structural default) in config.resolve().
-    container: bool | None = None
-    # Retained back-compat alias (no-op; host is the default). None = not set.
-    host_mode: bool | None = None
     # [host] - workspace-tier override; None means "not set" (falls back to
     # the user config then the built-in floor in config.resolve()).
     host_inotify_instances: int | None = None
     host_inotify_watches: int | None = None
     host_swappiness_max: int | None = None
-    host_nofile_soft: int | None = None
     host_mem_min_gb: float | None = None
 
 
@@ -66,11 +57,8 @@ _GENERIC_KEYS = {
     "kas_yaml": "generic_kas_yaml",
     "machine": "generic_machine",
 }
-# Top-level [build] table -> build fields. Not under [defaults]; the container
-# image is not family-scoped.
-_WORKSPACE_BUILD_FIELDS = frozenset(
-    {"kas_container_image", "ccache", "rm_work", "show_baseline_drift", "container", "host_mode"}
-)
+# Top-level [build] table -> build fields. Not under [defaults].
+_WORKSPACE_BUILD_FIELDS = frozenset({"ccache", "rm_work", "show_baseline_drift"})
 _BUILD_KEYS = {k: v for k, v in user_config._BUILD_KEYS.items() if v in _WORKSPACE_BUILD_FIELDS}
 
 _WORKSPACE_TABLES: tuple[SchemaTable, ...] = (
@@ -98,7 +86,7 @@ def load_workspace_config(workspace: Path) -> WorkspaceConfig:
     carries no recognized sections (e.g. a comment-only marker file). Raises
     ``ValueError`` (with the file path in the message) on a TOML parse error or
     a type mismatch. Reads ``[defaults.<family>]`` build targets, a top-level
-    ``[build]`` table (``kas_container_image``), and a top-level ``[host]``
+    ``[build]`` table (``ccache``, ``rm_work``, ``show_baseline_drift``), and a top-level ``[host]``
     table of numeric thresholds through :func:`bakar.user_config.walk_schema`,
     so the rules match ``config.toml``: an unrecognized key under a recognized
     section, or an unrecognized top-level section, emits a :class:`UserWarning`

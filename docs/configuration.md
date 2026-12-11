@@ -29,15 +29,9 @@ flag.
 | `[defaults.generic]` | `kas_yaml`, `machine` |
 
 The same file may also carry a top-level `[build]` table (not under
-`[defaults]`) with `kas_container_image`, `container`, `ccache`, `rm_work`,
-`show_baseline_drift` and `host_mode` (accepted and ignored), overriding the user
-`config.toml` `[build]` value for this workspace: precedence is workspace `.bakar.toml`
-`[build]` > user `config.toml` `[build]` > built-in default, with the
-`KAS_CONTAINER_IMAGE` env var still beating all three. Setting
-`kas_container_image` does not select the container path - it only names the
-image used once the container is opted into via `--container`,
-`BAKAR_CONTAINER`, or a `[build] container` toggle. Builds run `kas` on the
-host by default.
+`[defaults]`) with `ccache`, `rm_work` and `show_baseline_drift`, overriding the
+user `config.toml` `[build]` value for this workspace: precedence is workspace
+`.bakar.toml` `[build]` > user `config.toml` `[build]` > built-in default.
 
 A top-level `[host]` table (not under `[defaults]`) likewise overrides the user
 `config.toml` `[host]` doctor thresholds for this workspace: precedence is
@@ -52,8 +46,7 @@ wizard and [workspace.md](workspace.md) for the full `.bakar.toml` schema.
 
 The table lists the build-target variables. The `[build]` toggle variables
 (`BAKAR_MOLD`, `BAKAR_UNINATIVE`, `BAKAR_CLUSTER`, `BAKAR_RM_WORK`,
-`BAKAR_SHOW_BASELINE_DRIFT`, `BAKAR_SCCACHE_DIST`, `BAKAR_CCACHE`,
-`BAKAR_CONTAINER`) and the release-workspace variables are documented in
+`BAKAR_SHOW_BASELINE_DRIFT`, `BAKAR_SCCACHE_DIST`, `BAKAR_CCACHE`) and the release-workspace variables are documented in
 [config-reference.md](config-reference.md#bakar_-environment-variables).
 
 | Variable | Overrides | Example |
@@ -64,7 +57,6 @@ The table lists the build-target variables. The `[build]` toggle variables
 | `BAKAR_MANIFEST` | `--manifest` | `export BAKAR_MANIFEST=imx-6.12.49-2.2.0.xml` |
 | `BAKAR_REPO_BRANCH` | `--branch` | `export BAKAR_REPO_BRANCH=lf-6.12.y-var01` |
 | `BAKAR_REPO_URL` | (repo manifest URL) | `export BAKAR_REPO_URL=https://github.com/Variscite/...` |
-| `KAS_CONTAINER_IMAGE` | `build.kas_container_image` | `export KAS_CONTAINER_IMAGE=ghcr.io/siemens/kas/kas:4.7` |
 | `BAKAR_BITBAKE_OVERRIDE_REPO` | `--repo` in `bitbake-override` | `export BAKAR_BITBAKE_OVERRIDE_REPO=~/src/bitbake` |
 
 ## config.toml
@@ -83,7 +75,6 @@ machine = "am62x-var-som"
 manifest = "processor-sdk-10.1.0.8-config_var1.txt"
 
 [build]
-kas_container_image = "ghcr.io/siemens/kas/kas:4.7"  # custom kas-container image
 show_doctor_report = true   # show the doctor report (checks always run before every build)
 dl_dir = "/mnt/yocto-cache/downloads"
 sstate_dir = "/mnt/yocto-cache/sstate"
@@ -183,7 +174,6 @@ ccache = true
 inotify_instances = 4096   # fs.inotify.max_user_instances floor
 inotify_watches = 524288   # fs.inotify.max_user_watches floor
 swappiness_max = 20        # vm.swappiness ceiling
-nofile_soft = 8192         # docker default-ulimits nofile soft floor
 mem_min_gb = 16.0          # minimum available+swap memory floor (GB)
 
 [layers]
