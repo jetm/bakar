@@ -150,6 +150,9 @@ def load_presets(config_path: Path | None = None, vendors_path: Path | None = No
         user_dicts = data.get("presets", [])
 
     vendor_dicts: list[dict] = load_vendor_presets(vendors_path)
+    if vendors_path is None:
+        vendors_path = Path.home() / ".config" / "bakar" / "vendors.toml"
+    sources = [(d, config_path) for d in user_dicts] + [(d, vendors_path) for d in vendor_dicts]
 
     # Duplicate name detection across both sources.
     user_names = {d["name"] for d in user_dicts if "name" in d}
@@ -159,7 +162,7 @@ def load_presets(config_path: Path | None = None, vendors_path: Path | None = No
             raise ValueError(f"Duplicate preset name '{vendor_name}' found in both config.toml and vendors.toml")
 
     entries = []
-    for d in user_dicts + vendor_dicts:
+    for d, source in sources:
         if "name" not in d:
             raise ValueError("Preset entry is missing required 'name' field")
         kept = dict(d)
@@ -167,9 +170,11 @@ def load_presets(config_path: Path | None = None, vendors_path: Path | None = No
             if key in kept:
                 del kept[key]
                 warnings.warn(
-                    f"preset '{kept['name']}': removed key '{key}' is ignored",
+                    f"{source}: preset '{kept['name']}': removed key '{key}' is ignored",
                     UserWarning,
-                    stacklevel=2,
+                    # Fixed location (stacklevel=1) lets the default filter show each
+                    # distinct message once per process; loaders run several times per command.
+                    stacklevel=1,
                 )
         try:
             entries.append(PresetEntry(**kept))

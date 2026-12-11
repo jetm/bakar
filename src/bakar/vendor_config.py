@@ -74,7 +74,9 @@ def load_vendors(path: Path | None = None) -> list[VendorEntry]:
                 warnings.warn(
                     f"{path}: vendor '{kept.get('name', '?')}': removed key '{key}' is ignored",
                     UserWarning,
-                    stacklevel=2,
+                    # Fixed location (stacklevel=1) lets the default filter show each
+                    # distinct message once per process; loaders run several times per command.
+                    stacklevel=1,
                 )
         items.append(kept)
 

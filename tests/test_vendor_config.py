@@ -242,6 +242,19 @@ def test_load_vendors_removed_keys_warn_and_are_ignored(tmp_path: Path) -> None:
     assert any("'kas_container_image'" in m for m in messages)
 
 
+def test_load_vendors_removed_key_warning_shown_once_per_process(tmp_path: Path) -> None:
+    import warnings
+
+    config_file = tmp_path / "vendors.toml"
+    config_file.write_text(f'[[vendors]]\n{_VENDOR_BASE}container_image = "i:1"\n')
+    with warnings.catch_warnings(record=True) as record:
+        warnings.resetwarnings()
+        warnings.simplefilter("default")
+        for _ in range(3):
+            load_vendors(config_file)
+    assert len([w for w in record if "'container_image'" in str(w.message)]) == 1
+
+
 def test_load_vendors_tuning_overlay_still_valid_without_warning(tmp_path: Path) -> None:
     import warnings
 

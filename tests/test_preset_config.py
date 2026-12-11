@@ -646,6 +646,31 @@ def test_load_presets_vendor_removed_keys_warn(tmp_path):
     assert [e.name for e in entries] == ["vp"]
 
 
+def test_load_presets_removed_key_warning_names_source_file(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text('[[presets]]\nname = "cp"\nfamily = "generic"\nkas_yaml = "a.yml"\ncontainer_image = "img:1"\n')
+    vendors = tmp_path / "vendors.toml"
+    vendors.write_text('[[presets]]\nname = "vp"\nfamily = "generic"\nkas_yaml = "a.yml"\ncontainer_image = "img:1"\n')
+    with pytest.warns(UserWarning) as record:
+        load_presets(config_path=config, vendors_path=vendors)
+    messages = [str(w.message) for w in record]
+    assert any(m.startswith(f"{config}:") and "'cp'" in m for m in messages)
+    assert any(m.startswith(f"{vendors}:") and "'vp'" in m for m in messages)
+
+
+def test_load_presets_removed_key_warning_shown_once_per_process(tmp_path):
+    import warnings
+
+    config = tmp_path / "config.toml"
+    config.write_text('[[presets]]\nname = "once"\nfamily = "generic"\nkas_yaml = "a.yml"\ncontainer_image = "img:1"\n')
+    with warnings.catch_warnings(record=True) as record:
+        warnings.resetwarnings()
+        warnings.simplefilter("default")
+        for _ in range(3):
+            load_presets(config_path=config, vendors_path=tmp_path / "missing.toml")
+    assert len([w for w in record if "'once'" in str(w.message)]) == 1
+
+
 def test_load_presets_unrelated_unknown_key_still_raises(tmp_path):
     config = tmp_path / "config.toml"
     config.write_text('[[presets]]\nname = "bad"\nfamily = "generic"\nbogus = 1\n')
