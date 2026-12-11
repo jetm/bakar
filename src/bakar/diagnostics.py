@@ -213,44 +213,35 @@ def split_host_port(endpoint: str, default_port: int) -> tuple[str, int]:
 # stay a pure ``(cfg) -> CheckResult`` callable without the import gymnastics
 # a BspModel-typed argument would entail.
 _REQUIRED_TOOLS_BY_FAMILY: dict[str, tuple[str, ...]] = {
-    "nxp": ("repo", "kas-container", "docker", "python3"),
-    "ti": ("git", "kas-container", "docker", "python3"),
+    "nxp": ("repo", "kas", "python3"),
+    "ti": ("git", "kas", "python3"),
     # qcom is a repo-manifest build that runs bitbake directly under the pinned
-    # buildtools (no kas, no container): only repo (sync) and python3 are gated.
+    # buildtools (no kas): only repo (sync) and python3 are gated.
     "qcom": ("repo", "python3"),
     # Generic mode does not run repo-tool or oe-layertool-setup.sh; kas
     # itself does any cloning the YAML asks for.
-    "generic": ("kas-container", "docker", "python3"),
+    "generic": ("kas", "python3"),
     # bitbake-setup workspaces are initialized externally; bakar only
-    # translates their config to a kas YAML and runs kas-container. Same
+    # translates their config to a kas YAML and runs kas. Same
     # toolset as generic - no repo/oe-layertool tools.
-    "bbsetup": ("kas-container", "docker", "python3"),
+    "bbsetup": ("kas", "python3"),
 }
 
 
 # Extra HOSTTOOLS the avocado distro declares (gfortran in meta-avocado
-# kas/base.yml, git-lfs in kas/extra/atecc.yml). The kas container image ships
-# them, so they only need checking on the host PATH in host mode.
+# kas/base.yml, git-lfs in kas/extra/atecc.yml).
 _AVOCADO_HOST_TOOLS: tuple[str, ...] = ("gfortran", "git-lfs")
 
 
 def check_host_tools(cfg: BuildConfig) -> CheckResult:
-    base = _REQUIRED_TOOLS_BY_FAMILY.get(
+    required = _REQUIRED_TOOLS_BY_FAMILY.get(
         cfg.bsp_family,
         _REQUIRED_TOOLS_BY_FAMILY["nxp"],
     )
-    if cfg.host_mode:
-        # Host-mode builds run plain `kas` directly; the container runtime
-        # is not exercised so drop `docker` and substitute `kas` for
-        # `kas-container` in the per-family canonical list.
-        required = tuple("kas" if t == "kas-container" else t for t in base if t != "docker")
-        # Avocado declares extra HOSTTOOLS the kas image normally provides; a
-        # host-mode build needs them on the host PATH or bitbake aborts at parse
-        # ("required tools ... unavailable in PATH").
-        if cfg.is_meta_avocado:
-            required += _AVOCADO_HOST_TOOLS
-    else:
-        required = base
+    # Avocado declares extra HOSTTOOLS; without them on the host PATH bitbake
+    # aborts at parse ("required tools ... unavailable in PATH").
+    if cfg.is_meta_avocado:
+        required += _AVOCADO_HOST_TOOLS
     missing = [t for t in required if shutil.which(t) is None]
     if missing:
         return _fail(
@@ -267,65 +258,6 @@ def check_host_tools(cfg: BuildConfig) -> CheckResult:
         Severity.BLOCK,
         f"{prefix}required binaries present ({', '.join(required)})",
     )
-
-
-def check_docker_daemon(cfg: BuildConfig) -> CheckResult:
-    try:
-        out = subprocess.run(
-            ["docker", "info", "--format", "{{.ServerVersion}}"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        return _fail("docker-daemon", Severity.BLOCK, f"not reachable: {exc}")
-    if out.returncode != 0:
-        return _fail(
-            "docker-daemon",
-            Severity.BLOCK,
-            out.stderr.strip() or "docker info failed",
-            fix_hint="sudo systemctl start docker",
-        )
-    return _ok("docker-daemon", Severity.BLOCK, f"server v{out.stdout.strip()}")
-
-
-def check_container_image(cfg: BuildConfig) -> CheckResult:
-    try:
-        out = subprocess.run(
-            ["docker", "image", "inspect", cfg.kas_container_image, "--format", "{{.Id}}"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except FileNotFoundError:
-        return _fail("container-image", Severity.BLOCK, "docker missing")
-    if out.returncode != 0:
-        return _fail(
-            "container-image",
-            Severity.BLOCK,
-            f"image `{cfg.kas_container_image}` not found locally",
-            fix_hint=(
-                "Pull via `docker pull jetm/kas-build-env:latest` or build from https://github.com/jetm/kas-build-env"
-            ),
-        )
-    return _ok("container-image", Severity.BLOCK, f"{cfg.kas_container_image} present")
-
-
-def _docker_run_probe(cmd: list[str], timeout: int = 20) -> subprocess.CompletedProcess[str]:
-    """Run a ``docker run`` probe, retrying once on timeout.
-
-    The first ``docker run`` against an idle or busy daemon can cold-start
-    past ``timeout`` even when the steady-state launch is sub-second. One
-    retry absorbs the cold start so a lone transient stall does not turn
-    ``check_container_bitbake`` into a spurious skip; ``FileNotFoundError``
-    (no docker binary) is left to propagate.
-    """
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
 
 
 def _find_local_bitbake_dir(cfg: BuildConfig) -> Path | None:
@@ -501,33 +433,6 @@ def check_override_syntax(cfg: BuildConfig) -> CheckResult:
     return _ok(name, Severity.BLOCK, "no deprecated underscore override syntax found")
 
 
-def check_container_bitbake(cfg: BuildConfig) -> CheckResult:
-    bb_dir = _find_local_bitbake_dir(cfg)
-    cmd = ["docker", "run", "--rm", "--entrypoint", "bash"]
-    if bb_dir is not None:
-        cmd += ["-v", f"{bb_dir}:/tmp/bitbake:ro"]
-        shell = "export PATH=/tmp/bitbake/bin:$PATH && which bitbake && bitbake --version"
-    else:
-        shell = "which bitbake && bitbake --version"
-    cmd += [cfg.kas_container_image, "-c", shell]
-    try:
-        out = _docker_run_probe(cmd)
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        return _skip("container-bitbake", Severity.INFO, f"could not inspect: {exc}")
-    if out.returncode != 0:
-        detail = (
-            "not in container PATH (workspace-sourced)"
-            if "no bitbake" in out.stderr
-            else f"inspection failed: {out.stderr.strip()}"
-        )
-        return _skip("container-bitbake", Severity.INFO, detail)
-    lines = out.stdout.strip().splitlines()
-    raw_ver = lines[1].strip() if len(lines) > 1 else ""
-    m = re.search(r"(\d+\.\d+[\.\d]*)", raw_ver)
-    version = f"BitBake v{m.group(1)}" if m else raw_ver
-    return _ok("container-bitbake", Severity.INFO, version)
-
-
 def check_cache_dirs(cfg: BuildConfig) -> CheckResult:
     sstate_env = os.environ.get("SSTATE_DIR", "")
     dl_env = os.environ.get("DL_DIR", "")
@@ -581,33 +486,6 @@ def check_sysctl(cfg: BuildConfig) -> CheckResult:
             ),
         )
     return _ok("sysctl", Severity.WARN, "inotify/swappiness sane")
-
-
-def check_docker_ulimits(cfg: BuildConfig) -> CheckResult:
-    """Confirm the daemon default-ulimits nofile soft limit is raised."""
-    daemon_json = Path("/etc/docker/daemon.json")
-    if not daemon_json.is_file():
-        return _fail(
-            "docker-ulimits",
-            Severity.WARN,
-            "/etc/docker/daemon.json missing",
-            fix_hint="See the bakar README for the recommended daemon.json template.",
-        )
-    try:
-        data = json.loads(daemon_json.read_text())
-    except json.JSONDecodeError as exc:
-        return _fail("docker-ulimits", Severity.WARN, f"daemon.json parse error: {exc}")
-    nofile = data.get("default-ulimits", {}).get("nofile", {})
-    soft = nofile.get("Soft", 0)
-    if soft < cfg.host_nofile_soft:
-        return _fail(
-            "docker-ulimits",
-            Severity.WARN,
-            f"default-ulimits.nofile.Soft={soft} (<{cfg.host_nofile_soft})",
-            fix_hint='Set `"default-ulimits": {"nofile": {"Soft": 65536, "Hard": 2097152}}`'
-            " in /etc/docker/daemon.json and `sudo systemctl restart docker`.",
-        )
-    return _ok("docker-ulimits", Severity.WARN, f"nofile soft={soft}")
 
 
 def check_disk_free(cfg: BuildConfig) -> CheckResult:
@@ -3121,96 +2999,6 @@ def check_workspace_filesystem(cfg: BuildConfig) -> CheckResult:
     return _ok(name, Severity.WARN, f"{ws_fstype} (unrecognized, assumed OK)")
 
 
-def check_docker_version(cfg: BuildConfig) -> CheckResult:
-    """Verify Docker server is >= 20.10 so ``--add-host=...:host-gateway`` works.
-
-    A planned hashserv feature relies on ``--add-host`` host-gateway support,
-    which Docker only ships from 20.10 onward. SKIP when the daemon is
-    unreachable so this WARN check does not duplicate the BLOCK signal from
-    :func:`check_docker_daemon`.
-    """
-    name = "docker-version"
-    try:
-        out = subprocess.run(
-            ["docker", "info", "--format", "{{.ServerVersion}}"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        return _skip(name, Severity.WARN, f"docker not reachable: {exc}")
-    if out.returncode != 0:
-        return _skip(
-            name,
-            Severity.WARN,
-            out.stderr.strip() or "docker info failed",
-        )
-
-    raw = out.stdout.strip()
-    # Strip suffixes like "-ce" or "+azure" before splitting on ".".
-    head = raw.split("-", 1)[0].split("+", 1)[0]
-    parts = head.split(".")
-    try:
-        seg = [int(x) for x in parts[:3]]
-        # Pad to 3 segments so (20, 10) >= (20, 10, 0) compares correctly.
-        while len(seg) < 3:
-            seg.append(0)
-        version = tuple(seg)
-    except ValueError:
-        return _skip(name, Severity.WARN, f"unparseable docker version: {raw!r}")
-
-    if version >= (20, 10, 0):
-        return _ok(name, Severity.WARN, f"server v{raw}")
-
-    return _fail(
-        name,
-        Severity.WARN,
-        f"server v{raw} lacks --add-host=...:host-gateway (need >= 20.10)",
-        fix_hint="Upgrade Docker, e.g. `sudo apt upgrade docker-ce` (or the equivalent for your distro).",
-    )
-
-
-def check_docker_storage_driver(cfg: BuildConfig) -> CheckResult:
-    """Verify the Docker storage driver is ``overlay2``.
-
-    Devicemapper, btrfs, and zfs storage drivers degrade build performance and
-    can cause sstate restore failures. SKIP when the daemon is unreachable so
-    this WARN check does not duplicate the BLOCK signal from
-    :func:`check_docker_daemon`.
-    """
-    name = "docker-storage-driver"
-    try:
-        out = subprocess.run(
-            ["docker", "info", "--format", "{{.Driver}}"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        return _skip(name, Severity.WARN, f"docker not reachable: {exc}")
-    if out.returncode != 0:
-        return _skip(
-            name,
-            Severity.WARN,
-            out.stderr.strip() or "docker info failed",
-        )
-
-    driver = out.stdout.strip()
-    if driver == "overlay2":
-        return _ok(name, Severity.WARN, f"driver={driver}")
-
-    return _fail(
-        name,
-        Severity.WARN,
-        f"driver={driver!r} (want 'overlay2')",
-        fix_hint=(
-            'Set `"storage-driver": "overlay2"` in /etc/docker/daemon.json and run `sudo systemctl restart docker`.'
-        ),
-    )
-
-
 def _ccache_max_size_is_default(env: dict[str, str]) -> bool:
     """Return True when ccache's max_size comes from its built-in default.
 
@@ -3647,8 +3435,7 @@ def check_sstate_hash_leak(cfg: BuildConfig) -> CheckResult:
     signature and breaks sstate reuse across builds and hosts.
 
     This is advisory (``WARN``, never ``BLOCK``): it scans config text, not
-    real signatures. It reads only host-side files, so it is NOT a
-    ``_DOCKER_CHECKS`` member - it must run in host mode too. ``_skip`` when
+    real signatures. It reads only host-side files. ``_skip`` when
     ``local.conf`` does not exist yet (pre-sync).
     """
     name = "sstate-hash-leak"
@@ -3697,21 +3484,6 @@ def check_sstate_hash_leak(cfg: BuildConfig) -> CheckResult:
 
 # Checks that run unconditionally for every BSP family. Per-BSP extras
 # are sourced from ``BspModel.doctor_extras`` at dispatch time.
-#
-# NOTE: Any new check that exercises the Docker daemon, the container
-# image, or anything else that does not apply under ``cfg.host_mode``
-# MUST also be added to ``_DOCKER_CHECKS`` below so host-mode runs of
-# :func:`run_all` keep skipping it.
-#
-# NOTE: check_psi_support reads host /proc/pressure/ - do NOT add it
-# to _DOCKER_CHECKS; it must run in both container and host mode.
-#
-# NOTE: ``check_git_global_config``, ``check_kas_yaml_syntax``,
-# ``check_workspace_filesystem``, ``check_ccache_health``, and
-# ``check_hashserv`` are NOT in ``_DOCKER_CHECKS`` - they exercise
-# host-side resources (git config, host kas binary, host /proc/mounts,
-# host ccache, host hashserv daemon) reachable in both container and
-# host mode.
 #
 # NOTE: this tuple is the run registry; its order does not matter (checks are
 # independent). The pre-flight REPORT is sorted by group via ``CHECK_GROUPS``
@@ -3988,10 +3760,9 @@ def check_cache_mounts(cfg: BuildConfig) -> CheckResult:
 # Preflight audit (doctor-cluster-preflight): the severity policy is BLOCK iff a
 # check's failure prevents a correct build, else WARN (a degradation) or INFO.
 # The full surface was reviewed against that policy - every current severity is
-# appropriate and the _DOCKER_CHECKS membership below is correct, so the audit
-# produced no severity or membership flips. Two overlaps with the Cluster-group
-# checks are intentional and must NOT be "deduplicated"; see the inline notes on
-# check_cache_dirs and check_hashserv.
+# appropriate, so the audit produced no severity flips. Two overlaps with the
+# Cluster-group checks are intentional and must NOT be "deduplicated"; see the
+# inline notes on check_cache_dirs and check_hashserv.
 SHARED_CHECKS: tuple[CheckFunc, ...] = (
     # First: the NFS cache-mount readiness probe. run_all's pre-phase runs the
     # single shared assessment before this check (or any cache-touching check)
@@ -3999,16 +3770,12 @@ SHARED_CHECKS: tuple[CheckFunc, ...] = (
     # & storage" group placement would otherwise put it.
     check_cache_mounts,
     check_host_tools,
-    check_docker_daemon,
-    check_container_image,
-    check_container_bitbake,
     # BLOCK: the env-set SSTATE_DIR/DL_DIR exist and are writable. Overlaps the
     # Cluster group's check_shared_cache_mounts (which validates the *effective*
     # dirs are NFS mounts) - related but distinct: this one validates presence,
     # that one validates the shared mount. Do not merge them.
     check_cache_dirs,
     check_sysctl,
-    check_docker_ulimits,
     check_disk_free,
     check_memory,
     check_nproc,
@@ -4026,8 +3793,6 @@ SHARED_CHECKS: tuple[CheckFunc, ...] = (
     # check_workspace_filesystem, which judges the fstype of a build whose
     # workspace is an NFS *client* mount - this one fires on the NFS *server*.
     check_nfs_delegations,
-    check_docker_version,
-    check_docker_storage_driver,
     check_ccache_health,
     # Per-workspace hashserv daemon (127.0.0.1). Distinct from the Cluster
     # group's check_central_hashserv (the shared central-tier daemon) - same
@@ -4041,7 +3806,7 @@ SHARED_CHECKS: tuple[CheckFunc, ...] = (
     # BLOCK x3: the host uninative tarball's wiring, glibc invariant, and payload
     # integrity. All three self-skip unless [build] uninative is on in host mode
     # on an Arch-family host, so they are host-pure and stay out of
-    # _DOCKER_CHECKS and _CLUSTER_CHECKS.
+    # _CLUSTER_CHECKS.
     check_uninative_fragment,
     check_uninative_glibc,
     check_uninative_checksum,
@@ -4076,27 +3841,9 @@ SHARED_CHECKS: tuple[CheckFunc, ...] = (
     check_central_endpoints,
 )
 
-# Docker-dependent checks from ``SHARED_CHECKS``. Filtered out of
-# :func:`run_all` when ``cfg.host_mode`` is True because plain ``kas``
-# does not invoke the container runtime. Keep this list in sync with
-# any new container/Docker check added above. Audit-verified: all six members
-# are docker-daemon-dependent, and host-pure checks (check_psi_support,
-# check_hashserv, check_cache_dirs, check_workspace_filesystem, and the
-# cluster checks) are correctly excluded so they survive host mode.
-_DOCKER_CHECKS: tuple[CheckFunc, ...] = (
-    check_docker_daemon,
-    check_container_image,
-    check_container_bitbake,
-    check_docker_ulimits,
-    check_docker_version,
-    check_docker_storage_driver,
-)
 
-
-# Cluster-mode checks, filtered out of run_all when cfg.cluster is False (mirrors
-# the _DOCKER_CHECKS / host_mode filter) so a default single-node build never
-# runs or lists them. They are host-pure (TCP + /proc/mounts probes), so they
-# stay OUT of _DOCKER_CHECKS and survive host mode when cluster mode is on.
+# Cluster-mode checks, filtered out of run_all when cfg.cluster is False so a
+# default single-node build never runs or lists them.
 _CLUSTER_CHECKS: tuple[CheckFunc, ...] = (
     check_central_hashserv,
     check_central_prserv,
@@ -4110,7 +3857,7 @@ _CLUSTER_CHECKS: tuple[CheckFunc, ...] = (
 
 
 # Post-build checks, filtered out of run_all unless its ``post_build`` argument
-# is True. Unlike _DOCKER_CHECKS and _CLUSTER_CHECKS the gate is the caller's
+# is True. Unlike _CLUSTER_CHECKS the gate is the caller's
 # explicit request rather than config: these read what a build produced, so a
 # pre-flight run has nothing for them to read and would pay a full native-tree
 # walk for a guaranteed skip. Membership is what keeps them out of an ordinary
@@ -4152,16 +3899,8 @@ CHECK_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("nproc", "sccache-dist", "memory"),
     ),
     (
-        "Tools & container runtime",
-        (
-            "host-tools",
-            "docker-daemon",
-            "docker-version",
-            "docker-storage-driver",
-            "docker-ulimits",
-            "container-image",
-            "container-bitbake",
-        ),
+        "Tools",
+        ("host-tools",),
     ),
     (
         "Caches & storage",
@@ -4243,13 +3982,9 @@ CHECK_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 # __name__ and Severity.WARN, matching the prior behavior.
 _CHECK_METADATA: tuple[tuple[CheckFunc, str, Severity], ...] = (
     (check_host_tools, "host-tools", Severity.BLOCK),
-    (check_docker_daemon, "docker-daemon", Severity.BLOCK),
-    (check_container_image, "container-image", Severity.BLOCK),
-    (check_container_bitbake, "container-bitbake", Severity.INFO),
     (check_cache_mounts, "cache-mounts", Severity.BLOCK),
     (check_cache_dirs, "cache-dirs", Severity.BLOCK),
     (check_sysctl, "sysctl", Severity.WARN),
-    (check_docker_ulimits, "docker-ulimits", Severity.WARN),
     (check_disk_free, "disk-free", Severity.BLOCK),
     (check_memory, "memory", Severity.WARN),
     (check_nproc, "nproc", Severity.INFO),
@@ -4262,8 +3997,6 @@ _CHECK_METADATA: tuple[tuple[CheckFunc, str, Severity], ...] = (
     (check_git_global_config, "git-global-config", Severity.BLOCK),
     (check_kas_yaml_syntax, "kas-yaml-syntax", Severity.BLOCK),
     (check_workspace_filesystem, "workspace-filesystem", Severity.BLOCK),
-    (check_docker_version, "docker-version", Severity.WARN),
-    (check_docker_storage_driver, "docker-storage-driver", Severity.WARN),
     (check_ccache_health, "ccache-health", Severity.WARN),
     (check_hashserv, "hashserv", Severity.WARN),
     (check_daemon_state, "daemon-state", Severity.BLOCK),
@@ -4356,14 +4089,9 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     ``check_forks_linux_imx`` would always fail in that mode and are
     skipped.
 
-    When ``cfg.host_mode`` is True, the Docker-dependent checks in
-    ``_DOCKER_CHECKS`` are filtered out (plain ``kas`` does not use the
-    container runtime); the order of the remaining checks is preserved.
-
     When ``cfg.bsp_family == "bbsetup"`` the bbsetup pre-flight checks
     are appended after the shared checks (bbsetup has no ``BspModel``,
-    so it cannot carry them via ``doctor_extras``). The host-mode filter
-    still applies to the combined list afterward.
+    so it cannot carry them via ``doctor_extras``).
 
     ``post_build`` is additive rather than a mode switch: False (the default)
     filters ``_POST_BUILD_CHECKS`` out, True leaves them in alongside every
@@ -4387,8 +4115,6 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
         checks = SHARED_CHECKS + tuple(bsp.doctor_extras)
     if cfg.bsp_family == "bbsetup":
         checks = (*checks, check_bbsetup_initialized, check_bbsetup_config_sources)
-    if cfg.host_mode:
-        checks = tuple(c for c in checks if c not in _DOCKER_CHECKS)
     if not cfg.cluster:
         checks = tuple(c for c in checks if c not in _CLUSTER_CHECKS)
     if not post_build:
