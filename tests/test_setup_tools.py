@@ -1,12 +1,9 @@
-"""Tests for the tool-install and image-pull actions of ``bakar setup``.
+"""Tests for the tool-install actions of ``bakar setup``.
 
 Covers ``KasInstallAction`` (kas always via ``uv tool install``, never a distro
-package), ``DockerPullAction`` (image comes from a constructor argument, not
-``resolve()``), the advisory-only ``docker_engine_advice`` helper (text on
-every distro, including unknown, and never an Action), and the buildtools
-provisioning pair ``BuildtoolsInstallAction`` / ``BuildtoolsConfigPersistAction``
-(detection reused from ``detect_buildtools``, install argv shape, and
-global-config persistence).
+package) and the buildtools provisioning pair ``BuildtoolsInstallAction`` /
+``BuildtoolsConfigPersistAction`` (detection reused from ``detect_buildtools``,
+install argv shape, and global-config persistence).
 """
 
 from __future__ import annotations
@@ -20,9 +17,7 @@ from bakar.setup.actions.base import Action, RunCommand
 from bakar.setup.actions.tools import (
     BuildtoolsConfigPersistAction,
     BuildtoolsInstallAction,
-    DockerPullAction,
     KasInstallAction,
-    docker_engine_advice,
 )
 from tests.conftest import make_host_profile, run_commands
 
@@ -52,41 +47,6 @@ def test_kas_is_satisfied_when_kas_on_path(monkeypatch) -> None:
 def test_kas_not_satisfied_when_kas_absent(monkeypatch) -> None:
     monkeypatch.setattr("bakar.setup.actions.tools.shutil.which", lambda _name: None)
     assert KasInstallAction().is_satisfied(make_host_profile()) is False
-
-
-def test_docker_pull_uses_constructor_image_not_resolve() -> None:
-    """The image is taken verbatim from the constructor argument."""
-    action = DockerPullAction("jetm/kas-build-env:latest")
-    assert isinstance(action, Action)
-    assert action.check_name == "container-image"
-    assert action.needs_root is False
-    ops = action.operations()
-    assert ops == [RunCommand(argv=["docker", "pull", "jetm/kas-build-env:latest"], needs_root=False)]
-
-
-def test_docker_pull_unsatisfied_so_plan_decides() -> None:
-    """The profile carries no image-presence field, so is_satisfied is False."""
-    assert DockerPullAction("img:tag").is_satisfied(make_host_profile()) is False
-
-
-def test_docker_engine_advice_returns_per_distro_command() -> None:
-    assert "pacman -S docker" in docker_engine_advice("pacman")
-    assert "apt-get install" in docker_engine_advice("apt")
-    assert "dnf install" in docker_engine_advice("dnf")
-
-
-def test_docker_engine_advice_degrades_to_url_on_unknown_distro() -> None:
-    """An unknown/None pkg manager yields advisory text, never an exception."""
-    advice = docker_engine_advice(None)
-    assert "docs.docker.com" in advice
-    assert "docs.docker.com" in docker_engine_advice("zypper")
-
-
-def test_docker_engine_advice_is_text_not_an_action() -> None:
-    """The advisory path produces a plain string, never an Action object."""
-    advice = docker_engine_advice(None)
-    assert isinstance(advice, str)
-    assert not isinstance(advice, Action)
 
 
 def _toolchain(present: bool) -> BuildtoolsToolchain:

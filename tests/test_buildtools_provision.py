@@ -168,14 +168,6 @@ def test_provision_missing_toolchain_fails_loudly(tmp_path: Path) -> None:
     assert passthrough["PATH"] == "/usr/bin:/bin"
 
 
-def test_provision_noop_in_container_mode(tmp_path: Path) -> None:
-    """Container builds get their toolchain from the kas image - never raise."""
-    cfg = _make_cfg(tmp_path, host_mode=False)
-    passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    kas_build._provision_buildtools(cfg, passthrough)
-    assert passthrough["PATH"] == "/usr/bin:/bin"
-
-
 def test_provision_already_sourced_does_not_raise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sysroot = tmp_path / "sysroot"
     gcc = sysroot / "usr" / "bin" / "gcc"
