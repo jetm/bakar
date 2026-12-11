@@ -652,19 +652,6 @@ def test_host_mode_core_side_pairs_and_links(tmp_path: Path, monkeypatch: pytest
     assert link.resolve() == (tmp_path / "bitbake").resolve()
 
 
-def test_container_mode_core_side_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BAKAR_REPO_POLICY", "reuse")
-    cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
-    cfg = replace(cfg, host_mode=False)
-    (tmp_path / "bitbake").mkdir()
-
-    with pytest.raises(RuntimeError, match="openembedded-core"):
-        _build_pair(cfg, kas_yaml, overlay)
-
-    assert not (cfg.bsp_root / "avocado-reuse.yml").exists()
-    assert not (tmp_path / ".bakar" / "pins" / "openembedded-core" / "bitbake").exists()
-
-
 @pytest.mark.parametrize(
     "error",
     [PermissionError(13, "Permission denied"), FileExistsError(17, "File exists")],

@@ -3,7 +3,7 @@
 Covers ``materialize_layer`` (the meta-avocado base-dir branch and the
 destination-directory return contract), the ``cfg.mold`` gate wired into
 ``_build_kas_arg``, and ``_inject_literal_mold``'s exported ``BAKAR_MOLD_LINKLOG``
-literal (host absolute path vs the container ``/work`` bind-mount path).
+literal (host absolute path).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def _cfg(
     kas_yaml: Path | None = None,
     mold: bool = False,
     mold_mode: str = "list",
-    host_mode: bool = False,
+    host_mode: bool = True,
 ) -> BuildConfig:
     return BuildConfig(
         workspace=root,
@@ -108,19 +108,6 @@ def test_build_kas_arg_gates_mold_layer_on_cfg_mold(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_inject_literal_mold_container_path(tmp_path: Path) -> None:
-    """In container mode the exported literal points at the /work bind mount."""
-    cfg = _cfg(tmp_path, mold=True, host_mode=False)
-    text = 'local_conf_header:\n  zz-bakar-60-mold: |\n    INHERIT += "mold"\n'
-
-    injected = _inject_literal_mold(cfg, text)
-
-    assert 'export BAKAR_MOLD_LINKLOG = "/work/mold-linklog.jsonl"' in injected
-    # The original INHERIT line is preserved.
-    assert 'INHERIT += "mold"' in injected
-
-
-@pytest.mark.unit
 def test_inject_literal_mold_host_path(tmp_path: Path) -> None:
     """In host mode the exported literal is the absolute host path under KAS_WORK_DIR."""
     cfg = _cfg(tmp_path, mold=True, host_mode=True)
@@ -136,7 +123,7 @@ def test_inject_literal_mold_host_path(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_inject_literal_mold_idempotent(tmp_path: Path) -> None:
     """Re-running the injector does not append a second literal."""
-    cfg = _cfg(tmp_path, mold=True, host_mode=False)
+    cfg = _cfg(tmp_path, mold=True)
     text = 'local_conf_header:\n  zz-bakar-60-mold: |\n    INHERIT += "mold"\n'
 
     once = _inject_literal_mold(cfg, text)
@@ -149,7 +136,7 @@ def test_inject_literal_mold_idempotent(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_inject_literal_mold_emits_mode_for_baseline(tmp_path: Path) -> None:
     """A non-list mode (baseline) is written into local.conf so the arm is reachable."""
-    cfg = _cfg(tmp_path, mold=True, mold_mode="baseline", host_mode=False)
+    cfg = _cfg(tmp_path, mold=True, mold_mode="baseline")
     text = 'local_conf_header:\n  zz-bakar-60-mold: |\n    INHERIT += "mold"\n'
 
     injected = _inject_literal_mold(cfg, text)
@@ -166,7 +153,7 @@ def test_inject_literal_mold_emits_mode_for_baseline(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_inject_literal_mold_omits_mode_for_list(tmp_path: Path) -> None:
     """List is the bbclass default (MOLD_MODE ??= "list"), so no line is written for it."""
-    cfg = _cfg(tmp_path, mold=True, mold_mode="list", host_mode=False)
+    cfg = _cfg(tmp_path, mold=True, mold_mode="list")
     text = 'local_conf_header:\n  zz-bakar-60-mold: |\n    INHERIT += "mold"\n'
 
     injected = _inject_literal_mold(cfg, text)
