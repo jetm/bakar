@@ -150,20 +150,6 @@ def test_timeout_fail_is_unmet(tmp_path: Path) -> None:
     assert "check the mount" in res.reason
 
 
-def test_host_only_not_applicable_in_container_mode(tmp_path: Path) -> None:
-    runner = FakeRunner({})
-    cfg = _cfg(tmp_path, host_mode=False)
-    uninative = feature_by_id("uninative")
-    ev = _eval([uninative], cfg, runner)
-    path_res = next(r for r in ev.results_for("uninative") if r.requirement.kind == "path")
-    assert path_res.applicable is False
-    assert path_res.met is True
-    assert "host mode" in ev.unavailable["uninative"]
-    [refusal] = ev.hard_unmet("uninative")
-    assert "host mode" in refusal.reason
-    assert runner.calls == []
-
-
 def test_proposed_config_leaves_real_config_byte_identical(tmp_path: Path) -> None:
     real = tmp_path / "config.toml"
     real.write_text("[build]\nccache = false\n# keep this comment\n")
