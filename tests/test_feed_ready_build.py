@@ -243,7 +243,7 @@ def _real_probe(
     monkeypatch.setattr(kas_build, "_build_kas_arg", lambda *_a, **_k: "kas.yml")
     monkeypatch.setattr(kas_build, "_ccache_args", lambda *_a, **_k: [])
     monkeypatch.setattr(kas_build, "_build_env", lambda *_a, **_k: {})
-    monkeypatch.setattr(kas_build, "_container_eventlog_path", lambda *_a, **_k: None)
+    monkeypatch.setattr(kas_build, "_container_eventlog_path", lambda *_a, **_k: None, raising=False)
     monkeypatch.setattr(kas_build, "lock_owner_marker", lambda *_a, **_k: nullcontext())
     monkeypatch.setattr(kas_build.repo_reuse, "keep_in_use_until_exit", lambda *_a, **_k: None)
     monkeypatch.setattr(kas_build.build_stop, "escalate_process_tree", lambda *_a, **_k: None)
