@@ -103,7 +103,7 @@ def daemon_state_refusal(cfg: BuildConfig) -> str | None:
         reason = network_state_reason(cfg.hashserv_state_key, service="hashserv", setting="bb_hashserve")
         if reason is not None:
             return reason
-    if cfg.prserv_host is None and cfg.host_mode:
+    if cfg.prserv_host is None:
         return network_state_reason(cfg.prserv_state_key, service="prserv", setting="prserv_host")
     return None
 
