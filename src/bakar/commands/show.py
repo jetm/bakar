@@ -71,11 +71,11 @@ def show(
         ),
     ] = None,
 ) -> None:
-    """Print the resolved build picture from local data only (no kas-container).
+    """Print the resolved build picture from local data only (no kas run).
 
     Shows five sections: Config (machine, distro, image, BSP family, container
     image, DL_DIR, SSTATE_DIR), Overlays, Layers, Sources, and the exact
-    kas-container command a build would run.
+    kas command a build would run.
 
     Exits 0 even when the workspace has not been built yet - the Layers and
     Sources sections will appear empty. Exits 2 when no workspace can be found.

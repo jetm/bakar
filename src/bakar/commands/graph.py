@@ -163,7 +163,7 @@ def graph(
 ) -> None:
     """Analyze a recipe's BitBake dependency graph.
 
-    Runs ``bitbake -g <recipe>`` inside kas-container, retrieves the emitted
+    Runs ``bitbake -g <recipe>`` through kas, retrieves the emitted
     ``task-depends.dot`` and ``pn-buildlist`` from ``${TOPDIR}``, and reports
     package count, blast radius, longest build chain, cycles, and critical
     recipes. ``--format dot`` prints the raw dot; ``--format json`` emits a

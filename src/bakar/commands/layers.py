@@ -149,10 +149,10 @@ def layers_inspect(
 
     Reads layer.conf from the local workspace to extract BBFILE_PRIORITY,
     LAYERSERIES_COMPAT, and LAYERVERSION, then runs ``bitbake-layers
-    show-layers`` inside kas-container for the canonical priority and
+    show-layers`` through kas for the canonical priority and
     what each layer provides.
 
-    Container-backed: requires a synced workspace.
+    Requires a synced workspace.
     """
     if on is not None:
         from bakar.commands._query_on import run_query_on
@@ -306,9 +306,9 @@ def layers_status(
 
     Queries effective MACHINE, DISTRO, DISTRO_CODENAME, BB_NUMBER_THREADS,
     PARALLEL_MAKE, SOURCE_MIRROR_URL, SSTATE_MIRRORS, and the hashserv URL
-    via ``bitbake-getvar`` inside kas-container.
+    via ``bitbake-getvar`` through kas.
 
-    Container-backed: requires a synced workspace.
+    Requires a synced workspace.
     """
     if on is not None:
         from bakar.commands._query_on import run_query_on
