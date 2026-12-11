@@ -179,18 +179,3 @@ def test_positional_with_manifest_kas_file_is_refused_and_sends_nothing(
     assert result.exit_code == 2
     assert "not both" in " ".join(result.output.split())
     assert host_run.calls == []
-
-
-def test_refusal_names_getvar_when_host_is_typed_first(
-    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    other = tmp_path / "other" / "byo.yml"
-    other.parent.mkdir()
-    other.write_text("header:\n  version: 16\n")
-    monkeypatch.setattr(sys, "argv", ["bakar", "--host", "getvar", "MACHINE", str(other), "--on", "pc2"])
-
-    result = runner.invoke(app, ["--host", "getvar", "MACHINE", str(other), "--on", "pc2"])
-
-    assert result.exit_code == 2
-    assert " ".join(result.output.split()).startswith("getvar --on supports meta-avocado")
-    assert host_run.calls == []

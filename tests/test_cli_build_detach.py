@@ -53,7 +53,7 @@ def _argv(monkeypatch: pytest.MonkeyPatch, *args: str) -> list[str]:
 def test_global_options_before_build_reach_the_launcher(
     runner: _CliRunner, launched: list, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    args = _argv(monkeypatch, "--host", "build", "--detach", "x.yml")
+    args = _argv(monkeypatch, "--mold", "build", "--detach", "x.yml")
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     assert launched[0][0] == args

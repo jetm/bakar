@@ -234,9 +234,9 @@ def test_host_not_filled_without_json(capture: MagicMock) -> None:
 
 
 def test_typed_global_flags_precede_the_subcommand(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("sys.argv", ["bakar", "--host", "--mold", "status", "run1", "--on", "pc2"])
+    monkeypatch.setattr("sys.argv", ["bakar", "--mold", "status", "run1", "--on", "pc2"])
     runner.invoke(app, ["status", "run1", "--json", "--on", "pc2"])
-    assert capture.call_args.args[1] == "bakar --host --mold status --json -- run1\n"
+    assert capture.call_args.args[1] == "bakar --mold status --json -- run1\n"
 
 
 def test_no_global_flags_when_none_typed(capture: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
