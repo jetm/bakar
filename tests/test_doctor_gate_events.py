@@ -59,7 +59,6 @@ def _install_two_trivial_checks(monkeypatch: pytest.MonkeyPatch) -> None:
         "_CHECK_SEVERITY",
         {"first-check": Severity.INFO, "second-check": Severity.INFO},
     )
-    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", (), raising=False)
     monkeypatch.setattr(diagnostics, "_CLUSTER_CHECKS", ())
     monkeypatch.setattr(diagnostics, "_POST_BUILD_CHECKS", ())
 

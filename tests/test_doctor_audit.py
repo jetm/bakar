@@ -1,8 +1,8 @@
-"""Audit-half doctor invariants: sccache-dist gating and _DOCKER_CHECKS membership.
+"""Audit-half doctor invariants: sccache-dist gating and registry severity ceilings.
 
 These lock behavior the cluster-preflight change relies on: the sccache-dist
-check must not probe a scheduler a ccache-only build never uses, and host mode
-(the default) must drop exactly the docker-daemon-dependent checks.
+check must not probe a scheduler a ccache-only build never uses, and the
+workspace-filesystem registry ceiling stays BLOCK.
 """
 
 from __future__ import annotations

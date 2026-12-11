@@ -97,7 +97,6 @@ def test_run_all_isolates_check_crash_and_continues(monkeypatch: pytest.MonkeyPa
         return CheckResult(name="ok-check", severity=Severity.INFO, status=Status.PASS, message="fine")
 
     monkeypatch.setattr("bakar.diagnostics.SHARED_CHECKS", (_crashing_check, _ok_check))
-    monkeypatch.setattr("bakar.diagnostics._DOCKER_CHECKS", ())
     monkeypatch.setattr("bakar.diagnostics._CLUSTER_CHECKS", ())
 
     cfg = _cfg()
@@ -133,7 +132,6 @@ def test_run_all_crash_resolves_registered_name_and_severity_ceiling(monkeypatch
         "bakar.diagnostics._CHECK_NAME",
         {_crashing_git_check: "git-global-config"},
     )
-    monkeypatch.setattr("bakar.diagnostics._DOCKER_CHECKS", ())
     monkeypatch.setattr("bakar.diagnostics._CLUSTER_CHECKS", ())
 
     cfg = _cfg()
@@ -252,8 +250,8 @@ def _write_bbsetup_workspace(root: Path, sources: dict) -> None:
 def test_run_all_bbsetup_includes_both_bbsetup_checks() -> None:
     """``run_all`` for a bbsetup cfg appends both bbsetup check names."""
     cfg = _bbsetup_cfg(_FIXTURE)
-    # Patch subprocess.run so Docker/kas checks return immediately rather than
-    # hanging on docker info / image pulls / kas dump in CI environments.
+    # Patch subprocess.run so the kas checks return immediately rather than
+    # hanging on kas dump in CI environments.
     with patch("bakar.diagnostics.subprocess.run", return_value=_mock_run("")):
         names = {r.name for r in run_all(cfg)}
     assert "bbsetup-init" in names
