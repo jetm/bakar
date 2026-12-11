@@ -23,7 +23,7 @@ from bakar.layers import collect_layer_hashes, discover_source_repos
 
 
 def _build_command_str(cfg, overlay_source: Path, extra_overlays: list[Path]) -> str:
-    """Return the exact kas-container invocation a build would run.
+    """Return the exact kas invocation a build would run.
 
     Mirrors the logic in ``dry_run_preview_lines`` without importing
     internal helpers from ``kas_build`` that materialise overlay files -
@@ -31,26 +31,13 @@ def _build_command_str(cfg, overlay_source: Path, extra_overlays: list[Path]) ->
     only need a human-readable preview, so we compose the string directly
     from the resolved config fields.
     """
-    exe = "kas" if cfg.host_mode else "kas-container"
-    runtime_flag = ""
-    if cfg.ccache:
-        ccache_host = cfg.effective_ccache_dir
-        runtime_flag = f"-v {ccache_host}:/work/ccache:rw"
-    if cfg.use_hashequiv:
-        runtime_flag += " --add-host=host.docker.internal:host-gateway"
-    runtime_flag = runtime_flag.strip()
-
     # kas_yaml relative to bsp_root when not overridden; full path otherwise.
     kas_yaml_str = str(cfg.kas_yaml)
     overlay_name = f".bakar/overlays/{overlay_source.name}"
     parts = [f"{kas_yaml_str}:{overlay_name}", *[f".bakar/overlays/{p.name}" for p in extra_overlays]]
     kas_arg = ":".join(parts)
 
-    if cfg.host_mode or not runtime_flag:
-        cmd_parts = [exe, "build", kas_arg]
-    else:
-        cmd_parts = [exe, "--runtime-args", runtime_flag, "build", kas_arg]
-    return " ".join(cmd_parts)
+    return " ".join(["kas", "build", kas_arg])
 
 
 @app.command("show")

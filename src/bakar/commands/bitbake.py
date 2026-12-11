@@ -64,7 +64,6 @@ from bakar.steps.kas_build import (
     run_shell_live,
 )
 from bakar.steps.kas_graph_capture import GRAPH_CAPTURE_TIMEOUT_S
-from bakar.triage import translate_container_path
 
 _QUERY_TASK = "listtasks"
 
@@ -179,12 +178,10 @@ def resolve_recipe_files(
         raw = raw.strip()
         if not sep or name not in result or not raw:
             continue
-        # kas-container binds kas_work_dir at /work; host mode has no such mount.
-        translated = raw if cfg.host_mode else translate_container_path(raw, cfg.kas_work_dir)
         # A relative or junk answer must not be resolved against bakar's own cwd.
-        if not str(translated).startswith("/"):
+        if not raw.startswith("/"):
             continue
-        result[name] = Path(os.path.realpath(translated))
+        result[name] = Path(os.path.realpath(raw))
     return result
 
 
@@ -241,9 +238,8 @@ def _prepare_run(
     # even when sccache is off, where the branch above skips tuning overlays.
     # Materialize the layer and append its overlay, deduped against whatever the
     # sccache branch already combined in.
-    if cfg.host_mode:
-        materialize_host_layer(cfg)
-        extra_overlays = [*extra_overlays, *(o for o in _host_extra_overlays(cfg) if o not in extra_overlays)]
+    materialize_host_layer(cfg)
+    extra_overlays = [*extra_overlays, *(o for o in _host_extra_overlays(cfg) if o not in extra_overlays)]
     cfg.runs_dir.mkdir(parents=True, exist_ok=True)
     return cfg, overlay_source, extra_overlays
 

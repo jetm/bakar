@@ -36,8 +36,7 @@ def diff(
     When both arguments are ``repo`` manifest XMLs (``.xml``), each layer's
     old and new SHA are diffed and rendered with a best-effort commit count
     and a changed/unchanged marker. Otherwise the arguments are treated as
-    kas config files (BYO/bbsetup) and the command delegates to ``kas diff``
-    (``kas-container diff`` outside host mode).
+    kas config files (BYO/bbsetup) and the command delegates to ``kas diff``.
     """
     family, _bsp = _dispatch_bsp(manifest)
     ws = _resolve_workspace(workspace, family=family)
@@ -60,6 +59,5 @@ def diff(
             console.print(f"{d.layer}  {old_col}  {new_col}  {count_col}  {marker}")
         raise typer.Exit(code=0)
 
-    exe = "kas" if cfg.host_mode else "kas-container"
-    proc = subprocess.run([exe, "diff", str(old), str(new)], cwd=ws, check=False)
+    proc = subprocess.run(["kas", "diff", str(old), str(new)], cwd=ws, check=False)
     raise typer.Exit(code=proc.returncode)
