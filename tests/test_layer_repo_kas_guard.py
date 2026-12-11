@@ -208,7 +208,7 @@ def classify_invocation(inv: Invocation, workspace: Path, earlier: list[Invocati
 
 
 def _is_kas(argv: object) -> bool:
-    return isinstance(argv, list) and bool(argv) and Path(str(argv[0])).name in {"kas", "kas-container"}
+    return isinstance(argv, list) and bool(argv) and Path(str(argv[0])).name == "kas"
 
 
 @dataclass
@@ -555,7 +555,7 @@ def test_a_new_kas_call_site_is_flagged_until_exercised_or_allowlisted(tmp_path:
     (pkg / "new_cmd.py").write_text(
         "import subprocess\n\n\ndef fresh_probe(cfg):\n    return subprocess.run(['x'], check=False)\n\n\n"
         "def spawn_literal(path):\n    return subprocess.run(['kas', 'dump', path], check=False)\n\n\n"
-        "def spawn_host(cfg):\n    exe = 'kas'\n    exe = \"kas\" if cfg.host_mode else 'kas-container'\n"
+        'def spawn_host(cfg):\n    exe = "kas"\n'
         "    return subprocess.run([exe, 'build'], check=False)\n"
     )
 
