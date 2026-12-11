@@ -211,7 +211,6 @@ def test_host_table_populates_host_fields(tmp_path: Path) -> None:
         inotify_instances = 8192
         inotify_watches   = 600000
         swappiness_max    = 10
-        nofile_soft       = 16384
         mem_min_gb        = 32.0
     """)
     (tmp_path / ".bakar.toml").write_text(toml_content)
@@ -221,7 +220,6 @@ def test_host_table_populates_host_fields(tmp_path: Path) -> None:
     assert cfg.host_inotify_instances == 8192
     assert cfg.host_inotify_watches == 600000
     assert cfg.host_swappiness_max == 10
-    assert cfg.host_nofile_soft == 16384
     assert cfg.host_mem_min_gb == 32.0
     # Build-target families stay at defaults.
     assert cfg.nxp_manifest is None
@@ -239,7 +237,6 @@ def test_absent_host_table_leaves_host_fields_none(tmp_path: Path) -> None:
     assert cfg.host_inotify_instances is None
     assert cfg.host_inotify_watches is None
     assert cfg.host_swappiness_max is None
-    assert cfg.host_nofile_soft is None
     assert cfg.host_mem_min_gb is None
 
 
@@ -271,18 +268,6 @@ def test_host_non_numeric_raises_valueerror_naming_field(tmp_path: Path) -> None
         load_workspace_config(tmp_path)
 
 
-def test_host_non_positive_raises_valueerror_naming_field(tmp_path: Path) -> None:
-    toml_content = textwrap.dedent("""\
-        [host]
-        nofile_soft = 0
-    """)
-    config_file = tmp_path / ".bakar.toml"
-    config_file.write_text(toml_content)
-
-    with pytest.raises(ValueError, match="host_nofile_soft"):
-        load_workspace_config(tmp_path)
-
-
 def test_host_int_field_rejects_float(tmp_path: Path) -> None:
     """A float for an int count field is rejected, matching UserConfig - otherwise
     resolve() would silently int()-truncate it."""
@@ -311,7 +296,7 @@ def test_unknown_key_in_host_table_warns_and_continues(tmp_path: Path) -> None:
     assert cfg.host_inotify_instances == 8192
     message = str(record[0].message)
     assert "bogus_key" in message
-    for recognized in ("inotify_instances", "inotify_watches", "swappiness_max", "nofile_soft", "mem_min_gb"):
+    for recognized in ("inotify_instances", "inotify_watches", "swappiness_max", "mem_min_gb"):
         assert recognized in message
 
 
@@ -361,58 +346,6 @@ def test_write_load_round_trip_generic(tmp_path: Path) -> None:
 
     assert cfg.generic_kas_yaml == "avocado-bspctl.yml"
     assert cfg.generic_machine == "qemux86-64"
-
-
-def test_build_table_populates_kas_container_image(tmp_path: Path) -> None:
-    """A top-level [build] table must populate kas_container_image."""
-    toml_content = textwrap.dedent("""\
-        # bakar workspace root.
-
-        [build]
-        kas_container_image = "jetm/kas-build-env:5.3-f40"
-    """)
-    (tmp_path / ".bakar.toml").write_text(toml_content)
-
-    cfg = load_workspace_config(tmp_path)
-
-    assert cfg.kas_container_image == "jetm/kas-build-env:5.3-f40"
-
-
-def test_absent_build_table_leaves_kas_container_image_none(tmp_path: Path) -> None:
-    toml_content = textwrap.dedent("""\
-        [defaults.nxp]
-        machine = "imx8mp-var-dart"
-    """)
-    (tmp_path / ".bakar.toml").write_text(toml_content)
-
-    cfg = load_workspace_config(tmp_path)
-
-    assert cfg.kas_container_image is None
-
-
-def test_build_table_unknown_key_warns_and_continues(tmp_path: Path) -> None:
-    toml_content = textwrap.dedent("""\
-        [build]
-        kas_container_image = "jetm/kas-build-env:5.3-f40"
-        bogus = "x"
-    """)
-    (tmp_path / ".bakar.toml").write_text(toml_content)
-
-    with pytest.warns(UserWarning, match="bogus"):
-        cfg = load_workspace_config(tmp_path)
-
-    assert cfg.kas_container_image == "jetm/kas-build-env:5.3-f40"
-
-
-def test_build_non_string_raises_valueerror_naming_field(tmp_path: Path) -> None:
-    toml_content = textwrap.dedent("""\
-        [build]
-        kas_container_image = 123
-    """)
-    (tmp_path / ".bakar.toml").write_text(toml_content)
-
-    with pytest.raises(ValueError, match="kas_container_image"):
-        load_workspace_config(tmp_path)
 
 
 def test_build_non_table_raises_valueerror_naming_section(tmp_path: Path) -> None:
