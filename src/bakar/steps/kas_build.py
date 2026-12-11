@@ -2122,12 +2122,8 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
     ``timeout`` bounds the wait in seconds and raises
     :exc:`subprocess.TimeoutExpired` when it fires; a Ctrl-C during the wait
     raises :exc:`KeyboardInterrupt` instead. Both escalate the child the same
-    way before re-raising: in container mode via
-    :func:`bakar.build_stop.escalate_container_tree` (the child is the
-    host-side ``kas-container`` client, and killing only that client leaves
-    the container - and the cooker inside it - running), falling back to
-    :func:`bakar.build_stop.escalate_process_tree` in host mode or when no
-    container resolves. It defaults to None - unbounded - because a deadline
+    way before re-raising, via :func:`bakar.build_stop.escalate_process_tree`.
+    It defaults to None - unbounded - because a deadline
     chosen for one caller is wrong for the other seven, several of which wrap
     a full build or a stress-parse loop. Raising rather than returning a
     sentinel keeps a timeout distinguishable from a command that merely
@@ -2216,23 +2212,15 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
                 if not isolate_process_group:
                     # Not isolated: this child shares bakar's own process group,
                     # so escalate_process_tree's pgid check would refuse it
-                    # outright and a container-mode escalation would stop the
-                    # wrong thing out from under a caller that never asked for
-                    # any of this - the seven callers that never pass timeout=
-                    # still raise KeyboardInterrupt here on an ordinary Ctrl-C.
+                    # outright for a caller that never asked for any of this -
+                    # the seven callers that never pass timeout= still raise
+                    # KeyboardInterrupt here on an ordinary Ctrl-C.
                     # Propagate exactly as it did before this timeout/escalation
                     # path existed: no warn, no step_fail, no escalation attempt.
                     raise
                 reason = "interrupted" if interrupted else f"no exit after {timeout:.0f}s"
                 log.warn(f"{step}: {reason}; escalating the capture's process tree")
-                # In container mode the child is the host-side kas-container
-                # client; escalating its process tree (as the host path does)
-                # stops that client but not the container still running
-                # underneath it, so the bitbake cooker inside would keep the
-                # lock. Resolve and stop the container itself first, and only
-                # fall back to the host-side ladder when none resolves.
-                if cfg.host_mode or not build_stop.escalate_container_tree(log.run_id):
-                    build_stop.escalate_process_tree(proc.pid, log.run_dir)
+                build_stop.escalate_process_tree(proc.pid, log.run_dir)
                 # Reap so the killed child does not linger as a zombie holding
                 # the redirected file descriptors open.
                 with suppress(subprocess.TimeoutExpired):
@@ -2305,14 +2293,7 @@ def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
     here costs only a wasted wait, not a stranded lock, and the existing
     non-zero-rc handling below already gives every caller a path to treat
     "could not run this" as a plain failure. ``subprocess.run``'s own
-    ``timeout`` kills the direct child, which is sufficient in host mode -
-    but in container mode that direct child is the host-side kas-container
-    client, and killing it does not stop the container it launched (the
-    runtime does not stop a container merely because the client that started
-    it exits). A caller that passes ``timeout`` gets the container labelled
-    with this run's id so a timeout can resolve and stop it via
-    :func:`bakar.build_stop.escalate_container_tree`, falling back to letting
-    the host-side kill stand when no container resolves.
+    ``timeout`` kills the direct child.
     """
     cfg, log, kas_yaml, overlay_source = ctx.cfg, ctx.log, ctx.kas_yaml, ctx.overlay_source
     subcommand, extra_args, step = invocation.subcommand, invocation.extra_args, invocation.step
@@ -2333,17 +2314,8 @@ def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
         log.step_fail(step, reason=f"{exe} not found")
         raise
     except subprocess.TimeoutExpired:
-        # subprocess.run's own timeout already killed the direct child; in
-        # container mode that leaves the container itself (and whatever it is
-        # running) alive, so resolve and stop it by the label above. There is
-        # no host-side process left to fall back to the way run_shell_capture
-        # falls back to escalate_process_tree - subprocess.run already reaped
-        # the direct child - so an unverified stop is surfaced in the failure
-        # reason rather than silently read as a clean one.
-        reason = f"{subcommand} timed out after {timeout:.0f}s"
-        if not cfg.host_mode and not build_stop.escalate_container_tree(log.run_id):
-            reason += " (container escalation did not verify the container stopped)"
-        log.step_fail(step, reason=reason)
+        # subprocess.run's own timeout already killed and reaped the direct child.
+        log.step_fail(step, reason=f"{subcommand} timed out after {timeout:.0f}s")
         return 124
     if rc != 0:
         log.step_fail(step, reason=f"{subcommand} exited {rc}")

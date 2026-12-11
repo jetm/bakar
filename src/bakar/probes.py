@@ -18,8 +18,6 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
 
-from bakar import stop_container
-
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -125,16 +123,15 @@ def probe_cluster(scheduler_url: str | None = None) -> ClusterReport:
 
 @dataclass
 class BuildDaemonReport:
-    """In-container sccache daemon view for a running bakar build.
+    """Host sccache daemon view for a running bakar build.
 
-    ``running`` is False when no build container is up. ``distributed`` is the
+    ``running`` is False when no host daemon answers. ``distributed`` is the
     total jobs sent to the cluster; ``per_node`` breaks it down by server. A
     build that compiles (``cache_misses`` > 0) with ``distributed`` == 0 is the
     local-only failure mode the dist guard exists to catch.
     """
 
     running: bool
-    container: str | None = None
     error: str | None = None
     cache_hits: int = 0
     cache_misses: int = 0
@@ -159,49 +156,34 @@ class BuildDaemonReport:
 
 
 def probe_build_daemon() -> BuildDaemonReport:
-    """Inspect the sccache daemon inside a running bakar build container.
+    """Query the host sccache daemon over its unix-domain socket.
 
-    Finds the build container by its ``bakar.run_id`` label and queries the
-    in-container daemon's stats, so ``bakar cluster-info`` can show whether an
-    in-progress build is actually distributing - not just the scheduler's
-    aggregate capacity, which says nothing about the client. Uses
-    :func:`bakar.stop_container.detect_runtime` to resolve the container runtime
-    (docker or podman) the same way ``kas-container`` does. Host-mode builds
-    run no container, so an empty result falls back to the host UDS
-    daemon (:func:`_probe_host_uds_daemon`). Never raises: returns
-    ``running=False`` only when neither a container nor a host daemon answers,
-    and ``error=...`` when the query fails.
+    The client daemon answers on the host UDS
+    (:func:`bakar.sccache_server.default_uds_path`); query it directly so
+    per-language and per-node stats surface for a running build. Never raises:
+    returns ``running=False`` when no host daemon answers, and ``error=...``
+    when the stats query fails. Never auto-starts a daemon - the
+    ``_uds_responding`` pre-check avoids sccache's implicit server spawn on
+    ``--show-stats``.
     """
-    runtime = stop_container.detect_runtime()
-    try:
-        ps = subprocess.run(
-            [runtime, "ps", "--filter", "label=bakar.run_id", "--format", "{{.ID}}"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except (FileNotFoundError, OSError, subprocess.SubprocessError) as exc:
-        return BuildDaemonReport(running=False, error=f"{runtime} ps failed: {exc}")
-    cids = ps.stdout.split()
-    if not cids:
-        # No build container (host-mode build): fall back to the host UDS daemon.
-        return _probe_host_uds_daemon()
-    cid = cids[0]
-    return _query_sccache_daemon([runtime, "exec", cid, "sccache"], env=None, cid=cid)
+    from bakar import sccache_server
+
+    uds = str(sccache_server.default_uds_path())
+    if not sccache_server._uds_responding(uds):
+        return BuildDaemonReport(running=False)
+    env = {**os.environ, "SCCACHE_SERVER_UDS": uds}
+    return _query_sccache_daemon(env)
 
 
-def _query_sccache_daemon(sccache_argv: list[str], env: dict[str, str] | None, cid: str | None) -> BuildDaemonReport:
-    """Query a running sccache daemon's stats + cache location and map to a report.
+def _query_sccache_daemon(env: dict[str, str]) -> BuildDaemonReport:
+    """Query the running sccache daemon's stats + cache location and map to a report.
 
-    ``sccache_argv`` is the command prefix that reaches the daemon: ``docker exec
-    <cid> sccache`` for the in-container probe, or ``sccache`` with ``env`` carrying
-    ``SCCACHE_SERVER_UDS`` for the host UDS probe. Returns an error report when the
+    ``env`` carries ``SCCACHE_SERVER_UDS``. Returns an error report when the
     JSON stats query fails; the ``Cache location`` scan is best-effort.
     """
     try:
         out = subprocess.run(
-            [*sccache_argv, "--show-stats", "--stats-format=json"],
+            ["sccache", "--show-stats", "--stats-format=json"],
             capture_output=True,
             text=True,
             timeout=15,
@@ -210,11 +192,11 @@ def _query_sccache_daemon(sccache_argv: list[str], env: dict[str, str] | None, c
         )
         stats = json.loads(out.stdout)["stats"]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-        return BuildDaemonReport(running=True, container=cid, error=f"stats query failed: {exc}")
+        return BuildDaemonReport(running=True, error=f"stats query failed: {exc}")
     location = None
     try:
         txt = subprocess.run(
-            [*sccache_argv, "--show-stats"],
+            ["sccache", "--show-stats"],
             capture_output=True,
             text=True,
             timeout=15,
@@ -227,34 +209,14 @@ def _query_sccache_daemon(sccache_argv: list[str], env: dict[str, str] | None, c
                 break
     except OSError, subprocess.SubprocessError:
         pass
-    return _build_daemon_report_from_stats(stats, cid, location)
+    return _build_daemon_report_from_stats(stats, location)
 
 
-def _probe_host_uds_daemon() -> BuildDaemonReport:
-    """Query the host-mode sccache daemon over its unix-domain socket.
-
-    Host-mode builds run no ``bakar.run_id`` container, so
-    :func:`probe_build_daemon`'s docker path finds nothing; the client daemon
-    still answers on the host UDS (:func:`bakar.sccache_server.default_uds_path`).
-    Query it directly so per-language and per-node stats surface for host builds
-    too. Returns ``running=False`` when no host daemon answers, and never
-    auto-starts one - the ``_uds_responding`` pre-check avoids sccache's implicit
-    server spawn on ``--show-stats``.
-    """
-    from bakar import sccache_server
-
-    uds = str(sccache_server.default_uds_path())
-    if not sccache_server._uds_responding(uds):
-        return BuildDaemonReport(running=False)
-    env = {**os.environ, "SCCACHE_SERVER_UDS": uds}
-    return _query_sccache_daemon(["sccache"], env=env, cid=None)
-
-
-def _build_daemon_report_from_stats(stats: dict, cid: str | None, location: str | None) -> BuildDaemonReport:
+def _build_daemon_report_from_stats(stats: dict, location: str | None) -> BuildDaemonReport:
     """Map an sccache ``--show-stats --stats-format=json`` ``stats`` block to a report.
 
-    Pure (no docker/subprocess) so it is unit-testable without a build
-    container. Preserves the per-language ``counts`` dicts sccache keys by
+    Pure (no subprocess) so it is unit-testable without a live daemon. Preserves
+    the per-language ``counts`` dicts sccache keys by
     display name (``C/C++``, ``Rust``, ``Assembler``) and sets the scalar
     ``cache_hits``/``cache_misses`` totals to the sums of those dicts, keeping
     the existing aggregate contract every scalar caller relies on. Missing or
@@ -265,7 +227,6 @@ def _build_daemon_report_from_stats(stats: dict, cid: str | None, location: str 
     misses_by_lang = dict(stats.get("cache_misses", {}).get("counts", {}))
     return BuildDaemonReport(
         running=True,
-        container=cid,
         cache_hits=sum(hits_by_lang.values()),
         cache_misses=sum(misses_by_lang.values()),
         cache_hits_by_lang=hits_by_lang,
