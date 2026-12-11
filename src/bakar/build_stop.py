@@ -1,7 +1,7 @@
 """Per-run build-process lifecycle helpers.
 
-``bakar build`` launches kas-container via ``subprocess.Popen`` with
-``start_new_session=True``, so the kas-container process leads a new process
+``bakar build`` launches kas via ``subprocess.Popen`` with
+``start_new_session=True``, so the kas process leads a new process
 group. This module persists that PGID to a ``build.pid`` file in the run dir
 so a separate ``bakar stop`` invocation can target the build precisely instead
 of brute-forcing a ``pkill`` that risks hitting other workspaces' daemons.
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import signal
 import socket
 import sys
@@ -26,7 +25,7 @@ import time
 # the import moving back. ``Path`` and ``Console`` annotate fields too and are
 # already imported at runtime above, so they need nothing here.
 from collections.abc import Callable  # noqa: TC003
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,25 +33,12 @@ from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 
-from bakar import mounts, proc_tree, stop_container
+from bakar import mounts, proc_tree
 from bakar.eventlog import (
     IncrementalEventLog,
     RunningTask,
 )
-from bakar.observability import iter_run_events, run_has_ended, write_stop_request
-
-# Permanent re-exports (pinned by STOP_RE_EXPORTED_NAMES in
-# tests/test_module_boundaries.py): the tri-state is read bare by the functions
-# that stayed here.
-from bakar.stop_container import (
-    _ALIVE as _ALIVE,
-)
-from bakar.stop_container import (
-    _DEAD as _DEAD,
-)
-from bakar.stop_container import (
-    _ERROR as _ERROR,
-)
+from bakar.observability import iter_run_events, write_stop_request
 
 if TYPE_CHECKING:
     import subprocess
@@ -63,9 +49,14 @@ if TYPE_CHECKING:
 
 _PID_FILENAME = "build.pid"
 _META_FILENAME = "build.meta.json"
-_VALID_CMDLINE_TOKENS = ("kas-container", "kas")
+_VALID_CMDLINE_TOKENS = ("kas",)
 _STOP_TERM_SECONDS = 5
 _EVENTS_FILENAME = "events.jsonl"
+
+# Liveness tri-state read by ``_graceful_wait`` and the host liveness probe.
+_ALIVE = "alive"
+_DEAD = "dead"
+_ERROR = "error"
 
 # Stale bitbake artifacts left in the build TOPDIR by a forced/killed cooker.
 # A stale ``bitbake.lock`` blocks the next build ("Cannot lock ... bitbake.lock").
@@ -78,7 +69,7 @@ _STALE_BITBAKE_FILES = ("bitbake.lock", "bitbake.sock", "hashserve.sock")
 _STOP_POLL_SECONDS = 1.0  # liveness/render cadence
 _STOP_STALE_SECONDS = 10.0  # running-set unchanged this long -> spinner fallback
 _STOP_HINT_SECONDS = 30.0  # cadence of the "press Ctrl-C to force" hint
-_RUNTIME_ERROR_CAP = 5  # consecutive container-query errors before giving up
+_RUNTIME_ERROR_CAP = 5  # consecutive liveness-query errors before giving up
 
 # Module-level Rich console for the out-of-process ``bakar stop`` wait view.
 # build_stop sits below the commands tier, so it cannot import the shared
@@ -114,24 +105,23 @@ def remove_pid(run_dir: Path) -> None:
     (run_dir / _META_FILENAME).unlink(missing_ok=True)
 
 
-_VALID_RUNTIMES = frozenset({"docker", "podman"})
 _PID_MAX = 2**31 - 1
+_HOST_MODE = "host"
+_UNKNOWN_MODE = "unknown"
 
 
 @dataclass(frozen=True)
 class LaunchRecord:
     """Describes how a build was launched, for ``bakar stop`` to target it.
 
-    ``mode`` is ``"container"`` or ``"host"``. ``pgid`` is the recorded
-    process-group id, or ``None`` for a missing run. ``runtime`` and
-    ``container_label`` are container-targeting hints, both ``None`` when
-    unknown (e.g. a host build or a legacy run with only ``build.pid``).
+    ``mode`` is ``"host"`` for a build ``bakar stop`` can target, else
+    ``"unknown"``: a legacy pidfile, a malformed sidecar, or a record naming a
+    removed launch mode all read as unknown and have no stop path. ``pgid`` is
+    the recorded process-group id, or ``None`` for a missing run.
     """
 
     pgid: int | None
     mode: str
-    runtime: str | None = None
-    container_label: str | None = None
 
 
 def write_launch_record(
@@ -139,21 +129,16 @@ def write_launch_record(
     *,
     pgid: int,
     mode: str,
-    runtime: str | None = None,
-    container_label: str | None = None,
 ) -> None:
     """Write the ``build.meta.json`` sidecar and the ``build.pid`` back-compat file.
 
-    The JSON sidecar records ``pgid``/``mode``/``runtime``/``container_label`` so
-    ``bakar stop`` can target a container by label. ``write_pid`` is still called
-    so a ``build.pid`` holding the PGID exists for back-compat with tooling that
-    only knows about the pidfile.
+    The JSON sidecar records ``pgid``/``mode`` so ``bakar stop`` can target the
+    build. ``write_pid`` is still called so a ``build.pid`` holding the PGID
+    exists for back-compat with tooling that only knows about the pidfile.
     """
     payload = {
         "pgid": pgid,
         "mode": mode,
-        "runtime": runtime,
-        "container_label": container_label,
     }
     (run_dir / _META_FILENAME).write_text(json.dumps(payload) + "\n")
     write_pid(run_dir, pgid)
@@ -166,9 +151,8 @@ def read_launch_record(run_dir: Path) -> LaunchRecord:
 
     - If ``build.meta.json`` exists and parses, return its fields.
     - Else if ``build.pid`` exists (a legacy run predating the sidecar), return
-      a ``"container"`` record with the PGID from the pidfile and no
-      ``container_label`` (so ``stop_build`` can detect it cannot target it).
-    - Else return ``pgid=None, mode="container", container_label=None``.
+      an ``"unknown"``-mode record with the PGID from the pidfile.
+    - Else return ``pgid=None, mode="unknown"``.
 
     Never raises on a missing or malformed run: an unparseable sidecar or
     pidfile degrades to the legacy/missing path rather than propagating.
@@ -181,12 +165,12 @@ def read_launch_record(run_dir: Path) -> LaunchRecord:
     try:
         pid_raw = _read_lenient(pid_file)
     except OSError:
-        return LaunchRecord(pgid=None, mode="container", container_label=None)
+        return LaunchRecord(pgid=None, mode=_UNKNOWN_MODE)
     try:
         legacy_pgid: int | None = int(pid_raw.strip())
     except ValueError:
         legacy_pgid = None
-    return LaunchRecord(pgid=legacy_pgid, mode="container", container_label=None)
+    return LaunchRecord(pgid=legacy_pgid, mode=_UNKNOWN_MODE)
 
 
 def _read_lenient(path: Path) -> str:
@@ -195,7 +179,7 @@ def _read_lenient(path: Path) -> str:
 
 
 def _parse_meta(run_dir: Path) -> LaunchRecord | None:
-    """The sidecar's record, or ``None`` when it is missing, unparseable or names an unacceptable runtime."""
+    """The sidecar's record, or ``None`` when it is missing or unparseable."""
     try:
         raw = _read_lenient(run_dir / _META_FILENAME)
         obj = json.loads(raw)
@@ -203,19 +187,11 @@ def _parse_meta(run_dir: Path) -> LaunchRecord | None:
         return None
     if not isinstance(obj, dict):
         return None
-    runtime = obj.get("runtime")
-    if runtime is not None and runtime not in _VALID_RUNTIMES:
-        # stop_container runs the recorded runtime as argv[0]; only the two
-        # known names may be executed, never a recorded path.
-        return None
     pgid = obj.get("pgid")
     mode = obj.get("mode")
-    container_label = obj.get("container_label")
     return LaunchRecord(
         pgid=pgid if isinstance(pgid, int) and not isinstance(pgid, bool) else None,
-        mode=mode if isinstance(mode, str) else "container",
-        runtime=runtime,
-        container_label=container_label if isinstance(container_label, str) else None,
+        mode=mode if mode == _HOST_MODE else _UNKNOWN_MODE,
     )
 
 
@@ -223,8 +199,7 @@ def unreadable_launch_files(run_dir: Path) -> list[Path]:
     """Launch-record files in ``run_dir`` that exist but cannot be used as a record.
 
     A missing file is not listed. A pidfile that is not a positive int within
-    ``pid_t`` range, a sidecar that is not a JSON object, or a sidecar naming a
-    runtime other than docker/podman is. Never raises.
+    ``pid_t`` range, or a sidecar that is not a JSON object, is. Never raises.
     """
     bad: list[Path] = []
     meta_path = run_dir / _META_FILENAME
@@ -282,12 +257,7 @@ class _WaitCtx:
     """The fourteen :func:`_graceful_wait` parameters, packed into one argument.
 
     Field names match the former keyword-only parameter names one-for-one, so a
-    call site reads the same after the repack. A transposed or dropped field is
-    caught by ``test_stop_container_wait_ctx_carries_every_field_unchanged``
-    and by the one-at-a-time
-    ``test_stop_container_wait_ctx_sets_only_the_none_field_passed``. Both
-    drive the ``_stop_container`` call site; the host path at the second
-    construction below has no equivalent field-level test.
+    call site reads the same after the repack.
     """
 
     liveness: Callable[[], str]
@@ -341,7 +311,7 @@ def _graceful_wait(*, ctx: _WaitCtx) -> str:
     - ``"escalated"``    - a Ctrl-C, or ``grace_seconds`` elapsing, fired the
       SIGTERM->SIGKILL ``escalate()`` ladder;
     - ``"lost_runtime"`` - ``error_cap`` consecutive ``_ERROR`` liveness queries
-      (container runtime unreachable); the caller should exit 1.
+      (liveness could not be determined); the caller should exit 1.
 
     A single ``_ERROR`` keeps waiting (re-query before concluding). Progress is
     read from ``tasks_reader(run_dir)``; when the running set is empty or has not
@@ -412,139 +382,14 @@ def _graceful_wait(*, ctx: _WaitCtx) -> str:
             signal.signal(signal.SIGINT, prev_handler)  # pragma: no cover
 
 
-@dataclass(frozen=True, kw_only=True, slots=True)
-class _ContainerStopPlan:
-    """How to stop one container: escalation policy plus where progress is shown.
-
-    ``failures`` is an out-parameter: when the stop ends ``"incomplete"``,
-    :func:`_stop_container` appends each failed runtime command (exit status
-    and error text) so the caller can name them in its incomplete-stop report.
-    """
-
-    force: bool
-    term_secs: int
-    run_dir: Path | None = None
-    console_out: Console | None = None
-    grace_seconds: float = 0
-    failures: list[str] = field(default_factory=list)
-
-
-def _stop_container(runtime: str, cid: str, plan: _ContainerStopPlan) -> str:
-    """Stop container ``cid`` via ``runtime`` with a graceful wait.
-
-    When ``plan.force`` is False: send SIGINT to bitbake inside the container first
-    (via :func:`stop_container._sigint_bitbake_in_container`, falling back to a container-PID-1
-    SIGINT if the exec fails), then wait via :func:`_graceful_wait` until the
-    container is no longer running, rendering live progress. A Ctrl-C, or
-    ``grace_seconds`` elapsing, escalates through
-    ``stop --timeout=<term_secs>`` -> ``kill --signal=SIGKILL`` -> ``rm -f``.
-    When ``force`` is True: skip the SIGINT step and go straight to that
-    escalation ladder.
-
-    Returns the :func:`_graceful_wait` status (``"drained"``/``"escalated"``/
-    ``"lost_runtime"``) for the graceful path, or ``"forced"`` for ``force=True``.
-    ``"lost_runtime"`` tells the caller the runtime went unreachable (exit 1).
-
-    After an escalation the container is re-checked with
-    :func:`stop_container._container_gone`. Only a conclusive "gone" answer keeps the status;
-    a container still listed, or one whose goneness cannot be determined
-    (whether or not a ladder command failed), makes it ``"incomplete"``, and
-    the failed runtime commands, each with its exit status and error text, or
-    a line naming the unconfirmed container, are appended to ``plan.failures``
-    so the caller can name them in its incomplete-stop report. A ladder
-    command that failed while the container is gone anyway
-    (``rm -f`` racing the ``--rm`` removal) is not reported. This function
-    prints no "stopped" line: the caller prints it once, after its own
-    verification, so it can never precede an incomplete report.
-
-    Uses ``--timeout`` (docker >= 29 deprecates ``--time``). Every subprocess
-    call captures output and never raises on a non-zero exit.
-    """
-    escalate_failures: list[str] = []
-
-    def _escalate() -> None:
-        escalate_failures.extend(stop_container._escalate_container(runtime, cid, plan.term_secs) or [])
-
-    if not plan.force:
-        _say(f"Sent SIGINT to bitbake in container {cid}...")
-        if not stop_container._sigint_bitbake_in_container(runtime, cid):
-            stop_container._run_runtime([runtime, "kill", "--signal=SIGINT", cid])
-        status = _graceful_wait(
-            ctx=_WaitCtx(
-                liveness=lambda: stop_container._container_liveness(runtime, cid),
-                escalate=_escalate,
-                target_desc=f"container {cid}",
-                run_dir=plan.run_dir,
-                console_out=plan.console_out,
-                grace_seconds=plan.grace_seconds,
-            )
-        )
-        if status == "lost_runtime":
-            _say("lost contact with the container runtime")
-            return status
-        if status == "drained":
-            return status
-    else:
-        _say(f"Sending SIGTERM to container {cid}...")
-        _escalate()
-        status = "forced"
-
-    # The ladder ran: confirm the container is actually gone. kas-container runs
-    # with ``--rm``, so a stopped container is removed and ``inspect <cid>``
-    # errors for it exactly as it does for a wedged runtime. Listing by id
-    # separates the two: a successful empty listing is conclusive. Only that
-    # conclusive answer is success: an unanswered query says nothing about the
-    # container, which may still hold bitbake.lock, so it is incomplete even
-    # when every ladder command reported success.
-    try:
-        gone = stop_container._container_gone(runtime, cid)
-    except KeyboardInterrupt:
-        # A second Ctrl-C during verification cannot confirm the outcome.
-        gone = None
-    if gone is True:
-        return status
-    if escalate_failures:
-        plan.failures.extend(escalate_failures)
-    elif gone is None:
-        plan.failures.append(f"could not confirm container {cid} is gone after stop, kill and rm -f")
-    else:
-        plan.failures.append(f"container {cid} is still running after stop, kill and rm -f")
-    return "incomplete"
-
-
 def stop_running_proc(proc: subprocess.Popen, cfg: BuildConfig, log: RunLogger) -> None:
-    """Stop the live build ``proc`` in-process, mode-aware, never raising.
+    """Stop the live build ``proc`` in-process.
 
-    Shared by the in-process Ctrl-C handler and the stall watchdog. Host mode
-    does the byte-for-byte existing ``os.killpg(proc.pid, signal.SIGINT)`` (the
-    PGID path that is correct when bitbake is a real descendant). Container mode
-    resolves the container by its ``bakar.run_id`` label and sends a graceful
-    SIGINT to bitbake inside the container, falling back to the PGID signal when
-    the container cannot be resolved or the exec fails.
+    Shared by the in-process Ctrl-C handler and the stall watchdog: one
+    ``os.killpg(proc.pid, signal.SIGINT)``, the PGID path that is correct when
+    bitbake is a real descendant of the build's session leader.
     """
-    if cfg.host_mode:
-        os.killpg(proc.pid, signal.SIGINT)
-        return
-
-    try:
-        runtime = stop_container.detect_runtime()
-        cid = stop_container._container_id(runtime, stop_container.run_id_label(log.run_id))
-        if cid is None:
-            os.killpg(proc.pid, signal.SIGINT)
-            return
-        # Send a single graceful SIGINT to bitbake inside the container and let
-        # the caller's proc.wait() reap the wrapper - mirroring the old
-        # non-blocking semantics. Signalling the container PID 1 does not reach
-        # bitbake (the entrypoint does not forward signals), so signal bitbake
-        # directly; fall back to the PGID signal if the exec fails. The
-        # grace-poll + SIGTERM/SIGKILL escalation ladder lives in stop_build
-        # (the out-of-process `bakar stop`), which has no proc.wait() backstop;
-        # running it here would block the Ctrl-C handler / stall watchdog for
-        # the full grace period and hang the UI.
-        if not stop_container._sigint_bitbake_in_container(runtime, cid):
-            os.killpg(proc.pid, signal.SIGINT)
-    except OSError:
-        return
+    os.killpg(proc.pid, signal.SIGINT)
 
 
 def is_build_running(run_dir: Path) -> tuple[bool, int | None, bool]:
@@ -733,50 +578,6 @@ def escalate_process_tree(leader_pid: int, run_dir: Path | None = None) -> list[
             )
             pgid = None
     return _escalate_host(pgid, run_dir)
-
-
-def escalate_container_tree(run_id: str) -> bool:
-    """Public entry onto the container stop ladder for one run's own container.
-
-    Sibling to :func:`escalate_process_tree`, for container-mode builds.
-    Escalating the host-side kas-container client process (what
-    :func:`escalate_process_tree` targets) stops that client but not the
-    container it launched - the runtime does not stop a container merely
-    because the client that started it exits. The bitbake cooker inside
-    keeps running and keeps holding ``bitbake.lock``, which is exactly the
-    strand this module exists to prevent.
-
-    Resolves the container by its ``bakar.run_id`` label
-    (:func:`stop_container.run_id_label`) and force-stops it through the same
-    stop -> kill -> rm -f ladder :func:`_stop_container` uses.
-
-    Returns True when a container was found AND verified gone afterward,
-    False when none resolved (already gone, or the runtime is unreachable)
-    OR the ladder ran without the container actually disappearing - the
-    caller should fall back to :func:`escalate_process_tree` in either case.
-    ``_escalate_container`` returns the failed commands' descriptions, but
-    this caller drops them: a command's failure text cannot say whether the
-    container is gone (``rm -f`` can fail because the container is already
-    being removed), so re-querying by the same label is the only way to tell
-    "escalated" from "issued the commands and hoped".
-
-    The post-escalation check uses :func:`stop_container._container_id_status`, not
-    :func:`stop_container._container_id`, on purpose: ``_container_id`` collapses "no
-    container matches" and "the query itself failed" into the same ``None``,
-    and the two must not collapse into one "escalated" verdict here - a
-    wedged runtime after the ladder ran must read as unverified, not as
-    success. (``_container_liveness`` on the specific ``cid`` would not work
-    either: after a successful ``rm -f`` that id no longer exists at all, so
-    ``inspect`` on it returns non-zero - indistinguishable from a query
-    failure - rather than the clean "not running" `_DEAD` this needs.)
-    """
-    runtime = stop_container.detect_runtime()
-    cid = stop_container._container_id(runtime, stop_container.run_id_label(run_id))
-    if cid is None:
-        return False
-    stop_container._escalate_container(runtime, cid, _STOP_TERM_SECONDS)
-    status, _cid = stop_container._container_id_status(runtime, stop_container.run_id_label(run_id))
-    return status == _DEAD
 
 
 # ---------------------------------------------------------------------------
@@ -1040,15 +841,13 @@ def _verify_clean(
     run_dir: Path,
     pgid: int | None,
     *,
-    runtime: str | None = None,
-    container_label: str | None = None,
     cfg: BuildConfig | None = None,
 ) -> list[str]:
     """Return reasons the build is NOT fully stopped ([] means verified clean).
 
     Confirms every target class named in the escalation is gone: the argv-scoped
     cooker/workers, the wrapper process group, bitbake-server's detached PID,
-    the build container (when a label is known), and the stale ``bitbake.lock``
+    and the stale ``bitbake.lock``
     / ``bitbake.sock``. ``bakar stop`` reports success only when this is empty.
 
     ``cfg`` makes this refusal-aware: when the shared ownership gate refuses
@@ -1072,15 +871,6 @@ def _verify_clean(
         reasons.append(f"build process group {pgid} still alive")
     if refusal is None and proc_tree._bitbake_server_alive(run_dir):
         reasons.append("bitbake-server (from bitbake.lock) still alive")
-    if runtime is not None and container_label is not None:
-        # _container_id_status, not _container_id: a runtime query error here
-        # must not read the same as "confirmed gone" - this check runs right
-        # after the stop ladder signals the container, so a transient runtime
-        # hiccup at exactly this moment would otherwise clear the one reason
-        # that keeps the caller from declaring "stopped" it cannot back up.
-        container_status, _cid = stop_container._container_id_status(runtime, container_label)
-        if container_status != _DEAD:
-            reasons.append("build container still running")
     if refusal is None:
         reasons.extend(f"{name} still present in {topdir}" for name in _STALE_BITBAKE_FILES if (topdir / name).exists())
     return reasons
@@ -1113,20 +903,18 @@ def stop_build(
     preserves prior node-local-only behavior.
 
     Scans run dirs under ``bsp_root/<build_dir_name>/runs`` newest-first and
-    targets the first whose build is still live (host: a verified live PGID;
-    container: a recorded container label). Taking only the lexically-latest
+    targets the first whose build is still live (a verified live PGID).
+    Taking only the lexically-latest
     run missed a live build whenever a later clean-recipe or second build left
     a newer but finished run dir. Returns ``True`` when a build was targeted
-    (host PGID signalled or container stopped), ``False`` when none is
+    (host PGID signalled), ``False`` when none is
     targetable (no run dir, every run is finished/unresolvable, or the
     ownership gate refused).
 
     Host mode sends SIGINT then waits (via ``_graceful_wait``) until the PGID
     is gone, escalating through SIGTERM -> SIGKILL on Ctrl-C, ``force``, or
     ``grace_seconds`` elapsing (0, the default, waits unbounded - only a
-    Ctrl-C or ``force`` escalates). Container mode resolves the container via
-    its recorded label and stops it through the runtime daemon, without
-    touching the wrapper PGID; ``grace_seconds`` applies there too. The launch
+    Ctrl-C or ``force`` escalates). The launch
     record (``build.pid`` + ``build.meta.json``) is removed before returning
     on every path that reaches the run-dir scan; a refused stop (see above)
     returns before that point and leaves the launch record untouched.
@@ -1150,9 +938,7 @@ def stop_build(
     # Target the newest run whose build is actually live/targetable, not just
     # the lexically-latest: a clean-recipe or a second build creates a newer run
     # dir, so the running build is often not runs[-1]. A host run is targetable
-    # while its PGID is live+verified; a container run whenever a container label
-    # was recorded (the wrapper may be dead while the container lives, so PGID
-    # liveness must not gate it). Fall back to the latest run when none is
+    # while its PGID is live+verified. Fall back to the latest run when none is
     # targetable, so the not-found messaging and stale-record cleanup below still
     # apply to it exactly as before.
     target = None
@@ -1172,9 +958,6 @@ def stop_build(
             ):
                 target = candidate
                 break
-        elif candidate_record.container_label is not None:
-            target = candidate
-            break
     run_dir = target if target is not None else run_dirs[-1]
     return stop_run(run_dir, cfg, force=force, grace_seconds=grace_seconds)
 
@@ -1266,101 +1049,13 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
         finally:
             remove_pid(run_dir)
 
-    # Container mode: resolve and stop the container via the runtime daemon.
-    # Do NOT gate on is_build_running/PGID liveness; the wrapper may be dead
-    # while the container lives.
-    if record.container_label is None:
-        _say("cannot target build: run predates container tracking; stop it manually")
-        # No container identity was ever recorded for this run, so there is
-        # nothing left to preserve - unlike the _ERROR refusal below, wiping
-        # the launch record here loses no lead worth keeping.
-        remove_pid(run_dir)
-        return False
-
-    runtime = record.runtime or stop_container.detect_runtime()
-    if shutil.which(runtime) is None:
-        _say(f"cannot target build: container runtime {runtime!r} is not installed")
-        remove_pid(run_dir)
-        return False
-
-    # _container_id_status, not _container_id: the latter collapses a
-    # confirmed-dead container and a failed runtime query into the same
-    # `None` - live_workspace_runs now treats that same query failure as
-    # "still live" (fail conservative), so collapsing it here to "dead"
-    # would declare a false success and clean up stale state for a build
-    # that may still be running. Only a confirmed _DEAD reaches the
-    # idempotent clean-tree stop below; an _ERROR refuses without
-    # claiming a stop happened.
-    container_status, cid = stop_container._container_id_status(runtime, record.container_label)
-    if container_status == _ERROR:
-        _say(f"cannot confirm container state ({runtime!r} query failed); refusing to report a stop - resolve manually")
-        # Deliberately does NOT remove_pid: this record still names a real
-        # runtime and container_label, and an unanswerable query today may
-        # answer tomorrow. Wiping it here - inside the try/finally below via
-        # an early return - would destroy the only lead to retry against for
-        # a build that may still be alive, which is exactly the data loss
-        # this whole function exists to avoid on an ambiguous answer.
-        return False
-
-    if cid is None:
-        # Confirmed dead: idempotent clean-tree stop - clear any stale
-        # lock/sock and succeed (requirement 5).
-        removed = _report_stale_cleanup(run_dir, cfg)
-        _say("no running build container" + ("; cleaned stale lock/socket" if removed else ""))
-        remove_pid(run_dir)
-        return True
-
-    # A live container follows: mark the run as user-stopped first, unless the
-    # run already recorded how it ended. A container mode stop never probes the
-    # wrapper PGID (the wrapper may be dead while the container lives), so the
-    # event log's terminal event stands in for "the front-end is still
-    # recording": a container left running after that belongs to a run that
-    # must keep the failure it recorded. The result is ignored; a failed write
-    # leaves the run reading as an ordinary failure.
-    if not run_has_ended(run_dir):
-        write_stop_request(run_dir, force=force)
-    stop_plan = _ContainerStopPlan(
-        force=force,
-        term_secs=_STOP_TERM_SECONDS,
-        run_dir=run_dir,
-        grace_seconds=grace_seconds,
-    )
-    stop_status = _stop_container(runtime, cid, stop_plan)
-    # A runtime we lost contact with mid-wait is a hard failure (exit 1) -
-    # and, like the pre-check _ERROR above, an unconfirmed outcome: the
-    # container may still be running, so the launch record is left in place
-    # rather than removed, matching the pre-check's own reasoning.
-    if stop_status == "lost_runtime":
-        return False
-
-    if stop_status == "incomplete":
-        # The container may be alive and kas-container mounts the build dir at
-        # /work, so the host argv scan cannot see its cooker: it would call the
-        # lock stale and delete it out from under a running build.
-        _say(
-            "leaving bitbake.lock/bitbake.sock in place: the build container is still running"
-            " or could not be confirmed stopped"
-        )
-    else:
-        _report_stale_cleanup(run_dir, cfg)
-    # The runtime's own refusals lead the report: they say WHY the container
-    # survived, which _verify_clean's "still running" cannot.
-    reasons = [
-        *stop_plan.failures,
-        *_verify_clean(run_dir, None, runtime=runtime, container_label=record.container_label, cfg=cfg),
-    ]
-    if reasons:
-        _say("stop incomplete - the following remain:")
-        for reason in reasons:
-            _say(f"  - {reason}")
-        # Same reasoning as lost_runtime above: a non-empty reasons list
-        # means the container is confirmed still running, or its state
-        # could not be confirmed - either way the launch record must
-        # survive so a later attempt can still find and target this build.
-        return False
-    _say("stopped")
+    # Any other recorded mode (a legacy pidfile, or a record naming the removed
+    # container mode) has no stop path: nothing here knows how to target it.
+    _say(f"cannot target build: unknown launch mode {record.mode!r}; stop it manually")
+    # Nothing was ever recorded that this module can act on, so wiping the
+    # launch record loses no lead worth keeping.
     remove_pid(run_dir)
-    return True
+    return False
 
 
 def _interrupted_step(run_dir: Path) -> str | None:

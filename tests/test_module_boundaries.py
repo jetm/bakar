@@ -180,10 +180,9 @@ BUILD_RE_EXPORTED_NAMES: tuple[str, ...] = (
     "step_qcom_build",
 )
 
-# Container names that moved to ``bakar.stop_container`` and are NOT re-exported
-# from ``bakar.build_stop``. Every reader (src and tests) goes through
-# ``stop_container``; a re-export would revive stale ``build_stop.<name>``
-# patches that install a mock nothing reads.
+# Names that moved off ``bakar.build_stop`` (or were removed with the container
+# runtime support) and must NOT reappear on it; a re-export would revive stale
+# ``build_stop.<name>`` patches that install a mock nothing reads.
 RELOCATED_STOP_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.build_stop", name)
     for name in (
@@ -238,8 +237,6 @@ RELOCATED_STOP_SYMBOLS: list[tuple[str, str]] = [
         "live_workspace_runs",
         "correlate_host_discoveries",
         "dedup_across_sources",
-        # Read bare only by the discovery code, which now calls
-        # ``stop_container`` directly.
         "_container_id_status",
         "detect_runtime",
         "resolve",
@@ -247,9 +244,9 @@ RELOCATED_STOP_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
-# The INVERSE contract for ``bakar.build_stop``: moved names that stay reachable
-# through it. ``_ALIVE``/``_DEAD``/``_ERROR`` are read bare by functions that did
-# not move (``_graceful_wait``, ``stop_run``); they are all that remains.
+# The INVERSE contract for ``bakar.build_stop``: names that stay reachable
+# through it. ``_ALIVE``/``_DEAD``/``_ERROR`` are read bare by ``_graceful_wait``
+# and ``stop_run``; they are all that remains.
 STOP_RE_EXPORTED_NAMES: tuple[str, ...] = (
     "_ALIVE",
     "_DEAD",
@@ -283,7 +280,6 @@ DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
 # extraction adds a module.
 EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/mounts.py",
-    "src/bakar/stop_container.py",
     "src/bakar/proc_tree.py",
     "src/bakar/run_discovery.py",
     "src/bakar/buildtools.py",
