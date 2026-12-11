@@ -717,12 +717,17 @@ def test_container_mode_record_reads_as_unknown_and_live_one_is_kept(
     assert (run_dir / "build.meta.json").exists()
 
 
-def test_dead_container_mode_record_is_cleaned_like_a_run_without_one(
+def test_dead_container_mode_record_is_kept_with_removal_instructions(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A container record whose PGID is gone is stale: drop it and report nothing running."""
+    """A container record whose wrapper PGID is gone is still kept.
+
+    The build can outlive its wrapper and the host cannot see its cooker, so a
+    dead PGID is no proof it ended. The user is told which files to remove once
+    the build is gone.
+    """
     run_dir = _make_run_dir(tmp_path)
     _write_container_record(run_dir)
     _set_liveness(monkeypatch, set())
@@ -732,11 +737,12 @@ def test_dead_container_mode_record_is_cleaned_like_a_run_without_one(
     assert build_stop.stop_build(tmp_path) is False
 
     assert calls == []
-    assert cleaned == [run_dir]
-    captured = capsys.readouterr()
-    assert "no running build found" in captured.err + captured.out
-    assert not (run_dir / "build.pid").exists()
-    assert not (run_dir / "build.meta.json").exists()
+    assert cleaned == []
+    err = capsys.readouterr().err
+    assert "unknown launch mode" in err
+    assert f"remove {run_dir / 'build.pid'} and {run_dir / 'build.meta.json'}" in err
+    assert (run_dir / "build.pid").exists()
+    assert (run_dir / "build.meta.json").exists()
 
 
 def test_live_legacy_pidfile_is_kept_and_signals_nothing(
@@ -808,20 +814,23 @@ def test_run_without_a_record_but_a_live_process_is_left_alone(
     assert "no launch record, but a build process is still running" in captured.err + captured.out
 
 
-def test_run_without_a_record_beside_a_live_container_record_cleans_nothing(
+@pytest.mark.parametrize("wrapper_live", [True, False])
+def test_run_without_a_record_beside_a_container_record_cleans_nothing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    wrapper_live: bool,
 ) -> None:
-    """A newer record-less run must not clear locks under an older run's live container build.
+    """A newer record-less run must not clear locks under an older run's container build.
 
     The host argv scan cannot see a container's cooker (it mounts the tree at
-    /work), so the sibling's live launch record is the only evidence.
+    /work) and the build can outlive its wrapper, so a dead PGID is no evidence
+    it ended: the sibling's record is the only evidence either way.
     """
     older = _make_run_dir(tmp_path, "20260618-110000")
     _write_container_record(older)
     newer = _make_run_dir(tmp_path, "20260618-120000")
-    _set_liveness(monkeypatch, {older})
+    _set_liveness(monkeypatch, {older} if wrapper_live else set())
     cleaned = _no_build_processes(monkeypatch)
     calls = _record_killpg(monkeypatch)
 
@@ -830,9 +839,32 @@ def test_run_without_a_record_beside_a_live_container_record_cleans_nothing(
     assert calls == []
     assert cleaned == []
     captured = capsys.readouterr()
-    assert f"run {older.name} still has a live launch record" in captured.err + captured.out
+    assert f"run {older.name} has a launch record from a mode this bakar cannot see" in captured.err + captured.out
     assert (older / "build.pid").exists()
     assert newer.exists()
+
+
+def test_report_stale_cleanup_leaves_locks_beside_a_container_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The shared cleanup refuses on its own, so the host-mode idempotent stop path is covered too."""
+    older = _make_run_dir(tmp_path, "20260618-110000")
+    _write_container_record(older)
+    run_dir = _make_run_dir(tmp_path, "20260618-120000")
+    lock = run_dir.parent.parent / "bitbake.lock"
+    lock.write_text("x")
+    monkeypatch.setattr(
+        proc_tree,
+        "_collect_build_pids",
+        lambda _td, _pgid, **_kw: proc_tree._ScopedProcs(cooker=frozenset(), all_pids=frozenset()),
+    )
+
+    assert build_stop._report_stale_cleanup(run_dir) == []
+
+    assert lock.exists()
+    assert "launch record from a mode this bakar cannot see" in capsys.readouterr().err
 
 
 # --- check_unclean_stop -----------------------------------------------------

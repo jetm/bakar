@@ -805,6 +805,27 @@ def _clean_stale_bitbake_files(run_dir: Path) -> list[Path]:
     return removed
 
 
+def _untargetable_run(run_dir: Path) -> Path | None:
+    """A run in ``run_dir``'s tree whose sidecar names a mode this bakar cannot see.
+
+    A pre-upgrade container build mounts the tree at /work, so the host argv scan
+    cannot see its cooker, and it can outlive its wrapper, so a dead PGID does not
+    show it ended. While such a record exists the tree's lock files are not
+    provably stale. The user clears it by removing the run's launch files.
+    """
+    try:
+        entries = sorted(run_dir.parent.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if not entry.is_dir():
+            continue
+        meta = _parse_meta(entry)
+        if meta is not None and meta.mode != _HOST_MODE:
+            return entry
+    return None
+
+
 def _report_stale_cleanup(run_dir: Path, cfg: BuildConfig | None = None) -> list[Path]:
     """Remove stale bitbake lock/socket - only when nothing holds them - and log.
 
@@ -831,6 +852,13 @@ def _report_stale_cleanup(run_dir: Path, cfg: BuildConfig | None = None) -> list
     holders = proc_tree._collect_build_pids(topdir, None).cooker
     if holders:
         _say(f"leaving bitbake.lock/bitbake.sock in place: still held by pid(s) {sorted(holders)}")
+        return []
+    other = _untargetable_run(run_dir)
+    if other is not None:
+        _say(
+            "leaving bitbake.lock/bitbake.sock in place: "
+            f"run {other.name} has a launch record from a mode this bakar cannot see"
+        )
         return []
     removed = _clean_stale_bitbake_files(run_dir)
     if removed:
@@ -1051,53 +1079,42 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
         finally:
             remove_pid(run_dir)
 
-    # Any other recorded mode (a legacy pidfile, or a record naming the removed
+    # Any other recorded mode (a legacy pidfile, or a sidecar naming the removed
     # container mode) has no stop path: nothing here knows how to target it.
-    # Keep the record only while its wrapper PGID is live: kas_lock reads a live
-    # record to refuse a second build in the same tree, and the PGID is the
-    # user's lead for stopping it by hand. A record whose process is gone is
-    # stale and is handled like a run with no record.
-    still_live = False
-    if record.pgid is not None:
+    # A sidecar naming another mode is always kept: a pre-upgrade container build
+    # can outlive its wrapper and mounts the tree at /work, so nothing on the
+    # host can show it ended, and its record and lock are the only evidence. A
+    # legacy pidfile is kept while its PGID is live and otherwise treated like a
+    # run with no record.
+    names_other_mode = _parse_meta(run_dir) is not None
+    legacy_live = False
+    if not names_other_mode and record.pgid is not None:
         live, _pgid, cmdline_ok = is_build_running(run_dir)
-        still_live = live and cmdline_ok
-    if not still_live:
+        legacy_live = live and cmdline_ok
+    if not (names_other_mode or legacy_live):
         return _stop_unrecorded_run(run_dir, cfg)
     _say("cannot target build: unknown launch mode (an older bakar, maybe a container build); stop it manually")
-    _say(f"  recorded PGID {record.pgid}; the launch record is kept so bakar still sees this build")
+    pgid_note = f"recorded PGID {record.pgid}; " if record.pgid is not None else ""
+    _say(f"  {pgid_note}the launch record is kept so bakar still sees this build")
+    _say(f"  once that build is gone, remove {run_dir / _PID_FILENAME} and {run_dir / _META_FILENAME}")
     return False
 
 
-def _sibling_with_live_record(run_dir: Path) -> Path | None:
-    """Another run directory in the same tree whose launch record names a live wrapper."""
-    try:
-        siblings = sorted(run_dir.parent.iterdir())
-    except OSError:
-        return None
-    for sibling in siblings:
-        if sibling == run_dir or not sibling.is_dir():
-            continue
-        live, _pgid, cmdline_ok = is_build_running(sibling)
-        if live and cmdline_ok:
-            return sibling
-    return None
-
-
 def _stop_unrecorded_run(run_dir: Path, cfg: BuildConfig | None) -> bool:
-    """Handle a run with no live launch record.
+    """Handle a run with no usable launch record.
 
     The record is removed when a build ends, so a finished host run lands here:
     there is nothing to stop. Clear a stale lock or socket and drop any stale
     leftover record, but only when nothing in the tree can still be running. That
-    means no cooker or bitbake server, and no sibling run whose launch record is
-    live: a pre-upgrade container build mounts the tree at /work, so the host
-    argv scan cannot see its cooker and its lock would read as stale. A run with
-    no record can also be a build still in its pre-launch phase. Always False: no
+    means no cooker or bitbake server, and no run in the tree whose record names
+    a mode this bakar cannot see (see :func:`_untargetable_run`). A run with no
+    record can also be a build still in its pre-launch phase. Always False: no
     build was targeted.
     """
-    holder = _sibling_with_live_record(run_dir)
+    holder = _untargetable_run(run_dir)
     if holder is not None:
-        _say(f"cannot target build: run {holder.name} still has a live launch record; stop it manually")
+        _say(f"cannot target build: run {holder.name} has a launch record from a mode this bakar cannot see")
+        _say("  stop that build manually, then remove the run's build.pid and build.meta.json")
         return False
     topdir = run_dir.parent.parent
     if proc_tree._collect_build_pids(topdir, None).cooker or proc_tree._bitbake_server_alive(run_dir):
