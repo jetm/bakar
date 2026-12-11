@@ -48,8 +48,6 @@ def test_missing_bitbake_bin_is_named_in_triage_status_and_console(
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("COLUMNS", "500")
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
-    monkeypatch.delenv("BAKAR_CONTAINER", raising=False)
-    monkeypatch.setenv("BAKAR_HOST_MODE", "1")
     monkeypatch.setattr(sys, "argv", ["bakar", "build", str(kas_yaml)])
     # The toolchain step is not what this test is about; the bin check follows it.
     monkeypatch.setattr(kas_build, "_provision_buildtools", lambda cfg, passthrough: None)

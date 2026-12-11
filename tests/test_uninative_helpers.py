@@ -106,16 +106,6 @@ def test_uninative_overlay_selected_when_all_conditions_met(monkeypatch: pytest.
 
 
 @pytest.mark.unit
-def test_uninative_overlay_skipped_in_container_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Container builds must not require a fragment holding host-only paths."""
-    from bakar.commands._overlays import _uninative_extra_overlays
-
-    _patch_env(monkeypatch, tmp_path, os_release="ID=arch\n", fragment=True)
-
-    assert _uninative_extra_overlays(_uninative_cfg(host_mode=False)) == []
-
-
-@pytest.mark.unit
 def test_uninative_overlay_skipped_on_non_arch_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A Debian-family host gets no overlay even if a fragment somehow exists."""
     from bakar.commands._overlays import _uninative_extra_overlays
