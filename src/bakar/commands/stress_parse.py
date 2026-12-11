@@ -22,7 +22,6 @@ from bakar.commands._helpers import (
     _print_gate_refusal,
     _refuse_if_build_live,
     _resolve_workspace,
-    global_host_mode,
     resolve_global_config,
     split_kas_yaml_arg,
 )
@@ -181,9 +180,6 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
         console.print("[red]--runs must be >= 1[/]")
         raise typer.Exit(code=2)
 
-    # --host is a global callback option; the banner below reports it.
-    host_mode = global_host_mode()
-
     python_executable: Path | None = None
     if python is not None:
         python_executable = python.expanduser().resolve()
@@ -227,7 +223,6 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
         f"[bold]::[/] bakar stress-parse [{family}] {label_bit} "
         f"target={target} runs={runs}"
         + (f" parse-threads={parse_threads}" if parse_threads is not None else "")
-        + (" [host-mode]" if host_mode else "")
         + (f" label={label!r}" if label else "")
         + (f" python={python_executable}" if python_executable is not None else "")
     )

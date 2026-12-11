@@ -204,11 +204,10 @@ def _build_command(
     target: str,
     parse_threads: int | None,
     *,
-    host_mode: bool = False,
     postfile: str | None = None,
     python_executable: Path | None = None,
 ) -> str:
-    """Compose the in-container bitbake invocation.
+    """Compose the bitbake invocation.
 
     ``--parse-threads`` is rendered as a leading ``BB_NUMBER_PARSE_THREADS=N``
     env assignment on the bash command line so it overrides whatever the
@@ -236,9 +235,8 @@ def _build_command(
         cmd = f"bitbake -R {postfile} -p {target}"
     if parse_threads is not None:
         cmd = f"BB_NUMBER_PARSE_THREADS={parse_threads} {cmd}"
-    if host_mode:
-        bb_python = str(python_executable) if python_executable is not None else sys.executable
-        cmd = f"BB_PYTHON3={bb_python} {cmd}"
+    bb_python = str(python_executable) if python_executable is not None else sys.executable
+    cmd = f"BB_PYTHON3={bb_python} {cmd}"
     # PYTHONMALLOC=malloc is the round 11 Phase 2 finding:
     # routes Python allocations through libc malloc instead of obmalloc,
     # eliminating the obmalloc/glibc-arena-at-fork interaction that
@@ -357,11 +355,10 @@ def run(ctx: StressParseContext) -> dict:
     out_dir = log.run_dir / "stress-parse"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    postfile = str(_write_host_mode_postfile(out_dir)) if cfg.host_mode else None
+    postfile = str(_write_host_mode_postfile(out_dir))
     command = _build_command(
         target,
         parse_threads,
-        host_mode=cfg.host_mode,
         postfile=postfile,
         python_executable=python_executable,
     )
