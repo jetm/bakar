@@ -53,7 +53,7 @@ def _install(monkeypatch: pytest.MonkeyPatch, *specs: tuple[str, Severity, Statu
     monkeypatch.setattr(diagnostics, "SHARED_CHECKS", tuple(checks))
     monkeypatch.setattr(diagnostics, "_CHECK_NAME", names)
     monkeypatch.setattr(diagnostics, "_CHECK_SEVERITY", severities)
-    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", ())
+    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", (), raising=False)
     monkeypatch.setattr(diagnostics, "_CLUSTER_CHECKS", ())
     monkeypatch.setattr(diagnostics, "_POST_BUILD_CHECKS", ())
 

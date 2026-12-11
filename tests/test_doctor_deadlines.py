@@ -75,7 +75,7 @@ def _install_blocked_and_ok(monkeypatch: pytest.MonkeyPatch) -> None:
         "_CHECK_SEVERITY",
         {"blocked-check": Severity.BLOCK, "ok-check": Severity.INFO},
     )
-    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", ())
+    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", (), raising=False)
     monkeypatch.setattr(diagnostics, "_CLUSTER_CHECKS", ())
     monkeypatch.setattr(diagnostics, "_POST_BUILD_CHECKS", ())
     monkeypatch.setattr(diagnostics, "_CHECK_DEADLINE_SECONDS", 0.2)
@@ -157,7 +157,7 @@ def test_cache_mounts_timing_measured_once_and_distinct_from_gated_skip_zero(
     )
     monkeypatch.setattr(diagnostics, "_CHECK_SEVERITY", {"cache-touching-spy": Severity.WARN})
     monkeypatch.setattr(diagnostics, "_CACHE_TOUCHING_CHECKS", (_spy_cache_touching,))
-    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", ())
+    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", (), raising=False)
     monkeypatch.setattr(diagnostics, "_CLUSTER_CHECKS", ())
     monkeypatch.setattr(diagnostics, "_POST_BUILD_CHECKS", ())
 
@@ -270,7 +270,7 @@ def test_cache_mounts_pre_phase_timeout_fails_block_and_skips_cache_touching_che
         {"cache-mounts": Severity.BLOCK, "cache-touching-spy": Severity.WARN},
     )
     monkeypatch.setattr(diagnostics, "_CACHE_TOUCHING_CHECKS", (_spy_cache_touching,))
-    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", ())
+    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", (), raising=False)
     monkeypatch.setattr(diagnostics, "_CLUSTER_CHECKS", ())
     monkeypatch.setattr(diagnostics, "_POST_BUILD_CHECKS", ())
     monkeypatch.setattr(diagnostics, "_CHECK_DEADLINE_SECONDS", 0.2)
@@ -329,7 +329,7 @@ def test_cache_mounts_pre_phase_crash_fails_block_and_skips_cache_touching_check
         {"cache-mounts": Severity.BLOCK, "cache-touching-spy": Severity.WARN},
     )
     monkeypatch.setattr(diagnostics, "_CACHE_TOUCHING_CHECKS", (_spy_cache_touching,))
-    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", ())
+    monkeypatch.setattr(diagnostics, "_DOCKER_CHECKS", (), raising=False)
     monkeypatch.setattr(diagnostics, "_CLUSTER_CHECKS", ())
     monkeypatch.setattr(diagnostics, "_POST_BUILD_CHECKS", ())
     monkeypatch.setattr(diagnostics, "_CHECK_DEADLINE_SECONDS", 0.2)
