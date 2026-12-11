@@ -89,10 +89,10 @@ def test_all_pass_exits_zero(nxp_workspace: Path) -> None:
             message="ok",
         ),
         CheckResult(
-            name="docker-daemon",
+            name="disk-free",
             severity=Severity.BLOCK,
             status=Status.PASS,
-            message="server v25",
+            message="plenty free",
         ),
     ]
     with patch("bakar.commands.doctor.run_all", return_value=results):
@@ -126,11 +126,11 @@ def test_block_fail_exits_nonzero(nxp_workspace: Path) -> None:
     """A BLOCK+FAIL result exits non-zero with name and fix_hint visible."""
     results = [
         CheckResult(
-            name="docker-daemon",
+            name="disk-free",
             severity=Severity.BLOCK,
             status=Status.FAIL,
-            message="not reachable",
-            fix_hint="sudo systemctl start docker",
+            message="workspace free=10G",
+            fix_hint="free up space",
         ),
     ]
     with patch("bakar.commands.doctor.run_all", return_value=results):
@@ -138,9 +138,9 @@ def test_block_fail_exits_nonzero(nxp_workspace: Path) -> None:
 
     assert result.exit_code != 0
     assert result.exit_code == 2
-    assert "docker-daemon" in result.output
+    assert "disk-free" in result.output
     assert "BLOCK" in result.output
-    assert "sudo systemctl start docker" in result.output
+    assert "free up space" in result.output
 
 
 def test_multiple_checks_all_rendered(nxp_workspace: Path) -> None:
@@ -185,10 +185,10 @@ def test_skip_results_do_not_affect_exit_code(nxp_workspace: Path) -> None:
     """SKIP results render but exit code is driven solely by BLOCK FAIL counts."""
     results = [
         CheckResult(
-            name="container-bitbake",
+            name="hashserv",
             severity=Severity.INFO,
             status=Status.SKIP,
-            message="could not inspect: docker missing",
+            message="could not probe: not configured",
         ),
         CheckResult(
             name="psi_support",
@@ -207,7 +207,7 @@ def test_skip_results_do_not_affect_exit_code(nxp_workspace: Path) -> None:
         result = _invoke_doctor(nxp_workspace)
 
     assert result.exit_code == 0, result.output
-    assert "container-bitbake" in result.output
+    assert "hashserv" in result.output
     assert "psi_support" in result.output
     assert "manifest" in result.output
     assert "SKIP" in result.output
@@ -285,10 +285,10 @@ def test_json_all_pass_exits_zero_and_valid_json(nxp_workspace: Path) -> None:
             message="all present",
         ),
         CheckResult(
-            name="docker-daemon",
+            name="disk-free",
             severity=Severity.BLOCK,
             status=Status.PASS,
-            message="server v25",
+            message="plenty free",
         ),
     ]
     with patch("bakar.commands.doctor.run_all", return_value=results):
@@ -352,11 +352,11 @@ def test_json_block_fail_exits_2(nxp_workspace: Path) -> None:
     """BLOCK+FAIL result with --json exits 2 and still produces valid JSON."""
     results = [
         CheckResult(
-            name="docker-daemon",
+            name="disk-free",
             severity=Severity.BLOCK,
             status=Status.FAIL,
-            message="not reachable",
-            fix_hint="sudo systemctl start docker",
+            message="workspace free=10G",
+            fix_hint="free up space",
         ),
     ]
     with patch("bakar.commands.doctor.run_all", return_value=results):
@@ -368,7 +368,7 @@ def test_json_block_fail_exits_2(nxp_workspace: Path) -> None:
     assert len(data["findings"]) == 1
     assert data["findings"][0]["status"] == "FAIL"
     assert data["findings"][0]["severity"] == "BLOCK"
-    assert data["findings"][0]["fix_hint"] == "sudo systemctl start docker"
+    assert data["findings"][0]["fix_hint"] == "free up space"
 
 
 def test_json_warn_fail_exits_zero(nxp_workspace: Path) -> None:
