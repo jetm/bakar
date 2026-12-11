@@ -76,16 +76,14 @@ def test_shim_console_prints_plain_status_without_ansi() -> None:
 
 
 def _make_cfg(workspace: Path) -> BuildConfig:
-    """Construct a minimal container-mode NXP BuildConfig rooted at ``workspace``.
+    """Construct a minimal NXP BuildConfig rooted at ``workspace``.
 
     These tests assert step_ok/step_fail event bookkeeping around the shell and
-    build wrappers, which is mode-independent. The container path is pinned so
-    they do not have to provision the bitbake bin directory the host path
-    requires.
+    build wrappers, so the bitbake bin directory the host path requires is
+    provisioned.
     """
-    return BuildConfig(
+    cfg = BuildConfig(
         workspace=workspace,
-        host_mode=False,
         bsp_family="nxp",
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
@@ -95,6 +93,8 @@ def _make_cfg(workspace: Path) -> BuildConfig:
         repo_branch="walnascar",
         kas_container_image="jetm/kas-build-env:latest",
     )
+    cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
+    return cfg
 
 
 def _prepare_workspace(tmp_path: Path) -> tuple[BuildConfig, Path, Path]:
@@ -141,6 +141,7 @@ def _step_events(events_path: Path) -> list[dict]:
 def test_run_shell_emits_step_ok_or_step_fail_matching_rc(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rc: int
 ) -> None:
+    monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _p: False)
     monkeypatch.setattr(kas_build.subprocess, "Popen", lambda *args, **kwargs: _FakeProc(rc))
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:

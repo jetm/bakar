@@ -47,7 +47,6 @@ from bakar.steps.kas_build import (
     _autocalibrate_psi,
     _build_env,
     _build_fail_reason,
-    _ccache_args,
     _find_oe_eventlog,
     _finish_step,
     _inject_literal_ccache,
@@ -319,17 +318,6 @@ def test_resolve_user_yaml_meta_avocado_path_via_symlink(tmp_path: Path) -> None
 
     assert rel.parts[0] == "meta-avocado"
     assert rel.as_posix().endswith("kas/machine/qemux86-64.yml")
-
-
-# ---------------------------------------------------------------------------
-# _ccache_args
-# ---------------------------------------------------------------------------
-
-
-def test_ccache_args_host_mode_returns_empty(tmp_path: Path) -> None:
-    """Host mode emits no ``--runtime-args``."""
-    cfg = _make_nxp_cfg(tmp_path)
-    assert _ccache_args(cfg) == []
 
 
 # ---------------------------------------------------------------------------

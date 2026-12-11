@@ -1,10 +1,4 @@
-"""Unit tests for bakar.steps.kas_build._ccache_args.
-
-Verifies the workspace-root ccache bind-mount that replaced the dangling
-per-BSP ``ccache`` symlinks.  The mount is injected via the ``--runtime-args``
-CLI flag rather than ``KAS_RUNTIME_ARGS`` env-var, because ``kas-container``
-unconditionally overwrites that variable before its option-parsing loop.
-"""
+"""Unit tests for bakar.steps.kas_build._build_env."""
 
 from __future__ import annotations
 
@@ -14,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.config import BuildConfig
-from bakar.steps.kas_build import _build_env, _ccache_args
+from bakar.steps.kas_build import _build_env
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
@@ -27,11 +21,6 @@ def _make_cfg(workspace: Path, bsp_family: str = "nxp") -> BuildConfig:
     cfg = make_build_config(workspace=workspace, bsp_family=bsp_family, ccache=True)
     cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
     return cfg
-
-
-def test_ccache_args_host_mode_returns_empty(tmp_path: Path) -> None:
-    cfg = _make_cfg(tmp_path)
-    assert _ccache_args(cfg) == []
 
 
 def test_build_env_kas_work_dir_per_bsp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -307,34 +296,6 @@ def test_build_env_empty_string_prserv_host_is_central_not_unconfigured(
     env = _build_env(cfg)
 
     assert env["PRSERV_HOST"] == ""
-
-
-# ---------------------------------------------------------------------------
-# _ccache_args runtime-args concatenation (host-gateway injection) tests
-# ---------------------------------------------------------------------------
-
-
-def test_runtime_args_host_mode_returns_empty(tmp_path: Path) -> None:
-    """Host mode: no container runtime args at all."""
-    cfg = _hashequiv_cfg(tmp_path, use_hashequiv=True)
-    assert _ccache_args(cfg) == []
-
-
-def test_runtime_args_eventlog_path_ignored_in_host_mode(tmp_path: Path) -> None:
-    """Host mode: _ccache_args returns [] even when eventlog_path is supplied."""
-    cfg = _hashequiv_cfg(tmp_path, use_hashequiv=False)
-    assert _ccache_args(cfg, eventlog_path="/some/path") == []
-
-
-# ---------------------------------------------------------------------------
-# _ccache_args run_id label injection (bakar.run_id container targeting) tests
-# ---------------------------------------------------------------------------
-
-
-def test_runtime_args_host_mode_ignores_run_id(tmp_path: Path) -> None:
-    """Host mode short-circuits to [] regardless of run_id (no container to label)."""
-    cfg = _hashequiv_cfg(tmp_path, use_hashequiv=True)
-    assert _ccache_args(cfg, run_id="20260101-000000") == []
 
 
 def test_build_env_forwards_sdkmachine_when_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

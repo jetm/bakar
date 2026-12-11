@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.steps.kas_build import _ui_logfile_translator
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
@@ -48,8 +47,3 @@ def test_kas_work_dir_root(family: str, tmp_path: Path) -> None:
         assert cfg.kas_work_dir == cfg.bsp_root
     if family in ("nxp", "ti"):
         assert cfg.runs_dir.is_relative_to(cfg.kas_work_dir)
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-def test_host_mode_has_no_translator(family: str, tmp_path: Path) -> None:
-    assert _ui_logfile_translator(_cfg(family, tmp_path, host_mode=True)) is None

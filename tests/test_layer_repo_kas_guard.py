@@ -74,7 +74,6 @@ ALLOWLIST: dict[str, str] = {
     "commands/_build_common.py::_finish_build": f"names the kas executable in the failure message; {_NO_SPAWN}",
     "commands/show.py::_build_command_str": f"`bakar show` preview; {_NO_SPAWN}",
     "steps/kas_build.py::dry_run_preview_lines": f"dry-run preview; {_NO_SPAWN}",
-    "steps/kas_build.py::_sync_step_lines": f"dry-run script text; {_NO_SPAWN}",
     "steps/kas_build.py::generate_dry_run_script": f"dry-run script text; {_NO_SPAWN}",
     "commands/dump.py::dump": (
         f"`bakar dump` names the kas executable in an error; its spawn is run_kas_subcommand, exercised "

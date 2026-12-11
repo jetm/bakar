@@ -1,14 +1,9 @@
 """Unit tests for BB_DEFAULT_EVENTLOG injection in bakar.steps.kas_build.
 
-Covers the two halves of the central injection (design D2/D4):
+``_build_env`` adds ``BB_DEFAULT_EVENTLOG`` only when an ``eventlog_path`` is
+supplied; env-rendering-only call sites that pass nothing keep the key absent.
 
-- ``_build_env`` adds ``BB_DEFAULT_EVENTLOG`` only when an ``eventlog_path`` is
-  supplied; env-rendering-only call sites that pass nothing keep the key absent.
-- ``_container_eventlog_path`` maps a normal build's host run dir to a
-  ``/work/...`` container path (KAS_WORK_DIR mounted at ``/work``), and returns
-  the host path verbatim in ``host_mode`` (no container).
-
-Direct calls only - no kas-container is invoked. Mirrors tests/test_kas_env.py
+Direct calls only - no kas is invoked. Mirrors tests/test_kas_env.py
 for the BuildConfig fixture style.
 """
 
@@ -18,8 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.observability import RunLogger
-from bakar.steps.kas_build import _build_env, _container_eventlog_path
+from bakar.steps.kas_build import _build_env
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
@@ -31,7 +25,9 @@ pytestmark = pytest.mark.unit
 
 
 def _make_cfg(workspace: Path, bsp_family: str = "nxp", *, host_mode: bool = False) -> BuildConfig:
-    return make_build_config(workspace=workspace, bsp_family=bsp_family, host_mode=host_mode)
+    cfg = make_build_config(workspace=workspace, bsp_family=bsp_family, host_mode=host_mode)
+    cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
+    return cfg
 
 
 def test_build_env_injects_bb_default_eventlog_when_path_given(tmp_path: Path) -> None:
@@ -51,14 +47,3 @@ def test_build_env_omits_bb_default_eventlog_when_no_path(tmp_path: Path) -> Non
     env = _build_env(cfg)
 
     assert "BB_DEFAULT_EVENTLOG" not in env
-
-
-def test_container_eventlog_path_host_mode_uses_host_path(tmp_path: Path) -> None:
-    """In host_mode there is no container, so the host path is used verbatim."""
-    cfg = _make_cfg(tmp_path, host_mode=True)
-    log = RunLogger(runs_dir=cfg.runs_dir)
-
-    container_path = _container_eventlog_path(cfg, log)
-
-    assert container_path == str(log.eventlog_path)
-    assert not container_path.startswith("/work/")

@@ -5,20 +5,11 @@ plus the build invocation, and layers in
 the static tuning overlay (``overlays/bakar-tuning-<bsp>.yml``)
 on top of whatever kas YAML the caller passes in.
 
-Two execution modes share every code path here. Host mode invokes ``kas``
-directly and is the default; container mode invokes ``kas-container`` and is
-reached only through an explicit opt-in (``--container``, ``BAKAR_CONTAINER``,
-or a ``[build] container`` toggle). The mode is carried on
-``BuildConfig.host_mode`` and selects only the executable name plus the
-container-specific extras noted below - path translation into ``/work``, the
-runtime label used by ``bakar stop``, and the KAS_RUNTIME_ARGS handling.
-Everything else - overlays, parallelism, PTY, UI parsing, telemetry - is
-mode-independent.
+Builds invoke ``kas`` directly on the host. Overlays, parallelism, PTY, UI
+parsing and telemetry all run on that one path.
 
-A pseudo-TTY is allocated for the kas-container subprocess so that
-``kas-container``'s ``[ -t 1 ]`` check passes and it attaches ``-t -i`` on
-the ``docker run`` call. That enables bitbake's knotty interactive UI
-inside the container, which emits footer lines including
+A pseudo-TTY is allocated for the kas subprocess so that bitbake's knotty
+interactive UI is enabled, which emits footer lines including
 ``Currently N running tasks (X of Y)`` and per-task lines like
 ``N: PF do_task - elapsed (pid P)`` several times per second.
 These are parsed by :mod:`bakar.steps.build_ui` into a Rich Live
@@ -26,12 +17,8 @@ display. The PTY also means bitbake's stdout is line-flushed rather
 than block-buffered, so ``bakar log`` and the progress bar stay
 responsive during long compile phases.
 
-The live UI never re-displays the in-container recipe-log path
-(``/work/.../log.do_<task>``); raw kas.log lines are streamed through
-unchanged. Container-to-host recipe-log path translation lives in
-:func:`bakar.triage.translate_container_path` and is applied only by
-``bakar triage`` when it surfaces the failing recipe log. No host-path
-rewrite is needed here.
+The live UI streams raw kas.log lines through unchanged and rewrites no
+recipe-log paths.
 """
 
 from __future__ import annotations
@@ -63,7 +50,6 @@ from bakar import (
     native_provenance,
     prserv,
     sccache_server,
-    stop_container,
     task_timings,
 )
 from bakar.bsp_detect import (
@@ -130,7 +116,7 @@ from bakar.steps.kas_pty import (
     _PtyOutcome,
     _run_pty_with_ui,
 )
-from bakar.triage import translate_container_path, write_error_report
+from bakar.triage import write_error_report
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -658,18 +644,16 @@ def _run_kas_dump(
 def _resolve_user_yaml(cfg: BuildConfig, kas_yaml: Path) -> Path:
     """Return ``kas_yaml`` as a path relative to ``cfg.bsp_root``.
 
-    kas-container's bind mount only covers ``KAS_WORK_DIR`` (=
-    ``bsp_root``), so a YAML living outside that subtree cannot be
-    read from inside the container. Reject those inputs with a clear
-    error rather than letting kas-container fail with an opaque
+    kas resolves the YAML relative to ``KAS_WORK_DIR`` (= ``bsp_root``), so a
+    YAML living outside that subtree cannot be found. Reject those inputs with
+    a clear error rather than letting kas fail with an opaque
     "config file not found" message.
 
     meta-avocado exception: the YAML lives inside the ``meta-avocado``
     source tree, which is accessible from ``bsp_root`` via the
     ``meta-avocado`` symlink created by :func:`_setup_meta_avocado_build_dir`.
     For those builds the relative path is derived via that symlink
-    (e.g. ``meta-avocado/kas/machine/qemux86-64.yml``) so kas-container
-    can resolve it inside ``/work``.
+    (e.g. ``meta-avocado/kas/machine/qemux86-64.yml``) so kas can resolve it.
     """
     abs_path = kas_yaml.resolve()
     try:
@@ -685,138 +669,6 @@ def _resolve_user_yaml(cfg: BuildConfig, kas_yaml: Path) -> Path:
             f"kas YAML {abs_path} is outside bsp_root {cfg.bsp_root}; "
             f"copy it under {cfg.bsp_root}/ (e.g. as {cfg.bsp_root}/my-build.yml) and re-run."
         ) from exc
-
-
-_UNFORWARDABLE_URL_CHARS = frozenset("'\"\\$`*?")
-
-
-def _forwardable_url(url: str) -> bool:
-    """True when *url* survives kas-container's unquoted word splitting intact.
-
-    Brackets are accepted only as an IPv6 host literal, where the glob pattern
-    cannot match a path in practice.
-    """
-    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F or c in _UNFORWARDABLE_URL_CHARS for c in url):
-        return False
-    scheme_end = url.find("//")
-    start = scheme_end + 2 if scheme_end != -1 else 0
-    path_start = url.find("/", start)
-    authority = url[start:] if path_start == -1 else url[start:path_start]
-    rest = "" if path_start == -1 else url[path_start:]
-    if "[" in rest or "]" in rest or "[" in url[:start] or "]" in url[:start]:
-        return False
-    return authority.count("[") == authority.count("]") <= 1
-
-
-def _ccache_args(
-    cfg: BuildConfig,
-    *,
-    dry_run: bool = False,
-    eventlog_path: str | None = None,
-    run_id: str | None = None,
-) -> list[str]:
-    """Return ``['--runtime-args', '<concatenated string>']`` for container builds.
-
-    ``kas-container`` unconditionally resets KAS_RUNTIME_ARGS to its own
-    defaults before its option-parsing loop, so injecting the flag via an env
-    var is silently discarded.  The ``--runtime-args`` CLI flag (processed
-    after the reset) is the only reliable injection point.  Returns an empty
-    list for host-mode builds where no container is involved, and also when
-    no runtime arg ends up needed at all (ccache disabled and none of
-    hashequiv / sccache-dist / eventlog / run_id apply).
-
-    The returned list, when non-empty, is shaped as exactly two elements:
-    ``--runtime-args`` followed by a single concatenated string value.
-    kas-container parses ``--runtime-args`` as one string; emitting two
-    ``--runtime-args`` pairs would let the second occurrence overwrite the
-    first.
-
-    The string contains the workspace ccache bind mount only when
-    ``cfg.ccache`` is enabled - mounting and creating that directory for a
-    disabled feature would be pure waste, and on bakar's NFS-shared
-    ``ccache_dir`` topology a needless mount there is exactly the cost this
-    default was changed to avoid. When ``cfg.use_hashequiv`` is True,
-    ``--add-host=host.docker.internal:gateway`` is appended so the container
-    can reach the hashserv daemon on the host bridge. When ``eventlog_path``
-    is provided, ``-e BB_DEFAULT_EVENTLOG=<path>`` is appended so bitbake
-    inside the container writes its event log to the run-dir path that is
-    bind-mounted under ``/work``. kas-container only forwards a fixed
-    env-var allowlist into Docker, so this is the only reliable way to pass
-    ``BB_DEFAULT_EVENTLOG`` through.
-
-    Creates the host-side ccache directory when ccache is enabled and absent
-    so the Docker bind-mount never targets a missing path. When ``dry_run``
-    is True, the directory is not created so a preview invocation has no
-    filesystem effect.
-    """
-    if cfg.host_mode:
-        return []
-    runtime_args = ""
-    if cfg.ccache:
-        ccache_host = cfg.effective_ccache_dir
-        if not dry_run:
-            ccache_host.mkdir(parents=True, exist_ok=True)
-        runtime_args = f"-v {ccache_host}:/work/ccache:rw"
-    # Always add the host mapping when hashequiv is enabled: _build_env calls
-    # ensure_running() after _ccache_args, so the daemon may not be alive yet on
-    # the first build. The flag is harmless when the daemon is absent and
-    # mandatory when it is running. sccache-dist does not use this route: its
-    # scheduler URL must be a host LAN address (see the use_sccache_dist block).
-    need_host_gateway = cfg.use_hashequiv
-    if cfg.use_sccache_dist:
-        # The in-container compiler launcher is the host sccache binary, mounted
-        # below. sccache reads its scheduler URL and auth token only from the
-        # config file (no env override exists for either), so the config must be
-        # both readable in the container and name a scheduler the container can
-        # reach. kas-container forwards only a fixed env allowlist and drops
-        # BAKAR_*, so the two vars sccache *does* read from the environment
-        # (SCCACHE_CONF, SCCACHE_DIR) are injected via `-e` here, then whitelisted
-        # by the sccache overlay's env block and re-exported into the compile
-        # tasks by its bbclass. The config's scheduler_url must be a host LAN
-        # address, not localhost (localhost inside the container is the container
-        # itself); the doctor check warns when it is not.
-        sccache_bin = shutil.which("sccache")
-        if sccache_bin is not None:
-            # kas runs bitbake with a sanitized PATH (/usr/sbin:/usr/bin:/sbin:/bin,
-            # see kas libkas.py) that excludes /usr/local/bin, so mount into /usr/bin
-            # or bitbake's HOSTTOOLS check fails to find sccache inside the container.
-            runtime_args += f" -v {sccache_bin}:/usr/bin/sccache:ro"
-        sccache_conf = Path.home() / ".config" / "sccache" / "config"
-        if sccache_conf.is_file():
-            # kas sets HOME to a throwaway temp dir, so XDG discovery misses the
-            # config; mount it at its own absolute path and point SCCACHE_CONF
-            # straight at it so the scheduler URL and token resolve regardless of
-            # HOME.
-            runtime_args += f" -v {sccache_conf}:{sccache_conf}:ro"
-            runtime_args += f" -e BAKAR_SCCACHE_CONF={sccache_conf}"
-        # The config's [cache.disk] dir (~/.cache/sccache) is absent and unwritable
-        # in the container; without an override sccache fails to start its server
-        # and every compile falls back to local. Redirect it under the /work mount.
-        runtime_args += " -e BAKAR_SCCACHE_DIR=/work/.sccache-cache"
-    if need_host_gateway:
-        runtime_args += " --add-host=host.docker.internal:host-gateway"
-    # kas-container drops BAKAR_* from its env allowlist, so the hub mirror URL
-    # the overlay reads is forwarded explicitly, and only when non-empty.
-    dl_mirror_url = os.environ.get("BAKAR_DL_MIRROR_URL") or cfg.dl_mirror_url
-    if dl_mirror_url:
-        # kas-container expands KAS_RUNTIME_ARGS unquoted (word splitting and globbing,
-        # no quote removal), so the URL is forwarded verbatim or not at all.
-        if _forwardable_url(dl_mirror_url):
-            runtime_args += f" -e BAKAR_DL_MIRROR_URL={dl_mirror_url}"
-        elif not dry_run:
-            print(
-                "warning: the hub mirror URL has characters that cannot be forwarded into the container; "
-                "the container build will not use the hub mirror",
-                file=sys.stderr,
-            )
-    if eventlog_path is not None:
-        runtime_args += f" -e BB_DEFAULT_EVENTLOG={eventlog_path}"
-    if run_id is not None:
-        runtime_args += f" --label {stop_container.run_id_label(run_id)}"
-    runtime_args = runtime_args.strip()
-    if not runtime_args:
-        return []
-    return ["--runtime-args", runtime_args]
 
 
 def regenerate_yaml(cfg: BuildConfig, log: RunLogger, *, bsp: BspModel) -> None:
@@ -927,8 +779,7 @@ def _build_kas_arg(
     # repos path; materialize it under .bakar/ so kas can resolve and inherit it.
     if cfg.use_sccache_dist:
         materialize_sccache_layer(cfg)
-    if cfg.host_mode:
-        materialize_host_layer(cfg)
+    materialize_host_layer(cfg)
     # The mold overlay references the meta-bakar-mold layer by a relative repos
     # path; materialize it under .bakar/ so kas can resolve and inherit it.
     if cfg.mold:
@@ -1011,9 +862,9 @@ def dry_run_preview_lines(cfg: BuildConfig, args: KasBuildArgs) -> list[str]:
     meta-avocado kas_arg requires a kas dump subprocess and shows a placeholder
     instead of a fully resolved path.
     """
-    exe = "kas" if cfg.host_mode else "kas-container"
+    exe = "kas"
     kas_arg = _dry_run_kas_arg(cfg, args.kas_yaml, args.overlay_source, args.extra_overlays)
-    cmd = [exe, *_ccache_args(cfg, dry_run=True), "build", kas_arg]
+    cmd = [exe, "build", kas_arg]
     if args.target:
         cmd += ["--target", args.target]
     if args.keep_going:
@@ -1051,7 +902,7 @@ def _dry_run_kas_arg(
 def _shell_export_lines(cfg: BuildConfig) -> list[str]:
     """Return ``export KEY="value"`` lines for the build environment.
 
-    Mirrors the env :func:`_build_env` hands to kas-container, with
+    Mirrors the env :func:`_build_env` hands to kas, with
     ``ensure_hashserv=False`` so generating the script never starts the
     persistent hashserv daemon. Each value is shell-quoted via
     :func:`shlex.quote`, which single-quotes the string so ``$`` is already
@@ -1074,10 +925,6 @@ def _sync_step_lines(cfg: BuildConfig, kas_arg: str) -> list[str]:
     bbsetup/generic (and any other family). The commands match what a real
     sync would invoke (see :mod:`bakar.commands.sync` and
     :func:`bakar.steps.ti_layertool._build_layertool_cmd`).
-
-    The checkout step honours ``cfg.host_mode`` the same way the build step
-    does, so a script generated for the default host path stays runnable on a
-    machine with no container runtime installed.
     """
     if cfg.bsp_family == "nxp":
         nproc = shlex.quote(os.environ.get("NPROC", str(os.cpu_count() or 8)))
@@ -1094,8 +941,7 @@ def _sync_step_lines(cfg: BuildConfig, kas_arg: str) -> list[str]:
         layertool = " ".join(_build_layertool_cmd(cfg))
         layertool_dir = cfg.workspace / "ti" / "oe-layertool"
         return [f"(cd {shlex.quote(str(layertool_dir))} && {layertool})"]
-    exe = "kas" if cfg.host_mode else "kas-container"
-    return [f"{exe} checkout {shlex.quote(kas_arg)}"]
+    return [f"kas checkout {shlex.quote(kas_arg)}"]
 
 
 def generate_dry_run_script(
@@ -1110,8 +956,8 @@ def generate_dry_run_script(
     pipefail``, and provenance comments (the generating command and the
     resolved ``cfg.bsp_family``). It exports the same env vars
     :func:`_build_env` produces, runs the family-correct sync step
-    (``repo`` for nxp, oe-layertool for ti, ``kas-container checkout`` for
-    bbsetup/generic), then the family-agnostic ``kas-container build`` step
+    (``repo`` for nxp, oe-layertool for ti, ``kas checkout`` for
+    bbsetup/generic), then the family-agnostic ``kas build`` step
     assembled from the same kas colon-arg the preview path shows.
 
     ``$`` is escaped to ``\\$`` inside emitted env values so the script
@@ -1131,9 +977,9 @@ def generate_dry_run_script(
             "the kas colon-arg is computed by 'kas dump' at build time and cannot "
             "be captured statically. Use 'bakar build --dry-run' for a preview instead."
         )
-    exe = "kas" if cfg.host_mode else "kas-container"
+    exe = "kas"
     kas_arg = _dry_run_kas_arg(cfg, args.kas_yaml, args.overlay_source, args.extra_overlays)
-    build_cmd = [exe, *_ccache_args(cfg, dry_run=True), "build", kas_arg]
+    build_cmd = [exe, "build", kas_arg]
     if args.target:
         build_cmd += ["--target", args.target]
     if args.keep_going:
@@ -1181,8 +1027,8 @@ def _record_build_config(cfg: BuildConfig, log: RunLogger) -> None:
         log.build_config(
             family,
             cfg.machine,
-            "host" if cfg.host_mode else "container",
-            None if cfg.host_mode else cfg.kas_work_dir,
+            "host",
+            None,
         )
     except Exception as exc:  # noqa: BLE001 - a diagnostic event must never stop the build
         log.warn(f"could not record build config: {neutralize(str(exc))}")
@@ -1191,9 +1037,7 @@ def _record_build_config(cfg: BuildConfig, log: RunLogger) -> None:
 def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None, show_layers: bool = False) -> int:
     """Run `kas build <kas_yaml>:<overlay>` with the measurement harness.
 
-    The executable is `kas` on the host (the default) or `kas-container`
-    when the container path is opted into; everything below that choice -
-    overlays, PTY, UI, telemetry - is identical in both modes.
+    The executable is `kas` on the host.
 
     Returns the build exit code. Does not raise - caller decides how to
     react to a nonzero status.
@@ -1316,9 +1160,8 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
     disk_sampler.start()
 
     cmd: list[str] = []
-    exe = "kas" if cfg.host_mode else "kas-container"
-    ccache = _ccache_args(cfg, eventlog_path=_container_eventlog_path(cfg, log), run_id=log.run_id)
-    cmd += [exe, *ccache, "build", kas_arg]
+    exe = "kas"
+    cmd += [exe, "build", kas_arg]
     if ctx.target:
         cmd += ["--target", ctx.target]
     if ctx.keep_going:
@@ -1339,7 +1182,6 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
     # its warn/error counts even if _run_pty_with_ui raises before returning.
     ui = BuildUIState(
         start_monotonic=log.start_monotonic,
-        logfile_translator=_ui_logfile_translator(cfg),
         timings_path=timings_path,
         show_baseline_drift=cfg.show_baseline_drift,
     )
@@ -1481,7 +1323,7 @@ def _report_opaque_failure(log: RunLogger, ui: BuildUIState) -> None:
     """Print the tail of ``kas.log`` when a failure produced no on-screen diagnosis.
 
     A launch-time failure - a transient-scope collision, a missing
-    ``kas``/``kas-container``, a kas config error - kills the child before
+    ``kas``, a kas config error - kills the child before
     bitbake emits a single event, so the live UI closes on ``0 warnings, 0
     errors`` and the step_fail carries only ``exit_code=1``. The real message
     lands in ``kas.log``, which a user has no reason to open. Surface its tail
@@ -1514,8 +1356,7 @@ def run_shell_live(ctx: KasBuildContext, command: str) -> int:
     a file it pumps the child's PTY through :func:`_run_pty_with_ui` so the
     user sees knotty's live progress bar. Used for non-interactive
     ``bakar bitbake`` invocations (anything that is not ``devshell`` or
-    ``listtasks``). Runs ``kas`` on the host by default, ``kas-container``
-    when the container path is opted into; returns the child's exit code.
+    ``listtasks``). Runs ``kas`` on the host; returns the child's exit code.
     """
     cfg, log, kas_yaml, overlay_source = ctx.cfg, ctx.log, ctx.kas_yaml, ctx.overlay_source
     log.step_start("kas_shell_live", command=command, host_mode=cfg.host_mode)
@@ -1539,22 +1380,21 @@ def run_shell_live(ctx: KasBuildContext, command: str) -> int:
     _record_build_paths(cfg, log)
     _record_build_config(cfg, log)
     kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
-    exe = "kas" if cfg.host_mode else "kas-container"
-    cmd = [exe, *_ccache_args(cfg, eventlog_path=_container_eventlog_path(cfg, log)), "shell", kas_arg, "-c", command]
+    exe = "kas"
+    cmd = [exe, "shell", kas_arg, "-c", command]
     # A live `bakar bitbake` is a real build; scope it like run_build (no-op when
     # disabled or systemd-run is unavailable).
     cmd = build_scope.wrap_build_command(cmd, cfg, log, unit_suffix="bitbake")
 
     ui = BuildUIState(
         start_monotonic=log.start_monotonic,
-        logfile_translator=_ui_logfile_translator(cfg),
         timings_path=task_timings.timings_path_for(cfg.bsp_root, cfg.machine, host_mode=cfg.host_mode),
         show_baseline_drift=cfg.show_baseline_drift,
     )
     stop_event = threading.Event()
 
     # Mirror run_build's terminal-event guarantee: if _run_pty_with_ui raises
-    # before returning (e.g. kas-container missing -> FileNotFoundError), the
+    # before returning (e.g. kas missing -> FileNotFoundError), the
     # finally still sets stop_event (stopping the heartbeat thread), prints the
     # tally, and emits a step_fail so events.jsonl never dead-ends at step_start
     # and bakar triage has a terminal event to find.
@@ -1711,12 +1551,7 @@ def _provision_buildtools(cfg: BuildConfig, passthrough: dict[str, str]) -> None
     back to ``/usr/bin/gcc``. When present via the env-script path, source the
     script and merge its PATH/sysroot/compiler exports into ``passthrough``;
     when already sourced, the process env already carries them.
-
-    No-op outside host mode - container builds get their toolchain from the kas
-    image.
     """
-    if not cfg.host_mode:
-        return
     release_key = resolve_oe_core_release_key(cfg.workspace)
     toolchain = detect_buildtools(release_key=release_key)
     if not toolchain.present:
@@ -1786,40 +1621,39 @@ def _apply_host_mode_env(
     sources the toolchain or aborts on a missing one - it mirrors the
     ``ensure_hashserv`` guard the hashserv/sccache side effects use.
     """
-    if cfg.host_mode:
-        # Stage the pinned buildtools-extended toolchain first (raises loudly
-        # when absent). _provision_buildtools sets BB_PYTHON3 to the SDK python,
-        # which ships bitbake's runtime deps; do not shadow it with bakar's venv.
-        if provision_buildtools:
-            _provision_buildtools(cfg, passthrough)
-            # OE's HOSTTOOLS resolves each tool against BB_ORIGENV's PATH, and kas
-            # launches bitbake via find_program(ctx.environ['PATH'], 'bitbake'), so
-            # the bundled bitbake bin must be on the launch PATH. Fail loud on a
-            # wrong derivation instead of producing a broken launch. Gated on
-            # provision_buildtools so dry-run/script-gen rendering never aborts.
-            if not cfg.bitbake_bin_path.is_dir():
-                raise BitbakeBinMissingError(
-                    "host build requires the bundled bitbake bin directory on the "
-                    f"launch PATH, but it does not exist: {cfg.bitbake_bin_path}. "
-                    "Check the workspace layout (bitbake must be provisioned before "
-                    "the build)."
-                )
-        # Prepend the bitbake bin after the buildtools toolbin so kas's launch
-        # can find bitbake; the SDK python (set by _provision_buildtools, its bin
-        # already first on PATH) stays the host interpreter by default.
-        passthrough["PATH"] = str(cfg.bitbake_bin_path) + os.pathsep + passthrough.get("PATH", "")
-        if python_executable is not None:
-            # Explicit interpreter override (e.g. stress-parse's obmalloc-patched
-            # CPython) wins over the SDK python and goes first on PATH.
-            py_path = python_executable.resolve()
-            passthrough["BB_PYTHON3"] = str(py_path)
-            passthrough["PATH"] = str(py_path.parent) + os.pathsep + passthrough.get("PATH", "")
-        elif not provision_buildtools:
-            # Dry-run/script-gen skipped provisioning, so no SDK is on PATH; fall
-            # back to bakar's interpreter for env rendering only. Real builds skip
-            # this branch and keep the SDK python first on PATH.
-            passthrough["BB_PYTHON3"] = sys.executable
-            passthrough["PATH"] = sysconfig.get_path("scripts") + os.pathsep + passthrough.get("PATH", "")
+    # Stage the pinned buildtools-extended toolchain first (raises loudly
+    # when absent). _provision_buildtools sets BB_PYTHON3 to the SDK python,
+    # which ships bitbake's runtime deps; do not shadow it with bakar's venv.
+    if provision_buildtools:
+        _provision_buildtools(cfg, passthrough)
+        # OE's HOSTTOOLS resolves each tool against BB_ORIGENV's PATH, and kas
+        # launches bitbake via find_program(ctx.environ['PATH'], 'bitbake'), so
+        # the bundled bitbake bin must be on the launch PATH. Fail loud on a
+        # wrong derivation instead of producing a broken launch. Gated on
+        # provision_buildtools so dry-run/script-gen rendering never aborts.
+        if not cfg.bitbake_bin_path.is_dir():
+            raise BitbakeBinMissingError(
+                "host build requires the bundled bitbake bin directory on the "
+                f"launch PATH, but it does not exist: {cfg.bitbake_bin_path}. "
+                "Check the workspace layout (bitbake must be provisioned before "
+                "the build)."
+            )
+    # Prepend the bitbake bin after the buildtools toolbin so kas's launch
+    # can find bitbake; the SDK python (set by _provision_buildtools, its bin
+    # already first on PATH) stays the host interpreter by default.
+    passthrough["PATH"] = str(cfg.bitbake_bin_path) + os.pathsep + passthrough.get("PATH", "")
+    if python_executable is not None:
+        # Explicit interpreter override (e.g. stress-parse's obmalloc-patched
+        # CPython) wins over the SDK python and goes first on PATH.
+        py_path = python_executable.resolve()
+        passthrough["BB_PYTHON3"] = str(py_path)
+        passthrough["PATH"] = str(py_path.parent) + os.pathsep + passthrough.get("PATH", "")
+    elif not provision_buildtools:
+        # Dry-run/script-gen skipped provisioning, so no SDK is on PATH; fall
+        # back to bakar's interpreter for env rendering only. Real builds skip
+        # this branch and keep the SDK python first on PATH.
+        passthrough["BB_PYTHON3"] = sys.executable
+        passthrough["PATH"] = sysconfig.get_path("scripts") + os.pathsep + passthrough.get("PATH", "")
 
 
 def _build_env(
@@ -1829,27 +1663,17 @@ def _build_env(
     ensure_hashserv: bool = True,
     eventlog_path: str | None = None,
 ) -> dict[str, str]:
-    """Return the environment to hand to kas-container.
+    """Return the environment to hand to kas.
 
     Keeps SSTATE_DIR, DL_DIR, NPROC, and KAS_* from the caller's shell
-    (these are the knobs kas-container actually reads) plus a stable
+    (these are the knobs kas actually reads) plus a stable
     PATH and HOME so the subprocess behaves the same as an interactive
     shell run. NPROC defaults to os.cpu_count() when not set by the
     caller, so BB_NUMBER_THREADS and PARALLEL_MAKE in the overlay pick
     up the actual machine core count instead of the hardcoded fallback.
 
     KAS_WORK_DIR is forced to the BSP-specific subtree
-    (``cfg.bsp_root`` = ``workspace/<bsp_family>``) so kas-container
-    bind-mounts that subtree as ``/work`` inside the container. With
-    this setting, in-container paths (``/work/sources/...``,
-    ``/work/forks/...``, ``/work/build/...``, ``/work/ccache``) are
-    byte-identical between NXP and TI, so neither the kas template nor
-    any recipe needs to know which BSP it is in.
-
-    The ccache bind-mount (``/work/ccache``) is injected at the call
-    site via ``_ccache_args()`` as a ``--runtime-args`` CLI flag, not
-    here.  ``kas-container`` unconditionally overwrites KAS_RUNTIME_ARGS
-    before its option-parsing loop, making env-var injection unreliable.
+    (``cfg.bsp_root`` = ``workspace/<bsp_family>``).
 
     ``python_executable`` overrides the host-mode BB_PYTHON3 and PATH
     interpreter. Lets stress-parse point bitbake at a
@@ -1893,13 +1717,6 @@ def _build_env(
     # build agree on the empty case.
     if not passthrough.get("NPROC"):
         passthrough["NPROC"] = str(cfg.nproc if cfg.nproc is not None else (os.cpu_count() or 16))
-    # Container image: config value is a fallback; a live env var wins via setdefault.
-    # This is what actually passes the image to kas-container; resolve() already
-    # handles the env-beats-config precedence when building cfg, but kas-container
-    # reads KAS_CONTAINER_IMAGE directly from its own environment, so we must
-    # re-export it here. setdefault keeps a caller-supplied env var in place.
-    if not cfg.host_mode:
-        passthrough.setdefault("KAS_CONTAINER_IMAGE", cfg.kas_container_image)
     # Cache dirs: config value is a fallback; a live env var wins via setdefault.
     if cfg.dl_dir is not None:
         passthrough.setdefault("DL_DIR", cfg.dl_dir)
@@ -1915,27 +1732,16 @@ def _build_env(
         passthrough.pop("BAKAR_DL_MIRROR_URL", None)
         if cfg.dl_mirror_url:
             passthrough["BAKAR_DL_MIRROR_URL"] = cfg.dl_mirror_url
-    # Host-mode only: ready downloads directories read in place. The name is not
-    # in the prefix tuple above, so a caller's value never survives; container
-    # builds get none because _ccache_args forwards nothing for it.
-    if cfg.host_mode:
-        ready = hub_mount.ready_dirs(cfg.dl_mirror_paths, host_mode=True)
-        if ready:
-            passthrough["BAKAR_DL_MIRROR_PATHS"] = " ".join(str(p) for p in ready)
+    # Ready downloads directories read in place. The name is not in the prefix
+    # tuple above, so a caller's value never survives.
+    ready = hub_mount.ready_dirs(cfg.dl_mirror_paths, host_mode=True)
+    if ready:
+        passthrough["BAKAR_DL_MIRROR_PATHS"] = " ".join(str(p) for p in ready)
     # sccache-dist scheduler: exported only when distributed-compile is enabled,
     # so a disabled build is byte-for-byte unchanged. The sccache overlay reads
-    # this var (like BAKAR_SSTATE_MIRROR_URL above). In container mode localhost
-    # is the container itself, so rewrite it to the host-gateway alias exactly as
-    # the hashserv URL is rewritten below; the binary/config mounts live in
-    # _ccache_args.
+    # this var (like BAKAR_SSTATE_MIRROR_URL above).
     if cfg.use_sccache_dist and cfg.sccache_scheduler_url is not None:
-        if cfg.host_mode:
-            passthrough.setdefault("BAKAR_SCCACHE_SCHEDULER_URL", cfg.sccache_scheduler_url)
-        else:
-            passthrough.setdefault(
-                "BAKAR_SCCACHE_SCHEDULER_URL",
-                cfg.sccache_scheduler_url.replace("localhost", "host.docker.internal"),
-            )
+        passthrough.setdefault("BAKAR_SCCACHE_SCHEDULER_URL", cfg.sccache_scheduler_url)
     # Scheduler and PSI thresholds:
     # only emit when set (empty dimension is disabled in the overlay via the
     # os.environ.get(..., '') expression, so omitting the key is equivalent).
@@ -1973,15 +1779,14 @@ def _build_env(
     else:
         passthrough["BAKAR_BB_NUMBER_THREADS"] = str(plan.bb_number_threads)
     # Persistent hashserv: when enabled, ensure the workspace-scoped
-    # daemon is running and rewrite the URL for container reachability.
+    # daemon is running.
     # The overlay's BB_HASHSERVE = ${@os.environ.get('BB_HASHSERVE', 'auto')}
     # falls through to "auto" when this block omits the key.
     if cfg.bb_hashserve is not None:
         # Central cross-node tier: point at the shared Rust/PostgreSQL hashserv
         # (the host:port endpoint comes from user configuration; the setup
         # action that would persist it is not wired) instead of the
-        # per-workspace bitbake daemon. In container mode the cluster IP is
-        # reachable directly, so no host.docker.internal rewrite is needed.
+        # per-workspace bitbake daemon.
         # ``is not None`` (not truthiness) matches hashserv.daemon_state_refusal's
         # own gate, so an empty-but-configured endpoint is never mistaken for
         # "unconfigured" and routed into starting a redundant local daemon.
@@ -1993,11 +1798,8 @@ def _build_env(
             bind_host=cfg.cluster_bind_host or "localhost",
         )
         if url is not None:
-            if cfg.host_mode:
-                passthrough["BB_HASHSERVE"] = url
-            else:
-                passthrough["BB_HASHSERVE"] = url.replace("localhost", "host.docker.internal")
-    # Persistent, cluster-reachable PR service (host mode only). meta-avocado
+            passthrough["BB_HASHSERVE"] = url
+    # Persistent, cluster-reachable PR service.
     # sets PRSERV_HOST=localhost:0, a per-build autostart whose DB sits under the
     # volatile PERSISTENT_DIR (TMPDIR/cache); a wiped build tree then resets PRs
     # to r0 while TOPDIR buildhistory keeps r0.N, failing the
@@ -2014,7 +1816,7 @@ def _build_env(
         # ``is not None`` matches hashserv.daemon_state_refusal's own gate - see
         # the BB_HASHSERVE branch above.
         passthrough["PRSERV_HOST"] = cfg.prserv_host
-    elif cfg.host_mode and ensure_hashserv:
+    elif ensure_hashserv:
         prserv_addr = prserv.ensure_running(
             cfg.prserv_state_key,
             binary_root=cfg.bsp_root,
@@ -2022,20 +1824,19 @@ def _build_env(
         )
         if prserv_addr is not None:
             passthrough["PRSERV_HOST"] = prserv_addr
-    # Persistent sccache server: in host mode, pre-start one detached server so
+    # Persistent sccache server: pre-start one detached server so
     # it survives bitbake's per-task process-group teardown. Without it the
     # first task's auto-started server dies with that task, churning fallbacks
-    # and poisoning the cache with truncated objects. Host mode only - in
-    # container mode sccache runs inside the container. ``ensure_hashserv``
+    # and poisoning the cache with truncated objects. ``ensure_hashserv``
     # doubles as the side-effect guard, so dry-run/script-gen never spawn it.
-    if cfg.use_sccache_dist and cfg.host_mode and ensure_hashserv:
+    if cfg.use_sccache_dist and ensure_hashserv:
         sccache_server.ensure_running(cfg.sccache_scheduler_url, uds_path=str(sccache_server.default_uds_path()))
     passthrough["KAS_WORK_DIR"] = str(cfg.kas_work_dir)
     if cfg.is_meta_avocado:
         passthrough["KAS_BUILD_DIR"] = str(cfg.bsp_root / "build")
 
     _apply_host_mode_env(cfg, python_executable, passthrough, provision_buildtools=ensure_hashserv)
-    # When the caller supplies a container-visible event-log path, point
+    # When the caller supplies an event-log path, point
     # bitbake at it via BB_DEFAULT_EVENTLOG (cooker.py honors this var literally
     # via setupEventLog, no datetime substitution). Omit the key when None so
     # the env-rendering-only sites and the existing _build_env test calls keep
@@ -2213,52 +2014,6 @@ def persist_run_artifacts(
         return None
 
 
-def _ui_logfile_translator(cfg: BuildConfig) -> Callable[[str], str] | None:
-    """Return the build-UI translator for in-container log paths, or None.
-
-    Container paths are rooted at ``/work``, which is ``cfg.kas_work_dir`` (the
-    workspace for meta-avocado, ``bsp_root`` otherwise), so the translator maps
-    against that same root. Host mode has no container and so no translator.
-    """
-    if cfg.host_mode:
-        return None
-    root = cfg.kas_work_dir
-    return lambda p: translate_container_path(p, root)
-
-
-def _container_eventlog_path(cfg: BuildConfig, log: RunLogger) -> str:
-    """Return the bitbake event-log path as bitbake sees it inside the container.
-
-    bitbake writes the event log from inside kas-container, so BB_DEFAULT_EVENTLOG
-    must name a path valid in the container's filesystem. kas-container bind-mounts
-    KAS_WORK_DIR as ``/work``; ``_build_env`` assigns KAS_WORK_DIR = ``cfg.workspace``
-    for meta-avocado and ``cfg.bsp_root`` otherwise. The host run dir
-    (``cfg.runs_dir/<run_id>`` = ``bsp_root/build/runs/<run_id>``) lives under that
-    mount root, so the container path is ``/work`` + the run dir's path relative to
-    the mount root + the event-log filename. In ``cfg.host_mode`` there is no
-    container, so the host path is used verbatim.
-
-    Fallback if a real build shows the file is not written at this path (the
-    kas-container mount mapping differs from the above): glob
-    ``bitbake_eventlog_*.json`` under the build dir filtered by an mtime watermark
-    captured immediately before the bitbake invocation.
-    """
-    host_path = log.eventlog_path
-    if cfg.host_mode:
-        return str(host_path)
-    mount_root = cfg.kas_work_dir
-    try:
-        rel = host_path.relative_to(mount_root)
-    except ValueError:
-        # The run dir is outside the bind-mounted tree - e.g. `bakar dump`
-        # and `bakar lock` use a TemporaryDirectory run dir. bitbake cannot
-        # write into the container at that host path, and those callers do
-        # not persist the artifact, so fall back to the host path rather
-        # than crashing the command.
-        return str(host_path)
-    return str(Path("/work") / rel)
-
-
 def _finish_step(log: RunLogger, step: str, rc: int) -> None:
     """Log a step's terminal event, deriving pass/fail from its exit code.
 
@@ -2281,16 +2036,14 @@ def run_shell(
     *,
     take_lock_marker: bool = False,
 ) -> int:
-    """Drop into a kas-container shell, passing through extra args.
+    """Drop into a ``kas shell`` on the host, passing through extra args.
 
-    When ``command`` is provided, kas-container runs it non-interactively
+    When ``command`` is provided, kas runs it non-interactively
     via ``-c <command>`` instead of opening an interactive shell. The
     overlay is layered in via the same colon-joined arg as ``run_build``.
 
-    When ``cfg.host_mode`` is True, plain ``kas shell`` runs directly on
-    the host (no kas-container wrapper, no Docker). The host must have
-    the bitbake build prereqs installed (zstd, git, ...) and a
-    bitbake-supported Python on PATH.
+    The host must have the bitbake build prereqs installed (zstd, git, ...)
+    and a bitbake-supported Python on PATH.
 
     ``take_lock_marker`` is an explicit opt-in from the caller: it runs the
     stale-lock gate before the launch and holds the lock-owner marker around
@@ -2313,12 +2066,12 @@ def run_shell(
                 log.step_fail("kas_shell", reason=_lock_refusal_message(lock_outcome.refusal), exit_code=1)
                 return 1
         kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
-        exe = "kas" if cfg.host_mode else "kas-container"
-        cmd = [exe, *_ccache_args(cfg), "shell", kas_arg]
+        exe = "kas"
+        cmd = [exe, "shell", kas_arg]
         if command is not None:
             cmd.extend(["-c", command])
         cmd.extend(args)
-        env = _build_env(cfg, eventlog_path=_container_eventlog_path(cfg, log))
+        env = _build_env(cfg, eventlog_path=str(log.eventlog_path))
         marker = lock_owner_marker(cfg, log) if take_lock_marker else nullcontext()
         with marker:
             proc = subprocess.Popen(cmd, cwd=cfg.bsp_root, env=env)
@@ -2343,12 +2096,12 @@ _CAPTURE_REAP_TIMEOUT_S = 5.0
 
 
 def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture) -> int:
-    """Run ``kas-container shell -c <command>`` with output captured to file.
+    """Run ``kas shell -c <command>`` with output captured to file.
 
     Sister to :func:`run_shell`. Same env+cwd plumbing via
     :func:`_build_env`; the only difference is that stdout and stderr
     are merged and redirected to ``stdout_path`` instead of inheriting
-    the parent terminal. Returns the kas-container exit code.
+    the parent terminal. Returns the kas exit code.
 
     Pass ``stderr_path`` to split the two streams instead: stdout stays
     clean in ``stdout_path`` and kas's own diagnostics (INFO progress
@@ -2423,15 +2176,8 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
         return refused(_lock_refusal_message(lock_outcome.refusal))
 
     kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
-    exe = "kas" if cfg.host_mode else "kas-container"
-    # The run_id label is what lets a timeout's container-mode escalation find
-    # THIS invocation's container - only pass it when isolate_process_group
-    # requests that escalation path. Labelling every caller's container would
-    # make it carry the same bakar.run_id as the build's own container, which
-    # _container_id (docker/podman ps -q -f label=...) cannot tell apart: it
-    # returns whichever container answers the label first.
-    label_run_id = log.run_id if isolate_process_group else None
-    cmd = [exe, *_ccache_args(cfg, run_id=label_run_id), "shell", kas_arg, "-c", command]
+    exe = "kas"
+    cmd = [exe, "shell", kas_arg, "-c", command]
     try:
         stdout_path.parent.mkdir(parents=True, exist_ok=True)
         if stderr_path is not None:
@@ -2445,7 +2191,7 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
             env = _build_env(
                 cfg,
                 python_executable=capture.python_executable,
-                eventlog_path=_container_eventlog_path(cfg, log),
+                eventlog_path=str(log.eventlog_path),
             )
             # Applied here rather than inside _build_env so an override reaches
             # only the caller that asked for it. SHELL is the motivating case:
@@ -2530,8 +2276,8 @@ def _run_kas_child(cmd: list[str], cfg: BuildConfig, timeout: float | None, **po
 def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
     """Run a kas subcommand (e.g. ``dump``, ``lock``) with overlay assembly.
 
-    Sister to :func:`run_shell`/:func:`run_shell_capture`. Selects ``kas``
-    vs ``kas-container`` from ``cfg.host_mode`` and layers the overlay in via
+    Sister to :func:`run_shell`/:func:`run_shell_capture`. Runs ``kas`` and
+    layers the overlay in via
     the same colon-joined arg as :func:`run_build`. Used by ``bakar dump``
     (subcommand ``dump``) and the BYO path of ``bakar lock`` (subcommand
     ``lock``).
@@ -2573,15 +2319,10 @@ def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
     capture_to, timeout = invocation.capture_to, invocation.timeout
     log.step_start(step, subcommand=subcommand, host_mode=cfg.host_mode)
     kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
-    exe = "kas" if cfg.host_mode else "kas-container"
-    # Only label the container when a timeout was actually requested - see
-    # run_shell_capture's identical reasoning: an unconditional label would
-    # make every caller's container carry the same bakar.run_id, which
-    # _container_id (docker/podman ps -q -f label=...) cannot tell apart.
-    label_run_id = log.run_id if timeout is not None else None
-    cmd = [exe, *_ccache_args(cfg, run_id=label_run_id), subcommand, kas_arg, *extra_args]
+    exe = "kas"
+    cmd = [exe, subcommand, kas_arg, *extra_args]
     try:
-        env = _build_env(cfg, ensure_hashserv=False, eventlog_path=_container_eventlog_path(cfg, log))
+        env = _build_env(cfg, ensure_hashserv=False, eventlog_path=str(log.eventlog_path))
         if capture_to is not None:
             capture_to.parent.mkdir(parents=True, exist_ok=True)
             with capture_to.open("wb") as fh:
