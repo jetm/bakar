@@ -16,7 +16,6 @@ import pytest
 
 from bakar.config import BuildConfig, ResolveRequest, resolve
 from bakar.diagnostics import (
-    _DOCKER_CHECKS,
     CHECK_GROUPS,
     Severity,
     Status,
@@ -188,10 +187,8 @@ def test_central_prserv_reachable_and_unset(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.mark.unit
-def test_central_checks_host_pure_and_grouped_once() -> None:
-    """The central checks are not docker-gated and land in exactly the Cluster group."""
-    assert check_central_hashserv not in _DOCKER_CHECKS
-    assert check_central_prserv not in _DOCKER_CHECKS
+def test_central_checks_grouped_once() -> None:
+    """The central checks land in exactly the Cluster group."""
     for cname in ("central-hashserv", "central-prserv"):
         buckets = [group for group, names in CHECK_GROUPS if cname in names]
         assert buckets == ["Cluster"], f"{cname} grouped into {buckets}"

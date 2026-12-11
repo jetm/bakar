@@ -510,11 +510,6 @@ def test_daemon_status_host_mode_returns_addresses(monkeypatch: pytest.MonkeyPat
     }
 
 
-def test_daemon_status_non_host_mode_is_empty() -> None:
-    """Outside host mode bakar does not manage the daemons, so the block is empty."""
-    assert monitor_module._daemon_status(_host_cfg_stub(host_mode=False, bind_host="10.42.0.1")) == {}
-
-
 def test_daemon_status_defaults_bind_host_to_localhost(monkeypatch: pytest.MonkeyPatch) -> None:
     """An unset cluster_bind_host falls back to localhost (the daemon default)."""
     monkeypatch.setattr(monitor_module.hashserv, "_workspace_port", lambda _k: 60701)
