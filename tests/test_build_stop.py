@@ -646,9 +646,9 @@ def test_stop_build_legacy_run_targets_nothing(
 ) -> None:
     """A legacy run (build.pid only, no build.meta.json) cannot be targeted.
 
-    read_launch_record classifies a bare pidfile as a container run with no
-    label, so stop_build must signal neither the wrapper PGID nor a container,
-    return False, and print no "stopped" success line.
+    read_launch_record classifies a bare pidfile as unknown mode, so
+    stop_build must signal nothing, return False, and print no "stopped"
+    success line.
     """
     run_dir = _make_run_dir(tmp_path)
     build_stop.write_pid(run_dir, 4242)  # legacy: no build.meta.json
@@ -662,6 +662,26 @@ def test_stop_build_legacy_run_targets_nothing(
     assert "stopped" not in capsys.readouterr().out
     assert not (run_dir / "build.pid").exists()
     assert not (run_dir / "build.meta.json").exists()
+
+
+def test_container_mode_record_reads_as_unknown_and_stop_does_not_raise(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A record from the removed container mode reads as unknown and has no stop path."""
+    run_dir = _make_run_dir(tmp_path)
+    (run_dir / "build.meta.json").write_text(
+        json.dumps({"pgid": 4242, "mode": "container", "runtime": "docker", "container_label": "bakar.run_id=x"}) + "\n"
+    )
+    build_stop.write_pid(run_dir, 4242)
+    calls = _record_killpg(monkeypatch)
+
+    assert build_stop.read_launch_record(run_dir).mode == "unknown"
+    assert build_stop.stop_build(tmp_path) is False
+
+    assert calls == []
+    assert "unknown launch mode" in capsys.readouterr().err
 
 
 # --- check_unclean_stop -----------------------------------------------------

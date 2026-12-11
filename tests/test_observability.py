@@ -306,8 +306,7 @@ def test_persist_bitbake_events_never_raises_when_report_path_also_fails(
 def test_run_id_default_factory_carries_a_pid_suffix(tmp_path: Path) -> None:
     """run_id must not be the bare timestamp - two builds started in the same
     wall-clock second on one host would otherwise generate identical run_ids,
-    and that value is also the container label every escalation path resolves
-    containers by (build_stop.escalate_container_tree)."""
+    and that value names the run directory."""
     import os
 
     with RunLogger(tmp_path) as log:

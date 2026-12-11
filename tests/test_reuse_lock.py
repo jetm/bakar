@@ -503,7 +503,6 @@ def test_run_kas_subcommand_timeout_kills_the_held_child(
             killed.append(True)
 
     monkeypatch.setattr(kas_build.subprocess, "Popen", lambda *_a, **_k: _Hung())
-    monkeypatch.setattr(kas_build.build_stop, "escalate_container_tree", lambda _run_id: True)
     invocation = kas_build.KasSubcommand(subcommand="dump", extra_args=[], timeout=5.0)
     assert kas_build.run_kas_subcommand(ctx, invocation) == 124
     assert killed == [True]
