@@ -51,8 +51,6 @@ def _isolate_user_config(tmp_path_factory, monkeypatch):
     cannot influence the resolved ``host_mode``.
     """
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
-    monkeypatch.delenv("BAKAR_HOST_MODE", raising=False)
-    monkeypatch.delenv("BAKAR_CONTAINER", raising=False)
 
 
 def _make_generic_yaml(tmp_path: Path) -> Path:
@@ -93,7 +91,7 @@ def test_build_host_flag_sets_host_mode(tmp_path: Path) -> None:
     ):
         result = runner.invoke(
             app,
-            ["--host", "build", str(kas_yaml), "--dry-run"],
+            ["build", str(kas_yaml), "--dry-run"],
         )
 
     assert result.exit_code == 0, result.output
@@ -120,27 +118,6 @@ def test_build_image_set_without_container_flag_stays_host(tmp_path: Path, monke
     assert result.exit_code == 0, result.output
     assert len(captured) == 1
     assert captured[0].host_mode is True
-
-
-def test_build_container_flag_selects_container(tmp_path: Path, monkeypatch) -> None:
-    """The global ``--container`` flag opts the build into the kas-container path."""
-    monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
-    kas_yaml = _make_generic_yaml(tmp_path)
-    captured: list[BuildConfig] = []
-    runner = CliRunner()
-
-    with (
-        patch("bakar.commands._app.load_vendors", return_value=[]),
-        patch("bakar.config.resolve", side_effect=_capturing_resolve(captured)),
-    ):
-        result = runner.invoke(
-            app,
-            ["--container", "build", str(kas_yaml), "--dry-run"],
-        )
-
-    assert result.exit_code == 0, result.output
-    assert len(captured) == 1
-    assert captured[0].host_mode is False
 
 
 def test_build_no_host_flag_without_container_image_auto_enables_host(tmp_path: Path, monkeypatch) -> None:

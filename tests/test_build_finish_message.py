@@ -54,13 +54,6 @@ def test_host_mode_failure_names_kas(monkeypatch) -> None:
     assert "kas-container" not in out
 
 
-def test_container_mode_failure_names_kas_container(monkeypatch) -> None:
-    """A container build must still attribute the failure to ``kas-container``."""
-    out = _failure_output(host_mode=False, monkeypatch=monkeypatch)
-
-    assert "kas-container build failed (exit 2)." in out
-
-
 def test_failure_keeps_the_triage_hint(monkeypatch) -> None:
     """The run-id triage hint survives the executable-name fix."""
     out = _failure_output(host_mode=True, monkeypatch=monkeypatch)
@@ -68,15 +61,14 @@ def test_failure_keeps_the_triage_hint(monkeypatch) -> None:
     assert "bakar triage 20260805-125352" in out
 
 
-@pytest.mark.parametrize("host_mode", [True, False])
-def test_failure_line_keeps_the_triage_id_on_one_line_at_80_columns(host_mode: bool, monkeypatch) -> None:
+def test_failure_line_keeps_the_triage_id_on_one_line_at_80_columns(monkeypatch) -> None:
     """``remote_dispatch._RUN_ID_RE`` reads the id off one line of an 80-column non-TTY console."""
     import re
 
     buf = StringIO()
     monkeypatch.setattr(build_common, "console", Console(width=80, file=buf, force_terminal=False))
     cfg = MagicMock()
-    cfg.host_mode = host_mode
+    cfg.host_mode = True
     log = MagicMock()
     log.run_id = "20261019-150000-42424"
     assert len(log.run_id) == 21

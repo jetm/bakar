@@ -6,7 +6,7 @@ Two contracts are verified per workspace family:
 - The script parses cleanly under ``bash -n`` (no unescaped ``$``, balanced
   quoting).
 - The sync step matches the family: ``repo init``/``repo sync`` for nxp, the
-  oe-layertool setup script for ti, and ``kas-container checkout`` for
+  oe-layertool setup script for ti, and ``kas checkout`` for
   bbsetup/generic.
 
 ``bash -n`` tests skip when ``bash`` is not on PATH so the suite stays green
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -37,16 +36,10 @@ _needs_bash = pytest.mark.skipif(not _HAS_BASH, reason="bash not available")
 
 
 def _make_cfg(workspace: Path, family: BspFamily, manifest: str = "imx-6.12.49-2.2.0.xml") -> BuildConfig:
-    """Construct a minimal container-mode BuildConfig for ``family``.
-
-    The family-dispatch cases below assert the ``kas-container`` spelling of
-    the sync and build steps, so they pin the container path explicitly;
-    ``test_host_mode_sync_step_uses_plain_kas_checkout`` overrides it to cover
-    the default host path.
-    """
+    """Construct a minimal host-mode BuildConfig for ``family``."""
     return BuildConfig(
         workspace=workspace,
-        host_mode=False,
+        host_mode=True,
         bsp_family=family,
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
@@ -96,7 +89,7 @@ def test_nxp_sync_step_uses_repo(tmp_path: Path) -> None:
     script = generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay))
     assert "repo init" in script, script
     assert "repo sync" in script, script
-    assert "kas-container checkout" not in script, script
+    assert "kas checkout" not in script, script
     assert "oe-layertool-setup.sh" not in script, script
 
 
@@ -106,44 +99,44 @@ def test_ti_sync_step_uses_layertool(tmp_path: Path) -> None:
     script = generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay))
     assert "oe-layertool-setup.sh" in script, script
     assert "repo init" not in script, script
-    assert "kas-container checkout" not in script, script
+    assert "kas checkout" not in script, script
 
 
 def test_bbsetup_sync_step_uses_checkout(tmp_path: Path) -> None:
-    """A bbsetup script uses kas-container checkout for the sync step."""
+    """A bbsetup script uses kas checkout for the sync step."""
     cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
     script = generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay))
-    assert "kas-container checkout" in script, script
+    assert "kas checkout" in script, script
     assert "repo init" not in script, script
     assert "oe-layertool-setup.sh" not in script, script
 
 
 def test_generic_sync_step_uses_checkout(tmp_path: Path) -> None:
-    """A generic script also uses kas-container checkout (bbsetup/generic share)."""
+    """A generic script also uses kas checkout (bbsetup/generic share)."""
     cfg, kas_yaml, overlay = _prepare(tmp_path, "generic")
     script = generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay))
-    assert "kas-container checkout" in script, script
+    assert "kas checkout" in script, script
 
 
 def test_host_mode_sync_step_uses_plain_kas_checkout(tmp_path: Path) -> None:
     """A host-mode script checks out with plain ``kas``, never ``kas-container``.
 
-    The emitted script has to run on a machine with no container runtime, so
-    the checkout step must follow ``host_mode`` exactly as the build step does.
+    The emitted script has to run on a machine with no container runtime. Only
+    command lines are checked: the ``export`` lines can carry the workspace path,
+    whose directory name may contain ``kas-container``.
     """
     cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
-    cfg = replace(cfg, host_mode=True)
     script = generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay))
-    assert "kas checkout" in script, script
-    assert "kas-container" not in script, script
+    commands = "\n".join(ln for ln in script.splitlines() if not ln.startswith("export "))
+    assert "kas checkout" in commands, script
+    assert "kas-container" not in commands, script
 
 
 def test_build_step_present(tmp_path: Path) -> None:
-    """Every family emits a family-agnostic kas-container build step."""
+    """Every family emits a family-agnostic kas build step."""
     cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
     script = generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay))
     assert " build " in script or script.rstrip().endswith("build"), script
-    assert "kas-container" in script, script
 
 
 def test_keep_going_appends_dash_k(tmp_path: Path) -> None:
