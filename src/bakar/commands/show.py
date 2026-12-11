@@ -73,9 +73,9 @@ def show(
 ) -> None:
     """Print the resolved build picture from local data only (no kas run).
 
-    Shows five sections: Config (machine, distro, image, BSP family, container
-    image, DL_DIR, SSTATE_DIR), Overlays, Layers, Sources, and the exact
-    kas command a build would run.
+    Shows five sections: Config (machine, distro, image, BSP family, DL_DIR,
+    SSTATE_DIR), Overlays, Layers, Sources, and the exact kas command a build
+    would run.
 
     Exits 0 even when the workspace has not been built yet - the Layers and
     Sources sections will appear empty. Exits 2 when no workspace can be found.
@@ -115,7 +115,6 @@ def show(
         "distro": cfg.distro,
         "image": cfg.image,
         "bsp_family": cfg.bsp_family,
-        "kas_container_image": cfg.kas_container_image,
         "dl_dir": cfg.dl_dir or "",
         "sstate_dir": cfg.sstate_dir or "",
     }

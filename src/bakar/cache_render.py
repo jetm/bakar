@@ -120,7 +120,7 @@ def _daemon_lang_rates(daemon: dict[str, Any]) -> list[tuple[str, int, int, floa
 def render_sccache_cache(daemon: dict[str, Any] | None) -> Text:
     """Render the build-daemon doc (shape from :func:`daemon_doc`) as one Text."""
     if daemon is None:
-        return Text("daemon: no build container running", style="dim")
+        return Text("daemon: no sccache daemon running", style="dim")
     if daemon["error"]:
         return Text(f"daemon: stats unavailable ({daemon['error']})", style="yellow")
     colour = {"DISTRIBUTING": "green", "LOCAL-ONLY": "red"}.get(daemon["verdict"], "yellow")
@@ -173,7 +173,7 @@ def render_cluster_plain(cluster: dict[str, Any]) -> list[str]:
 def render_sccache_cache_plain(daemon: dict[str, Any] | None) -> str:
     """Plain-text sibling of :func:`render_sccache_cache` (no markup/color, same fields)."""
     if daemon is None:
-        return "daemon: no build container running"
+        return "daemon: no sccache daemon running"
     if daemon["error"]:
         return f"daemon: stats unavailable ({daemon['error']})"
     local = _daemon_local_count(daemon)

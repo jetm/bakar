@@ -12,7 +12,6 @@ from __future__ import annotations
 import pytest
 
 from bakar.config import (
-    DEFAULT_CONTAINER_IMAGE,
     DEFAULT_NXP_MACHINE,
     DEFAULT_NXP_MANIFEST,
     BSPSpec,
@@ -178,30 +177,13 @@ def test_cli_machine_beats_user_config(tmp_path, monkeypatch):
     assert cfg.machine == "cli-board", "CLI flag 'machine' must beat user_config.nxp_machine"
 
 
-def test_workspace_container_image_does_not_disable_host(tmp_path, monkeypatch):
-    """A stale workspace kas_container_image warns as an unknown key and the build stays host."""
+def test_workspace_kas_container_image_is_an_unknown_key(tmp_path, monkeypatch):
+    """A stale workspace kas_container_image warns as an unknown key instead of raising."""
     monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
     (tmp_path / ".bakar.toml").write_text('[build]\nkas_container_image = "ws/kas-image:latest"\n')
 
     with pytest.warns(UserWarning, match="unknown key 'kas_container_image'"):
-        cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp"))
-
-    assert cfg.host_mode is True, "a stale workspace kas_container_image must not flip to container"
-
-
-def test_empty_env_container_image_treated_as_unset(tmp_path, monkeypatch):
-    """An exported-but-empty KAS_CONTAINER_IMAGE must be treated as unset.
-
-    pick() ignores an empty env value and falls through to the default, so
-    host_mode detection must agree: an empty export is no container setup, and
-    the resolved image is the built-in default.
-    """
-    monkeypatch.setenv("KAS_CONTAINER_IMAGE", "")
-
-    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp"))
-
-    assert cfg.host_mode is True, "An empty KAS_CONTAINER_IMAGE must auto-enable host_mode (treated as unset)"
-    assert cfg.kas_container_image == DEFAULT_CONTAINER_IMAGE
+        resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp"))
 
 
 def test_empty_env_repo_url_treated_as_unset(tmp_path, monkeypatch):

@@ -145,7 +145,7 @@ class BuildDaemonReport:
     @property
     def verdict(self) -> str:
         if not self.running:
-            return "no build container running"
+            return "no sccache daemon running"
         if self.error:
             return "stats unavailable"
         if self.distributed > 0:

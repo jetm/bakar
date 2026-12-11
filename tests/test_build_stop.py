@@ -658,7 +658,8 @@ def test_stop_build_legacy_run_targets_nothing(
 
     assert build_stop.stop_build(tmp_path) is False
 
-    assert calls == []
+    # Signal 0 is the liveness probe, not a signal: nothing was actually sent.
+    assert [call for call in calls if call[1] != 0] == []
     assert "stopped" not in capsys.readouterr().out
     assert not (run_dir / "build.pid").exists()
     assert not (run_dir / "build.meta.json").exists()
@@ -680,8 +681,84 @@ def test_container_mode_record_reads_as_unknown_and_stop_does_not_raise(
     assert build_stop.read_launch_record(run_dir).mode == "unknown"
     assert build_stop.stop_build(tmp_path) is False
 
-    assert calls == []
+    assert [call for call in calls if call[1] != 0] == []
     assert "unknown launch mode" in capsys.readouterr().err
+    # The record of a build that may still be running is kept, so kas_lock still
+    # sees it and the user keeps the PGID to stop it by hand.
+    assert (run_dir / "build.pid").exists()
+    assert (run_dir / "build.meta.json").exists()
+
+
+def test_live_legacy_pidfile_is_kept_and_signals_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A legacy pidfile whose PGID is live is not targetable, but it is not deleted either."""
+    run_dir = _make_run_dir(tmp_path)
+    build_stop.write_pid(run_dir, 4242)  # legacy: no build.meta.json
+    monkeypatch.setattr(build_stop, "is_build_running", lambda _run_dir: (True, 4242, True))
+    calls = _record_killpg(monkeypatch)
+
+    assert build_stop.stop_build(tmp_path) is False
+
+    assert calls == []
+    err = capsys.readouterr().err
+    assert "unknown launch mode" in err
+    assert "recorded PGID 4242" in err
+    assert (run_dir / "build.pid").exists()
+
+
+def test_run_without_a_record_reports_no_running_build_and_cleans_up(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A finished host run has no launch record: say so, clean stale locks, exit False."""
+    run_dir = _make_run_dir(tmp_path)
+    topdir = run_dir.parent.parent
+    (topdir / "bitbake.lock").write_text("x")
+    monkeypatch.setattr(
+        proc_tree,
+        "_collect_build_pids",
+        lambda _td, _pgid, **_kw: proc_tree._ScopedProcs(cooker=frozenset(), all_pids=frozenset()),
+    )
+    monkeypatch.setattr(proc_tree, "_bitbake_server_alive", lambda _run_dir: False)
+    cleaned: list[Path] = []
+    monkeypatch.setattr(build_stop, "_report_stale_cleanup", lambda rd, _cfg=None: cleaned.append(rd) or [])
+    calls = _record_killpg(monkeypatch)
+
+    assert build_stop.stop_build(tmp_path) is False
+
+    assert calls == []
+    assert cleaned == [run_dir]
+    captured = capsys.readouterr()
+    assert "no running build found" in captured.err + captured.out
+    assert "unknown launch mode" not in captured.err + captured.out
+
+
+def test_run_without_a_record_but_a_live_cooker_is_left_alone(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No record plus a running cooker could be a build still launching: refuse, clean nothing."""
+    _make_run_dir(tmp_path)
+    monkeypatch.setattr(
+        proc_tree,
+        "_collect_build_pids",
+        lambda _td, _pgid, **_kw: proc_tree._ScopedProcs(cooker=frozenset({777}), all_pids=frozenset({777})),
+    )
+    cleaned: list[Path] = []
+    monkeypatch.setattr(build_stop, "_report_stale_cleanup", lambda rd, _cfg=None: cleaned.append(rd) or [])
+    calls = _record_killpg(monkeypatch)
+
+    assert build_stop.stop_build(tmp_path) is False
+
+    assert calls == []
+    assert cleaned == []
+    captured = capsys.readouterr()
+    assert "no launch record, but a build process is still running" in captured.err + captured.out
 
 
 # --- check_unclean_stop -----------------------------------------------------
@@ -1080,14 +1157,12 @@ def test_graceful_wait_grace_seconds_zero_stays_unbounded() -> None:
 def test_stop_running_proc_host_sends_single_nonblocking_sigint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Host mode still sends exactly one SIGINT to the wrapper PGID and does not block."""
+    """It sends exactly one SIGINT to the wrapper PGID and does not block."""
     calls = _record_killpg(monkeypatch)
 
     proc = SimpleNamespace(pid=999)
-    cfg = SimpleNamespace(host_mode=True)
-    log = SimpleNamespace(run_id="20260101-000000")
     # SimpleNamespace stands in for Popen[Unknown].
-    build_stop.stop_running_proc(proc, cfg, log)  # ty: ignore[invalid-argument-type]
+    build_stop.stop_running_proc(proc)  # ty: ignore[invalid-argument-type]
 
     assert calls == [(999, signal.SIGINT)]
 

@@ -583,6 +583,8 @@ def _migrate_config(raw: dict[str, object], from_version: int) -> dict[str, obje
     # Version 3 -> 4: the kas-container path is gone, so its settings are dropped.
     # [build] container, host_mode, kas_container_image and container_image no
     # longer exist, and neither does [host] nofile_soft (the container's ulimit).
+    # A [[presets]] entry loses container_image and tuning_overlay for the same
+    # reason; left in place they would warn on every later load.
     if migrated < 4:
         build = raw.get("build")
         if isinstance(build, dict):
@@ -591,6 +593,12 @@ def _migrate_config(raw: dict[str, object], from_version: int) -> dict[str, obje
         host = raw.get("host")
         if isinstance(host, dict):
             host.pop("nofile_soft", None)
+        presets = raw.get("presets")
+        if isinstance(presets, list):
+            for preset in presets:
+                if isinstance(preset, dict):
+                    for key in ("container_image", "tuning_overlay"):
+                        preset.pop(key, None)
         migrated = 4
     raw["config_version"] = migrated
     return raw
@@ -604,8 +612,9 @@ def load_user_config(path: Path | None = None) -> UserConfig:
     or a type mismatch (e.g. a string field given a non-string value).
 
     A config without a ``config_version`` field is treated as version 0 and
-    migrated forward to :data:`CURRENT_CONFIG_VERSION`, persisting the migrated
-    form back to disk. A ``config_version`` greater than
+    migrated forward to :data:`CURRENT_CONFIG_VERSION`. Once it validates, the
+    migrated form is written back to disk (best effort: an unwritable config
+    warns and loads from the migrated data). A ``config_version`` greater than
     :data:`CURRENT_CONFIG_VERSION` raises ``ValueError`` naming the unsupported
     version. A config already at the current version is loaded unchanged.
     """
@@ -629,9 +638,9 @@ def load_user_config(path: Path | None = None) -> UserConfig:
             f"{path}: config_version {raw_version} is newer than this bakar supports "
             f"(max {CURRENT_CONFIG_VERSION}); upgrade bakar to load it"
         )
-    if raw_version < CURRENT_CONFIG_VERSION:
+    migrated = raw_version < CURRENT_CONFIG_VERSION
+    if migrated:
         data = _migrate_config(data, raw_version)
-        _dump_raw(path, data)
 
     values = walk_schema(data, path, USER_CONFIG_TABLES, top_level_extra=_TOP_LEVEL_EXTRA)
 
@@ -670,7 +679,29 @@ def load_user_config(path: Path | None = None) -> UserConfig:
         values["workspaces_releases"] = dict(releases)
 
     values["config_version"] = CURRENT_CONFIG_VERSION
-    return UserConfig(**values)
+    config = UserConfig(**values)
+    if migrated:
+        # Persist only a config that validated: a file that fails validation must
+        # not be left rewritten at the new version, where an older bakar would
+        # refuse it as too new while the real error stays unfixed.
+        _persist_migrated(path, data)
+    return config
+
+
+def _persist_migrated(path: Path, data: dict[str, object]) -> None:
+    """Write a migrated config back to ``path``, best effort.
+
+    The migrated data is already loaded in memory, so a config the user cannot
+    write (a read-only directory, a full disk) must not stop every command. It
+    warns and migrates again on the next load.
+    """
+    try:
+        _dump_raw(path, data)
+    except OSError as exc:
+        warnings.warn(
+            f"{path}: could not write the migrated config ({exc}); it will be migrated again on the next load",
+            stacklevel=2,
+        )
 
 
 @dataclass(frozen=True)
@@ -801,6 +832,9 @@ def _load_raw(path: Path) -> dict[str, object]:
 
 
 def _dump_raw(path: Path, data: dict[str, object]) -> None:
+    # Write through a symlink: replacing the link itself would turn a dotfile
+    # manager's config.toml into a plain file and leave its target stale.
+    path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     # Atomic write (tmp + replace): a crash mid-dump would otherwise leave a
     # truncated config.toml that breaks every command on the next load. Mirrors

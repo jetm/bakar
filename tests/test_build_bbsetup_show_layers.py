@@ -44,7 +44,6 @@ def _fake_resolve(setup_dir: Path) -> MagicMock:
     cfg.bsp_root = setup_dir
     cfg.runs_dir = setup_dir / "build" / "runs"
     cfg.resolved_tmpdir = setup_dir / "build" / "tmp"
-    cfg.kas_container_image = "ghcr.io/example/kas:latest"
     cfg.sstate_mirror_url = None
     return cfg
 

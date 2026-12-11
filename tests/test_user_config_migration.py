@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import textwrap
 import tomllib
 from typing import TYPE_CHECKING, Any
@@ -253,6 +254,81 @@ def test_v3_file_with_removed_keys_loads_silently_and_rewrites_once(
     after_first = config_file.read_bytes()
     load_user_config(config_file)
     assert config_file.read_bytes() == after_first
+
+
+def test_v3_to_v4_drops_removed_preset_keys() -> None:
+    raw: dict[str, Any] = {
+        "presets": [
+            {"name": "p1", "family": "nxp", "container_image": "x/kas:1", "tuning_overlay": "o.yml"},
+            {"name": "p2", "family": "ti"},
+            "not-a-table",
+        ],
+    }
+    out = _migrate_config(raw, 3)
+    assert out["presets"] == [{"name": "p1", "family": "nxp"}, {"name": "p2", "family": "ti"}, "not-a-table"]
+
+
+def test_v3_file_with_stale_preset_keys_is_cleaned_once(tmp_path: Path, recwarn: pytest.WarningsRecorder) -> None:
+    config_file = _write(
+        tmp_path / "config.toml",
+        """\
+        config_version = 3
+
+        [[presets]]
+        name = "p1"
+        family = "nxp"
+        container_image = "x/kas:1"
+        tuning_overlay = "o.yml"
+        """,
+    )
+
+    load_user_config(config_file)
+
+    assert not recwarn.list
+    with config_file.open("rb") as f:
+        on_disk = tomllib.load(f)
+    assert on_disk["config_version"] == 4
+    assert on_disk["presets"] == [{"name": "p1", "family": "nxp"}]
+
+
+def test_v3_file_failing_validation_is_not_rewritten(tmp_path: Path) -> None:
+    config_file = _write(tmp_path / "config.toml", 'config_version = 3\nbuild = "x"\n')
+    before = config_file.read_bytes()
+
+    with pytest.raises(ValueError, match="must be a table"):
+        load_user_config(config_file)
+
+    assert config_file.read_bytes() == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_unwritable_config_directory_warns_and_loads_migrated_data(tmp_path: Path) -> None:
+    config_dir = tmp_path / "cfg"
+    config_dir.mkdir()
+    config_file = _write(config_dir / "config.toml", 'config_version = 3\n[build]\ndl_dir = "/data/dl"\n')
+    before = config_file.read_bytes()
+    config_dir.chmod(0o555)
+    try:
+        with pytest.warns(UserWarning, match="could not write the migrated config"):
+            cfg = load_user_config(config_file)
+    finally:
+        config_dir.chmod(0o755)
+
+    assert cfg.dl_dir == "/data/dl"
+    assert cfg.config_version == CURRENT_CONFIG_VERSION
+    assert config_file.read_bytes() == before
+
+
+def test_symlinked_config_is_migrated_through_the_link(tmp_path: Path) -> None:
+    real = _write(tmp_path / "real.toml", 'config_version = 3\n[build]\ndl_dir = "/data/dl"\n')
+    link = tmp_path / "config.toml"
+    link.symlink_to(real)
+
+    load_user_config(link)
+
+    assert link.is_symlink()
+    with real.open("rb") as f:
+        assert tomllib.load(f)["config_version"] == CURRENT_CONFIG_VERSION
 
 
 def test_migrate_config_no_op_at_current_version() -> None:

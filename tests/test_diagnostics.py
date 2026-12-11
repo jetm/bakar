@@ -968,16 +968,10 @@ def test_check_git_global_config_git_missing(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def _kas_yaml_cfg(yaml_path: Path) -> BuildConfig:
-    """Container-mode BuildConfig whose ``kas_yaml`` resolves to ``yaml_path``.
-
-    ``check_kas_yaml_syntax`` branches on the mode - container mode needs a
-    host ``kas`` binary to lint the YAML and SKIPs at BLOCK without one, which
-    is what ``test_check_kas_yaml_syntax_kas_missing`` asserts. Pin the mode so
-    that case stays reachable.
-    """
+    """Host-mode BuildConfig whose ``kas_yaml`` resolves to ``yaml_path``."""
     return BuildConfig(
         workspace=yaml_path.parent,
-        host_mode=False,
+        host_mode=True,
         bsp_family="generic",
         machine="qemux86-64",
         distro="poky",
@@ -1217,16 +1211,22 @@ def test_check_kas_yaml_syntax_git_state_mismatch(monkeypatch: pytest.MonkeyPatc
 
 
 def test_check_kas_yaml_syntax_kas_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Container-mode workspace with no host ``kas`` binary -> SKIP at BLOCK."""
+    """No ``kas`` binary on the host -> SKIP at BLOCK, naming the missing binary."""
     yaml_path = tmp_path / "kas.yml"
     yaml_path.write_text("header:\n  version: 14\n")
     cfg = _kas_yaml_cfg(yaml_path)
-    assert cfg.host_mode is False
-    monkeypatch.setattr("bakar.diagnostics.shutil.which", lambda _name: None)
+    real_run = subprocess.run
+
+    def fake_run(cmd: Any, *args: Any, **kwargs: Any) -> Any:
+        if cmd and cmd[0] == "kas":
+            raise FileNotFoundError(2, "No such file or directory", "kas")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr("bakar.diagnostics.subprocess.run", fake_run)
     result = check_kas_yaml_syntax(cfg)
     assert result.status is Status.SKIP
     assert result.severity is Severity.BLOCK
-    assert "kas binary not on host PATH" in result.message
+    assert "kas unavailable" in result.message
 
 
 def _fs_cfg(workspace: Path, **overrides: Any) -> BuildConfig:

@@ -458,7 +458,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                             f"task(s) {', '.join(labels)}; aborting. Disable with "
                             "`bakar settings set build.stall_abort_secs 0`."
                         )
-                        build_stop.stop_running_proc(proc, cfg, log)
+                        build_stop.stop_running_proc(proc)
                         break
 
             def _error_watchdog() -> None:  # pragma: no cover
@@ -480,7 +480,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                             "build failed: a task reported failure; aborting immediately. "
                             "Disable with `bakar settings set build.stop_on_error false`."
                         )
-                        build_stop.stop_running_proc(proc, cfg, log)
+                        build_stop.stop_running_proc(proc)
                         break
 
             # Holds the freshest daemon_doc/ccache_doc the cache-probe thread
@@ -620,7 +620,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                 try:
                     rc = proc.wait()
                 except KeyboardInterrupt:
-                    build_stop.stop_running_proc(proc, cfg, log)
+                    build_stop.stop_running_proc(proc)
                     rc = proc.wait()
                 stop_event.set()
                 pump.join(timeout=5)

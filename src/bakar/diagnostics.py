@@ -2375,12 +2375,6 @@ def check_kas_yaml_syntax(cfg: BuildConfig) -> CheckResult:
 
     if not kas_yaml.exists():
         return _skip(name, Severity.BLOCK, f"kas YAML {kas_yaml} not yet generated")
-    if not cfg.host_mode and shutil.which("kas") is None:
-        return _skip(
-            name,
-            Severity.BLOCK,
-            "kas binary not on host PATH; container-mode workspace, deferring to in-container parse",
-        )
     # A layer entry lives in a layer repository, not in a meta-avocado checkout.
     # A plain `kas dump` with the shared workspace as work directory would move
     # its clean repositories to their pins, so the entry is read through the

@@ -74,9 +74,9 @@ def test_render_sccache_cache_running_daemon() -> None:
     assert "dist" in plain
 
 
-def test_render_sccache_cache_none_is_no_container() -> None:
+def test_render_sccache_cache_none_is_no_daemon() -> None:
     text = render_sccache_cache(None)
-    assert text.plain == "daemon: no build container running"
+    assert text.plain == "daemon: no sccache daemon running"
 
 
 def test_render_sccache_cache_error_is_stats_unavailable() -> None:

@@ -67,7 +67,7 @@ def test_sccache_plain_carries_fields_and_per_node_no_ansi() -> None:
 
 
 def test_sccache_plain_no_daemon() -> None:
-    assert render_sccache_cache_plain(None) == "daemon: no build container running"
+    assert render_sccache_cache_plain(None) == "daemon: no sccache daemon running"
 
 
 def test_ccache_plain_line() -> None:

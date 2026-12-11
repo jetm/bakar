@@ -136,7 +136,7 @@ error. `bakar settings` does not list this table; edit `config.toml` directly.
 ### `[host]` - doctor host-environment thresholds
 
 Floors and ceilings the `bakar doctor` host-environment checks compare live
-system state against (`check_sysctl`, `check_docker_ulimits`, `check_memory`).
+system state against (`check_sysctl`, `check_memory`).
 Each default equals the value doctor previously hardcoded, so an absent `[host]`
 table yields verdicts identical to the pre-config behaviour. Precedence:
 workspace `.bakar.toml` `[host]` > user `config.toml` `[host]` > built-in floor.
