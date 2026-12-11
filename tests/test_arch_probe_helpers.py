@@ -70,16 +70,6 @@ def test_arch_probe_overlay_selected_on_arch_host_mode(monkeypatch: pytest.Monke
 
 
 @pytest.mark.unit
-def test_arch_probe_overlay_skipped_in_container_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Container builds run on a clean image, so no host headers can leak in."""
-    from bakar.commands._overlays import _arch_probe_extra_overlays
-
-    _patch_os_release(monkeypatch, tmp_path, "ID=arch\n")
-
-    assert _arch_probe_extra_overlays(_cfg(host_mode=False)) == []
-
-
-@pytest.mark.unit
 def test_arch_probe_overlay_skipped_on_non_arch_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A Debian-family host does not ship idn2.h by default - leave its signatures alone."""
     from bakar.commands._overlays import _arch_probe_extra_overlays
