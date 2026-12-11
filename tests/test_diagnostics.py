@@ -18,8 +18,6 @@ import pytest
 from bakar import build_stop, diagnostics
 from bakar.config import BuildConfig
 from bakar.diagnostics import (
-    _DOCKER_CHECKS,
-    _REQUIRED_TOOLS_BY_FAMILY,
     SHARED_CHECKS,
     BuildDaemonReport,
     CheckResult,
@@ -31,8 +29,6 @@ from bakar.diagnostics import (
     check_bitbake_locks,
     check_ccache_health,
     check_cgroup_v2,
-    check_docker_storage_driver,
-    check_docker_version,
     check_git_global_config,
     check_host_tools,
     check_kas_yaml_syntax,
@@ -86,24 +82,6 @@ def _host_cfg(bsp_family: BspFamily = "generic") -> BuildConfig:
         repo_branch="main",
         kas_container_image="jetm/kas-build-env:latest",
         host_mode=True,
-    )
-
-
-def test_run_all_skips_docker_checks_in_host_mode() -> None:
-    """``run_all`` must filter the Docker-dependent checks out of its
-    iteration when ``cfg.host_mode`` is True so plain ``kas`` builds do
-    not trip container-runtime gates."""
-    cfg = _host_cfg()
-    results = run_all(cfg)
-    names = {r.name for r in results}
-    docker_check_names = {
-        "docker-daemon",
-        "container-image",
-        "container-bitbake",
-        "docker-ulimits",
-    }
-    assert names.isdisjoint(docker_check_names), (
-        f"host-mode run_all returned Docker-dependent check names: {names & docker_check_names}"
     )
 
 
@@ -173,18 +151,6 @@ def test_run_all_crash_resolves_registered_name_and_severity_ceiling(monkeypatch
     assert "Other" not in group_names
 
 
-def test_check_host_tools_host_mode_substitutes_kas() -> None:
-    """``check_host_tools`` in host mode reports ``kas`` instead of
-    ``kas-container`` and drops ``docker`` from the required-tools tuple."""
-    cfg = _host_cfg()
-    result = check_host_tools(cfg)
-    hint = result.fix_hint or ""
-    combined = result.message + " " + hint
-    assert "kas" in combined
-    assert "kas-container" not in combined
-    assert "docker" not in combined
-
-
 def _avocado_host_cfg() -> BuildConfig:
     """A host-mode meta-avocado BuildConfig (generic family + a meta-avocado YAML)."""
     return dataclasses.replace(
@@ -246,21 +212,6 @@ def test_check_host_tools_non_avocado_host_mode_omits_extra_hosttools(monkeypatc
     assert result.status is Status.PASS
 
 
-def test_check_host_tools_avocado_container_omits_extra_hosttools(monkeypatch: pytest.MonkeyPatch) -> None:
-    """In container mode the kas image provides gfortran/git-lfs, so they are not host-required."""
-    import shutil
-
-    from bakar.diagnostics import Status, check_host_tools
-
-    cfg = dataclasses.replace(_avocado_host_cfg(), host_mode=False)
-    absent = {"gfortran", "git-lfs"}
-    monkeypatch.setattr(shutil, "which", lambda name: None if name in absent else f"/usr/bin/{name}")
-
-    result = check_host_tools(cfg)
-
-    assert result.status is Status.PASS
-
-
 # ---------------------------------------------------------------------------
 # bbsetup checks
 # ---------------------------------------------------------------------------
@@ -298,11 +249,6 @@ def _write_bbsetup_workspace(root: Path, sources: dict) -> None:
     (root / "build" / "init-build-env").write_text("")
 
 
-def test_required_tools_bbsetup_matches_generic_toolset() -> None:
-    """bbsetup uses the same toolset as generic - no repo/oe-layertool tools."""
-    assert _REQUIRED_TOOLS_BY_FAMILY["bbsetup"] == ("kas-container", "docker", "python3")
-
-
 def test_run_all_bbsetup_includes_both_bbsetup_checks() -> None:
     """``run_all`` for a bbsetup cfg appends both bbsetup check names."""
     cfg = _bbsetup_cfg(_FIXTURE)
@@ -322,13 +268,11 @@ def test_check_bbsetup_config_sources_fails_on_empty_sources(tmp_path: Path) -> 
     assert result.severity == Severity.BLOCK
 
 
-def test_run_all_bbsetup_host_mode_filters_docker_but_keeps_bbsetup_checks(tmp_path: Path) -> None:
-    """Host-mode still drops the Docker-dependent checks while the bbsetup
-    pre-flight checks remain in the assembled list."""
+def test_run_all_bbsetup_host_mode_keeps_bbsetup_checks(tmp_path: Path) -> None:
+    """Host-mode keeps the bbsetup pre-flight checks in the assembled list."""
     _write_bbsetup_workspace(tmp_path, sources={"bitbake": {"git-remote": {"uri": "x"}}})
     cfg = _bbsetup_cfg(tmp_path, host_mode=True)
     names = {r.name for r in run_all(cfg)}
-    assert "docker-daemon" not in names
     assert "bbsetup-init" in names
 
 
@@ -412,10 +356,9 @@ def test_psi_unavailable_configured_is_fail_warn(monkeypatch) -> None:
     assert result.severity == Severity.WARN
 
 
-def test_check_psi_support_in_shared_checks_not_docker_checks() -> None:
-    """check_psi_support is in SHARED_CHECKS and absent from _DOCKER_CHECKS."""
+def test_check_psi_support_in_shared_checks() -> None:
+    """check_psi_support is in SHARED_CHECKS."""
     assert check_psi_support in SHARED_CHECKS
-    assert check_psi_support not in _DOCKER_CHECKS
 
 
 # ---------------------------------------------------------------------------
@@ -527,11 +470,10 @@ def test_scope_controller_weights_set_warns() -> None:
     assert "IOWeight=50" in result.message
 
 
-def test_scope_checks_in_shared_checks_not_docker_checks() -> None:
-    """All three new checks are host-pure: in SHARED_CHECKS, absent from _DOCKER_CHECKS."""
+def test_scope_checks_in_shared_checks() -> None:
+    """All three new checks are host-pure: in SHARED_CHECKS."""
     for check in (check_systemd_scope, check_cgroup_v2, check_scope_controller_weights):
         assert check in SHARED_CHECKS
-        assert check not in _DOCKER_CHECKS
 
 
 # ---------------------------------------------------------------------------
@@ -794,8 +736,8 @@ def test_check_sysctl_watches_unreadable(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 # ---------------------------------------------------------------------------
-# Config-driven host threshold tests (check_sysctl / check_docker_ulimits /
-# check_memory now read cfg.host_* instead of hardcoded literals).
+# Config-driven host threshold tests (check_sysctl / check_memory
+# now read cfg.host_* instead of hardcoded literals).
 # ---------------------------------------------------------------------------
 
 
@@ -876,42 +818,6 @@ def test_check_sysctl_raised_swappiness_ceiling_flips_to_fail(monkeypatch: pytes
     assert result.status is Status.FAIL
     assert "vm.swappiness=15" in result.message
     assert "(>10)" in result.message
-
-
-def _write_daemon_json(path: Path, soft: int) -> Path:
-    """Write an /etc/docker/daemon.json-shaped file with the given nofile Soft."""
-    path.write_text(json.dumps({"default-ulimits": {"nofile": {"Soft": soft, "Hard": 2097152}}}))
-    return path
-
-
-def test_check_docker_ulimits_default_config_matches_prior_literal(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Default config reproduces the old 8192 floor: 8192 passes, 8191 fails."""
-    from bakar.diagnostics import check_docker_ulimits
-
-    at_floor = _write_daemon_json(tmp_path / "at.json", 8192)
-    monkeypatch.setattr("bakar.diagnostics.Path", lambda _p: at_floor)
-    assert check_docker_ulimits(_cfg()).status is Status.PASS
-
-    below = _write_daemon_json(tmp_path / "below.json", 8191)
-    monkeypatch.setattr("bakar.diagnostics.Path", lambda _p: below)
-    assert check_docker_ulimits(_cfg()).status is Status.FAIL
-
-
-def test_check_docker_ulimits_raised_floor_flips_to_fail(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A nofile Soft passing the default floor fails once the floor is raised."""
-    from bakar.diagnostics import check_docker_ulimits
-
-    daemon = _write_daemon_json(tmp_path / "daemon.json", 10000)
-    monkeypatch.setattr("bakar.diagnostics.Path", lambda _p: daemon)
-    assert check_docker_ulimits(_cfg()).status is Status.PASS
-
-    raised = dataclasses.replace(_cfg(), host_nofile_soft=16384)
-    result = check_docker_ulimits(raised)
-    assert result.status is Status.FAIL
-    assert "10000" in result.message
-    assert "<16384" in result.message
 
 
 def _patch_meminfo(
@@ -1677,103 +1583,6 @@ def test_fs_allow_excludes_nfs() -> None:
     assert "nfs4" not in diagnostics._FS_ALLOW
 
 
-def test_check_docker_version_modern_passes() -> None:
-    """Modern Docker (>= 20.10) -> PASS at WARN severity."""
-    with patch(
-        "bakar.diagnostics.subprocess.run",
-        return_value=_mock_run("24.0.5\n"),
-    ):
-        result = check_docker_version(_cfg())
-    assert result.status is Status.PASS
-    assert result.severity is Severity.WARN
-    assert "24.0.5" in result.message
-
-
-def test_check_docker_version_old_fails() -> None:
-    """Docker older than 20.10 -> FAIL at WARN severity with fix_hint."""
-    with patch(
-        "bakar.diagnostics.subprocess.run",
-        return_value=_mock_run("19.03.15\n"),
-    ):
-        result = check_docker_version(_cfg())
-    assert result.status is Status.FAIL
-    assert result.severity is Severity.WARN
-    assert "19.03.15" in result.message
-    assert result.fix_hint is not None
-
-
-def test_check_docker_version_handles_suffix() -> None:
-    """Suffix like ``-ce`` must be stripped before numeric parse."""
-    with patch(
-        "bakar.diagnostics.subprocess.run",
-        return_value=_mock_run("20.10.21-ce\n"),
-    ):
-        result = check_docker_version(_cfg())
-    assert result.status is Status.PASS
-    assert result.severity is Severity.WARN
-
-
-def test_check_docker_version_skips_when_unreachable() -> None:
-    """``docker`` binary missing -> SKIP at WARN severity (BLOCK is the daemon check's job)."""
-    with patch(
-        "bakar.diagnostics.subprocess.run",
-        side_effect=FileNotFoundError("docker"),
-    ):
-        result = check_docker_version(_cfg())
-    assert result.status is Status.SKIP
-    assert result.severity is Severity.WARN
-
-
-def test_check_docker_storage_driver_overlay2_passes() -> None:
-    """``overlay2`` driver -> PASS at WARN severity."""
-    with patch(
-        "bakar.diagnostics.subprocess.run",
-        return_value=_mock_run("overlay2\n"),
-    ):
-        result = check_docker_storage_driver(_cfg())
-    assert result.status is Status.PASS
-    assert result.severity is Severity.WARN
-    assert "overlay2" in result.message
-
-
-def test_check_docker_storage_driver_devicemapper_fails() -> None:
-    """``devicemapper`` driver -> FAIL at WARN severity with fix_hint."""
-    with patch(
-        "bakar.diagnostics.subprocess.run",
-        return_value=_mock_run("devicemapper\n"),
-    ):
-        result = check_docker_storage_driver(_cfg())
-    assert result.status is Status.FAIL
-    assert result.severity is Severity.WARN
-    assert "devicemapper" in result.message
-    assert result.fix_hint is not None
-    assert "overlay2" in result.fix_hint
-
-
-def test_check_docker_storage_driver_btrfs_fails() -> None:
-    """``btrfs`` driver -> FAIL at WARN severity with fix_hint."""
-    with patch(
-        "bakar.diagnostics.subprocess.run",
-        return_value=_mock_run("btrfs\n"),
-    ):
-        result = check_docker_storage_driver(_cfg())
-    assert result.status is Status.FAIL
-    assert result.severity is Severity.WARN
-    assert "btrfs" in result.message
-    assert result.fix_hint is not None
-
-
-def test_check_docker_storage_driver_skips_when_unreachable() -> None:
-    """``docker`` binary missing -> SKIP at WARN severity (BLOCK is the daemon check's job)."""
-    with patch(
-        "bakar.diagnostics.subprocess.run",
-        side_effect=FileNotFoundError("docker"),
-    ):
-        result = check_docker_storage_driver(_cfg())
-    assert result.status is Status.SKIP
-    assert result.severity is Severity.WARN
-
-
 def _ccache_cfg(workspace: Path) -> BuildConfig:
     """BuildConfig pinning ``workspace`` so ``cfg.workspace / 'ccache'`` is deterministic.
 
@@ -1939,12 +1748,10 @@ def test_check_ccache_health_old_ccache(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 def test_shared_checks_contains_new_checks() -> None:
-    """The six new checks must all be registered in SHARED_CHECKS."""
+    """The four new checks must all be registered in SHARED_CHECKS."""
     from bakar.diagnostics import (
         SHARED_CHECKS,
         check_ccache_health,
-        check_docker_storage_driver,
-        check_docker_version,
         check_git_global_config,
         check_kas_yaml_syntax,
         check_workspace_filesystem,
@@ -1953,35 +1760,7 @@ def test_shared_checks_contains_new_checks() -> None:
     assert check_git_global_config in SHARED_CHECKS
     assert check_kas_yaml_syntax in SHARED_CHECKS
     assert check_workspace_filesystem in SHARED_CHECKS
-    assert check_docker_version in SHARED_CHECKS
-    assert check_docker_storage_driver in SHARED_CHECKS
     assert check_ccache_health in SHARED_CHECKS
-
-
-def test_docker_checks_membership_invariant() -> None:
-    """Only the two ``docker info``-backed checks belong in _DOCKER_CHECKS.
-
-    The other four new checks exercise host-side resources (git config,
-    host kas binary, host /proc/mounts, host ccache) reachable in both
-    container and host mode, so they must NOT be filtered out in host
-    mode.
-    """
-    from bakar.diagnostics import (
-        _DOCKER_CHECKS,
-        check_ccache_health,
-        check_docker_storage_driver,
-        check_docker_version,
-        check_git_global_config,
-        check_kas_yaml_syntax,
-        check_workspace_filesystem,
-    )
-
-    assert check_docker_version in _DOCKER_CHECKS
-    assert check_docker_storage_driver in _DOCKER_CHECKS
-    assert check_git_global_config not in _DOCKER_CHECKS
-    assert check_kas_yaml_syntax not in _DOCKER_CHECKS
-    assert check_workspace_filesystem not in _DOCKER_CHECKS
-    assert check_ccache_health not in _DOCKER_CHECKS
 
 
 # ---------------------------------------------------------------------------
@@ -2158,16 +1937,14 @@ def test_check_hashserv_fail_when_port_file_deleted_mid_check(tmp_path: Path, mo
     assert "bakar hashserv start" in result.fix_hint
 
 
-def test_check_hashserv_in_shared_not_in_docker() -> None:
-    """check_hashserv runs everywhere - the daemon is host-side in both modes."""
+def test_check_hashserv_in_shared() -> None:
+    """check_hashserv runs everywhere - the daemon is host-side."""
     from bakar.diagnostics import (
-        _DOCKER_CHECKS,
         SHARED_CHECKS,
         check_hashserv,
     )
 
     assert check_hashserv in SHARED_CHECKS
-    assert check_hashserv not in _DOCKER_CHECKS
 
 
 _TUNING_LINES = """\
@@ -2571,31 +2348,6 @@ def test_probe_build_daemon_no_container_no_host_daemon_returns_not_running(
     report = probe_build_daemon()
 
     assert report.running is False
-
-
-def test_probe_build_daemon_uses_detect_runtime_not_hardcoded_docker(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``probe_build_daemon`` resolves the runtime via ``stop_container.detect_runtime``
-    instead of hardcoding ``"docker"``, so a podman host's ``ps``/``exec`` argv
-    uses ``podman``."""
-    monkeypatch.setattr("bakar.probes.stop_container.detect_runtime", lambda: "podman")
-
-    seen_cmds: list[list[str]] = []
-
-    def fake_run(cmd, *a, **k):
-        seen_cmds.append(cmd)
-        return _mock_run("")  # no build container
-
-    monkeypatch.setattr("bakar.diagnostics.subprocess.run", fake_run)
-    monkeypatch.setattr("bakar.sccache_server._uds_responding", lambda _p: False)
-
-    report = probe_build_daemon()
-
-    assert report.running is False
-    assert seen_cmds, "subprocess.run was never called"
-    assert seen_cmds[0][0] == "podman"
-    assert seen_cmds[0][:2] == ["podman", "ps"]
 
 
 def test_build_daemon_report_defaults_are_empty_dicts() -> None:

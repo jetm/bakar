@@ -14,7 +14,6 @@ import pytest
 
 from bakar.config import BuildConfig
 from bakar.diagnostics import (
-    _DOCKER_CHECKS,
     SHARED_CHECKS,
     Severity,
     Status,
@@ -135,8 +134,3 @@ def test_various_assignment_operators_detected(tmp_path: Path) -> None:
 def test_registered_in_shared_checks(tmp_path: Path) -> None:
     """The check runs for every family via SHARED_CHECKS."""
     assert check_sstate_hash_leak in SHARED_CHECKS
-
-
-def test_not_in_docker_checks(tmp_path: Path) -> None:
-    """It reads a host file, so it must NOT be a Docker-gated check."""
-    assert check_sstate_hash_leak not in _DOCKER_CHECKS

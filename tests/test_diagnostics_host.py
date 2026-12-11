@@ -84,18 +84,6 @@ def test_fails_when_dir_env_has_no_script(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 # ---------------------------------------------------------------------------
-# Container mode skips the host toolchain probe
-# ---------------------------------------------------------------------------
-
-
-def test_skips_in_container_mode(tmp_path: Path) -> None:
-    result = check_host_preflight(_make_cfg(tmp_path, host_mode=False))
-
-    assert result.status is Status.SKIP
-    assert result.severity is Severity.INFO
-
-
-# ---------------------------------------------------------------------------
 # Loader probe
 # ---------------------------------------------------------------------------
 
