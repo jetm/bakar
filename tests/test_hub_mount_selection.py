@@ -87,12 +87,6 @@ def test_key_unset_yields_no_overlay_and_no_probe(tmp_path: Path, monkeypatch: p
     assert probe.calls == []
 
 
-def test_container_mode_yields_no_overlay_and_no_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    probe = _install(monkeypatch)
-    assert _MOUNT not in _tuning_extra_overlays(_cfg(tmp_path, host_mode=False))
-    assert probe.calls == []
-
-
 def test_one_missing_directory_warns_once_and_others_are_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

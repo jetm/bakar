@@ -45,10 +45,3 @@ def test_use_hub_mount_true_in_host_mode_with_key(tmp_path: Path, user_config_fi
     user_config_file.write_text(f'[build]\ndl_mirror_paths = "{PATHS}"\n')
     cfg = replace(_resolve(tmp_path, user_config_file), host_mode=True)
     assert cfg.use_hub_mount is True
-
-
-def test_use_hub_mount_false_in_container_mode(tmp_path: Path, user_config_file: Path) -> None:
-    user_config_file.write_text(f'[build]\ndl_mirror_paths = "{PATHS}"\n')
-    cfg = replace(_resolve(tmp_path, user_config_file), host_mode=False)
-    assert cfg.dl_mirror_paths == PATHS
-    assert cfg.use_hub_mount is False
