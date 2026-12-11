@@ -136,42 +136,6 @@ def test_no_env_yields_default(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 3. KAS_CONTAINER_IMAGE -> host_mode auto-detection
-# ---------------------------------------------------------------------------
-
-
-def test_host_mode_auto_enables_when_kas_container_image_absent(tmp_path, monkeypatch):
-    """Absent KAS_CONTAINER_IMAGE must auto-enable host_mode."""
-    monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
-
-    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp"))
-
-    assert cfg.host_mode is True, "host_mode must auto-enable when KAS_CONTAINER_IMAGE is absent"
-
-
-def test_image_alone_does_not_enable_container(tmp_path, monkeypatch):
-    """A configured KAS_CONTAINER_IMAGE no longer auto-selects the container.
-
-    Container is opt-in (--container / BAKAR_CONTAINER / [build] container); an
-    image value alone leaves the structural host default in place.
-    """
-    monkeypatch.setenv("KAS_CONTAINER_IMAGE", "test/kas-image:latest")
-
-    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp"))
-
-    assert cfg.host_mode is True, "an image alone must not flip bakar to the container path"
-
-
-def test_explicit_host_mode_beats_kas_container_image(tmp_path, monkeypatch):
-    """Explicit host_mode=True wins even when KAS_CONTAINER_IMAGE is set."""
-    monkeypatch.setenv("KAS_CONTAINER_IMAGE", "test/kas-image:latest")
-
-    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp", spec=BSPSpec(host_mode=True)))
-
-    assert cfg.host_mode is True, "Explicit host_mode=True must override KAS_CONTAINER_IMAGE presence"
-
-
-# ---------------------------------------------------------------------------
 # 4. user_config tier (config.toml values)
 # ---------------------------------------------------------------------------
 

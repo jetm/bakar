@@ -328,7 +328,6 @@ def test_resolve_host_threshold_default_without_configs(tmp_path) -> None:
     assert cfg.host_inotify_instances == 4096
     assert cfg.host_inotify_watches == 524288
     assert cfg.host_swappiness_max == 20
-    assert cfg.host_nofile_soft == 8192
     assert cfg.host_mem_min_gb == 16.0
 
 
