@@ -622,3 +622,32 @@ def test_load_vendor_presets_missing_file_returns_empty(tmp_path):
 
     result = load_vendor_presets(tmp_path / "nonexistent.toml")
     assert result == []
+
+
+def test_load_presets_removed_keys_warn_and_are_ignored(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(
+        '[[presets]]\nname = "old"\nfamily = "generic"\nkas_yaml = "a.yml"\n'
+        'container_image = "img:1"\ntuning_overlay = "t.yml"\n'
+    )
+    with pytest.warns(UserWarning) as record:
+        entries = load_presets(config_path=config, vendors_path=tmp_path / "missing.toml")
+    assert [e.name for e in entries] == ["old"]
+    messages = [str(w.message) for w in record]
+    assert any("'container_image'" in m and "'old'" in m for m in messages)
+    assert any("'tuning_overlay'" in m and "'old'" in m for m in messages)
+
+
+def test_load_presets_vendor_removed_keys_warn(tmp_path):
+    vendors = tmp_path / "vendors.toml"
+    vendors.write_text('[[presets]]\nname = "vp"\nfamily = "generic"\nkas_yaml = "a.yml"\ncontainer_image = "img:1"\n')
+    with pytest.warns(UserWarning, match="removed key 'container_image'"):
+        entries = load_presets(config_path=tmp_path / "missing.toml", vendors_path=vendors)
+    assert [e.name for e in entries] == ["vp"]
+
+
+def test_load_presets_unrelated_unknown_key_still_raises(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text('[[presets]]\nname = "bad"\nfamily = "generic"\nbogus = 1\n')
+    with pytest.raises(ValueError, match="Invalid preset entry"):
+        load_presets(config_path=config, vendors_path=tmp_path / "missing.toml")

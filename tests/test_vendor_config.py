@@ -226,3 +226,35 @@ def test_load_vendor_presets_default_path_missing(monkeypatch, tmp_path: Path) -
     monkeypatch.setenv("HOME", str(tmp_path))
     result = load_vendor_presets()
     assert result == []
+
+
+_VENDOR_BASE = 'name = "v"\nfamily = "nxp"\nmanifest_regex = "imx-.*"\n'
+
+
+def test_load_vendors_removed_keys_warn_and_are_ignored(tmp_path: Path) -> None:
+    config_file = tmp_path / "vendors.toml"
+    config_file.write_text(f'[[vendors]]\n{_VENDOR_BASE}container_image = "i:1"\nkas_container_image = "i:2"\n')
+    with pytest.warns(UserWarning) as record:
+        entries = load_vendors(config_file)
+    assert [e.name for e in entries] == ["v"]
+    messages = [str(w.message) for w in record]
+    assert any("'container_image'" in m for m in messages)
+    assert any("'kas_container_image'" in m for m in messages)
+
+
+def test_load_vendors_tuning_overlay_still_valid_without_warning(tmp_path: Path) -> None:
+    import warnings
+
+    config_file = tmp_path / "vendors.toml"
+    config_file.write_text(f'[[vendors]]\n{_VENDOR_BASE}tuning_overlay = "t.yml"\n')
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        entries = load_vendors(config_file)
+    assert entries[0].tuning_overlay == "t.yml"
+
+
+def test_load_vendors_unrelated_unknown_key_still_raises(tmp_path: Path) -> None:
+    config_file = tmp_path / "vendors.toml"
+    config_file.write_text(f"[[vendors]]\n{_VENDOR_BASE}bogus = 1\n")
+    with pytest.raises(ValueError, match="invalid vendor entry"):
+        load_vendors(config_file)

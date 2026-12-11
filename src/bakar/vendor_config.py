@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
@@ -11,6 +12,8 @@ ManifestFamily = Literal["nxp", "ti", "qcom"]
 
 _VALID_FAMILIES = frozenset(get_args(BspFamily))
 _MAX_REGEX_LEN = 200
+# Keys dropped with kas-container support; leftovers warn and are ignored.
+_REMOVED_VENDOR_KEYS = ("container_image", "kas_container_image")
 
 
 @dataclass
@@ -62,8 +65,21 @@ def load_vendors(path: Path | None = None) -> list[VendorEntry]:
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path}: invalid TOML: {exc}") from exc
 
+    items = []
+    for item in data.get("vendors", []):
+        kept = dict(item)
+        for key in _REMOVED_VENDOR_KEYS:
+            if key in kept:
+                del kept[key]
+                warnings.warn(
+                    f"{path}: vendor '{kept.get('name', '?')}': removed key '{key}' is ignored",
+                    UserWarning,
+                    stacklevel=2,
+                )
+        items.append(kept)
+
     try:
-        entries = [VendorEntry(**item) for item in data.get("vendors", [])]
+        entries = [VendorEntry(**item) for item in items]
     except TypeError as exc:
         raise ValueError(f"{path}: invalid vendor entry: {exc}") from exc
 

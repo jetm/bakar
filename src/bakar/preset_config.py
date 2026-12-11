@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import tomllib
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from bakar.vendor_config import load_vendor_presets
+
+# Keys dropped with kas-container support; leftovers warn and are ignored.
+_REMOVED_PRESET_KEYS = ("container_image", "tuning_overlay")
 
 _VALID_FAMILIES = {"nxp", "ti", "generic", "bbsetup"}
 
@@ -158,8 +162,17 @@ def load_presets(config_path: Path | None = None, vendors_path: Path | None = No
     for d in user_dicts + vendor_dicts:
         if "name" not in d:
             raise ValueError("Preset entry is missing required 'name' field")
+        kept = dict(d)
+        for key in _REMOVED_PRESET_KEYS:
+            if key in kept:
+                del kept[key]
+                warnings.warn(
+                    f"preset '{kept['name']}': removed key '{key}' is ignored",
+                    UserWarning,
+                    stacklevel=2,
+                )
         try:
-            entries.append(PresetEntry(**d))
+            entries.append(PresetEntry(**kept))
         except TypeError as exc:
             raise ValueError(f"Invalid preset entry: {exc}") from exc
     return entries
