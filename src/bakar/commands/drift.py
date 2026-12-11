@@ -28,8 +28,6 @@ from bakar.commands._helpers import (
     WorkspaceOption,
     _normalize_dispatch,
     _resolve_workspace,
-    global_container_mode,
-    global_host_mode,
 )
 from bakar.commands._sync_pins import printable
 from bakar.config import BSPSpec, ResolveRequest, resolve
@@ -114,8 +112,7 @@ def drift(
         ResolveRequest(
             workspace=ws,
             bsp_family=family,
-            # The global --host/--container flags decide host_mode as they do for a build.
-            spec=BSPSpec(manifest=manifest, host_mode=global_host_mode(), container_mode=global_container_mode()),
+            spec=BSPSpec(manifest=manifest),
             kas_yaml=kas_yaml,
             user_config=_state._USER_CONFIG,
         )
@@ -125,7 +122,7 @@ def drift(
     if kas_yaml is not None and family not in _MANIFEST_FAMILIES and is_meta_avocado_yaml(kas_yaml):
         checkout = meta_avocado_checkout(kas_yaml)
         if checkout is not None:
-            rows = _meta_avocado_rows(kas_yaml, checkout, ws, show_all, host_mode=cfg.host_mode)
+            rows = _meta_avocado_rows(kas_yaml, checkout, ws, show_all)
             _emit(rows, show_json, fmt, show_all, meta_avocado=True)
 
     # -- Resolve pin source -----------------------------------------------
@@ -199,14 +196,8 @@ def drift(
     _emit(rows, show_json, fmt, show_all, meta_avocado=False)
 
 
-def _meta_avocado_rows(
-    kas_yaml: Path, checkout: Path, ws: Path, show_all: bool, *, host_mode: bool
-) -> list[dict[str, object]]:
-    """Build drift rows from the merged kas configuration of a meta-avocado kas file.
-
-    ``host_mode`` is the build's mode: only a host-mode build pairs a diverged
-    openembedded-core with a frozen bitbake, so a container build refuses it.
-    """
+def _meta_avocado_rows(kas_yaml: Path, checkout: Path, ws: Path, show_all: bool) -> list[dict[str, object]]:
+    """Build drift rows from the merged kas configuration of a meta-avocado kas file."""
     try:
         merged = kas_pins.read_merged_config(kas_yaml, checkout=checkout)
     except ReleaseRoutingError as exc:
@@ -215,7 +206,7 @@ def _meta_avocado_rows(
     entries = repo_reuse.pinned_entries(merged.get("repos") or {}, ws)
     facts = repo_reuse.gather_local_facts(entries)
     # A clone the build refuses (dirty bitbake, a missing or malformed pin) drifts even at its pin.
-    states = repo_reuse.classify_facts(entries, facts, pair_core_with_bitbake=host_mode)
+    states = repo_reuse.classify_facts(entries, facts, pair_core_with_bitbake=True)
 
     def ahead(entry: repo_reuse.PinnedRepo, fact: repo_reuse.RepoFacts) -> int | None:
         if entry.pin is None or not fact.pin_present or fact.head is None:
