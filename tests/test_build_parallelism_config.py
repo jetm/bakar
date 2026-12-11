@@ -250,15 +250,13 @@ def _make_cfg(
     sccache_dist: bool = False,
     sccache_scheduler_url: str | None = None,
 ) -> BuildConfig:
-    """A container-mode cfg for the parallelism-var emission tests.
+    """A cfg for the parallelism-var emission tests.
 
-    BB_NUMBER_THREADS/PARALLEL_MAKE are emitted the same way in both modes;
-    the host path additionally requires a provisioned bitbake bin directory
-    that is irrelevant to the vars under test.
+    The host path requires a provisioned bitbake bin directory that is
+    irrelevant to the vars under test, so the helper creates an empty one.
     """
-    return make_build_config(
+    cfg = make_build_config(
         workspace=workspace,
-        host_mode=False,
         repo_branch="scarthgap",
         kas_container_image="jetm/kas-build-env:latest",
         nproc=nproc,
@@ -267,6 +265,8 @@ def _make_cfg(
         sccache_dist=sccache_dist,
         sccache_scheduler_url=sccache_scheduler_url,
     )
+    (cfg.bsp_root / "sources" / "poky" / "bitbake" / "bin").mkdir(parents=True, exist_ok=True)
+    return cfg
 
 
 def _clear_parallelism_env(monkeypatch: pytest.MonkeyPatch) -> None:

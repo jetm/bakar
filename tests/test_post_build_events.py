@@ -184,7 +184,6 @@ def test_failing_cve_report_build_does_not_read_as_a_failed_build(monkeypatch, t
 
     cfg = BuildConfig(
         workspace=tmp_path,
-        host_mode=False,
         bsp_family="nxp",
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
