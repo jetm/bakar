@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-11
+
 ### Added
 
 - Added a kas stack (`KAS:OVL`) for `bakar inspect`, `bakar graph`, `bakar diffsigs`, `bakar layers inspect`, `bakar layers status` and `bakar show`, locally and with `--on`, and `-f FILE.yml` accepted by `bakar dump`, `bakar getvar`, `bakar bitbake`, `bakar inspect`, `bakar graph`, `bakar diffsigs`, `bakar layers inspect`, `bakar layers status` and `bakar show` with `--on`
@@ -20,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Completed the refusal table for `--on`: the bare `bakar layers`, `bakar prefetch` and `bakar doctor` exit 2 with a one-line reason, for example "prefetch stays local: ..." and "doctor stays local: ..."
 - Added a hold-back to the delivered snapshot of a `--on` dispatch: untracked kas files that the kas stack does not include are held back instead of being delivered to the host
 - Added a refusal table for `--on`: every command that stays local or is deferred now exits 2 with a one-line reason instead of "No such option", for example `bakar shell kas --on pc2` prints "shell stays local: it is interactive". A test requires every top-level command to either accept `--on` or have a table entry
+- Added an `absent` Distance value and a `"pin_in_clone": false` JSON field to `bakar drift --on HOST` rows for a drifted clone that does not hold its pin commit
 
 ### Changed
 
@@ -50,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Changed `bakar feed refresh` to ignore stale image test data when the build declares no codename, and to refuse an unusable codename
 - Changed `bakar feed compose` to list at most 20 local-only packages in its shadow report
 - Changed `bakar feed compose` to refuse a symlinked RPM source instead of following it when building an overlay
+- Changed `bakar drift --on HOST` to exit 2 for any host workspace failure, such as a missing or non-git workspace, so that exit 1 keeps meaning that a clone is off its pin
 
 ### Fixed
 
@@ -1248,7 +1252,8 @@ repos in the `bbsetup` kas translation now emit only the SHA, omitting the branc
 - `bakar triage` post-mortem with keyed failure-pattern suggestions.
 - Vendor config layer at `~/.config/bakar/vendors.toml` for custom board families.
 
-[Unreleased]: https://github.com/jetm/bakar/compare/v0.44.0...HEAD
+[Unreleased]: https://github.com/jetm/bakar/compare/v0.45.0...HEAD
+[0.45.0]: https://github.com/jetm/bakar/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/jetm/bakar/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/jetm/bakar/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/jetm/bakar/compare/v0.41.0...v0.42.0
