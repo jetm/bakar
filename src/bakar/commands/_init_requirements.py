@@ -33,16 +33,6 @@ CheckRunner = Callable[..., list[diagnostics.CheckResult]]
 _DID_NOT_RUN = "not verified: the check did not run"
 _UNKNOWN_PROBE = "not verified: unknown probe"
 
-# Stands in for "the effective configuration builds on the host" so a
-# mode == "host" feature that is unavailable in container mode shows up in
-# hard_unmet() like any other refused requirement.
-_HOST_MODE_REQUIREMENT = Requirement(
-    "setting",
-    "build.container",
-    hard=True,
-    fix="build in host mode (the default): set build.container to false and unset BAKAR_CONTAINER",
-)
-
 
 def _setting_fields() -> dict[str, str]:
     """Map each dotted settings key to the config field its table maps it to."""
@@ -255,19 +245,9 @@ def evaluate(
 
     for feature in _resolve_features(features):
         rows: list[RequirementResult | None] = []
-        if feature.mode == "host" and not cfg.host_mode:
-            reason = f"{feature.id} needs host mode; the resolved configuration builds in a container"
-            ev.unavailable[feature.id] = reason
-            if phase == "pre":
-                rows.append(RequirementResult(_HOST_MODE_REQUIREMENT, met=False, reason=reason))
         missing = _missing_required(feature, cfg, values, inputs) if explain and want_values else []
         for req in feature.requirements:
             if req.needs_values != want_values:
-                continue
-            if req.host_only and not cfg.host_mode:
-                rows.append(
-                    RequirementResult(req, met=True, reason="not applicable in container mode", applicable=False)
-                )
                 continue
             if missing:
                 rows.append(RequirementResult(req, met=None, reason="not checked: set " + ", ".join(missing)))

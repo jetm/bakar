@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 from rich.markup import escape
 
-from bakar import build_stop, mounts, observability, proc_tree, stop_container
+from bakar import build_stop, mounts, observability, proc_tree
 from bakar.fmt import neutralize
 
 if TYPE_CHECKING:
@@ -127,60 +127,28 @@ def _has_launch_record(run_dir: Path) -> bool:
 class _RecordState:
     """A launch record's verdict.
 
-    ``live``: a host record whose process group is alive and cmdline-verified,
-    or a container record whose label the runtime does not confirm dead (an
-    unanswerable query is not proof the container is gone). ``seed_pgid`` is
-    the recorded group whenever it is alive, verified or not, so the argv scan
-    counts its members (an attached client in its own session). ``report_pid``
-    is the host pid to name in a refusal. ``unanswered_runtime`` names the
-    runtime whose query failed when that failure is what made the record live.
+    ``live``: a record whose process group is alive and cmdline-verified.
+    ``seed_pgid`` is the recorded group whenever it is alive, verified or not,
+    so the argv scan counts its members (an attached client in its own
+    session). ``report_pid`` is the host pid to name in a refusal.
     """
 
     live: bool
     seed_pgid: int | None
     report_pid: int | None
-    unanswered_runtime: str | None = None
 
 
-class _ContainerListing:
-    """Running ``bakar.run_id`` labels per runtime, queried at most once per runtime per scan."""
-
-    def __init__(self) -> None:
-        self._labels: dict[str, frozenset[str] | None] = {}
-
-    def status(self, runtime: str, container_label: str) -> str:
-        if runtime not in self._labels:
-            try:
-                running = stop_container.discover_running_containers(runtime)
-            except RuntimeError:
-                self._labels[runtime] = None
-            else:
-                self._labels[runtime] = frozenset(stop_container.run_id_label(c.run_id) for c in running)
-        labels = self._labels[runtime]
-        if labels is None:
-            return stop_container._ERROR
-        return stop_container._ALIVE if container_label in labels else stop_container._DEAD
-
-
-def _launch_record_state(run_dir: Path, containers: _ContainerListing) -> _RecordState:
+def _launch_record_state(run_dir: Path) -> _RecordState:
     """:class:`_RecordState` for the launch record in ``run_dir``."""
     alive, pgid, cmdline_ok = build_stop.is_build_running(run_dir)
     seed_pgid = pgid if alive and pgid is not None and pgid > 0 else None
     record = build_stop.read_launch_record(run_dir)
     report_pid = seed_pgid or record.pgid or _run_id_pid(run_dir)
-    live = alive and cmdline_ok
-    unanswered = None
-    if not live and record.mode == "container" and record.container_label is not None:
-        runtime = record.runtime or stop_container.detect_runtime()
-        status = containers.status(runtime, record.container_label)
-        live = status != stop_container._DEAD
-        if status == stop_container._ERROR:
-            unanswered = runtime
     # A live record with no pid anywhere (a sidecar without pgid, a run
     # directory not named by RunLogger) cannot be named; RunLogger and
     # write_launch_record never produce one.
-    live = live and report_pid is not None
-    return _RecordState(live, seed_pgid, report_pid, unanswered if live else None)
+    live = alive and cmdline_ok and report_pid is not None
+    return _RecordState(live, seed_pgid, report_pid)
 
 
 def _proc_comm(pid: int) -> str:
@@ -232,18 +200,16 @@ def _scan_launch_records(run_dirs: list[Path]) -> tuple[Path | None, _RecordStat
 
     ``run_dirs`` is newest first. Every directory holding a record is read,
     with no age or count window (a live build can sit behind any number of
-    newer runs), and the scan stops at the first live one. Container records
-    share one runtime listing per runtime. With no live record the returned
-    state carries the newest record's ``seed_pgid``. Never writes.
+    newer runs), and the scan stops at the first live one. With no live record
+    the returned state carries the newest record's ``seed_pgid``. Never writes.
     """
-    containers = _ContainerListing()
     newest: _RecordState | None = None
     for run_dir in run_dirs:
         if not _has_launch_record(run_dir):
             continue
         for bad in build_stop.unreadable_launch_files(run_dir):
             build_stop._say(f"warning: ignoring unreadable launch record {bad}")
-        state = _launch_record_state(run_dir, containers)
+        state = _launch_record_state(run_dir)
         if state.live:
             return run_dir, state
         if newest is None:
@@ -286,12 +252,11 @@ def local_build_holder(cfg: BuildConfig) -> int | None:
     (task initialisation, sstate availability checks) or with only an attached
     client therefore still counts.
 
-    A lock pid that is not a live bitbake on this host is a container-namespace
-    pid when a live container launch record exists, so the record decides. An
-    empty or unreadable lock with no live record is a server mid-startup only
-    per :func:`_empty_lock_starter_pid`. An absent lock with no live record, a
-    warm idle cooker with no launch record, and a dead or reused pid with no
-    record return None. Never removes or writes anything.
+    A lock pid that is not a live bitbake on this host defers to a live launch
+    record. An empty or unreadable lock with no live record is a server
+    mid-startup only per :func:`_empty_lock_starter_pid`. An absent lock with
+    no live record, a warm idle cooker with no launch record, and a dead or
+    reused pid with no record return None. Never removes or writes anything.
     """
     build_dir = cfg.bsp_root / cfg.build_dir_name
     lock = build_dir / "bitbake.lock"
@@ -319,24 +284,13 @@ def _live_launch_refusal(cfg: BuildConfig) -> build_stop.LockRefusal | None:
     """A ``held-locally`` refusal naming the live build recorded under ``cfg.runs_dir``, else None.
 
     A live launch record means a build of this workspace is running even when
-    its lock pid reads as dead (a container pid is not a host pid) or its lock
-    does not exist yet (the kas checkout phase). A crashed build leaves a
-    record that is not live, so it never blocks recovery. A container record
-    counted live only because its runtime did not answer says so, and names
-    that runtime.
+    its lock does not exist yet (the kas checkout phase). A crashed build
+    leaves a record that is not live, so it never blocks recovery.
     """
     run_dir, state = _scan_launch_records(_run_dirs_newest_first(cfg))
     if run_dir is None:
         return None
-    label = build_stop.read_launch_record(run_dir).container_label
-    detail = f"container {label}" if label is not None else ""
-    runtime = state.unanswered_runtime
-    if runtime is not None:
-        detail = (
-            f"{detail}; {runtime} did not answer whether it is still running: "
-            f"start {runtime}, or run `bakar stop` to clear the build"
-        )
-    return build_stop.LockRefusal(reason="held-locally", pid=state.report_pid, detail=detail)
+    return build_stop.LockRefusal(reason="held-locally", pid=state.report_pid, detail="")
 
 
 def clear_stale_bitbake_locks(cfg: BuildConfig) -> build_stop.LockClearOutcome:

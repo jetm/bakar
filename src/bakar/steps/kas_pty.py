@@ -11,12 +11,10 @@ it. A patch on a NAME bound in ``kas_build``'s own namespace
 (``kas_pty._PLAIN_STATUS_INTERVAL``) and ``_PlainFrameController._loop`` reads it
 as a plain module global.
 
-``_build_env``/``_container_eventlog_path`` stay in :mod:`bakar.steps.kas_build`
-(they are general build-env assembly, not PTY/UI-specific) and are reached
-here the same way, via a function-body deferred import - both to avoid a
-module-level import cycle with ``kas_build`` (which imports this module to
-re-export ``_run_pty_with_ui`` et al.) and because neither is imported
-elsewhere as a name into this module's own namespace.
+``_build_env`` stays in :mod:`bakar.steps.kas_build` (it is general build-env
+assembly, not PTY/UI-specific) and is reached here via a function-body
+deferred import, to avoid a module-level import cycle with ``kas_build``
+(which imports this module to re-export ``_run_pty_with_ui`` et al.).
 """
 
 from __future__ import annotations
@@ -32,7 +30,7 @@ from typing import TYPE_CHECKING
 
 from rich.live import Live
 
-from bakar import build_scope, build_stop, journal, stop_container
+from bakar import build_scope, build_stop, journal
 from bakar.cache_render import (
     build_end_summary_plain,
     build_end_summary_rich,
@@ -302,9 +300,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                 # scope_env re-adds the user-bus vars systemd-run needs (a no-op
                 # for an unscoped launch); the curated _build_env otherwise omits
                 # them. See bakar.build_scope.scope_env.
-                env=build_scope.scope_env(
-                    kas_build._build_env(cfg, eventlog_path=kas_build._container_eventlog_path(cfg, log)), cfg
-                ),
+                env=build_scope.scope_env(kas_build._build_env(cfg, eventlog_path=str(log.eventlog_path)), cfg),
                 start_new_session=True,
                 close_fds=True,
             )
@@ -315,13 +311,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
             # Persist the build PGID so `bakar stop` can target this run.
             # proc.pid is the PGID because start_new_session=True above makes
             # the child a process-group leader.
-            build_stop.write_launch_record(
-                log.run_dir,
-                pgid=proc.pid,
-                mode=("host" if cfg.host_mode else "container"),
-                runtime=(None if cfg.host_mode else stop_container.detect_runtime()),
-                container_label=(None if cfg.host_mode else stop_container.run_id_label(log.run_id)),
-            )
+            build_stop.write_launch_record(log.run_dir, pgid=proc.pid, mode="host")
 
             live_frozen = False
             # Rich's Live.stop() sets vertical_overflow="visible" so its final
