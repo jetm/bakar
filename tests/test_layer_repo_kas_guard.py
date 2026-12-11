@@ -71,15 +71,9 @@ _NO_SPAWN = "builds text for a message, preview or script; spawns nothing"
 ALLOWLIST: dict[str, str] = {
     "steps/kas_build.py::run_build": f"the kas build launch: {_BUILD_LAUNCH}",
     "steps/kas_build.py::run_shell_live": f"the live `bakar bitbake` launch: {_BUILD_LAUNCH}",
-    "commands/_build_common.py::_finish_build": f"names the kas executable in the failure message; {_NO_SPAWN}",
     "commands/show.py::_build_command_str": f"`bakar show` preview; {_NO_SPAWN}",
     "steps/kas_build.py::dry_run_preview_lines": f"dry-run preview; {_NO_SPAWN}",
     "steps/kas_build.py::generate_dry_run_script": f"dry-run script text; {_NO_SPAWN}",
-    "commands/dump.py::dump": (
-        f"`bakar dump` names the kas executable in an error; its spawn is run_kas_subcommand, exercised "
-        f"here. {_NOT_A_LAYER_PATH}"
-    ),
-    "commands/lock.py::lock": f"`bakar lock` BYO path; {_NOT_A_LAYER_PATH}",
     "commands/diff.py::diff": f"`bakar diff` read-only command; {_NOT_A_LAYER_PATH}",
     "diagnostics.py::check_kas_yaml_syntax.<locals>._dump": (
         "the plain `kas dump` of the non-layer doctor path; a layer entry returns through the "

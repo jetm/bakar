@@ -1121,6 +1121,9 @@ def test_run_build_writes_then_removes_build_pid(
     # real subprocesses via bakar.mounts, which would otherwise pick up the
     # fake Popen patched below onto the shared subprocess module.
     monkeypatch.setattr(step_kas, "cache_mount_refusal", lambda cfg, **_kw: None)
+    # Same reason for the build env: it starts the prserv/hashserv daemons,
+    # which spawn through the faked Popen.
+    monkeypatch.setattr(step_kas, "_build_env", lambda cfg, **_kw: {})
 
     class _FakeProc:
         pid = 424242
