@@ -433,11 +433,7 @@ class BuildConfig:
     repo_url: str
     repo_branch: str
     kas_container_image: str
-    # True runs kas directly on the host; False routes the build through
-    # kas-container. Host is the default here for the same reason it is the
-    # default in resolve(): the container path is reached only through an
-    # explicit opt-in (--container, BAKAR_CONTAINER, or a [build] container
-    # toggle), so a BuildConfig built without naming a mode is a host build.
+    # Always True: kas runs directly on the host; the kas-container path is gone.
     host_mode: bool = True
     kas_yaml_override: Path | None = field(default=None)
     # Build-tuning fields sourced from config.toml [build]. These carry the
@@ -607,7 +603,6 @@ class BuildConfig:
     host_inotify_instances: int = 4096
     host_inotify_watches: int = 524288
     host_swappiness_max: int = 20
-    host_nofile_soft: int = 8192
     host_mem_min_gb: float = 16.0
 
     @property
@@ -1292,31 +1287,6 @@ def resolve(request: ResolveRequest) -> BuildConfig:
     )
     resolved_branch = _resolve_branch(bsp_family, fd, spec.repo_branch, resolved_manifest)
 
-    # Host is the structural default; the kas-container path is opt-in. A
-    # configured KAS_CONTAINER_IMAGE no longer auto-selects the container - only
-    # an explicit container opt-in does (mirroring how --host used to be the
-    # opt-in for the host path). Explicit container toggle resolved env >
-    # workspace [build] container > user config container; None means no tier
-    # set it, so the default (host) stands.
-    explicit_container_toggle = pick_bool_tristate(
-        "BAKAR_CONTAINER",
-        ws_val=workspace_config.container if workspace_config is not None else None,
-        user_val=user_config.container if user_config is not None else None,
-    )
-    # Precedence (highest first): CLI --container (spec.container_mode) > CLI
-    # --host (spec.host_mode, back-compat alias forcing host) > explicit
-    # container toggle (env/workspace/user) > host (structural default). The
-    # retained host_mode toggle is a no-op: host is already the default, so a
-    # config carrying host_mode keeps working without selecting the container.
-    if spec.container_mode:
-        effective_host_mode = False
-    elif spec.host_mode:
-        effective_host_mode = True
-    elif explicit_container_toggle is not None:
-        effective_host_mode = not explicit_container_toggle
-    else:
-        effective_host_mode = True
-
     def _host(field_name: str, default: float) -> float:
         """Select a host threshold: workspace [host] > user [host] > built-in default.
 
@@ -1412,16 +1382,8 @@ def resolve(request: ResolveRequest) -> BuildConfig:
             FallbackTiers(default=_resolve_repo_url(bsp_family, user_config)),
         ),
         repo_branch=resolved_branch,
-        kas_container_image=pick(
-            None,
-            "KAS_CONTAINER_IMAGE",
-            FallbackTiers(
-                workspace=workspace_config.kas_container_image if workspace_config is not None else None,
-                user=user_config.kas_container_image if user_config and user_config.kas_container_image else None,
-                default=DEFAULT_CONTAINER_IMAGE,
-            ),
-        ),
-        host_mode=effective_host_mode,
+        kas_container_image=DEFAULT_CONTAINER_IMAGE,
+        host_mode=True,
         kas_yaml_override=kas_yaml.resolve() if kas_yaml is not None else None,
         dl_dir=user_config.dl_dir if user_config else None,
         sstate_dir=user_config.sstate_dir if user_config else None,
@@ -1493,6 +1455,5 @@ def resolve(request: ResolveRequest) -> BuildConfig:
         host_inotify_instances=int(_host("host_inotify_instances", 4096)),
         host_inotify_watches=int(_host("host_inotify_watches", 524288)),
         host_swappiness_max=int(_host("host_swappiness_max", 20)),
-        host_nofile_soft=int(_host("host_nofile_soft", 8192)),
         host_mem_min_gb=float(_host("host_mem_min_gb", 16.0)),
     )

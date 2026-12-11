@@ -189,23 +189,6 @@ def remote_env(build_dir_template: str | None, worktree_value: str, *, kas_arg: 
     return env
 
 
-def host_pairs_core_with_bitbake(remote_argv: list[str], env: dict[str, str]) -> bool:
-    """Whether the host build will run in host mode, the only mode that pairs oe-core with bitbake.
-
-    Applies the host's own precedence (``config.resolve``) to what dispatch
-    forwards: ``--container`` beats ``--host``, which beats ``BAKAR_CONTAINER``
-    (``1/true/yes/on`` truthy, any other non-blank value falsy), which beats
-    the host-mode default. A host whose own workspace or user config selects
-    the container is invisible here; the in-build check still catches it.
-    """
-    if "--container" in remote_argv:
-        return False
-    if "--host" in remote_argv:
-        return True
-    toggle = env.get("BAKAR_CONTAINER", "").strip()
-    return not toggle or toggle.lower() not in ("1", "true", "yes", "on")
-
-
 def _check_remote_capability(host: str, capability_key: str) -> bool:
     """Refuse a host whose bakar predates release-workspace dispatch, whatever ``--yes`` says.
 
@@ -454,7 +437,7 @@ def _deliver(
     workspace, checkout = request.workspace, request.checkout
     kas_yaml, kas_arg, local_args = request.kas_yaml, request.kas_arg, request.local_args
     release, invoking_cwd = request.release, request.invoking_cwd
-    worktree_root, build_dir_template, cap_mb = request.worktree_root, request.build_dir_template, request.cap_mb
+    worktree_root, cap_mb = request.worktree_root, request.cap_mb
     assume_yes = flags.assume_yes
     # Everything up to the preflight is local, so a request that cannot be
     # dispatched is refused before the host is contacted at all.
@@ -591,14 +574,7 @@ def _deliver(
                 f"[red]the shared-clone pin check on {host} did not complete:[/] {escape(repo_reuse.printable(exc))}"
             )
             return 1
-        states = repo_reuse.classify_facts(
-            entries,
-            facts,
-            pair_core_with_bitbake=host_pairs_core_with_bitbake(
-                remote_argv,
-                remote_env(build_dir_template, target.worktree_value, kas_arg=remote_kas, workspace=str(workspace)),
-            ),
-        )
+        states = repo_reuse.classify_facts(entries, facts, pair_core_with_bitbake=True)
         blocked = bool(repo_reuse.blocking(states))
         # A dry run still prints the table before it refuses, so the refusal waits for it.
         if blocked and not flags.dry_run:
