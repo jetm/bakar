@@ -24,11 +24,9 @@ if TYPE_CHECKING:
     from bakar.config import BuildConfig
 
 
-# Overlay materialization: the kas-container bind-mount only includes
-# ``KAS_WORK_DIR`` (= bsp_root) as ``/work``. Copying the overlay
-# under ``<bsp_root>/.bakar/overlays/`` puts it inside that mount so
-# the ``<user-yml>:<overlay>`` colon-joined arg resolves cleanly from
-# the container's perspective.
+# Overlay materialization: copying the overlay under
+# ``<bsp_root>/.bakar/overlays/`` puts it inside ``KAS_WORK_DIR`` so
+# the ``<user-yml>:<overlay>`` colon-joined arg resolves cleanly.
 _OVERLAY_DIR_RELPATH = Path(".bakar") / "overlays"
 
 # The bakar tuning overlays size build parallelism through a bitbake expression
@@ -139,48 +137,17 @@ def _append_local_conf_lines(text: str, lines: list[str]) -> str:
 
 
 def _inject_literal_sccache(cfg: BuildConfig, text: str) -> str:
-    """Append literal, exported ``SCCACHE_CONF``/``SCCACHE_DIR`` assignments to
-    the sccache overlay's ``local_conf_header``.
-
-    Container mode passes these to the in-container daemon as ``BAKAR_*`` env
-    vars and relies on kas's ``null``-env block to whitelist them through
-    ``BB_ENV_PASSTHROUGH_ADDITIONS`` - the same mechanism ``kas build`` silently
-    drops (see ``_inject_literal_parallelism``). When dropped, the daemon starts
-    config-less: local-only compilation, ``$HOME/.cache`` instead of ``/work``,
-    no scheduler. Baking the values straight into ``local.conf`` (exported, so
-    the daemon subprocess inherits them) makes them immune to env scrubbing.
-
-    The config is bind-mounted at its own host path (see ``_ccache_args``), so
-    that absolute path is valid inside the container too. Host mode takes a
-    different branch (:func:`_inject_host_sccache`): it exports the pre-started
-    daemon's unix socket so private-netns do_compile can reach it."""
+    """Append the literal, exported ``SCCACHE_SERVER_UDS`` assignment to the
+    sccache overlay's ``local_conf_header`` (:func:`_inject_host_sccache`): it
+    exports the pre-started daemon's unix socket so private-netns do_compile can
+    reach it."""
     if not cfg.use_sccache_dist:
         return text
-    if cfg.host_mode:
-        return _inject_host_sccache(text)
-    # Idempotency: match the actual exported assignment, not the string
-    # "SCCACHE_CONF" which also appears in this overlay's comments and in the
-    # BAKAR_SCCACHE_CONF env key (a substring check there would no-op the inject).
-    if re.search(r"^\s*export\s+SCCACHE_CONF\b", text, re.MULTILINE):
-        return text
-    sccache_conf = Path.home() / ".config" / "sccache" / "config"
-    if not sccache_conf.is_file():
-        return text
-    lines = []
-    # The scheduler URL also rides the dropped BAKAR_* env path, so bake it in
-    # too - both so the daemon knows the scheduler and so the dist guard (which
-    # keys on SCCACHE_DIST_SCHEDULER_URL) actually fires. localhost is the
-    # container itself, so rewrite to the host gateway as the passthrough does.
-    if cfg.sccache_scheduler_url:
-        url = cfg.sccache_scheduler_url.replace("localhost", "host.docker.internal")
-        lines.append(f'export SCCACHE_DIST_SCHEDULER_URL = "{url}"')
-    lines.append(f'export SCCACHE_CONF = "{sccache_conf}"')
-    lines.append('export SCCACHE_DIR = "/work/.sccache-cache"')
-    return _append_local_conf_lines(text, lines)
+    return _inject_host_sccache(text)
 
 
 def _inject_host_sccache(text: str) -> str:
-    """Bake the pre-started daemon's unix socket into the host-mode sccache overlay.
+    """Bake the pre-started daemon's unix socket into the sccache overlay.
 
     bitbake runs each task in a private network namespace (loopback down for
     tasks without a [network] grant), so a TCP ``127.0.0.1:4226`` daemon is
@@ -194,8 +161,8 @@ def _inject_host_sccache(text: str) -> str:
     [network] grant and do_configure without one) can connect to the pre-started
     daemon over it. The daemon - started by ``ensure_running`` in the host netns
     with the real config - does the dist dispatch. Bake an exported
-    ``SCCACHE_SERVER_UDS`` into ``local.conf`` (like the container-mode literals
-    above) so it survives kas's ``clean_environment`` scrub. The path matches
+    ``SCCACHE_SERVER_UDS`` into ``local.conf`` so it survives kas's
+    ``clean_environment`` scrub. The path matches
     :func:`sccache_server.default_uds_path`, which ``ensure_running`` binds.
 
     A global export routes do_configure's conftests through the daemon too (they
@@ -210,23 +177,17 @@ def _inject_host_sccache(text: str) -> str:
 
 
 def _inject_literal_ccache(cfg: BuildConfig, text: str) -> str:
-    """Set ``CCACHE_DIR`` to the per-mode cache path.
+    """Set ``CCACHE_DIR`` to the absolute host cache path.
 
-    The overlay carries a neutral, host-canonical default (``${TOPDIR}/ccache``)
-    that never names a container path; this rewrites it to the absolute host
-    cache dir in host mode (the default), or to the kas-container bind-mount
-    target (``/work/ccache``) when the container path is opted in. The rewrite
-    runs in both modes so the host default stays free of any ``/work`` reference
-    and the container value is constructed here rather than hardcoded in the
-    overlay - container mode bind-mounts ``cfg.effective_ccache_dir`` to
-    ``/work/ccache`` (see ``_ccache_args``), the in-container path written here.
+    The overlay carries a neutral, host-canonical default (``${TOPDIR}/ccache``);
+    this rewrites it to ``cfg.effective_ccache_dir``.
 
     Only the ``CCACHE_DIR`` line is touched - ``CCACHE_MAXSIZE``, the
     ``export CCACHE_MAXSIZE``, ``INHERIT += "ccache"``, and the nodejs disable
     are left alone. The original indentation is preserved. Kept pure (no
-    filesystem side effects) so dry-run rendering is safe; the host-mode dir is
+    filesystem side effects) so dry-run rendering is safe; the host dir is
     created by the caller (``materialize_overlay``)."""
-    target = str(cfg.effective_ccache_dir) if cfg.host_mode else "/work/ccache"
+    target = str(cfg.effective_ccache_dir)
     return re.sub(
         r'^(?P<indent>[ \t]*)CCACHE_DIR\s*=\s*"[^"]*"',
         lambda m: f'{m.group("indent")}CCACHE_DIR = "{target}"',
@@ -236,9 +197,8 @@ def _inject_literal_ccache(cfg: BuildConfig, text: str) -> str:
     )
 
 
-# The per-build link-timing log the mold overlay's wrappers append to. It must
-# live under the kas bind mount (only KAS_WORK_DIR = <base> is mounted /work in
-# container mode), so the path is delivered as an exported literal baked into the
+# The per-build link-timing log the mold overlay's wrappers append to. The path
+# is delivered as an exported literal baked into the
 # overlay - kas scrubs env passthrough, so a BAKAR_MOLD_LINKLOG env var would
 # reach the daemon empty (see _inject_literal_sccache for the same problem).
 _MOLD_LINKLOG_NAME = "mold-linklog.jsonl"
@@ -250,11 +210,9 @@ def _inject_literal_mold(cfg: BuildConfig, text: str) -> str:
 
     Three literals are appended to the mold overlay's ``local_conf_header`` block:
 
-    * ``export BAKAR_MOLD_LINKLOG`` - the per-build link-timing log. Mirrors
-      :func:`_inject_literal_ccache`'s host/container dual path: the log lands
-      under KAS_WORK_DIR (``cfg.workspace`` for meta-avocado, else
-      ``cfg.bsp_root``) so it is inside the ``/work`` bind mount, written as the
-      absolute host path in host mode and as ``/work/<name>`` in container mode.
+    * ``export BAKAR_MOLD_LINKLOG`` - the per-build link-timing log. The log
+      lands under KAS_WORK_DIR (``cfg.workspace`` for meta-avocado, else
+      ``cfg.bsp_root``), written as an absolute host path.
     * ``MOLD_MODE`` - emitted only when ``cfg.mold_mode`` is not ``list``. The
       bbclass carries ``MOLD_MODE ??= "list"``, so list is already the default
       and needs no line; ``baseline`` (the symmetric bfd measurement arm) and
@@ -275,7 +233,7 @@ def _inject_literal_mold(cfg: BuildConfig, text: str) -> str:
         lines.append(f'MOLD_EXCLUDED_PN:append = " {cfg.mold_extra_excluded_pn}"')
     if not re.search(r"^\s*export\s+BAKAR_MOLD_LINKLOG\b", text, re.MULTILINE):
         base = cfg.kas_work_dir
-        log_path = str(base / _MOLD_LINKLOG_NAME) if cfg.host_mode else f"/work/{_MOLD_LINKLOG_NAME}"
+        log_path = str(base / _MOLD_LINKLOG_NAME)
         lines.append(f'export BAKAR_MOLD_LINKLOG = "{log_path}"')
     return _append_local_conf_lines(text, lines)
 
@@ -298,7 +256,7 @@ def _inject_rm_work(cfg: BuildConfig, text: str) -> str:
     Default (rm_work False) keeps the base overlay's ``INHERIT:remove`` /
     ``USER_CLASSES:remove = "rm_work"`` lines so rm_work stays off while bakar is
     in use. When the user opts rm_work back on ([build] rm_work / BAKAR_RM_WORK /
-    .bakar.toml), strip the block so the container's default rm_work stands."""
+    .bakar.toml), strip the block so the default rm_work stands."""
     if not cfg.rm_work:
         return text
     return _RM_WORK_BLOCK_RE.sub("", text)
@@ -308,7 +266,7 @@ def materialize_overlay(cfg: BuildConfig, overlay_source: Path) -> Path:
     """Copy ``overlay_source`` into ``<bsp_root>/.bakar/overlays/``.
 
     Returns the path *relative to* ``cfg.bsp_root`` so callers can
-    pass it straight into the ``kas-container build <user>:<overlay>``
+    pass it straight into the ``kas build <user>:<overlay>``
     colon-joined argument.
 
     Always overwrites the destination so the overlay content tracks
@@ -319,9 +277,7 @@ def materialize_overlay(cfg: BuildConfig, overlay_source: Path) -> Path:
     install) tripped ``All concatenated config files must belong to
     the same repository or all must be outside of versioning control``.
     Copying drops a real file into the user's tree, putting both
-    configs in the same repo (or outside any repo) and sidesteps the
-    bind-mount issue where a symlink target outside ``KAS_WORK_DIR``
-    dangles inside the kas-container view.
+    configs in the same repo (or outside any repo).
     """
     overlay_dir = cfg.bsp_root / _OVERLAY_DIR_RELPATH
     overlay_dir.mkdir(parents=True, exist_ok=True)
@@ -339,11 +295,9 @@ def materialize_overlay(cfg: BuildConfig, overlay_source: Path) -> Path:
             injected = _inject_literal_sccache(cfg, injected)
         if overlay_source.name == "bakar-tuning-ccache.yml":
             injected = _inject_literal_ccache(cfg, injected)
-            # Host mode has no /work/ccache bind mount; ensure the rewritten host
-            # cache dir exists so ccache can write. Real-build-only path - the
-            # injector stays pure for dry-run rendering.
-            if cfg.host_mode:
-                cfg.effective_ccache_dir.mkdir(parents=True, exist_ok=True)
+            # Ensure the rewritten host cache dir exists so ccache can write.
+            # Real-build-only path - the injector stays pure for dry-run rendering.
+            cfg.effective_ccache_dir.mkdir(parents=True, exist_ok=True)
         if overlay_source.name == "bakar-tuning-mold.yml":
             injected = _inject_literal_mold(cfg, injected)
         if injected != original:
@@ -354,8 +308,7 @@ def materialize_overlay(cfg: BuildConfig, overlay_source: Path) -> Path:
 # The bakar-provided layers (e.g. classes/sccache.bbclass) are materialized
 # next to the overlays under ``.bakar/`` so kas can add them via each tuning
 # overlay's ``repos:`` entry. The relative repos path ``.bakar/<name>`` resolves
-# against ``KAS_WORK_DIR`` in both host mode (build CWD) and container mode
-# (``/work``), mirroring :func:`materialize_overlay`.
+# against ``KAS_WORK_DIR`` (the build CWD), mirroring :func:`materialize_overlay`.
 _SCCACHE_LAYER_NAME = "meta-bakar-sccache"
 _HOST_LAYER_NAME = "meta-bakar-host"
 _CACHE_CLASSIFY_LAYER_NAME = "meta-bakar-cache-classify"

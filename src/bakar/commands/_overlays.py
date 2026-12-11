@@ -135,8 +135,8 @@ def _hub_mount_extra_overlays(cfg: BuildConfig) -> list[Path]:
         return []
     from bakar.steps import hub_mount
 
-    ready = hub_mount.ready_dirs(cfg.dl_mirror_paths, host_mode=cfg.host_mode)
-    for status in hub_mount.dropped_dirs(cfg.dl_mirror_paths, host_mode=cfg.host_mode):
+    ready = hub_mount.ready_dirs(cfg.dl_mirror_paths, host_mode=True)
+    for status in hub_mount.dropped_dirs(cfg.dl_mirror_paths, host_mode=True):
         if status.path in _HUB_MOUNT_WARNED:
             continue
         _HUB_MOUNT_WARNED.add(status.path)
@@ -172,19 +172,16 @@ def _uninative_extra_overlays(cfg: BuildConfig) -> list[Path]:
     rolling distro) can never silently disable uninative and change sstate
     signatures mid-stream.
 
-    Four conditions, all required:
+    Three conditions, all required:
 
     - ``cfg.uninative`` - explicit opt-in. Without it the selection would depend
       on which packages happen to be installed on the build host, so the same
       config would produce different sstate signatures on two machines. Enabling
       uninative sets NATIVELSBSTRING to "universal", so it must be a decision.
-    - ``cfg.host_mode`` - the fragment's UNINATIVE_URL is a ``file://`` URL
-      under /usr/share, which does not exist inside the kas-container image;
-      requiring it in container mode would fail at parse time.
     - Arch-family host - the only distro the providing package targets.
     - Fragment present - the package is actually installed.
     """
-    if not (cfg.uninative and cfg.host_mode and _host_is_arch_like() and _UNINATIVE_FRAGMENT.is_file()):
+    if not (cfg.uninative and _host_is_arch_like() and _UNINATIVE_FRAGMENT.is_file()):
         return []
     return _conditional_overlay(True, "bakar-tuning-uninative.yml")
 
@@ -209,18 +206,16 @@ def _arch_probe_extra_overlays(cfg: BuildConfig) -> list[Path]:
     these probe leaks into build failures, so the containment belongs on the
     same switch.
 
-    Three conditions, all required:
+    Two conditions, all required:
 
     - ``cfg.uninative`` - without it native binaries keep the host loader,
       which finds the leaked library and builds fine. Gating here also keeps
       the tuning stack independent of the machine running the build, so the
       same config cannot yield different sstate signatures on two hosts.
-    - ``cfg.host_mode`` - container builds run on a clean image, so no host
-      header can leak into a probe in the first place.
     - Arch-family host - a Debian-family host does not ship the headers, so
       applying this would change task signatures for no benefit.
     """
-    gate = cfg.uninative and cfg.host_mode and _host_is_arch_like()
+    gate = cfg.uninative and _host_is_arch_like()
     return _conditional_overlay(gate, "bakar-tuning-arch-probes.yml")
 
 
@@ -240,14 +235,13 @@ def _ccache_extra_overlays(cfg: BuildConfig) -> list[Path]:
 
 
 def _host_extra_overlays(cfg: BuildConfig) -> list[Path]:
-    """Return the host-mode isolation overlay path when building in host mode.
+    """Return the host isolation overlay path.
 
     Adds the meta-bakar-host layer (rpm bbappend disabling rpm transaction
     plugins) so rpm-native does not dlopen the build host's ABI-incompatible
-    /usr/lib/rpm-plugins during do_rootfs. Container builds run on a clean image
-    with no host rpm, so this is gated on ``cfg.host_mode``.
+    /usr/lib/rpm-plugins during do_rootfs.
     """
-    return _conditional_overlay(cfg.host_mode, "bakar-tuning-host.yml")
+    return _conditional_overlay(True, "bakar-tuning-host.yml")
 
 
 def _tuning_extra_overlays(cfg: BuildConfig) -> list[Path]:
