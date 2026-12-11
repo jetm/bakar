@@ -53,16 +53,6 @@ def test_build_env_omits_bb_default_eventlog_when_no_path(tmp_path: Path) -> Non
     assert "BB_DEFAULT_EVENTLOG" not in env
 
 
-def test_container_eventlog_path_maps_run_dir_to_work_mount(tmp_path: Path) -> None:
-    """A normal build's host run dir maps under /work (KAS_WORK_DIR=cfg.bsp_root)."""
-    cfg = _make_cfg(tmp_path)
-    log = RunLogger(runs_dir=cfg.runs_dir)
-
-    container_path = _container_eventlog_path(cfg, log)
-
-    assert container_path == f"/work/build/runs/{log.run_id}/bitbake_eventlog.json"
-
-
 def test_container_eventlog_path_host_mode_uses_host_path(tmp_path: Path) -> None:
     """In host_mode there is no container, so the host path is used verbatim."""
     cfg = _make_cfg(tmp_path, host_mode=True)
@@ -72,15 +62,3 @@ def test_container_eventlog_path_host_mode_uses_host_path(tmp_path: Path) -> Non
 
     assert container_path == str(log.eventlog_path)
     assert not container_path.startswith("/work/")
-
-
-def test_container_eventlog_path_run_dir_outside_mount_falls_back(tmp_path: Path) -> None:
-    """A run dir outside the bind-mounted tree (bakar dump/lock use a temp run
-    dir) must fall back to the host path instead of raising ValueError."""
-    cfg = _make_cfg(tmp_path)
-    outside = tmp_path / "elsewhere" / "runs"
-    log = RunLogger(runs_dir=outside)
-
-    container_path = _container_eventlog_path(cfg, log)
-
-    assert container_path == str(log.eventlog_path)

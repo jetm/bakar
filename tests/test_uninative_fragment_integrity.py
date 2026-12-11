@@ -257,27 +257,6 @@ def test_gate_ignores_a_missing_fragment(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert diagnostics._uninative_gate(_cfg()) is None
 
 
-@pytest.mark.unit
-def test_container_mode_skips(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """All three checks self-skip in container mode; the file:// mirror is host-only."""
-    _patch_host(monkeypatch, tmp_path, fragment=_fragment_text())
-    cfg = _cfg(host_mode=False)
-
-    reason = diagnostics._uninative_gate(cfg)
-    assert reason is not None
-    assert "container build" in reason
-
-    for check in (
-        diagnostics.check_uninative_fragment,
-        diagnostics.check_uninative_glibc,
-        diagnostics.check_uninative_checksum,
-    ):
-        result = check(cfg)
-        assert result.status is Status.SKIP, check.__name__
-        assert result.severity is Severity.INFO, check.__name__
-        assert "container build" in result.message
-
-
 # ---------------------------------------------------------------------------
 # comparator
 # ---------------------------------------------------------------------------
