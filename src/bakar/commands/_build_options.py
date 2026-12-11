@@ -89,9 +89,7 @@ SkipSyncOption = Annotated[
     bool, typer.Option("--skip-sync", help="Skip sync (repo init+sync for NXP, oe-layertool for TI)")
 ]
 
-DryRunOption = Annotated[
-    bool, typer.Option("--dry-run", "-n", help="Regenerate YAML and exit before invoking kas/kas-container build")
-]
+DryRunOption = Annotated[bool, typer.Option("--dry-run", "-n", help="Regenerate YAML and exit before invoking kas")]
 
 KeepGoingOption = Annotated[
     bool,

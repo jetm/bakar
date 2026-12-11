@@ -6,7 +6,7 @@ kas_yaml | argument | aliases= | required=False | flag=False | default=None | he
 --manifest,-f | option | aliases= | required=False | flag=False | default=None | help=manifest filename (NXP imx-*.xml or TI processor-sdk-*-config_var<N>.txt)
 --branch,-b | option | aliases= | required=False | flag=False | default=None | help=branch override; inferred from manifest filename when omitted
 --skip-sync | option | aliases= | required=False | flag=True | default=False | help=Skip sync (repo init+sync for NXP, oe-layertool for TI)
---dry-run,-n | option | aliases= | required=False | flag=True | default=False | help=Regenerate YAML and exit before invoking kas/kas-container build
+--dry-run,-n | option | aliases= | required=False | flag=True | default=False | help=Regenerate YAML and exit before invoking kas
 --keep-going,-k | option | aliases= | required=False | flag=True | default=False | help=Pass -k to bitbake: continue building other targets when one fails
 --clean | option | aliases= | required=False | flag=True | default=False | help=Remove <bsp>/build/ before running the pipeline (forces a from-scratch build).
 --workspace,-w | option | aliases= | required=False | flag=False | default=None | help=Workspace root; auto-detected if omitted
