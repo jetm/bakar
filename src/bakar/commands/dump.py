@@ -104,6 +104,6 @@ def dump(
                 step_kas.KasSubcommand(subcommand="dump", extra_args=[], capture_to=output),
             )
         except FileNotFoundError:
-            console.print("[red]kas not found[/]; pass --host to use plain kas, or install kas-container")
+            console.print("[red]kas not found[/]; install kas and put it on PATH")
             raise typer.Exit(code=2) from None
     raise typer.Exit(code=rc)

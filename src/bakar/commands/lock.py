@@ -52,8 +52,7 @@ def lock(
 
     NXP manifest workspaces wrap ``repo manifest -r`` to write a SHA-pinned
     manifest XML (to ``--output`` when given, else ``<bsp_root>/pinned-manifest.xml``).
-    BYO and bbsetup/TI workspaces wrap ``kas lock`` (``kas-container lock``
-    outside host mode) to produce a ``kas-project.lock.yml`` lockfile.
+    BYO and bbsetup/TI workspaces wrap ``kas lock`` to produce a ``kas-project.lock.yml`` lockfile.
     """
     family, bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
     ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)
@@ -90,6 +89,6 @@ def lock(
                 step_kas.KasSubcommand(subcommand="lock", extra_args=[]),
             )
         except FileNotFoundError:
-            console.print("[red]kas not found[/]; pass --host to use plain kas, or install kas-container")
+            console.print("[red]kas not found[/]; install kas and put it on PATH")
             raise typer.Exit(code=2) from None
     raise typer.Exit(code=rc)

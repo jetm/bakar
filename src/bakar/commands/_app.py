@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from bakar.user_config import UserConfig
 
 app = typer.Typer(
-    help="BSP orchestrator (NXP i.MX + TI Sitara built-in).",
+    help="BSP build orchestrator for NXP, TI, Qualcomm, bitbake-setup and kas YAML workspaces.",
     no_args_is_help=True,
     add_completion=True,
     pretty_exceptions_enable=False,
@@ -205,7 +205,7 @@ def _main(
         typer.Option(
             "--no-scope",
             help="Run the build directly instead of inside a transient systemd scope "
-            "(disables session-survival and the cgroup memory ceiling).",
+            "(disables session-survival, and the cgroup memory ceiling when one is configured; it is off by default).",
         ),
     ] = False,
     sccache_dist: Annotated[
