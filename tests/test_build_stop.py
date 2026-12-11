@@ -2,11 +2,11 @@
 
 Covers the pidfile round-trip, the procfs-cmdline liveness probe in
 ``is_build_running``, the mode-aware ``stop_build`` dispatch (host PGID
-SIGINT->grace->SIGTERM->SIGKILL escalation, container runtime stop, and the
+SIGINT->grace->SIGTERM->SIGKILL escalation, and the
 legacy/untargetable run that signals nothing), and the unclean-stop scan in
 ``check_unclean_stop``. Every test is hermetic: no signals reach real
-processes, ``time.sleep`` is monkeypatched to a no-op, and ``os.killpg``,
-``_container_id``, and ``_stop_container`` are recorded rather than executed.
+processes, ``time.sleep`` is monkeypatched to a no-op, and
+``os.killpg`` is recorded rather than executed.
 """
 
 from __future__ import annotations
@@ -23,8 +23,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from rich.console import Console
 
-from bakar import build_stop, observability, proc_tree, report, run_discovery, stop_container, triage
-from bakar.commands import stop as stop_cmd
+from bakar import build_stop, observability, proc_tree, report, triage
 from bakar.commands import triage as commands_triage
 from tests.conftest import make_build_config
 
@@ -620,71 +619,22 @@ def test_escalate_host_does_not_signal_a_stale_recycled_bitbake_server_pid(
 # --- mode-aware stop_build branching ---------------------------------------
 
 
-def test_stop_build_container_mode_stops_container_not_pgid(
+def test_stop_build_host_mode_signals_pgid(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A container record resolves+stops the container and never touches the PGID."""
-    run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(
-        run_dir,
-        pgid=4242,
-        mode="container",
-        runtime="docker",
-        container_label="bakar.run_id=20260618-120000",
-    )
-
-    stop_calls: list[tuple[str, str]] = []
-
-    # _container_id_status is called twice: once to discover the container to
-    # stop, and once by the post-stop verify. Resolve on discovery, then
-    # report the container gone so verify passes (mirroring the real
-    # docker rm -f).
-    container_ids = iter([(build_stop._ALIVE, "cafef00d"), (build_stop._DEAD, None)])
-    monkeypatch.setattr(
-        stop_container, "_container_id_status", lambda _rt, _label: next(container_ids, (build_stop._DEAD, None))
-    )
-    monkeypatch.setattr(
-        build_stop,
-        "_stop_container",
-        lambda runtime, cid, _plan: stop_calls.append((runtime, cid)),
-    )
-    monkeypatch.setattr(build_stop.shutil, "which", lambda _name: "/usr/bin/docker")
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
-    calls = _record_killpg(monkeypatch)
-
-    assert build_stop.stop_build(tmp_path) is True
-
-    assert stop_calls == [("docker", "cafef00d")]
-    assert calls == []
-    assert not (run_dir / "build.pid").exists()
-    assert not (run_dir / "build.meta.json").exists()
-
-
-def test_stop_build_host_mode_signals_pgid_not_container(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A host record signals the PGID with SIGINT and never stops a container."""
+    """A host record signals the PGID with SIGINT."""
     run_dir = _make_run_dir(tmp_path)
     build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
 
-    stop_calls: list[tuple[str, str]] = []
-
     monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
-    monkeypatch.setattr(
-        build_stop,
-        "_stop_container",
-        lambda runtime, cid, _plan: stop_calls.append((runtime, cid)),
-    )
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
 
     assert build_stop.stop_build(tmp_path) is True
 
     assert calls == [(4242, signal.SIGINT)]
-    assert stop_calls == []
     assert not (run_dir / "build.pid").exists()
     assert not (run_dir / "build.meta.json").exists()
 
@@ -703,185 +653,15 @@ def test_stop_build_legacy_run_targets_nothing(
     run_dir = _make_run_dir(tmp_path)
     build_stop.write_pid(run_dir, 4242)  # legacy: no build.meta.json
 
-    stop_calls: list[tuple[str, str]] = []
-
-    monkeypatch.setattr(
-        build_stop,
-        "_stop_container",
-        lambda runtime, cid, _plan: stop_calls.append((runtime, cid)),
-    )
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
 
     assert build_stop.stop_build(tmp_path) is False
 
     assert calls == []
-    assert stop_calls == []
     assert "stopped" not in capsys.readouterr().out
     assert not (run_dir / "build.pid").exists()
     assert not (run_dir / "build.meta.json").exists()
-
-
-def test_stop_build_container_id_unresolved_is_idempotent_success(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A container label resolving to no live container is a clean-tree success.
-
-    The build already finished (or was killed) so there is nothing to stop;
-    ``stop_build`` clears any stale lock/sock and returns True (exit 0) instead
-    of erroring, matching the host idempotent-clean-tree path.
-    """
-    run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(
-        run_dir,
-        pgid=4242,
-        mode="container",
-        runtime="docker",
-        container_label="bakar.run_id=20260618-120000",
-    )
-
-    stop_calls: list[tuple[str, str]] = []
-
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _rt, _label: (build_stop._DEAD, None))
-    monkeypatch.setattr(
-        build_stop,
-        "_stop_container",
-        lambda runtime, cid, _plan: stop_calls.append((runtime, cid)),
-    )
-    monkeypatch.setattr(build_stop.shutil, "which", lambda _name: "/usr/bin/docker")
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
-    calls = _record_killpg(monkeypatch)
-
-    assert build_stop.stop_build(tmp_path) is True
-
-    assert stop_calls == []
-    assert calls == []
-    assert not (run_dir / "build.pid").exists()
-    assert not (run_dir / "build.meta.json").exists()
-
-
-def test_stop_build_container_query_error_refuses_not_idempotent_success(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A runtime query error is not the same as a confirmed-dead container.
-
-    ``live_workspace_runs`` treats an unanswerable runtime query as "still
-    live" (fail conservative) rather than dropping the candidate. ``stop_run``
-    must not turn around and treat that same ambiguity as "confirmed dead":
-    collapsing an _ERROR into the idempotent clean-tree success path would
-    report a stop that never happened and delete the only tracking record of
-    a build that may still be running. The refusal itself must not delete the
-    launch record either - unlike the "run predates container tracking" and
-    "runtime not installed" refusals, this record still names a real runtime
-    and container_label worth preserving for a retry.
-    """
-    run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(
-        run_dir,
-        pgid=4242,
-        mode="container",
-        runtime="docker",
-        container_label="bakar.run_id=20260618-120000",
-    )
-
-    stop_calls: list[tuple[str, str]] = []
-
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _rt, _label: (build_stop._ERROR, None))
-    monkeypatch.setattr(
-        build_stop,
-        "_stop_container",
-        lambda runtime, cid, _plan: stop_calls.append((runtime, cid)),
-    )
-    monkeypatch.setattr(build_stop.shutil, "which", lambda _name: "/usr/bin/docker")
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
-    calls = _record_killpg(monkeypatch)
-
-    assert build_stop.stop_build(tmp_path) is False
-
-    assert stop_calls == []
-    assert calls == []
-    assert (run_dir / "build.pid").exists()
-    assert (run_dir / "build.meta.json").exists()
-
-
-def test_stop_build_container_lost_runtime_preserves_launch_record(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Losing contact with the runtime mid-stop must not delete the launch record.
-
-    ``_stop_container`` returning "lost_runtime" means the container's actual
-    state is unknown - it may still be running. Wiping the launch record here
-    would be the same data loss the pre-check _ERROR refusal exists to avoid.
-    """
-    run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(
-        run_dir,
-        pgid=4242,
-        mode="container",
-        runtime="docker",
-        container_label="bakar.run_id=20260618-120000",
-    )
-
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _rt, _label: (build_stop._ALIVE, "cafef00d"))
-    monkeypatch.setattr(build_stop, "_stop_container", lambda *_a, **_kw: "lost_runtime")
-    monkeypatch.setattr(build_stop.shutil, "which", lambda _name: "/usr/bin/docker")
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
-    calls = _record_killpg(monkeypatch)
-
-    assert build_stop.stop_build(tmp_path) is False
-
-    assert calls == []
-    assert (run_dir / "build.pid").exists()
-    assert (run_dir / "build.meta.json").exists()
-
-
-def test_stop_build_container_verify_survivor_preserves_launch_record(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A container that survives the stop ladder must not lose its launch record.
-
-    ``_verify_clean`` reporting "build container still running" after a stop
-    attempt means the container is still there (or its state could not be
-    confirmed); ``stop_run`` must report the incomplete stop without
-    destroying the record a later attempt needs to retarget it.
-    """
-    run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(
-        run_dir,
-        pgid=4242,
-        mode="container",
-        runtime="docker",
-        container_label="bakar.run_id=20260618-120000",
-    )
-
-    stop_calls: list[tuple[str, str]] = []
-    # First call resolves the container to stop; second call (post-stop
-    # verify, inside _verify_clean) reports it survived the ladder.
-    container_ids = iter([(build_stop._ALIVE, "cafef00d"), (build_stop._ALIVE, "cafef00d")])
-    monkeypatch.setattr(
-        stop_container,
-        "_container_id_status",
-        lambda _rt, _label: next(container_ids, (build_stop._ALIVE, "cafef00d")),
-    )
-    monkeypatch.setattr(
-        build_stop,
-        "_stop_container",
-        lambda runtime, cid, _plan: stop_calls.append((runtime, cid)),
-    )
-    monkeypatch.setattr(build_stop.shutil, "which", lambda _name: "/usr/bin/docker")
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
-    calls = _record_killpg(monkeypatch)
-
-    assert build_stop.stop_build(tmp_path) is False
-
-    assert stop_calls == [("docker", "cafef00d")]
-    assert calls == []
-    assert (run_dir / "build.pid").exists()
-    assert (run_dir / "build.meta.json").exists()
 
 
 # --- check_unclean_stop -----------------------------------------------------
@@ -1191,58 +971,6 @@ def test_graceful_wait_frozen_running_set_flips_to_spinner() -> None:
     assert "press Ctrl-C to force" in text  # a later poll degraded to the spinner
 
 
-def test_graceful_wait_runtime_death_cap_exits_lost_runtime() -> None:
-    """A bounded run of consecutive query errors ends the wait with lost_runtime."""
-    poll_count = {"n": 0}
-
-    def _always_error() -> str:
-        poll_count["n"] += 1
-        return build_stop._ERROR
-
-    escalate_calls: list[int] = []
-
-    status = build_stop._graceful_wait(
-        ctx=build_stop._WaitCtx(
-            liveness=_always_error,
-            escalate=lambda: escalate_calls.append(1),
-            target_desc="container abc",
-            run_dir=None,
-            console_out=Console(record=True, width=100),
-            error_cap=3,
-            sleep=lambda _s: None,
-            clock=_incrementing_clock(),
-            tasks_reader=lambda _rd: [],
-            install_signal=False,
-        )
-    )
-
-    assert status == "lost_runtime"
-    assert poll_count["n"] == 3  # gave up after exactly error_cap consecutive errors
-    assert escalate_calls == []
-
-
-def test_graceful_wait_single_transient_error_keeps_waiting() -> None:
-    """A single transient query error does not end the wait; the streak resets."""
-    liveness = _liveness_from([build_stop._ERROR, build_stop._ALIVE, build_stop._ERROR, build_stop._DEAD])
-
-    status = build_stop._graceful_wait(
-        ctx=build_stop._WaitCtx(
-            liveness=liveness,
-            escalate=lambda: None,
-            target_desc="container abc",
-            run_dir=None,
-            console_out=Console(record=True, width=100),
-            error_cap=3,
-            sleep=lambda _s: None,
-            clock=_incrementing_clock(),
-            tasks_reader=lambda _rd: [],
-            install_signal=False,
-        )
-    )
-
-    assert status == "drained"  # never reached 3 errors in a row
-
-
 def test_graceful_wait_keyboard_interrupt_runs_escalation() -> None:
     """A KeyboardInterrupt mid-wait (a Ctrl-C) fires the escalate ladder once."""
     escalate_calls: list[int] = []
@@ -1324,143 +1052,6 @@ def test_graceful_wait_grace_seconds_zero_stays_unbounded() -> None:
 
     assert status == "drained"
     assert escalate_calls == []
-
-
-# --- _WaitCtx value preservation at the _stop_container call site ----------
-
-
-def _capture_wait_ctx(monkeypatch: pytest.MonkeyPatch, status: str = "drained") -> list[build_stop._WaitCtx]:
-    """Stub ``_graceful_wait`` so the ctx its caller built can be inspected."""
-    captured: list[build_stop._WaitCtx] = []
-
-    def _fake_wait(*, ctx: build_stop._WaitCtx) -> str:
-        captured.append(ctx)
-        return status
-
-    monkeypatch.setattr(build_stop, "_graceful_wait", _fake_wait)
-    monkeypatch.setattr(stop_container, "_sigint_bitbake_in_container", lambda _rt, _cid: True)
-    return captured
-
-
-def test_stop_container_wait_ctx_carries_every_field_unchanged(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Every _WaitCtx field equals what ``_stop_container`` was called with.
-
-    Packing fourteen keyword-only parameters into a context is wrong in a way
-    the rest of this file cannot see: transpose two fields or drop one and the
-    stop still runs and every other test stays green, because nothing observes
-    the packed values. This captures the context and compares it field-by-field
-    against a call where no argument is the default.
-    """
-    import dataclasses
-
-    run_dir = _make_run_dir(tmp_path)
-    out = Console(record=True, width=100)
-    captured = _capture_wait_ctx(monkeypatch)
-
-    liveness_calls: list[tuple[str, str]] = []
-    escalate_calls: list[tuple[str, str, int]] = []
-
-    def _record_liveness(runtime: str, cid: str) -> str:
-        liveness_calls.append((runtime, cid))
-        return build_stop._ALIVE
-
-    monkeypatch.setattr(stop_container, "_container_liveness", _record_liveness)
-    monkeypatch.setattr(
-        stop_container,
-        "_escalate_container",
-        lambda rt, cid, secs: escalate_calls.append((rt, cid, secs)),
-    )
-
-    build_stop._stop_container(
-        "podman",
-        "cid123",
-        build_stop._ContainerStopPlan(
-            force=False,
-            term_secs=7,
-            run_dir=run_dir,
-            console_out=out,
-            grace_seconds=45,
-        ),
-    )
-
-    assert len(captured) == 1, f"expected one ctx, got {len(captured)}"
-    ctx = captured[0]
-
-    # The two callables are compared by what they do, not by identity.
-    assert ctx.liveness() == build_stop._ALIVE
-    assert liveness_calls == [("podman", "cid123")]
-    ctx.escalate()
-    assert escalate_calls == [("podman", "cid123", 7)]
-
-    expected = {
-        "target_desc": "container cid123",
-        "run_dir": run_dir,
-        "console_out": out,
-        "grace_seconds": 45,
-        # Fields _stop_container leaves alone must still hold their defaults;
-        # a transposition that overwrites one of these is caught here.
-        "error_cap": build_stop._RUNTIME_ERROR_CAP,
-        "sleep": build_stop.time.sleep,
-        "clock": build_stop.time.monotonic,
-        "tasks_reader": None,
-        "poll_interval": build_stop._STOP_POLL_SECONDS,
-        "stale_after": build_stop._STOP_STALE_SECONDS,
-        "hint_interval": build_stop._STOP_HINT_SECONDS,
-        "install_signal": True,
-    }
-    for field, want in expected.items():
-        assert getattr(ctx, field) == want, f"_WaitCtx.{field}: expected {want!r}, got {getattr(ctx, field)!r}"
-
-    # Guards against a field being added to the dataclass but left unasserted.
-    asserted = set(expected) | {"liveness", "escalate"}
-    assert {f.name for f in dataclasses.fields(ctx)} == asserted
-
-
-@pytest.mark.parametrize(
-    "case",
-    [("run_dir", "console_out"), ("console_out", "run_dir")],
-    ids=lambda c: c[0],
-)
-def test_stop_container_wait_ctx_sets_only_the_none_field_passed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    case: tuple[str, str],
-) -> None:
-    """One None-defaulting field at a time: it moves and its neighbour does not.
-
-    ``run_dir`` and ``console_out`` share the ``None`` default, so the
-    all-fields test above gives both a non-None value and a transposition
-    between them survives it. Passing exactly one per case makes the values
-    differ, which is what catches a swapped pair.
-    """
-    import dataclasses
-
-    field, neighbour = case
-    none_fields = [f.name for f in dataclasses.fields(build_stop._WaitCtx) if f.default is None]
-    assert field in none_fields, f"{field} is not a None-defaulting field of _WaitCtx"
-    assert neighbour in none_fields, f"{neighbour} is not a None-defaulting field of _WaitCtx"
-
-    values: dict[str, Any] = {
-        "run_dir": _make_run_dir(tmp_path),
-        "console_out": Console(record=True, width=100),
-    }
-    captured = _capture_wait_ctx(monkeypatch)
-
-    build_stop._stop_container(
-        "podman",
-        "cid123",
-        build_stop._ContainerStopPlan(force=False, term_secs=7, **{field: values[field]}),
-    )
-
-    assert len(captured) == 1, f"expected one ctx, got {len(captured)}"
-    ctx = captured[0]
-    assert getattr(ctx, field) is values[field], f"passing {field} should reach _WaitCtx.{field}"
-    assert getattr(ctx, neighbour) is None, (
-        f"passing only {field} left _WaitCtx.{neighbour} as {getattr(ctx, neighbour)!r}"
-    )
 
 
 # --- stop_running_proc regression (unchanged in-process semantics) ---------
@@ -1594,16 +1185,14 @@ def test_verify_clean_reports_all_remaining(
         lambda _td, _pgid, **_kw: proc_tree._ScopedProcs(cooker=frozenset({321}), all_pids=frozenset({321})),
     )
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: True)
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _rt, _label: (build_stop._ALIVE, "cid123"))
     monkeypatch.setattr(proc_tree, "_bitbake_server_pid_verified", lambda _pid, _topdir: True)
 
-    reasons = build_stop._verify_clean(run_dir, 4242, runtime="docker", container_label="bakar.run_id=X")
+    reasons = build_stop._verify_clean(run_dir, 4242)
 
     joined = " ".join(reasons)
     assert "cooker/worker still running (pids [321])" in joined
     assert "process group 4242 still alive" in joined
     assert "bitbake-server (from bitbake.lock) still alive" in joined
-    assert "build container still running" in joined
     assert "bitbake.lock still present" in joined
     assert "bitbake.sock still present" in joined
 
@@ -2220,89 +1809,6 @@ def test_verify_clean_no_cfg_unchanged(tmp_path: Path, monkeypatch: pytest.Monke
     reasons = build_stop._verify_clean(run_dir, None)
 
     assert any("bitbake-server" in r for r in reasons)
-
-
-# --- _host_wide_candidates: shared-topdir host/container mode filter -------
-
-
-def test_host_wide_candidates_excludes_container_mode_run_sharing_topdir(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    nfs_probe: Callable[[bool | None], None],
-) -> None:
-    """A container-mode run sharing a topdir's ``runs/`` with a host-mode run
-    must survive plain enumeration (proving the shared-topdir case is really
-    exercised) but be excluded from ``stop_cmd._host_wide_candidates()``'s
-    host-only filter.
-
-    Discovery is driven end-to-end rather than stubbed at the
-    ``_discover_host_cookers`` boundary: a fake PID/cmdline pair is fed
-    through that function's own injectable ``pids_reader``/``cmdline_reader``
-    parameters, so the topdir is found the same way a real ``/proc`` scan
-    would find it, without a real bitbake process anywhere. The container
-    leg's liveness is decided by monkeypatching
-    ``stop_container._container_id_status`` directly, so the assertion holds
-    whether or not a container runtime is installed on this host.
-    """
-    nfs_probe(False)
-
-    # One shared topdir: <workspace>/nxp/build, holding both a host-mode and
-    # a container-mode run under the same runs/ directory.
-    workspace = tmp_path
-    bsp_root = workspace / "nxp"
-    topdir = bsp_root / "build"
-    runs_dir = topdir / "runs"
-    host_run_dir = runs_dir / "20260618-120000-host"
-    container_run_dir = runs_dir / "20260618-130000-container"
-    host_run_dir.mkdir(parents=True)
-    container_run_dir.mkdir(parents=True)
-
-    build_stop.write_launch_record(host_run_dir, pgid=4242, mode="host")
-    build_stop.write_launch_record(
-        container_run_dir,
-        pgid=5252,
-        mode="container",
-        runtime="docker",
-        container_label="bakar.run_id=container-run",
-    )
-
-    # Drive real discovery via a fake PID whose cmdline names this build's
-    # bitbake.lock path - no real bitbake process, no real /proc scan.
-    fake_pid = 987654
-    lock_path = topdir / "bitbake.lock"
-    real_discover_host_cookers = proc_tree._discover_host_cookers
-
-    def _fake_discover_host_cookers() -> dict[Path, frozenset[int]]:
-        return real_discover_host_cookers(
-            pids_reader=lambda: [fake_pid],
-            cmdline_reader=lambda pid: f"bitbake-server decafbad 5 6 log {lock_path} 0" if pid == fake_pid else "",
-        )
-
-    monkeypatch.setattr(proc_tree, "_discover_host_cookers", _fake_discover_host_cookers)
-
-    # Host-mode leg is live; container-mode leg is reported alive by the
-    # monkeypatched runtime query, independent of any real container runtime.
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
-    monkeypatch.setattr(
-        stop_container,
-        "_container_id_status",
-        lambda _runtime, _label: (build_stop._ALIVE, "fake-cid"),
-    )
-
-    # First, prove enumeration itself is not mode-scoped: both runs show up
-    # in the unfiltered scan over this shared topdir's runs/ directory.
-    scan = run_discovery.enumerate_workspace_runs(runs_dir, user_config=None)
-    unfiltered_dirs = {c.run_dir for c in scan.candidates}
-    assert host_run_dir in unfiltered_dirs
-    assert container_run_dir in unfiltered_dirs
-
-    # Then, the stop command's host-wide filter must keep the host-mode run
-    # and drop the container-mode run, even though both are live.
-    candidates, _skipped = stop_cmd._host_wide_candidates()
-    filtered_dirs = {c.run_dir for c in candidates}
-
-    assert host_run_dir in filtered_dirs
-    assert container_run_dir not in filtered_dirs
 
 
 @pytest.mark.unit
