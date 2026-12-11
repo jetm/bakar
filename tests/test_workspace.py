@@ -233,14 +233,14 @@ def test_ensure_tools_reports_missing_binaries(fake_workspace: Path) -> None:
     """When ``shutil.which`` returns None for a tool, that tool is reported."""
     cfg = resolve(ResolveRequest(workspace=fake_workspace, bsp_family="nxp"))
 
-    # Map of "tool present?" -- repo and docker missing, the rest present.
+    # Map of "tool present?" -- repo missing, the rest present.
     def fake_which(name: str) -> str | None:
-        return None if name in {"repo", "docker"} else f"/usr/bin/{name}"
+        return None if name == "repo" else f"/usr/bin/{name}"
 
     with patch.object(workspace.shutil, "which", side_effect=fake_which):
         missing = ensure_tools(cfg)
 
-    assert set(missing) == {"repo", "docker"}
+    assert missing == ["repo"]
 
 
 def test_ensure_tools_ti_branch_requires_git(fake_workspace: Path) -> None:

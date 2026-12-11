@@ -62,14 +62,6 @@ def test_key_unset_skips_without_probing(monkeypatch: pytest.MonkeyPatch) -> Non
     assert calls == []
 
 
-def test_container_mode_skips_with_info(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = _probe(monkeypatch, {})
-    r = check_dl_mirror_paths_ready(_cfg(dl_mirror_paths="/a", host_mode=False))
-    assert r.status == Status.SKIP
-    assert r.severity == Severity.INFO
-    assert calls == []
-
-
 def test_row_registered() -> None:
     name = "dl-mirror-paths-ready"
     assert name in {n for _g, ns in diagnostics.CHECK_GROUPS for n in ns}

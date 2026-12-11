@@ -180,18 +180,6 @@ def test_env_dl_dir_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert _entries(cfg_dl) == set()
 
 
-def test_container_build_skips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = _ready(monkeypatch)
-    m = _mirror(tmp_path, "m", ["a"])
-    dl = _dl(tmp_path)
-    r = check_dl_mirror_links(_cfg(dl, [m], host_mode=False))
-    assert r.status == Status.SKIP
-    assert r.severity == Severity.INFO
-    assert "not used" in r.message
-    assert calls == []
-    assert _entries(dl) == set()
-
-
 def test_no_ready_directory_skips_naming_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     m = _mirror(tmp_path, "m", ["a"])
     _ready(monkeypatch, {str(m): "missing"})
@@ -263,7 +251,6 @@ def test_never_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cases: list[Callable[[], object]] = [
         lambda: _cfg(dl, None),
         lambda: _cfg(None, [m]),
-        lambda: _cfg(dl, [m], host_mode=False),
         lambda: _cfg(tmp_path / "absent", [m]),
         lambda: _cfg(dl, [m]),
     ]
