@@ -54,7 +54,6 @@ def _reachable_cluster() -> ClusterReport:
 def _running_daemon() -> BuildDaemonReport:
     return BuildDaemonReport(
         running=True,
-        container="abc123",
         cache_hits=10,
         cache_misses=4,
         distributed=4,
@@ -570,7 +569,6 @@ def test_json_once_includes_daemons(
 def _running_daemon_with_langs() -> BuildDaemonReport:
     return BuildDaemonReport(
         running=True,
-        container="abc123",
         cache_hits=152,
         cache_misses=50,
         distributed=40,

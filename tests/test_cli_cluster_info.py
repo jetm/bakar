@@ -201,7 +201,6 @@ def _daemon_with_langs():
 
     return BuildDaemonReport(
         running=True,
-        container=None,
         cache_hits=3104,
         cache_misses=34007,
         cache_hits_by_lang={"C/C++": 3104},

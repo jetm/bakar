@@ -2267,7 +2267,7 @@ def test_build_daemon_report_preserves_per_language_counts() -> None:
         "cache_hits": {"counts": {"Rust": 511, "Assembler": 837, "C/C++": 52186}},
         "cache_misses": {"counts": {"Assembler": 70, "C/C++": 4263}},
     }
-    report = _build_daemon_report_from_stats(stats, "abc123", "s3://bucket")
+    report = _build_daemon_report_from_stats(stats, "s3://bucket")
 
     assert report.cache_hits_by_lang == {"Rust": 511, "Assembler": 837, "C/C++": 52186}
     assert report.cache_misses_by_lang == {"Assembler": 70, "C/C++": 4263}
@@ -2279,7 +2279,7 @@ def test_build_daemon_report_scalars_equal_per_language_sums() -> None:
         "cache_hits": {"counts": {"Rust": 511, "Assembler": 837, "C/C++": 52186}},
         "cache_misses": {"counts": {"Assembler": 70, "C/C++": 4263}},
     }
-    report = _build_daemon_report_from_stats(stats, "abc123", None)
+    report = _build_daemon_report_from_stats(stats, None)
 
     assert report.cache_hits == 511 + 837 + 52186
     assert report.cache_misses == 70 + 4263
@@ -2288,7 +2288,7 @@ def test_build_daemon_report_scalars_equal_per_language_sums() -> None:
 def test_build_daemon_report_empty_counts_yield_empty_dicts_and_zero_totals() -> None:
     """Empty counts produce empty dicts and zero scalar totals without raising."""
     stats = {"cache_hits": {"counts": {}}, "cache_misses": {"counts": {}}}
-    report = _build_daemon_report_from_stats(stats, "abc123", None)
+    report = _build_daemon_report_from_stats(stats, None)
 
     assert report.cache_hits_by_lang == {}
     assert report.cache_misses_by_lang == {}
@@ -2296,14 +2296,13 @@ def test_build_daemon_report_empty_counts_yield_empty_dicts_and_zero_totals() ->
     assert report.cache_misses == 0
 
 
-def test_probe_build_daemon_falls_back_to_host_uds_when_no_container(
+def test_probe_build_daemon_queries_host_uds_daemon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No bakar.run_id container -> query the host UDS daemon and surface its stats.
+    """A responding host UDS daemon -> surface its stats.
 
-    Host-mode builds have no build container, so the docker path finds nothing;
-    the client daemon still answers on the host unix socket, so the probe must
-    fall back to it rather than reporting the daemon absent.
+    The client daemon answers on the host unix socket; the probe queries it
+    directly rather than reporting the daemon absent.
     """
     stats = {
         "cache_hits": {"counts": {"C/C++": 3104}},
@@ -2313,8 +2312,6 @@ def test_probe_build_daemon_falls_back_to_host_uds_when_no_container(
     }
 
     def fake_run(cmd, *a, **k):
-        if cmd[:2] == ["docker", "ps"]:
-            return _mock_run("")  # no build container
         if "--stats-format=json" in cmd:
             return _mock_run(json.dumps({"stats": stats}))
         return _mock_run("Cache location        /var/cache/sccache\n")
@@ -2325,19 +2322,16 @@ def test_probe_build_daemon_falls_back_to_host_uds_when_no_container(
     report = probe_build_daemon()
 
     assert report.running is True
-    assert report.container is None
     assert report.cache_misses_by_lang == {"Rust": 400, "C/C++": 33607}
     assert dict(report.per_node) == {"192.168.8.172:10501": 14404, "10.42.0.2:10501": 14505}
 
 
-def test_probe_build_daemon_no_container_no_host_daemon_returns_not_running(
+def test_probe_build_daemon_no_host_daemon_returns_not_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No container and no responding host UDS daemon -> running=False, never auto-starts one."""
+    """No responding host UDS daemon -> running=False, never auto-starts one."""
 
     def fake_run(cmd, *a, **k):
-        if cmd[:2] == ["docker", "ps"]:
-            return _mock_run("")
         raise AssertionError(f"must not query sccache when no host daemon answers: {cmd}")
 
     monkeypatch.setattr("bakar.diagnostics.subprocess.run", fake_run)

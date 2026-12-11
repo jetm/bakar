@@ -112,7 +112,6 @@ def test_daemon_doc_carries_per_language_dicts() -> None:
     """daemon_doc surfaces the report's per-language hit/miss dicts alongside per_node."""
     report = BuildDaemonReport(
         running=True,
-        container="abc123",
         cache_hits=52697,
         cache_misses=4333,
         distributed=4000,
