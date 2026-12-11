@@ -2393,6 +2393,24 @@ def test_dispatch_does_not_forward_a_local_detach_unit(
     assert "bakar-detach-20260101" not in script
 
 
+def test_dispatch_does_not_forward_removed_container_env(
+    fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BAKAR_" + "CONTAINER", "1")
+    monkeypatch.setenv("BAKAR_" + "HOST_MODE", "0")
+    monkeypatch.setenv("BAKAR_OTHER", "1")
+    fake_sp.popen_lines = []
+    rd.dispatch_remote_build(
+        HOST,
+        rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "--on", HOST]),
+        rd.DispatchFlags(sccache_dist=False, assume_yes=True),
+    )
+    script = fake_sp.last_proc.stdin.buffer  # ty: ignore[missing-union-attribute]
+    assert "BAKAR_OTHER=1" in script
+    assert "CONTAINER" not in script
+    assert "HOST_MODE" not in script
+
+
 def _detach_dispatch(fake_sp: FakeSubprocess, monkeypatch, statuses, hints=None):
     fake_sp.popen_lines = [
         "BAKAR_DISPATCH_START=20260716-120000\n",

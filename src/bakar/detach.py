@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from bakar import build_scope, detach_records
 from bakar.build_scope import escape_for_systemd_run
-from bakar.detach_records import REGISTRATION_ENV, SESSION_FORWARD_VARS, DetachUnavailable, UnitPaths
+from bakar.detach_records import REGISTRATION_ENV, REMOVED_ENV, SESSION_FORWARD_VARS, DetachUnavailable, UnitPaths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -90,7 +90,7 @@ def forwarded_env(environ: Mapping[str, str]) -> dict[str, str]:
     """
     out: dict[str, str] = {}
     for name, value in environ.items():
-        if name == REGISTRATION_ENV:
+        if name == REGISTRATION_ENV or name in REMOVED_ENV:
             continue
         if name.startswith(_FORWARDED_PREFIXES) or name in _FORWARDED_EXACT:
             out[name] = value

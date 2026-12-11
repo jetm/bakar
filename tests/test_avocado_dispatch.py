@@ -132,8 +132,6 @@ class Recorder:
         monkeypatch.setattr(layer_delivery, "snapshot_preview", preview)
         monkeypatch.setattr(layer_delivery, "snapshot_untracked_paths", untracked, raising=False)
         monkeypatch.delenv("BAKAR_REPO_POLICY", raising=False)
-        # Forwarded to the host, where it decides whether oe-core pairs with bitbake.
-        monkeypatch.delenv("BAKAR_CONTAINER", raising=False)
         monkeypatch.setattr(ad.subprocess, "run", run)
         monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", capture)
         monkeypatch.setattr(remote_dispatch, "_stream_remote_build", stream)
@@ -659,6 +657,15 @@ def test_remote_env_names_the_build_dir_with_the_worktree_filled_in() -> None:
     assert ad.remote_env(None, "feature-x", **kw)["BAKAR_WORKTREE_BUILD_DIR"] == "build-{stem}-feature-x"
     assert ad.remote_env("b-{stem}", "feature-x", **kw)["BAKAR_WORKTREE_BUILD_DIR"] == "b-{stem}"
     assert ad.remote_env("{worktree}/{stem}", "w1", **kw)["BAKAR_WORKTREE_BUILD_DIR"] == "w1/{stem}"
+
+
+def test_remote_env_does_not_forward_removed_container_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BAKAR_" + "CONTAINER", "1")
+    monkeypatch.setenv("BAKAR_" + "HOST_MODE", "0")
+    monkeypatch.setenv("BAKAR_OTHER", "1")
+    env = ad.remote_env(None, "feature-x", kas_arg="kas/machine/m.yml", workspace="/srv/ws/scarthgap")
+    assert env["BAKAR_OTHER"] == "1"
+    assert not {"BAKAR_" + "CONTAINER", "BAKAR_" + "HOST_MODE"} & env.keys()
 
 
 def test_remote_env_carries_the_dispatch_kas_and_workspace(monkeypatch: pytest.MonkeyPatch) -> None:

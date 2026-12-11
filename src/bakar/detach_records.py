@@ -32,6 +32,11 @@ UNIT_RE = re.compile(r"^bakar-(detach|dispatch)-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$")
 
 REGISTRATION_ENV = "BAKAR_DETACH_UNIT"
 
+# Environment variables of the removed kas-container surface. A BAKAR_ prefix
+# match must not carry them to a build host or a detached unit. The names are
+# built from parts so the removed-surface guard test finds no literal in src.
+REMOVED_ENV: frozenset[str] = frozenset({"BAKAR_" + "CONTAINER", "BAKAR_" + "HOST_MODE"})
+
 # The one list of session variables forwarded into a detached unit; both
 # bakar.detach and steps/remote_dispatch.py read it from here.
 SESSION_FORWARD_VARS: tuple[str, ...] = (

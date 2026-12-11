@@ -75,6 +75,11 @@ def test_strip_detach_drops_every_occurrence():
     assert detach.strip_detach(["build", "--detach", "k.yml", "--detach"]) == ["build", "k.yml"]
 
 
+def test_forwarded_env_drops_removed_container_env():
+    env = {"BAKAR_" + "CONTAINER": "1", "BAKAR_" + "HOST_MODE": "0", "BAKAR_X": "1"}
+    assert detach.forwarded_env(env) == {"BAKAR_X": "1"}
+
+
 def test_forwarded_env_allowlist():
     env = {
         "SSH_AUTH_SOCK": "/s",

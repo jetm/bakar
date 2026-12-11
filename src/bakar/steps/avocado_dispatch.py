@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Literal
 
 from rich.markup import escape
 
+from bakar.detach_records import REMOVED_ENV
 from bakar.gitutil import run_git
 from bakar.release_workspace import (
     DEFAULT_BUILD_DIR_TEMPLATE,
@@ -173,7 +174,11 @@ def remote_env(build_dir_template: str | None, worktree_value: str, *, kas_arg: 
     caller's environment, so the host run records where its kas file and
     workspace are.
     """
-    env = {k: v for k, v in os.environ.items() if k.startswith(("BAKAR_", "KAS_")) and k != "KAS_WORK_DIR"}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.startswith(("BAKAR_", "KAS_")) and k != "KAS_WORK_DIR" and k not in REMOVED_ENV
+    }
     env[REPO_POLICY_ENV] = REPO_POLICY_REUSE
     # Always sent: the remote's own config must not pick another directory than
     # the one the plan names and the remote run is scoped to.

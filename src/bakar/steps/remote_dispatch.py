@@ -1567,7 +1567,11 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
     # the remote run under a unit that is not the one being dispatched, and would
     # leak into the coupled `exec` fallback where no unit exists.
     env_vars = {
-        k: v for k, v in os.environ.items() if k.startswith(("BAKAR_", "KAS_")) and k != detach_records.REGISTRATION_ENV
+        k: v
+        for k, v in os.environ.items()
+        if k.startswith(("BAKAR_", "KAS_"))
+        and k != detach_records.REGISTRATION_ENV
+        and k not in detach_records.REMOVED_ENV
     }
     script = build_remote_script(
         RemoteScriptSpec(
