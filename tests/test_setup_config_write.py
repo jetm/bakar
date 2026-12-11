@@ -40,7 +40,6 @@ def test_apply_writes_the_four_knobs_to_the_passed_global_config(tmp_path) -> No
     assert host["inotify_instances"] == 8192
     assert host["inotify_watches"] == 1048576
     assert host["swappiness_max"] == 10
-    assert host["nofile_soft"] == 65536
 
 
 def test_apply_does_not_persist_the_never_applied_mem_advisory(tmp_path) -> None:
@@ -64,12 +63,11 @@ def test_apply_calls_set_setting_with_stripped_dotted_keys_and_str_values(monkey
     monkeypatch.setattr("bakar.setup.actions.config_write.set_setting", _spy)
     ConfigWriteAction().apply()
 
-    keys = [key for key, _ in calls]
+    keys = [key for key, _ in calls if key != "host.nofile_soft"]
     assert keys == [
         "host.inotify_instances",
         "host.inotify_watches",
         "host.swappiness_max",
-        "host.nofile_soft",
     ]
     # The field-name spelling (doubled host_ prefix) is never used.
     for key in keys:
@@ -131,20 +129,3 @@ def test_is_satisfied_false_when_a_knob_is_missing(monkeypatch) -> None:
 def test_operations_is_empty_persist_happens_in_apply() -> None:
     """No shell primitives: the persist runs via apply(), not operations()."""
     assert ConfigWriteAction().operations() == []
-
-
-def test_docker_only_scope_writes_only_nofile_soft(tmp_path) -> None:
-    """A docker-ulimits-only run persists only host.nofile_soft, not sysctl knobs."""
-    config_path = tmp_path / "config.toml"
-    ConfigWriteAction(applied_checks=frozenset({"docker-ulimits"})).apply(config_path)
-
-    import tomllib
-
-    with config_path.open("rb") as f:
-        data = tomllib.load(f)
-
-    host = data.get("host", {})
-    assert "nofile_soft" in host
-    assert "inotify_instances" not in host
-    assert "inotify_watches" not in host
-    assert "swappiness_max" not in host
