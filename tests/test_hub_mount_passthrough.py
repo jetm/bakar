@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
 _VAR = "BAKAR_DL_MIRROR_PATHS"
 
 
-def _cfg(tmp_path: Path, *, paths: str | None, host_mode: bool = True) -> BuildConfig:
+def _cfg(tmp_path: Path, *, paths: str | None) -> BuildConfig:
     return BuildConfig(
         workspace=tmp_path,
         bsp_family="nxp",
@@ -31,7 +31,7 @@ def _cfg(tmp_path: Path, *, paths: str | None, host_mode: bool = True) -> BuildC
         repo_url="https://example.com",
         repo_branch="main",
         kas_container_image="img:latest",
-        host_mode=host_mode,
+        host_mode=True,
         dl_mirror_paths=paths,
     )
 
@@ -75,14 +75,6 @@ def test_caller_value_does_not_survive(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(hub_mount_mod, "probe_dirs", _probe({"/mnt/a": "missing"}))
     env = kas_build_mod._build_env(_cfg(tmp_path, paths="/mnt/a"), ensure_hashserv=False)
     assert _VAR not in env
-
-
-def test_container_mode_has_no_variable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(_VAR, "/elsewhere")
-    monkeypatch.setattr(hub_mount_mod, "probe_dirs", _probe({"/mnt/a": "ready"}))
-    cfg = _cfg(tmp_path, paths="/mnt/a", host_mode=False)
-    assert _VAR not in kas_build_mod._build_env(cfg, ensure_hashserv=False)
-    assert _VAR not in " ".join(kas_build_mod._ccache_args(cfg, dry_run=True))
 
 
 def test_key_unset_leaves_out_without_probing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

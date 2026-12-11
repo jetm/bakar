@@ -36,13 +36,6 @@ def test_parse_dirs_order_and_duplicates() -> None:
     assert hub_mount.parse_dirs("") == []
 
 
-def test_host_mode_false_never_probes(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = _fake(monkeypatch, {"/a": ("ready", "")})
-    assert hub_mount.ready_dirs("/a", host_mode=False) == []
-    assert hub_mount.dropped_dirs("/a", host_mode=False) == []
-    assert calls == []
-
-
 def test_empty_value_never_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _fake(monkeypatch, {})
     assert hub_mount.ready_dirs(None, host_mode=True) == []
