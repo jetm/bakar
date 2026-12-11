@@ -2,7 +2,7 @@
 
 Mocks ``run_shell_capture`` so the loop logic, signature scanning,
 and ``summary.json`` aggregation can be exercised without a live
-kas-container. Each test injects a controlled stdout payload into
+kas. Each test injects a controlled stdout payload into
 the iteration log and checks the resulting summary structure.
 
 The negative-path tests inject documented fork-race symptoms (drawn
@@ -12,7 +12,6 @@ in either the signatures module or the scan glue would break here.
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
@@ -32,17 +31,15 @@ pytestmark = pytest.mark.unit
 
 
 def _cfg(workspace: Path, family: str = "nxp") -> BuildConfig:
-    """A container-mode cfg for the stress-parse command-shape tests.
+    """A host-mode cfg for the stress-parse command-shape tests.
 
     The host path injects BB_PYTHON3 and a generated ``host-mode.conf`` into
-    the bitbake invocation; the assertions below spell out the container
-    command exactly. ``test_host_mode_*`` covers the host spelling by
-    overriding this via ``dataclasses.replace``.
+    the bitbake invocation.
     """
     if family == "ti":
         return BuildConfig(
             workspace=workspace,
-            host_mode=False,
+            host_mode=True,
             bsp_family="ti",
             machine="am62x-var-som",
             distro="arago",
@@ -54,7 +51,7 @@ def _cfg(workspace: Path, family: str = "nxp") -> BuildConfig:
         )
     return BuildConfig(
         workspace=workspace,
-        host_mode=False,
+        host_mode=True,
         bsp_family="nxp",
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
@@ -176,8 +173,8 @@ def test_all_iterations_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert summary["failed"] == 0
     assert summary["failure_signatures"] == []
     assert len(calls) == 10
-    expected = "BB_ENV_PASSTHROUGH_ADDITIONS='PYTHONMALLOC' PYTHONMALLOC=malloc bitbake -p world"
-    assert all(c["command"] == expected for c in calls)
+    prefix = "BB_ENV_PASSTHROUGH_ADDITIONS='PYTHONMALLOC' PYTHONMALLOC=malloc BB_PYTHON3="
+    assert all(c["command"].startswith(prefix) and c["command"].endswith(" -p world") for c in calls)
 
 
 def test_one_iteration_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -261,10 +258,10 @@ def test_parse_threads_prepended_to_command(tmp_path: Path, monkeypatch: pytest.
             )
         )
 
-    assert (
-        calls[0]["command"] == "BB_ENV_PASSTHROUGH_ADDITIONS='PYTHONMALLOC' PYTHONMALLOC=malloc "
-        "BB_NUMBER_PARSE_THREADS=1 bitbake -p world"
-    )
+    command = calls[0]["command"]
+    assert command.startswith("BB_ENV_PASSTHROUGH_ADDITIONS='PYTHONMALLOC' PYTHONMALLOC=malloc BB_PYTHON3=")
+    assert " BB_NUMBER_PARSE_THREADS=1 bitbake -R " in command
+    assert command.endswith(" -p world")
 
 
 def test_custom_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -287,10 +284,9 @@ def test_custom_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             )
         )
 
-    assert (
-        calls[0]["command"] == "BB_ENV_PASSTHROUGH_ADDITIONS='PYTHONMALLOC' PYTHONMALLOC=malloc "
-        "bitbake -p core-image-minimal"
-    )
+    command = calls[0]["command"]
+    assert command.startswith("BB_ENV_PASSTHROUGH_ADDITIONS='PYTHONMALLOC' PYTHONMALLOC=malloc BB_PYTHON3=")
+    assert command.endswith(" -p core-image-minimal")
 
 
 def test_per_iteration_logs_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -393,7 +389,7 @@ def test_cache_cleared_between_iterations(tmp_path: Path, monkeypatch: pytest.Mo
 
     def fake_capture(ctx, command, capture):
         stdout_path, step = capture.stdout_path, capture.step
-        # Capture observed cache state at the moment kas-container would
+        # Capture observed cache state at the moment kas would
         # have run; the implementation must clear it BEFORE invoking
         # capture, not after.
         cleared_states.append((not cache_dir.is_dir(), not tmp_cache_dir.is_dir()))
@@ -604,13 +600,10 @@ def test_python_executable_propagates_to_command_and_summary(
 ) -> None:
     """--python <bin> sets BB_PYTHON3 inline on the command and records the path.
 
-    Host mode is required - the BB_PYTHON3 inlining only happens when
-    cfg.host_mode is True (kas-container builds set BB_PYTHON3 through
-    the in-container Python install instead). Validates both that the
-    command string carries the user-chosen interpreter and that
+    Validates both that the command string carries the user-chosen interpreter and that
     summary.json records it for the audit trail.
     """
-    cfg = dataclasses.replace(_cfg(tmp_path), host_mode=True)
+    cfg = _cfg(tmp_path)
     cfg.runs_dir.mkdir(parents=True, exist_ok=True)
     _patch_override_status(monkeypatch)
     _clear_fork_race_env(monkeypatch)
