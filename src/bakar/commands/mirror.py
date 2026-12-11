@@ -1,7 +1,7 @@
 """bakar mirror subcommand - host-side premirror tarball seeder.
 
 Turns an upstream git URL into a BitBake-compatible mirror tarball entirely
-host-side - no kas-container round-trip and no manifest/kas-YAML argument.
+host-side - no kas invocation and no manifest/kas-YAML argument.
 
 The pipeline is:
 
@@ -95,7 +95,7 @@ def mirror(
 
     Clones the repository bare-and-mirrored into a temporary directory, reads
     the last committer date, and packs a byte-stable tarball owned by ``oe:0``.
-    Runs entirely on the host; no kas-container is involved.
+    Runs entirely on the host; kas is not involved.
     """
     for tool in ("git", "tar"):
         if shutil.which(tool) is None:
