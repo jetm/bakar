@@ -179,13 +179,14 @@ def test_cli_machine_beats_user_config(tmp_path, monkeypatch):
 
 
 def test_workspace_container_image_does_not_disable_host(tmp_path, monkeypatch):
-    """A workspace-set kas_container_image no longer disables the host default."""
+    """A stale workspace kas_container_image warns as an unknown key and the build stays host."""
     monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
     (tmp_path / ".bakar.toml").write_text('[build]\nkas_container_image = "ws/kas-image:latest"\n')
 
-    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp"))
+    with pytest.warns(UserWarning, match="unknown key 'kas_container_image'"):
+        cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp"))
 
-    assert cfg.host_mode is True, "a workspace kas_container_image must not flip to container; opt in explicitly"
+    assert cfg.host_mode is True, "a stale workspace kas_container_image must not flip to container"
 
 
 def test_empty_env_container_image_treated_as_unset(tmp_path, monkeypatch):

@@ -35,14 +35,6 @@ def _workspace(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _with_image() -> UserConfig:
-    """A user config that configures a container image (no longer auto-detected)."""
-    return UserConfig(kas_container_image="some/image:latest")
-
-
-# --- Host is the structural default ---------------------------------------
-
-
 @pytest.mark.unit
 def test_unset_config_selects_host(tmp_path: Path) -> None:
     """No toggle anywhere selects host - the structural default, no config needed."""
@@ -57,50 +49,18 @@ def test_unset_config_selects_host(tmp_path: Path) -> None:
     assert cfg.host_mode is True
 
 
-@pytest.mark.unit
-def test_configured_image_alone_still_selects_host(tmp_path: Path) -> None:
-    """A configured KAS_CONTAINER_IMAGE no longer auto-selects the container.
-
-    Direct falsifier guard: the old auto-detect (image present -> container) is
-    gone, so an image without an explicit container opt-in must select host.
-    """
-    cfg = resolve(
-        ResolveRequest(
-            workspace=_workspace(tmp_path),
-            bsp_family="nxp",
-            user_config=_with_image(),
-            workspace_config=WorkspaceConfig(),
-        )
-    )
-    assert cfg.host_mode is True
-
-
-@pytest.mark.unit
-def test_host_mode_toggle_is_noop_alias(tmp_path: Path) -> None:
-    """The retained host_mode toggle only ever forces host; False does NOT mean container."""
-    cfg = resolve(
-        ResolveRequest(
-            workspace=_workspace(tmp_path),
-            bsp_family="nxp",
-            user_config=UserConfig(host_mode=False),
-            workspace_config=WorkspaceConfig(host_mode=False),
-        )
-    )
-    assert cfg.host_mode is True
-
-
 # --- Workspace .bakar.toml parsing -----------------------------------------
 
 
 @pytest.mark.unit
-def test_workspace_toml_still_parses_host_mode_key(tmp_path: Path) -> None:
-    """The retained [build] host_mode key still parses (back-compat, no error)."""
+def test_workspace_toml_stale_host_mode_key_warns(tmp_path: Path) -> None:
+    """A stale [build] host_mode key warns as unknown (no error) and the build stays host."""
     from bakar.workspace_config import load_workspace_config
 
     (tmp_path / "nxp").mkdir(parents=True, exist_ok=True)
     (tmp_path / ".bakar.toml").write_text("[build]\nhost_mode = true\n", encoding="utf-8")
-    wc = load_workspace_config(tmp_path)
-    assert wc.host_mode is True
+    with pytest.warns(UserWarning, match="unknown key 'host_mode'"):
+        wc = load_workspace_config(tmp_path)
 
     cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family="nxp", user_config=UserConfig(), workspace_config=wc))
     assert cfg.host_mode is True
