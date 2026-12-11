@@ -1,9 +1,8 @@
 """Workspace-wide run discovery.
 
 Finds the build runs under a workspace and decides which are live. It imports
-``bakar.build_stop`` and ``bakar.stop_container`` as modules, never by
-from-import, so that patches of the stop module's names keep intercepting
-discovery at call time.
+``bakar.build_stop`` as a module, never by from-import, so that patches of the
+stop module's names keep intercepting discovery at call time.
 
 ``bakar stop`` (and ``bakar ps``) needs to see every family root in a
 workspace, not just the one CLI args happened to resolve. This module defines
@@ -20,7 +19,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from bakar import build_stop, stop_container
+from bakar import build_stop
 from bakar.config import ResolveRequest, resolve
 
 if TYPE_CHECKING:
@@ -28,7 +27,6 @@ if TYPE_CHECKING:
     from typing import Literal
 
     from bakar.config import BuildConfig
-    from bakar.stop_container import ContainerCandidate
     from bakar.user_config import UserConfig
 
 _logger = logging.getLogger("bakar.run_discovery")
@@ -218,61 +216,25 @@ def enumerate_workspace_runs(path: Path, *, user_config: UserConfig | None = Non
 def is_candidate_live(candidate: RunCandidate) -> bool:
     """Report whether ``candidate`` is a currently live build.
 
-    Host mode: the launch record parses as ``mode="host"`` and
+    The launch record parses as ``mode="host"`` and
     :func:`build_stop.is_build_running` confirms a live, cmdline-verified PGID.
-    Container mode: a recorded container label is a NECESSARY but not
-    sufficient signal - queries the runtime via :func:`stop_container._container_id_status`
-    directly, not :func:`stop_container._container_id`, since an unanswerable query
-    (``_ERROR``) must not be read as "dead"; only a confirmed ``_DEAD``
-    excludes the candidate. Anything else (no ``container_label`` and not
-    host mode) is not live. Extracted from :func:`live_workspace_runs` so a
-    caller in another module can evaluate a single candidate's liveness
-    without going through the whole enumerate-and-filter pipeline; see that
-    function's docstring for the full rationale behind each branch.
+    Any other recorded mode (including one naming a removed mode) is not live.
+    Extracted from :func:`live_workspace_runs` so a caller in another module
+    can evaluate a single candidate's liveness without going through the whole
+    enumerate-and-filter pipeline.
     """
     record = build_stop.read_launch_record(candidate.run_dir)
     if record.mode == "host":
         alive, _pgid, cmdline_ok = build_stop.is_build_running(candidate.run_dir)
         return alive and cmdline_ok
-    if record.container_label is not None:
-        runtime = record.runtime or stop_container.detect_runtime()
-        status, _cid = stop_container._container_id_status(runtime, record.container_label)
-        return status != stop_container._DEAD
     return False
 
 
 def live_workspace_runs(path: Path, *, user_config: UserConfig | None = None) -> list[RunCandidate]:
     """Live-only filter over :func:`enumerate_workspace_runs`'s candidates.
 
-    Host mode: the launch record parses as ``mode="host"`` and
+    A candidate is live when its launch record parses as ``mode="host"`` and
     :func:`build_stop.is_build_running` confirms a live, cmdline-verified PGID.
-    Container mode: a recorded container label is a NECESSARY but not
-    sufficient signal - :func:`build_stop.remove_pid` deletes the launch record on
-    every stop path that reaches it, so a label surviving on disk usually
-    means either a genuinely live container or one that exited outside
-    ``bakar stop``'s own cleanup (a runtime restart, a manual ``docker
-    kill``, a host crash). Treating the label alone as "live" without
-    querying the runtime made every such stale record permanently
-    unreachable: it counted toward "two or more live builds" in the
-    no-``--run`` refuse-and-list branch, yet a targeted ``--run``/pick on it
-    reported "not currently live" - a workspace could accumulate stale
-    container records with no path that ever cleaned them up. Querying the
-    runtime here (the same call an explicit target already had to make)
-    closes that gap for every caller of this function, not only the
-    explicitly-targeted one.
-
-    The query uses :func:`stop_container._container_id_status` directly, not
-    :func:`stop_container._container_id` - the two-state collapse the latter does (a
-    matching container found, or not - folding "confirmed dead" and "the
-    query itself failed" into the same "no id" result) is wrong here. An
-    unanswerable query (missing runtime binary, unreachable daemon,
-    timeout) is not proof the container is gone, and treating it as such
-    would drop a genuinely live build out of discovery the moment the
-    runtime has a hiccup - reporting "no live builds" or "not currently
-    live" for a build that is still running. Only a confirmed ``_DEAD``
-    excludes a candidate; ``_ERROR`` fails conservative and keeps it,
-    matching how the NFS lock-ownership gate elsewhere in this module
-    refuses rather than guesses when it cannot confirm an answer.
 
     A candidate whose launch record is malformed or unreadable is excluded
     rather than raising: :func:`build_stop.read_launch_record` already degrades
@@ -317,29 +279,3 @@ def correlate_host_discoveries(
     for topdir in discovered:
         candidates.extend(live_workspace_runs(topdir / "runs", user_config=user_config))
     return candidates
-
-
-def dedup_across_sources(
-    host_candidates: list[RunCandidate], container_candidates: list[ContainerCandidate]
-) -> tuple[list[RunCandidate], list[ContainerCandidate]]:
-    """Drop host-mode rows whose run id is already reported by container-mode discovery.
-
-    Group 9's host-mode correlation and group 10/11's container-mode
-    discovery are independent sources scanning the same set of running
-    builds, so the same run id can legitimately show up in both: a
-    container-mode build still has a launch record on the host, and
-    :func:`correlate_host_discoveries` has no way to know the build it found
-    is already reported by the container runtime. When a run id appears in
-    both, the container-mode row wins - it carries the container id needed
-    to stop the build - so the matching host candidate is dropped here
-    rather than rendered as a second, less-actionable row for the same run.
-
-    Container candidates are never dropped by this function; only host
-    candidates colliding with a container-mode run id are removed. Both
-    lists are returned - the shrunk host list and the unchanged container
-    list - because group 15's ``bakar ps`` needs to render rows from both
-    sources side by side.
-    """
-    container_run_ids = {candidate.run_id for candidate in container_candidates}
-    deduped_host = [c for c in host_candidates if c.run_dir.name not in container_run_ids]
-    return deduped_host, container_candidates

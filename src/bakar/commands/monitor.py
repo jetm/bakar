@@ -3,7 +3,7 @@
 Aggregates three live signals for an in-flight Yocto/OE build:
 
 - sccache-dist cluster load (``probe_cluster``)
-- the in-container build daemon's cache/dist stats (``probe_build_daemon``)
+- the build daemon's cache/dist stats (``probe_build_daemon``)
 - bitbake task progress and recent failures, read from the run's event log
 
 Two output modes mirror the rest of the CLI. The default is a refreshing
@@ -67,9 +67,8 @@ from bakar.steps.build_ui_render import _task_style
 if TYPE_CHECKING:
     from bakar.probes import BuildDaemonReport
 
-# probe_build_daemon shells out to docker twice with 15s timeouts; never call
-# it more than once per this window so a fast refresh interval cannot stack
-# heavy docker execs.
+# Never call probe_build_daemon more than once per this window so a fast
+# refresh interval cannot stack heavy probes.
 _DAEMON_THROTTLE_SECONDS = 3.0
 
 # Tail length for the recent-failures panel.
@@ -106,10 +105,10 @@ def _progress_artifact(path: Path) -> dict[str, Any]:
 class _DaemonProbe:
     """Throttle wrapper around :func:`probe_build_daemon`.
 
-    The probe runs two ``docker exec`` calls with 15s timeouts, so calling it
-    on every fast refresh would stack heavy subprocesses. This caches the last
-    report and only re-probes once ``_DAEMON_THROTTLE_SECONDS`` have elapsed
-    (monotonic clock), returning the cached value in between.
+    Calling the probe on every fast refresh would stack heavy subprocesses.
+    This caches the last report and only re-probes once
+    ``_DAEMON_THROTTLE_SECONDS`` have elapsed (monotonic clock), returning the
+    cached value in between.
     """
 
     def __init__(self, throttle: float = _DAEMON_THROTTLE_SECONDS) -> None:
@@ -290,18 +289,13 @@ def _daemon_status(cfg: BuildConfig) -> dict[str, Any]:
       points BB_HASHSERVE / PRSERV_HOST at the shared Rust/PostgreSQL services
       and never starts the per-workspace bitbake daemons, so report and probe
       the central endpoints. Takes precedence whenever configured.
-    - **Per-workspace** (host mode, no central tier): bakar manages a
+    - **Per-workspace** (no central tier): bakar manages a
       bitbake-hashserv/prserv daemon keyed to the shared sstate dir and bound to
       ``cfg.cluster_bind_host``; report those addresses plus a liveness probe.
-
-    Returns an empty dict when neither applies (a container build with no
-    central tier), so the caller suppresses the daemon line.
     """
     central = _central_daemon_status(cfg)
     if central:
         return central
-    if not cfg.host_mode:
-        return {}
     bind_host = cfg.cluster_bind_host or "localhost"
     hs_port = hashserv._workspace_port(cfg.hashserv_state_key)
     pr_port = prserv._workspace_port(cfg.prserv_state_key)
