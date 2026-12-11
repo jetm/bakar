@@ -193,11 +193,11 @@ def test_ps_end_to_end_fixture_scenarios(
     # function that bug lived in.
     run_dir = tmp_path / "solo" / "nxp" / "build" / "runs" / "20260701-090000-solo"
     run_dir.mkdir(parents=True)
-    ps_cmd.build_stop.write_launch_record(run_dir, pgid=1, mode="host")
+    ps_cmd.run_discovery.build_stop.write_launch_record(run_dir, pgid=1, mode="host")
     solo_topdir = run_dir.parent.parent  # tmp_path/solo/nxp/build
 
     nfs_probe(False)
-    monkeypatch.setattr(ps_cmd.build_stop, "is_build_running", lambda _rd: (True, 1, True))
+    monkeypatch.setattr(ps_cmd.run_discovery.build_stop, "is_build_running", lambda _rd: (True, 1, True))
     monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", lambda: {solo_topdir: frozenset({1})})
 
     result = runner.invoke(app, ["ps"])
@@ -332,7 +332,7 @@ def test_ps_never_modifies_discovered_build_state(
         "escalate_process_tree",
         "remove_pid",
     ):
-        monkeypatch.setattr(ps_cmd.build_stop, destructive_name, _forbid(destructive_name))
+        monkeypatch.setattr(ps_cmd.run_discovery.build_stop, destructive_name, _forbid(destructive_name))
 
     # The process signals live on `proc_tree`; the guard sits where code
     # reaching them would look them up.
