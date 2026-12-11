@@ -79,8 +79,7 @@ paths = [
   # Extracted out of diagnostics.py. Each is a leaf parser or probe over host
   # state, and each was checked against its own imports before being filed
   # here: mounts and elfscan reach nothing in bakar at all; buildtools reaches
-  # only user_config (foundation); probes reaches stop_container (the container
-  # leaf split out of build_stop) at module level and sccache_server
+  # only user_config (foundation); probes reaches sccache_server
   # (foundation) inside a function body. No edge from any of the four lands above
   # foundation, so none of them makes foundation a violation source.
   "src/bakar/mounts.py",
@@ -106,10 +105,9 @@ paths = [
   "src/bakar/sigdiff_helper.py",
   # Release-keyed workspace routing: pure functions, stdlib imports only.
   "src/bakar/release_workspace.py",
-  # Split out of build_stop.py: container-runtime control and process-tree
-  # walking/signalling. Both are true leaves (stdlib imports only), so they
-  # belong here and not in lock_authority, which build_stop.py stays in.
-  "src/bakar/stop_container.py",
+  # Split out of build_stop.py: process-tree walking/signalling. A true leaf
+  # (stdlib imports only), so it belongs here and not in lock_authority, which
+  # build_stop.py stays in.
   "src/bakar/proc_tree.py",
 ]
 
@@ -155,9 +153,9 @@ name = "lock_authority"
 paths = [
   "src/bakar/build_stop.py",
   # Workspace-wide run discovery, split out of build_stop.py. Not in foundation:
-  # it reads the lock gate (build_stop.lock_mutation_guard), the launch record
-  # and container status (stop_container), so it imports the stop module and is
-  # not an import-free leaf. It stays here beside build_stop.py instead.
+  # it reads the lock gate (build_stop.lock_mutation_guard) and the launch
+  # record, so it imports the stop module and is not an import-free leaf. It
+  # stays here beside build_stop.py instead.
   "src/bakar/run_discovery.py",
 ]
 # build_stop.py: per-run build-process lifecycle + the shared bitbake
