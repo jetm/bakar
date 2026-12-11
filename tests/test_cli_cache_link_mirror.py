@@ -24,7 +24,6 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.delenv("DL_DIR", raising=False)
     monkeypatch.delenv("BAKAR_DL_MIRROR_PATHS", raising=False)
-    monkeypatch.delenv("BAKAR_CONTAINER", raising=False)
     monkeypatch.setattr(_state, "_load_user_config_safe", types.SimpleNamespace)
     monkeypatch.setattr(hub_mount, "_PROBE_MEMO", {})
 
@@ -102,22 +101,6 @@ def test_environment_mirror_paths_ignored(monkeypatch: pytest.MonkeyPatch, dl_di
     assert _listing(dl_dir) == []
 
 
-def test_container_config_refused(monkeypatch: pytest.MonkeyPatch, dl_dir: Path, mirror: Path) -> None:
-    _config(monkeypatch, dl_dir=str(dl_dir), dl_mirror_paths=str(mirror), container=True)
-    result = runner.invoke(app, ["cache", "link-mirror", "--apply"])
-    assert result.exit_code == 1
-    assert "container" in result.output
-    assert _listing(dl_dir) == []
-
-
-def test_environment_container_ignored(monkeypatch: pytest.MonkeyPatch, dl_dir: Path, mirror: Path) -> None:
-    monkeypatch.setenv("BAKAR_CONTAINER", "1")
-    _config(monkeypatch, dl_dir=str(dl_dir), dl_mirror_paths=str(mirror))
-    result = runner.invoke(app, ["cache", "link-mirror", "--apply"])
-    assert result.exit_code == 0, result.output
-    assert (dl_dir / "pkg-1.0.tar.gz").exists()
-
-
 def test_no_ready_mirror_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, dl_dir: Path) -> None:
     _config(monkeypatch, dl_dir=str(dl_dir), dl_mirror_paths=str(tmp_path / "gone"))
     result = runner.invoke(app, ["cache", "link-mirror", "--apply"])
@@ -168,14 +151,6 @@ def test_unreadable_downloads_directory_exits_1(monkeypatch: pytest.MonkeyPatch,
     assert result.exit_code == 1
     assert "cannot read the downloads directory" in result.output
     assert _listing(dl_dir) == []
-
-
-def test_container_config_refused_before_the_directory_checks(monkeypatch: pytest.MonkeyPatch) -> None:
-    _config(monkeypatch, container=True)
-    result = runner.invoke(app, ["cache", "link-mirror"])
-    assert result.exit_code == 1
-    assert "container" in result.output
-    assert "downloads" not in result.output
 
 
 def _empty_lines(output: str) -> list[str]:

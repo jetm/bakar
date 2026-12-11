@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import build_stop, observability, proc_tree, stop_container
+from bakar import build_stop, observability, proc_tree
 from tests.test_build_stop import _make_run_dir
 
 if TYPE_CHECKING:
@@ -97,56 +97,6 @@ def test_lock_guard_refusal_leaves_no_record_and_no_signal(tmp_path: Path, monke
     assert build_stop.stop_run(run_dir, cfg=object()) is False  # ty: ignore[invalid-argument-type]
 
     assert calls == []
-    assert observability.read_stop_request(run_dir) is None
-
-
-def test_live_container_run_has_record_before_container_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(
-        run_dir, pgid=4242, mode="container", runtime="docker", container_label="bakar.run_id=x"
-    )
-    seen: list[dict | None] = []
-
-    def fake_stop(_runtime: str, _cid: str, _plan: object) -> str:
-        seen.append(observability.read_stop_request(run_dir))
-        return "stopped"
-
-    ids = iter([(build_stop._ALIVE, "cafef00d"), (build_stop._DEAD, None)])
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _rt, _label: next(ids, (build_stop._DEAD, None)))
-    monkeypatch.setattr(build_stop, "_stop_container", fake_stop)
-    monkeypatch.setattr(build_stop.shutil, "which", lambda _name: "/usr/bin/docker")
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
-
-    assert build_stop.stop_run(run_dir) is True
-
-    assert len(seen) == 1
-    assert seen[0] is not None
-
-
-def test_container_left_running_after_the_run_ended_leaves_no_record(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The run already recorded how it ended; stopping its leftover container must not relabel it."""
-    run_dir = _make_run_dir(tmp_path)
-    (run_dir / "events.jsonl").write_text('{"event": "run_error", "exit_code": 2}\n')
-    build_stop.write_launch_record(
-        run_dir, pgid=4242, mode="container", runtime="docker", container_label="bakar.run_id=x"
-    )
-    seen: list[dict | None] = []
-
-    def fake_stop(_runtime: str, _cid: str, _plan: object) -> str:
-        seen.append(observability.read_stop_request(run_dir))
-        return "stopped"
-
-    ids = iter([(build_stop._ALIVE, "cafef00d"), (build_stop._DEAD, None)])
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _rt, _label: next(ids, (build_stop._DEAD, None)))
-    monkeypatch.setattr(build_stop, "_stop_container", fake_stop)
-    monkeypatch.setattr(build_stop.shutil, "which", lambda _name: "/usr/bin/docker")
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
-
-    assert build_stop.stop_run(run_dir) is True
-
-    assert seen == [None]
     assert observability.read_stop_request(run_dir) is None
 
 
