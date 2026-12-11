@@ -142,9 +142,7 @@ def launched(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[kas_build.
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("COLUMNS", "500")
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
-    monkeypatch.delenv("BAKAR_CONTAINER", raising=False)
     monkeypatch.delenv("BAKAR_WORKTREE_BUILD_DIR", raising=False)
-    monkeypatch.setenv("BAKAR_HOST_MODE", "1")
     # The CLI sets the policy through os.environ; registering it here restores it afterwards.
     monkeypatch.setenv(_POLICY, "placeholder")
     monkeypatch.delenv(_POLICY)
