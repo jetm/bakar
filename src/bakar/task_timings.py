@@ -38,17 +38,17 @@ def timings_path_for(bsp_root: Path, machine: str, *, host_mode: bool = False) -
     """Return the baseline file scoped to one build context.
 
     Task durations are only comparable within the same workspace (same
-    layers, distro config, patches), the same MACHINE (same target arch and
-    tune), and the same execution mode (container vs host) - a peridio
-    aarch64 container build must not train the baselines a variscite x86
-    host build reads. The scope key is
-    ``<sha256(realpath(bsp_root))[:16]>-<machine>-<container|host>``; the
-    per-sample noise that remains inside one scope (ccache warmth, parallel
-    load) is what the loose 2x/4x stuck thresholds absorb.
+    layers, distro config, patches) and the same MACHINE (same target arch
+    and tune) - a peridio aarch64 build must not train the baselines a
+    variscite x86 build reads. The scope key is
+    ``<sha256(realpath(bsp_root))[:16]>-<machine>-host``; the per-sample
+    noise that remains inside one scope (ccache warmth, parallel load) is
+    what the loose 2x/4x stuck thresholds absorb.
+
+    ``host_mode`` is accepted for caller compatibility and ignored.
     """
     root_hash = hashlib.sha256(str(bsp_root.resolve()).encode()).hexdigest()[:16]
-    mode = "host" if host_mode else "container"
-    return TIMINGS_DIR / f"{root_hash}-{machine}-{mode}.json"
+    return TIMINGS_DIR / f"{root_hash}-{machine}-host.json"
 
 
 # v2: baselines keyed by "<recipe>:<task>" instead of the bare task name. A

@@ -344,8 +344,7 @@ _SUGGESTIONS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"ERROR: When reparsing"), "Stale bitbake cache. Remove build/cache and retry."),
     (
         re.compile(r"Config file validation Error"),
-        "kas YAML schema violation. Verify `kas --version` matches the kas-container "
-        "version (mismatch causes obscure schema errors).",
+        "kas YAML schema violation. Check the YAML against the schema of the installed kas (`kas --version`).",
     ),
     (
         re.compile(
