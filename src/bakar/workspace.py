@@ -317,7 +317,7 @@ def ensure_tools(cfg: BuildConfig) -> list[str]:
     (oe-layertool-setup.sh shells out to it).
     """
     if cfg.bsp_family == "ti":
-        required = ["git", "kas-container", "docker", "python3"]
+        required = ["git", "python3"]
     else:
-        required = ["repo", "kas-container", "docker", "python3"]
+        required = ["repo", "python3"]
     return [tool for tool in required if shutil.which(tool) is None]
