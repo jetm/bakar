@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **BREAKING** Removed kas-container support; bakar runs kas on the host only. This drops the `--container` and `--host` global options, the `BAKAR_CONTAINER` and `BAKAR_HOST_MODE` environment variables, the config keys `build.container`, `build.host_mode`, `build.kas_container_image` and `host.nofile_soft`, the preset keys `container_image` and `tuning_overlay`, and the docker doctor checks and setup steps. `bakar stop` and `bakar ps` lose their container rows: a launch record naming `container`, or a legacy pidfile, now reads as an unknown launch mode, and `bakar stop` asks you to stop it by hand
+- **BREAKING** Moved the user config to version 4. The removed keys are dropped once on first load, workspace `.bakar.toml` leftovers warn as unknown keys, and vendor and preset entries that still carry `container_image` or `tuning_overlay` now fail with an invalid-entry error
+
 ## [0.45.0] - 2026-12-11
 
 ### Added
