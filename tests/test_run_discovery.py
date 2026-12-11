@@ -1,9 +1,8 @@
 """Unit tests for :mod:`bakar.run_discovery`.
 
 Covers workspace-wide run enumeration, the per-candidate liveness check, the
-host-mode correlation of ``/proc`` discoveries, and the host/container dedup.
-Every test is hermetic: the stop module's liveness and gate seams, and the
-container runtime query, are patched rather than executed.
+host-mode correlation of ``/proc`` discoveries. Every test is hermetic: the
+stop module's liveness and gate seams are patched rather than executed.
 """
 
 from __future__ import annotations
@@ -12,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import build_stop, run_discovery, stop_container
+from bakar import build_stop, run_discovery
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -129,71 +128,6 @@ def test_correlate_host_discoveries_multiple_worker_pids_collapse_to_one_row(
     assert candidates[0].run_dir == run_dir
 
 
-# --- dedup_across_sources (group 13: cross-source dedup, host vs container) --
-
-
-def test_dedup_across_sources_drops_host_row_matching_container_run_id(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    nfs_probe: Callable[[bool | None], None],
-) -> None:
-    """A run id reported by both host-mode correlation and container-mode discovery
-    keeps only the container-mode row; the duplicate host row is dropped."""
-    nfs_probe(False)
-    run_dir = _make_run_dir(tmp_path / "nxp", "20260618-120000-111")
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
-    topdir = run_dir.parent.parent
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
-    host_candidates = run_discovery.correlate_host_discoveries({topdir: frozenset({4242})})
-    assert len(host_candidates) == 1  # sanity: the collision run id is present
-
-    container_candidates = [stop_container.ContainerCandidate(run_id="20260618-120000-111", container_id="cid-main")]
-
-    deduped_host, deduped_container = run_discovery.dedup_across_sources(host_candidates, container_candidates)
-
-    assert deduped_host == []
-    assert deduped_container == container_candidates
-
-
-def test_dedup_across_sources_keeps_host_row_with_no_container_match(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    nfs_probe: Callable[[bool | None], None],
-) -> None:
-    """A host-mode run id with no matching container-mode row is kept unchanged."""
-    nfs_probe(False)
-    run_dir = _make_run_dir(tmp_path / "nxp", "20260618-120000-111")
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
-    topdir = run_dir.parent.parent
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
-    host_candidates = run_discovery.correlate_host_discoveries({topdir: frozenset({4242})})
-
-    container_candidates = [stop_container.ContainerCandidate(run_id="20260618-130000-222", container_id="cid-other")]
-
-    deduped_host, deduped_container = run_discovery.dedup_across_sources(host_candidates, container_candidates)
-
-    assert deduped_host == host_candidates
-    assert deduped_container == container_candidates
-
-
-def test_dedup_across_sources_container_candidates_never_dropped() -> None:
-    """Container candidates are returned unchanged regardless of host-side collisions -
-    only host candidates are ever removed by this function."""
-    container_candidates = [
-        stop_container.ContainerCandidate(run_id="20260618-120000-111", container_id="cid-main"),
-        stop_container.ContainerCandidate(run_id="20260618-130000-222", container_id="cid-other"),
-    ]
-
-    deduped_host, deduped_container = run_discovery.dedup_across_sources([], container_candidates)
-
-    assert deduped_host == []
-    assert deduped_container == container_candidates
-
-
-def test_dedup_across_sources_empty_inputs_are_empty() -> None:
-    assert run_discovery.dedup_across_sources([], []) == ([], [])
-
-
 # --- is_candidate_live: standalone per-candidate liveness check -------------
 
 
@@ -227,62 +161,6 @@ def test_is_candidate_live_host_mode_dead(
     (candidate,) = scan.candidates
 
     assert run_discovery.is_candidate_live(candidate) is False
-
-
-def test_is_candidate_live_container_mode_alive(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | None], None]
-) -> None:
-    """A container-mode candidate is live when the runtime confirms a match."""
-    nfs_probe(False)
-    ws = tmp_path
-    run_dir = _make_run_dir(ws / "ti", "20260618-130000-222")
-    build_stop.write_launch_record(
-        run_dir, pgid=5252, mode="container", runtime="docker", container_label="bakar.run_id=ti-run"
-    )
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _runtime, _label: (stop_container._ALIVE, "cid"))
-
-    scan = run_discovery.enumerate_workspace_runs(ws)
-    (candidate,) = scan.candidates
-
-    assert run_discovery.is_candidate_live(candidate) is True
-
-
-def test_is_candidate_live_container_mode_dead(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | None], None]
-) -> None:
-    """A container-mode candidate is not live once the runtime confirms _DEAD."""
-    nfs_probe(False)
-    ws = tmp_path
-    run_dir = _make_run_dir(ws / "ti", "20260618-130000-222")
-    build_stop.write_launch_record(
-        run_dir, pgid=5252, mode="container", runtime="docker", container_label="bakar.run_id=ti-run"
-    )
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _runtime, _label: (stop_container._DEAD, None))
-
-    scan = run_discovery.enumerate_workspace_runs(ws)
-    (candidate,) = scan.candidates
-
-    assert run_discovery.is_candidate_live(candidate) is False
-
-
-def test_is_candidate_live_container_mode_error_fails_conservative(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    nfs_probe: Callable[[bool | None], None],
-) -> None:
-    """An unanswerable runtime query (_ERROR) is not treated as dead."""
-    nfs_probe(False)
-    ws = tmp_path
-    run_dir = _make_run_dir(ws / "ti", "20260618-130000-222")
-    build_stop.write_launch_record(
-        run_dir, pgid=5252, mode="container", runtime="docker", container_label="bakar.run_id=ti-run"
-    )
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _runtime, _label: (stop_container._ERROR, None))
-
-    scan = run_discovery.enumerate_workspace_runs(ws)
-    (candidate,) = scan.candidates
-
-    assert run_discovery.is_candidate_live(candidate) is True
 
 
 def test_is_candidate_live_no_label_no_host_mode_is_false(
@@ -325,22 +203,16 @@ def test_workspace_wide_discovery_finds_live_builds_across_family_roots(
     build_stop.write_launch_record(nxp_dead_run, pgid=9999, mode="host")
 
     ti_run = _make_run_dir(ws / "ti", "20260618-130000-222")
-    build_stop.write_launch_record(
-        ti_run, pgid=5252, mode="container", runtime="docker", container_label="bakar.run_id=ti-run"
-    )
+    build_stop.write_launch_record(ti_run, pgid=5252, mode="host")
 
     def fake_is_build_running(run_dir: Path) -> tuple[bool, int | None, bool]:
         if run_dir == nxp_run:
             return (True, 4242, True)
+        if run_dir == ti_run:
+            return (True, 5252, True)
         return (False, None, False)
 
     monkeypatch.setattr(build_stop, "is_build_running", fake_is_build_running)
-    # Container-mode liveness is now runtime-verified, not just "a launch
-    # record with a label exists" - simulate the ti_run's container as
-    # genuinely still running.
-    monkeypatch.setattr(
-        stop_container, "_container_id_status", lambda _runtime, _label: (stop_container._ALIVE, "cid-ti-run")
-    )
 
     live = run_discovery.live_workspace_runs(ws)
 

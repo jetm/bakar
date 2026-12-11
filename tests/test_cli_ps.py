@@ -21,7 +21,6 @@ from bakar.cli import app
 from bakar.commands import status as status_mod
 from bakar.run_discovery import RunCandidate, RunRoot
 from bakar.steps import remote_dispatch as rd
-from bakar.stop_container import ContainerCandidate
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
@@ -49,8 +48,6 @@ def _no_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", dict)
     monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _discovered, **_kw: [])
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _runtime: ([], None))
 
 
 def test_ps_empty_result_prints_plain_message(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -101,8 +98,6 @@ def test_ps_renders_host_mode_row(runner: _CliRunner, tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", lambda: {"fake": frozenset()})
     monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _discovered, **_kw: [candidate])
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _runtime: ([], None))
 
     result = runner.invoke(app, ["ps"])
 
@@ -111,160 +106,6 @@ def test_ps_renders_host_mode_row(runner: _CliRunner, tmp_path: Path, monkeypatc
     assert "mode=host" in result.output
     assert "family=nxp" in result.output
     assert "machine=imx8mp-var-dart" in result.output
-
-
-def test_ps_container_row_falls_back_to_unknown_when_mount_unrecoverable(
-    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A container row whose bind-mount source cannot be recovered falls back
-    to "unknown" for family and machine instead of raising."""
-    candidate = ContainerCandidate(run_id="20260618-130000-222", container_id="abc123")
-
-    monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", dict)
-    monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _discovered, **_kw: [])
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(
-        ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _runtime: ([candidate], None)
-    )
-    # Simulate an unrecoverable mount path (runtime inspect failed/timed out/
-    # no matching /work mount) without shelling out to a real container runtime.
-    monkeypatch.setattr(ps_cmd, "_container_mount_source", lambda _runtime, _cid: None)
-
-    result = runner.invoke(app, ["ps"])
-
-    assert result.exit_code == 0, result.output
-    assert "20260618-130000-222" in result.output
-    assert "mode=container" in result.output
-    assert "family=unknown" in result.output
-    assert "machine=unknown" in result.output
-
-
-def test_ps_container_row_falls_back_to_unknown_when_run_record_unreadable(
-    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A recovered mount path that yields no matching run record also falls
-    back to "unknown" rather than raising - the run id in the container label
-    has no corresponding run dir under the recovered mount source."""
-    candidate = ContainerCandidate(run_id="20260618-140000-333", container_id="def456")
-    # A real, empty directory: enumerate_workspace_runs succeeds but finds no
-    # candidate whose run_dir.name matches this container's run id.
-    empty_mount_source = tmp_path / "workspace"
-    empty_mount_source.mkdir()
-
-    monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", dict)
-    monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _discovered, **_kw: [])
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(
-        ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _runtime: ([candidate], None)
-    )
-    monkeypatch.setattr(ps_cmd, "_container_mount_source", lambda _runtime, _cid: str(empty_mount_source))
-
-    result = runner.invoke(app, ["ps"])
-
-    assert result.exit_code == 0, result.output
-    assert "family=unknown" in result.output
-    assert "machine=unknown" in result.output
-
-
-def test_ps_container_row_resolves_nxp_family_through_real_mount_seam(
-    runner: _CliRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    nfs_probe: Callable[[bool | None], None],
-) -> None:
-    """A container-mode row whose bind-mount source is an nxp/ti bsp_root
-    resolves its real family and machine, not the generic/bbsetup
-    placeholder a workspace-scan of that same root would produce.
-
-    Only `_container_mount_source` is mocked here - the rest of the row's
-    resolution goes through the real `enumerate_workspace_runs` seam
-    `_container_row_info` actually calls, so a regression that reintroduces
-    the workspace-vs-bsp_root confusion this test guards against is caught
-    through the same code path `bakar ps` exercises in production, not
-    around it.
-    """
-    nfs_probe(False)
-
-    workspace = tmp_path / "ws"
-    nxp_run_id = "20260618-170000-nxp"
-    run_dir = workspace / "nxp" / "build" / "runs" / nxp_run_id
-    run_dir.mkdir(parents=True)
-
-    candidate = ContainerCandidate(run_id=nxp_run_id, container_id="nxp-container")
-
-    monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", dict)
-    monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _discovered, **_kw: [])
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(
-        ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _runtime: ([candidate], None)
-    )
-    # This is what KAS_WORK_DIR bind-mounts for an nxp build: the nxp
-    # bsp_root itself, not the workspace above it.
-    monkeypatch.setattr(ps_cmd, "_container_mount_source", lambda _runtime, _cid: str(workspace / "nxp"))
-
-    result = runner.invoke(app, ["ps"])
-
-    assert result.exit_code == 0, result.output
-    assert "family=nxp" in result.output
-    assert "family=unknown" not in result.output
-    assert "family=generic" not in result.output
-
-    result_json = runner.invoke(app, ["ps", "--json"])
-    payload = json.loads(result_json.output)
-    assert len(payload) == 1
-    assert payload[0]["family"] == "nxp"
-
-
-def test_ps_container_row_resolves_meta_avocado_build_star_root(
-    runner: _CliRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    nfs_probe: Callable[[bool | None], None],
-) -> None:
-    """A container-mode row whose bind-mount source is the top-level
-    WORKSPACE (a meta-avocado build's KAS_WORK_DIR, per
-    steps/kas_build.py's ``_build_env`` - ``cfg.workspace``, not
-    ``cfg.bsp_root``, when ``cfg.is_meta_avocado``) still resolves its real
-    run record under the workspace's ``build-<stem>`` fanout root.
-
-    This is the sibling of test_ps_container_row_resolves_nxp_family_through_real_mount_seam:
-    that test proves an nxp/ti bsp_root mount is routed through the
-    bare-runs-path branch; this one proves a WORKSPACE mount (meta-avocado's
-    shape) is left to the workspace-scan branch instead, since routing it
-    through the bare-runs-path branch too would look for
-    ``<workspace>/build/runs`` - which does not exist for a meta-avocado
-    build - instead of the real ``<workspace>/build-<stem>/build/runs``.
-    """
-    nfs_probe(False)
-
-    workspace = tmp_path / "ws"
-    avocado_run_id = "20260618-180000-avocado"
-    run_dir = workspace / "build-imx93-frdm" / "build" / "runs" / avocado_run_id
-    run_dir.mkdir(parents=True)
-
-    candidate = ContainerCandidate(run_id=avocado_run_id, container_id="avocado-container")
-
-    monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", dict)
-    monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _discovered, **_kw: [])
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(
-        ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _runtime: ([candidate], None)
-    )
-    # This is what KAS_WORK_DIR bind-mounts for a meta-avocado build: the
-    # workspace itself, not the build-<stem> bsp_root underneath it.
-    monkeypatch.setattr(ps_cmd, "_container_mount_source", lambda _runtime, _cid: str(workspace))
-
-    result = runner.invoke(app, ["ps"])
-
-    assert result.exit_code == 0, result.output
-    assert avocado_run_id in result.output
-    assert "family=unknown" not in result.output
-
-    result_json = runner.invoke(app, ["ps", "--json"])
-    payload = json.loads(result_json.output)
-    assert len(payload) == 1
-    assert payload[0]["run_id"] == avocado_run_id
-    assert payload[0]["family"] != "unknown"
 
 
 def test_ps_json_empty_result_emits_empty_array(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -292,8 +133,6 @@ def test_ps_json_schema_has_no_omitted_fields(
 
     monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", lambda: {"fake": frozenset()})
     monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _discovered, **_kw: [candidate])
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _runtime: ([], None))
 
     result = runner.invoke(app, ["ps", "--json"])
 
@@ -313,46 +152,15 @@ def test_ps_json_schema_has_no_omitted_fields(
         assert value is not None
 
 
-def test_ps_json_container_row_unknown_placeholder_is_a_string(
-    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A container row whose mount is unrecoverable emits string "unknown"
-    placeholders for family and machine under ``--json``, never null."""
-    candidate = ContainerCandidate(run_id="20260618-130000-222", container_id="abc123")
-
-    monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", dict)
-    monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _discovered, **_kw: [])
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(
-        ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _runtime: ([candidate], None)
-    )
-    monkeypatch.setattr(ps_cmd, "_container_mount_source", lambda _runtime, _cid: None)
-
-    result = runner.invoke(app, ["ps", "--json"])
-
-    assert result.exit_code == 0, result.output
-    payload = json.loads(result.output)
-    assert len(payload) == 1
-    row = payload[0]
-    assert row["family"] == "unknown"
-    assert row["machine"] == "unknown"
-    assert isinstance(row["family"], str)
-    assert isinstance(row["machine"], str)
-
-
 def test_ps_end_to_end_fixture_scenarios(
     runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | None], None]
 ) -> None:
     """End-to-end `bakar ps` coverage across 0, 1, and 2+ live-build fixtures,
     asserting both the human-readable table and ``--json`` output for each.
 
-    The 2+ fixture uses distinct run ids for a host-mode and two host-mode
-    plus one container-mode build and asserts each row's own content
-    (mode/family/machine), not just row count, so a bug that assigned one
-    row's run id to another row would be caught. A separate fixture with two
-    running containers sharing one run-id label (group 12's within-source
-    dedup) confirms `bakar ps` still reports exactly one row for it, in both
-    output modes.
+    The 2-build fixture uses distinct run ids for two host-mode builds and
+    asserts each row's own content (mode/family/machine), not just row count,
+    so a bug that assigned one row's run id to another row would be caught.
     """
 
     # Captured before `_no_discovery` stubs it, so the "1 build" section
@@ -391,8 +199,6 @@ def test_ps_end_to_end_fixture_scenarios(
     nfs_probe(False)
     monkeypatch.setattr(ps_cmd.build_stop, "is_build_running", lambda _rd: (True, 1, True))
     monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", lambda: {solo_topdir: frozenset({1})})
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _runtime: ([], None))
 
     result = runner.invoke(app, ["ps"])
     assert result.exit_code == 0, result.output
@@ -410,7 +216,7 @@ def test_ps_end_to_end_fixture_scenarios(
     assert payload[0]["family"] == "nxp"
     assert payload[0]["machine"] == "imx8mp-var-dart"
 
-    # --- 2+ builds, mixed host and container mode ---------------------
+    # --- 2 builds, host mode ------------------------------------------
     host_run_dir_a = tmp_path / "mix-a" / "nxp" / "build" / "runs" / "20260701-100000-aaa"
     host_run_dir_a.mkdir(parents=True)
     host_root_a = RunRoot(
@@ -433,21 +239,12 @@ def test_ps_end_to_end_fixture_scenarios(
     host_cfg_b = make_build_config(workspace=tmp_path / "mix-b" / "ti", machine="am62x-sk")
     host_candidate_b = RunCandidate(run_dir=host_run_dir_b, root=host_root_b, cfg=host_cfg_b)
 
-    container_candidate = ContainerCandidate(run_id="20260701-120000-ccc", container_id="cid-mix")
-
     monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", lambda: {"fake": frozenset()})
     monkeypatch.setattr(
         ps_cmd.run_discovery,
         "correlate_host_discoveries",
         lambda _discovered, **_kw: [host_candidate_a, host_candidate_b],
     )
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(
-        ps_cmd.stop_container,
-        "discover_running_containers_or_warn",
-        lambda _runtime: ([container_candidate], None),
-    )
-    monkeypatch.setattr(ps_cmd, "_container_mount_source", lambda _runtime, _cid: None)
 
     result = runner.invoke(app, ["ps"])
     assert result.exit_code == 0, result.output
@@ -455,7 +252,7 @@ def test_ps_end_to_end_fixture_scenarios(
     # narrow default width, so row boundaries are located by "mode=" markers
     # in the un-wrapped output rather than by splitting on newlines.
     flat_output = " ".join(result.output.split())
-    assert flat_output.count("mode=") == 3
+    assert flat_output.count("mode=") == 2
 
     def _row_for(run_id: str) -> str:
         idx = flat_output.index(run_id)
@@ -474,77 +271,32 @@ def test_ps_end_to_end_fixture_scenarios(
     assert "family=ti" in row_b
     assert "machine=am62x-sk" in row_b
 
-    row_c = _row_for("20260701-120000-ccc")
-    assert "mode=container" in row_c
-    assert "family=unknown" in row_c
-    assert "machine=unknown" in row_c
-
     result_json = runner.invoke(app, ["ps", "--json"])
     assert result_json.exit_code == 0, result_json.output
     payload = json.loads(result_json.output)
-    assert len(payload) == 3
+    assert len(payload) == 2
     by_run_id = {row["run_id"]: row for row in payload}
-    assert set(by_run_id) == {"20260701-100000-aaa", "20260701-110000-bbb", "20260701-120000-ccc"}
+    assert set(by_run_id) == {"20260701-100000-aaa", "20260701-110000-bbb"}
     assert by_run_id["20260701-100000-aaa"]["mode"] == "host"
     assert by_run_id["20260701-100000-aaa"]["family"] == "nxp"
     assert by_run_id["20260701-100000-aaa"]["machine"] == "imx8mp-var-dart"
     assert by_run_id["20260701-110000-bbb"]["mode"] == "host"
     assert by_run_id["20260701-110000-bbb"]["family"] == "ti"
     assert by_run_id["20260701-110000-bbb"]["machine"] == "am62x-sk"
-    assert by_run_id["20260701-120000-ccc"]["mode"] == "container"
-    assert by_run_id["20260701-120000-ccc"]["family"] == "unknown"
-    assert by_run_id["20260701-120000-ccc"]["machine"] == "unknown"
-
-    # --- two containers sharing one run-id label (group 12 dedup) -----
-    main_container = ContainerCandidate(run_id="20260701-130000-dedup", container_id="cid-main")
-    aux_container = ContainerCandidate(run_id="20260701-130000-dedup", container_id="cid-aux")
-
-    monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", dict)
-    monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _discovered, **_kw: [])
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(
-        ps_cmd.stop_container,
-        "discover_running_containers_or_warn",
-        lambda _runtime: ([main_container, aux_container], None),
-    )
-    monkeypatch.setattr(ps_cmd, "_container_mount_source", lambda _runtime, _cid: None)
-
-    result = runner.invoke(app, ["ps"])
-    assert result.exit_code == 0, result.output
-    flat_output = " ".join(result.output.split())
-    assert flat_output.count("mode=") == 1
-    assert "20260701-130000-dedup" in flat_output
-    assert "mode=container" in flat_output
-
-    result_json = runner.invoke(app, ["ps", "--json"])
-    assert result_json.exit_code == 0, result_json.output
-    payload = json.loads(result_json.output)
-    assert len(payload) == 1
-    assert payload[0]["run_id"] == "20260701-130000-dedup"
-    assert payload[0]["mode"] == "container"
 
 
 def test_ps_never_modifies_discovered_build_state(
     runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`bakar ps` itself is read-only: running it twice calls every
-    discovery/runtime seam with identical arguments and touches neither the
-    run directories those seams report nor any destructive `build_stop`
-    function.
+    discovery seam with identical arguments and touches neither the run
+    directory those seams report nor any destructive `build_stop` function.
 
-    With one host-mode and one container-mode build present: every
-    discovery/runtime call `bakar ps` makes is wrapped in a call-recording
-    mock, and both invocations produce identical call args/counts - proving
-    `bakar ps`'s own code path queries each seam the same way both times and
-    never passes different arguments a second call (which would indicate it
-    is reacting to, rather than merely observing, some state). This does NOT
-    independently prove the mocked functions (`is_build_running`, the
-    container-runtime `inspect` call, etc.) are themselves read-only in their
-    real implementations - that is covered by their own dedicated tests in
-    `tests/test_build_stop.py`. No destructive `build_stop` function
-    (``stop_run``, ``stop_build``, ``escalate_process_tree``, ``_kill_pid``,
-    ``_killpg``, ``remove_pid``, ``_stop_container``, ``_escalate_container``)
-    is ever called; and both run directories' file contents and mtimes are
+    Every discovery call `bakar ps` makes is wrapped in a call-recording
+    mock, and both invocations produce identical call counts. No destructive
+    `build_stop` function (``stop_run``, ``stop_build``,
+    ``escalate_process_tree``, ``_kill_pid``, ``_killpg``, ``remove_pid``) is
+    ever called; and the run directory's file contents and mtime are
     byte-identical before and after both invocations.
     """
     host_run_id = "20260701-140000-host"
@@ -562,37 +314,11 @@ def test_ps_never_modifies_discovered_build_state(
     host_cfg = make_build_config(workspace=tmp_path / "host-ws" / "nxp", machine="imx8mp-var-dart")
     host_candidate = RunCandidate(run_dir=host_run_dir, root=host_root, cfg=host_cfg)
 
-    container_run_id = "20260701-150000-container"
-    container_run_dir = tmp_path / "container-mount" / "build" / "runs" / container_run_id
-    container_run_dir.mkdir(parents=True)
-    container_marker = container_run_dir / "launch.json"
-    container_marker.write_text('{"mode": "container"}')
-
-    container_root = RunRoot(
-        bsp_root=tmp_path / "container-mount",
-        family="generic",
-        resolve_workspace=tmp_path / "container-mount",
-        resolve_family="bbsetup",
-    )
-    container_cfg = make_build_config(workspace=tmp_path / "container-mount", machine="am62x-sk")
-    container_scan_candidate = RunCandidate(run_dir=container_run_dir, root=container_root, cfg=container_cfg)
-    container_candidate = ContainerCandidate(run_id=container_run_id, container_id="cid-readonly")
-
     discover_hosts_mock = MagicMock(side_effect=lambda: {"fake": frozenset()})
     correlate_mock = MagicMock(side_effect=lambda _discovered, **_kw: [host_candidate])
-    detect_runtime_mock = MagicMock(side_effect=lambda: "docker")
-    discover_containers_mock = MagicMock(side_effect=lambda _runtime: ([container_candidate], None))
-    mount_source_mock = MagicMock(side_effect=lambda _runtime, _cid: str(tmp_path / "container-mount"))
-    enumerate_runs_mock = MagicMock(
-        side_effect=lambda _path, **_kw: ps_cmd.run_discovery.RunScan(candidates=[container_scan_candidate], skipped=[])
-    )
 
     monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", discover_hosts_mock)
     monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", correlate_mock)
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", detect_runtime_mock)
-    monkeypatch.setattr(ps_cmd.stop_container, "discover_running_containers_or_warn", discover_containers_mock)
-    monkeypatch.setattr(ps_cmd, "_container_mount_source", mount_source_mock)
-    monkeypatch.setattr(ps_cmd.run_discovery, "enumerate_workspace_runs", enumerate_runs_mock)
 
     def _forbid(name: str):
         def _raise(*_args: Any, **_kwargs: Any) -> None:
@@ -605,7 +331,6 @@ def test_ps_never_modifies_discovered_build_state(
         "stop_build",
         "escalate_process_tree",
         "remove_pid",
-        "_stop_container",
     ):
         monkeypatch.setattr(ps_cmd.build_stop, destructive_name, _forbid(destructive_name))
 
@@ -614,40 +339,25 @@ def test_ps_never_modifies_discovered_build_state(
     for destructive_name in ("_kill_pid", "_killpg"):
         monkeypatch.setattr(ps_cmd.proc_tree, destructive_name, _forbid(destructive_name))
 
-    # ps reads the container primitives through `stop_container`, so the
-    # container escalation guard must sit on that module to intercept a call.
-    monkeypatch.setattr(ps_cmd.stop_container, "_escalate_container", _forbid("_escalate_container"))
-
-    def _snapshot() -> dict[str, tuple[str, float]]:
-        return {
-            "host": (host_marker.read_text(), host_marker.stat().st_mtime),
-            "container": (container_marker.read_text(), container_marker.stat().st_mtime),
-        }
+    def _snapshot() -> tuple[str, float]:
+        return (host_marker.read_text(), host_marker.stat().st_mtime)
 
     before = _snapshot()
 
     result_one = runner.invoke(app, ["ps"])
     assert result_one.exit_code == 0, result_one.output
     assert host_run_id in result_one.output
-    assert container_run_id in result_one.output
     assert _snapshot() == before
 
     result_two = runner.invoke(app, ["ps"])
     assert result_two.exit_code == 0, result_two.output
     assert host_run_id in result_two.output
-    assert container_run_id in result_two.output
     assert _snapshot() == before
 
-    # Every discovery/runtime call is read-only, and both invocations
-    # queried it identically - proving nothing mutated state between them.
+    # Every discovery call is read-only, and both invocations queried it
+    # identically - proving nothing mutated state between them.
     assert discover_hosts_mock.call_count == 2
     assert correlate_mock.call_count == 2
-    assert detect_runtime_mock.call_count == 2
-    assert discover_containers_mock.call_count == 2
-    assert mount_source_mock.call_count == 2
-    assert enumerate_runs_mock.call_count == 2
-    assert discover_containers_mock.call_args_list[0] == discover_containers_mock.call_args_list[1]
-    assert mount_source_mock.call_args_list[0] == mount_source_mock.call_args_list[1]
 
 
 _FIVE_FIELDS = {"run_id", "mode", "family", "machine", "elapsed_seconds"}
@@ -795,17 +505,9 @@ def _host_candidate(tmp_path: Path, machine: str, family: str = "generic") -> Ru
     return RunCandidate(run_dir=run_dir, root=root, cfg=make_build_config(workspace=tmp_path / "ws", machine=machine))
 
 
-def _stub_discovery(
-    monkeypatch: pytest.MonkeyPatch,
-    hosts: list[RunCandidate],
-    containers: list[ContainerCandidate] | None = None,
-) -> None:
+def _stub_discovery(monkeypatch: pytest.MonkeyPatch, hosts: list[RunCandidate]) -> None:
     monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", lambda: {"fake": frozenset()})
     monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", lambda _d, **_kw: hosts)
-    monkeypatch.setattr(ps_cmd.stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(
-        ps_cmd.stop_container, "discover_running_containers_or_warn", lambda _r: (containers or [], None)
-    )
 
 
 def test_ps_host_row_reports_recorded_family_and_machine(
@@ -845,35 +547,6 @@ def test_ps_host_row_without_record_keeps_configured_machine(
     assert "family=nxp" in out
 
 
-def test_ps_container_row_reads_the_record(runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    run_dir = tmp_path / "ws" / "build-s" / "build" / "runs" / "20260618-150000-444"
-    _record_build_config(run_dir, "meta-avocado", "avocado-jetson-agx-orin", mode="container")
-    _stub_discovery(monkeypatch, [], [ContainerCandidate(run_id=run_dir.name, container_id="c1")])
-    monkeypatch.setattr(ps_cmd, "_container_row_info", lambda _rt, _c: ("generic", "generic", run_dir))
-
-    out = runner.invoke(app, ["ps"]).output
-    assert "mode=container" in out
-    assert "family=meta-avocado" in out
-    assert "machine=avocado-jetson-agx-orin" in out
-
-
-def test_ps_container_row_without_run_dir_skips_lookup_and_stays_unknown(
-    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _stub_discovery(monkeypatch, [], [ContainerCandidate(run_id="20260618-160000-555", container_id="c2")])
-    monkeypatch.setattr(ps_cmd, "_container_row_info", lambda _rt, _c: ("unknown", "unknown", None))
-
-    def _boom(_run_dir: object) -> None:
-        raise AssertionError("lookup must be skipped when no run dir was recovered")
-
-    monkeypatch.setattr(ps_cmd.observability, "last_build_config", _boom)
-
-    result = runner.invoke(app, ["ps"])
-    assert result.exit_code == 0, result.output
-    assert "family=unknown" in result.output
-    assert "machine=unknown" in result.output
-
-
 def test_ps_unit_rows_and_json_keys_unchanged(
     runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -890,22 +563,3 @@ def test_ps_unit_rows_and_json_keys_unchanged(
     assert unit["machine"] == "unknown"
     for entry in payload:
         assert set(entry) == {"run_id", "mode", "family", "machine", "elapsed_seconds"}
-
-
-def test_ps_container_row_survives_unreadable_run_record(
-    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    run_dir = tmp_path / "ws" / "build-s" / "build" / "runs" / "20260618-170000-666"
-    run_dir.mkdir(parents=True)
-    _stub_discovery(monkeypatch, [], [ContainerCandidate(run_id=run_dir.name, container_id="c3")])
-    monkeypatch.setattr(ps_cmd, "_container_row_info", lambda _rt, _c: ("nxp", "generic", run_dir))
-
-    def _denied(_run_dir: object) -> None:
-        raise PermissionError("events.jsonl")
-
-    monkeypatch.setattr(ps_cmd.observability, "last_build_config", _denied)
-
-    result = runner.invoke(app, ["ps"])
-    assert result.exit_code == 0, result.output
-    assert "family=nxp" in result.output
-    assert "machine=unknown" in result.output

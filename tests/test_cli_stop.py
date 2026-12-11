@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import bakar.commands.stop as stop_cmd
-from bakar import run_discovery, stop_container
+from bakar import run_discovery
 from bakar.cli import app
 from tests.conftest import make_build_config
 
@@ -469,50 +469,6 @@ def test_run_option_errors_on_matched_but_not_live_run(
     assert calls == []
 
 
-def test_run_option_errors_on_matched_container_run_whose_container_already_exited(
-    runner: _CliRunner,
-    workspace: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    nfs_probe: Callable[[bool | None], None],
-) -> None:
-    """A ``--run`` id matching a container-mode run whose container has
-    already exited must report "not currently live", not silently succeed.
-
-    ``live_workspace_runs``' container-mode check queries the runtime via
-    ``_container_id_status`` and only excludes a candidate on a CONFIRMED
-    ``_DEAD`` verdict - a launch record with a label alone is not enough,
-    and neither is a query failure (see the sibling stale-records test for
-    that distinction). This fixture simulates a confirmed-dead container: a
-    real query that ran and found nothing. That must dispatch to
-    stop_run, whose idempotent stale-cleanup path returns True for a
-    container the runtime no longer has - so --run must perform its own
-    real liveness query before ever reaching stop_run.
-    """
-    nfs_probe(False)
-
-    run_dir = workspace / "nxp" / "build" / "runs" / "20260617-140000-container"
-    run_dir.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(
-        run_dir, pgid=0, mode="container", runtime="docker", container_label="bakar.run_id=20260617-140000-container"
-    )
-
-    monkeypatch.setattr(stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _runtime, _label: (stop_container._DEAD, None))
-
-    calls: list[Path] = []
-    monkeypatch.setattr(
-        stop_cmd.build_stop,
-        "stop_run",
-        lambda run_dir, cfg=None, *, force=False, grace_seconds=0: (calls.append(run_dir), True)[1],
-    )
-
-    result = runner.invoke(app, ["stop", "--run", "20260617-140000-container"])
-
-    assert result.exit_code != 0
-    assert "not currently live" in result.output
-    assert calls == []
-
-
 def test_run_option_stops_matched_live_run_directly(
     runner: _CliRunner,
     workspace: Path,
@@ -542,107 +498,6 @@ def test_run_option_stops_matched_live_run_directly(
     assert result.exit_code == 0, result.output
     assert len(calls) == 1
     assert calls[0][0] == run_dir
-
-
-def test_stop_no_args_stale_container_records_fall_through_to_zero_live(
-    runner: _CliRunner,
-    workspace: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    nfs_probe: Callable[[bool | None], None],
-) -> None:
-    """Two or more container-mode run records whose containers have already
-    exited (a launch record survives on disk after a runtime restart, a
-    manual ``docker kill``, or a host crash - anything that bypasses bakar
-    stop's own cleanup) must not be counted as "two or more live builds".
-
-    Before container-mode liveness was runtime-verified, ANY recorded
-    container label counted as live, so a workspace accumulating stale
-    records could get stuck permanently: the no-argument path saw "2+ live"
-    and refused with instructions to pass --run, while --run on either one
-    reported "not currently live" - no path ever reached stop_build's own
-    stale-lock cleanup. With real liveness verification confirming both
-    records are genuinely _DEAD (not merely unqueryable - see the
-    query-failure-fails-conservative test for that distinction), zero of
-    these records are live, so the command falls through to the existing
-    single-root stop_build call and its stale-cleanup path, exactly as it
-    would for a workspace with no container records at all.
-    """
-    nfs_probe(False)
-
-    nxp_dir = workspace / "nxp" / "build" / "runs" / "20260617-150000-nxp-dead"
-    nxp_dir.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(
-        nxp_dir, pgid=0, mode="container", runtime="docker", container_label="bakar.run_id=nxp-dead"
-    )
-    ti_dir = workspace / "ti" / "build" / "runs" / "20260617-160000-ti-dead"
-    ti_dir.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(
-        ti_dir, pgid=0, mode="container", runtime="docker", container_label="bakar.run_id=ti-dead"
-    )
-
-    monkeypatch.setattr(stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _runtime, _label: (stop_container._DEAD, None))
-
-    calls: list[Path] = []
-    monkeypatch.setattr(
-        stop_cmd.build_stop,
-        "stop_build",
-        lambda bsp_root, cfg=None, *, force=False, grace_seconds=0: (calls.append(bsp_root), True)[1],
-    )
-
-    result = runner.invoke(app, ["stop"])
-
-    assert result.exit_code == 0, result.output
-    assert "live builds are running" not in result.output
-    assert len(calls) == 1
-
-
-def test_stop_no_args_container_query_failure_keeps_candidate_live(
-    runner: _CliRunner,
-    workspace: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    nfs_probe: Callable[[bool | None], None],
-) -> None:
-    """A container-mode run whose runtime query FAILS (daemon unreachable,
-    binary missing, timeout) must stay counted as live, not be dropped.
-
-    _container_id_status's _ERROR verdict means the query could not be
-    trusted, not that the container is confirmed gone - collapsing it to
-    "not live" would silently drop a genuinely running build out of
-    discovery the moment the runtime has a hiccup. Only a confirmed _DEAD
-    excludes a candidate; _ERROR fails conservative and keeps it, so with
-    exactly one such record present the command stops it directly instead
-    of falling through to stop_build as though nothing were running.
-    """
-    nfs_probe(False)
-
-    run_dir = workspace / "nxp" / "build" / "runs" / "20260617-170000-unreachable"
-    run_dir.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(
-        run_dir, pgid=0, mode="container", runtime="docker", container_label="bakar.run_id=unreachable"
-    )
-
-    monkeypatch.setattr(stop_container, "detect_runtime", lambda: "docker")
-    monkeypatch.setattr(stop_container, "_container_id_status", lambda _runtime, _label: (stop_container._ERROR, None))
-
-    calls: list[Path] = []
-
-    def _rec(run_dir: Path, cfg: object = None, *, force: bool = False, grace_seconds: float = 0) -> bool:
-        calls.append(run_dir)
-        return True
-
-    monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _rec)
-
-    def _boom(*a: Any, **k: Any) -> bool:
-        raise AssertionError("a run kept live by a failed query must not fall back to stop_build")
-
-    monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
-
-    result = runner.invoke(app, ["stop"])
-
-    assert result.exit_code == 0, result.output
-    assert len(calls) == 1
-    assert calls[0] == run_dir
 
 
 def test_stop_no_args_single_live_build_stops_it_directly(
@@ -1107,8 +962,7 @@ def test_host_wide_candidates_combines_topdirs_and_filters_mode_and_liveness(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Combines every discovered topdir's candidates, keeping only entries
-    that are both live and host-mode - a live container-mode run sharing a
-    topdir's ``runs/`` with a live host-mode run must be dropped."""
+    that are both live and host-mode."""
     topdir_a = tmp_path / "peer-a"
     topdir_b = tmp_path / "peer-b"
     (topdir_a / "runs").mkdir(parents=True)
@@ -1131,7 +985,7 @@ def test_host_wide_candidates_combines_topdirs_and_filters_mode_and_liveness(
 
     live_host = run_discovery.RunCandidate(run_dir=topdir_a / "runs" / "host-run", root=root_a, cfg=cfg_a)
     dead_host = run_discovery.RunCandidate(run_dir=topdir_a / "runs" / "dead-run", root=root_a, cfg=cfg_a)
-    live_container = run_discovery.RunCandidate(run_dir=topdir_b / "runs" / "container-run", root=root_b, cfg=cfg_b)
+    live_host_b = run_discovery.RunCandidate(run_dir=topdir_b / "runs" / "host-run-b", root=root_b, cfg=cfg_b)
     skipped_root = run_discovery.SkippedRoot(
         root=root_b, refusal=stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2")
     )
@@ -1139,24 +993,22 @@ def test_host_wide_candidates_combines_topdirs_and_filters_mode_and_liveness(
     def _fake_enumerate(path: Path, **_kw: Any) -> run_discovery.RunScan:
         if path == topdir_a / "runs":
             return run_discovery.RunScan(candidates=[live_host, dead_host], skipped=[])
-        return run_discovery.RunScan(candidates=[live_container], skipped=[skipped_root])
+        return run_discovery.RunScan(candidates=[live_host_b], skipped=[skipped_root])
 
     monkeypatch.setattr(run_discovery, "enumerate_workspace_runs", _fake_enumerate)
-    live_set = {live_host.run_dir, live_container.run_dir}
+    live_set = {live_host.run_dir, live_host_b.run_dir}
     monkeypatch.setattr(run_discovery, "is_candidate_live", lambda c: c.run_dir in live_set)
 
     records = {
         live_host.run_dir: stop_cmd.build_stop.LaunchRecord(pgid=0, mode="host"),
         dead_host.run_dir: stop_cmd.build_stop.LaunchRecord(pgid=0, mode="host"),
-        live_container.run_dir: stop_cmd.build_stop.LaunchRecord(
-            pgid=0, mode="container", runtime="docker", container_label="x"
-        ),
+        live_host_b.run_dir: stop_cmd.build_stop.LaunchRecord(pgid=0, mode="host"),
     }
     monkeypatch.setattr(stop_cmd.build_stop, "read_launch_record", lambda rd: records[rd])
 
     candidates, skipped = stop_cmd._host_wide_candidates()
 
-    assert candidates == [live_host]
+    assert candidates == [live_host, live_host_b]
     assert skipped == [skipped_root]
 
 
