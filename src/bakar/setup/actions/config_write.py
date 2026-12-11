@@ -1,7 +1,7 @@
 """Persist the applied host-knob values into the global ``[host]`` config.
 
-After ``bakar setup`` applies the system knobs (sysctl inotify/swappiness,
-docker daemon nofile), it records the applied target values into the
+After ``bakar setup`` applies the system knobs (sysctl inotify/swappiness),
+it records the applied target values into the
 **user-global** config (``~/.config/bakar/config.toml``) so a follow-up
 ``bakar doctor`` verifies the machine against what setup applied. This action
 owns that persist step.
@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from bakar.setup.actions.docker import NOFILE_SOFT
 from bakar.setup.actions.sysctl import (
     RECOMMENDED_INOTIFY_INSTANCES,
     RECOMMENDED_INOTIFY_WATCHES,
@@ -37,25 +36,18 @@ if TYPE_CHECKING:
 
 # Per-check host knobs: maps each value-applying check name to the settings it
 # controls. ConfigWriteAction uses this to write only the knobs that correspond
-# to the checks that actually ran, so a docker-ulimits-only run does not
-# erroneously write sysctl values (and vice versa).
+# to the checks that actually ran.
 _CHECK_SETTINGS: dict[str, dict[str, int]] = {
     "sysctl": {
         "host.inotify_instances": RECOMMENDED_INOTIFY_INSTANCES,
         "host.inotify_watches": RECOMMENDED_INOTIFY_WATCHES,
         "host.swappiness_max": RECOMMENDED_SWAPPINESS,
     },
-    "docker-ulimits": {
-        "host.nofile_soft": NOFILE_SOFT,
-    },
 }
 
-# All host knobs across both checks; kept for backward compatibility with tests
-# that reference this dict directly and for is_satisfied on a default instance.
-APPLIED_HOST_SETTINGS: dict[str, int] = {
-    **_CHECK_SETTINGS["sysctl"],
-    **_CHECK_SETTINGS["docker-ulimits"],
-}
+# All host knobs across every check; kept for tests that reference this dict
+# directly and for is_satisfied on a default instance.
+APPLIED_HOST_SETTINGS: dict[str, int] = {**_CHECK_SETTINGS["sysctl"]}
 
 _ALL_CHECKS = frozenset(_CHECK_SETTINGS)
 
@@ -63,10 +55,9 @@ _ALL_CHECKS = frozenset(_CHECK_SETTINGS)
 class ConfigWriteAction:
     """Persist the applied host-knob values to the global ``[host]`` config.
 
-    ``applied_checks`` names the value-applying checks (``sysctl`` and/or
-    ``docker-ulimits``) that ran; only their corresponding knobs are written.
-    Defaults to both checks for backward compatibility with callers that do not
-    track which checks ran.
+    ``applied_checks`` names the value-applying checks (``sysctl``) that ran;
+    only their corresponding knobs are written. Defaults to every check for
+    callers that do not track which checks ran.
 
     Carries no doctor-check remediation of its own; ``check_name`` is the
     synthetic ``"host-config-persist"`` the plan builder appends when any

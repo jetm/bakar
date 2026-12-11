@@ -29,8 +29,6 @@ def _print_profile(profile: HostProfile) -> None:
     console.print(f"  disk free ($HOME): {profile.disk_free_gb:.1f} GB")
     console.print(f"  distro           : {profile.distro_id or 'unknown'}")
     console.print(f"  package manager  : {profile.pkg_manager or 'unknown'}")
-    console.print(f"  docker installed : {profile.docker_installed}")
-    console.print(f"  in docker group  : {profile.in_docker_group}")
 
 
 def _print_plan(plan: setup_plan.SetupPlan) -> str:
