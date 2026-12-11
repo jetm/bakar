@@ -27,7 +27,6 @@ _ERROR_LINE = "ERROR: Nothing PROVIDES 'does-not-exist'"
 def _make_cfg(workspace: Path) -> BuildConfig:
     return BuildConfig(
         workspace=workspace,
-        host_mode=False,
         bsp_family="nxp",
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
@@ -124,6 +123,7 @@ def test_run_build_through_real_pty_pump_records_error(tmp_path: Path, monkeypat
         kas_build, "clear_stale_bitbake_locks", lambda cfg: kas_build.build_stop.LockClearOutcome(removed=[])
     )
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
+    monkeypatch.setattr(kas_build, "_build_env", lambda cfg, **_kw: {})
 
     class _FakeProc:
         pid = 424242
@@ -161,6 +161,7 @@ def test_run_shell_live_through_real_pty_pump_records_error(tmp_path: Path, monk
         kas_build, "clear_stale_bitbake_locks", lambda cfg: kas_build.build_stop.LockClearOutcome(removed=[])
     )
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
+    monkeypatch.setattr(kas_build, "_build_env", lambda cfg, **_kw: {})
 
     class _FakeProc:
         pid = 424243

@@ -46,18 +46,6 @@ def test_host_mode_records_machine_mode_and_null_mount(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_container_mode_records_kas_work_dir(tmp_path: Path) -> None:
-    with RunLogger(tmp_path / "runs") as log:
-        _record_build_config(_cfg(tmp_path, host_mode=False, bsp_family="ti"), log)
-        run_dir = log.run_dir
-
-    recs = _events(run_dir, "build_config")
-    assert recs[0]["family"] == "ti"
-    assert recs[0]["mode"] == "container"
-    assert recs[0]["work_mount"] == str(tmp_path / "work")
-
-
-@pytest.mark.unit
 def test_generic_machine_is_recorded_as_unknown_and_other_family_generic(tmp_path: Path) -> None:
     with RunLogger(tmp_path / "runs") as log:
         _record_build_config(_cfg(tmp_path, machine="generic", bsp_family="bbsetup"), log)
