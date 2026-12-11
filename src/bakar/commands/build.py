@@ -489,7 +489,7 @@ def build(
     Two forms:
 
     * **BYO**: ``bakar build my.yml`` - skip sync/setup-env/gen-kas,
-      apply the static tuning overlay, run kas-container. The YAML is
+      apply the static tuning overlay, run kas. The YAML is
       classified as NXP, TI, or generic (a kas YAML that does not
       target an NXP/TI SoM). Generic mode picks
       ``bakar-tuning-generic.yml`` and skips the bitbake-override step
@@ -503,8 +503,8 @@ def build(
     YAML and ``--manifest`` exits non-zero.
     """
     # --sccache-dist / --sccache-scheduler are global callback options; read them
-    # into the local names the body threads through. --host / --container are
-    # folded in by resolve_global_config.
+    # into the local names the body threads through. The other global options
+    # are folded in by resolve_global_config.
     sccache_dist = bool(global_sccache_dist_override())
     sccache_scheduler = global_sccache_scheduler()
 

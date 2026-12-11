@@ -1,4 +1,4 @@
-"""bakar shell and run subcommands - interactive kas-container and QEMU execution."""
+"""bakar shell and run subcommands - interactive kas shell and QEMU execution."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def shell(
         typer.Option(
             "--command",
             "-c",
-            help="Run command inside kas-container shell instead of dropping into an interactive shell",
+            help="Run command inside kas shell instead of dropping into an interactive shell",
         ),
     ] = None,
     manifest: Annotated[
@@ -48,14 +48,12 @@ def shell(
     ] = None,
     extra: Annotated[
         list[str] | None,
-        typer.Argument(help="Extra args passed through to kas-container shell"),
+        typer.Argument(help="Extra args passed through to kas shell"),
     ] = None,
     workspace: WorkspaceOption = None,
 ) -> None:
-    """Drop into a `kas-container shell` for this project, or run a single command via -c.
+    """Drop into a `kas shell` for this project, or run a single command via -c.
 
-    Pass the global ``--host`` (``bakar --host shell ...``) to invoke plain
-    ``kas shell`` directly on the host (no kas-container wrapper, no Docker).
     Requires host bitbake build prereqs.
     """
     family, bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)

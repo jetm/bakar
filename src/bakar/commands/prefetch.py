@@ -53,8 +53,8 @@ def prefetch(
 
     Runs ``bitbake --runall=fetch <image>`` inside the kas environment so
     every recipe's source downloads populate ``DL_DIR`` ahead of an
-    offline build. Uses ``kas-container`` by default and plain ``kas``
-    when host mode is active, consistent with the build pipeline.
+    offline build. Runs through plain ``kas``, consistent with the build
+    pipeline.
     """
     setup_dir = _bbsetup_workspace(workspace) if kas_yaml is None and manifest is None else None
     if setup_dir is not None:
