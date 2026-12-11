@@ -31,14 +31,13 @@ bakar setup [OPTIONS]
 ## What it does
 
 1. **Profiles the host** - CPU count, available memory, free disk, distro
-   (`ID`/`ID_LIKE` from `/etc/os-release`) and its package manager, docker group
-   membership, whether the docker binary is installed, and the live sysctl/ulimit
-   knobs it may remediate. Profiling is read-only.
+   (`ID`/`ID_LIKE` from `/etc/os-release`) and its package manager, and the
+   live sysctl/ulimit knobs it may remediate. Profiling is read-only.
 2. **Builds an auditable plan** - maps each host-environment `doctor` check to a
    remediation action and drops every action that is already satisfied, so a
    prepared host yields an empty plan.
-3. **Applies unprivileged actions inline** - `uv tool install kas`, `docker pull`
-   of the resolved container image, `git config --global` identity, and the
+3. **Applies unprivileged actions inline** - `uv tool install kas`,
+   `git config --global` identity, and the
    sstate/dl/ccache `mkdir -p` under `$HOME` run directly in your user context, no
    sudo.
 4. **Applies privileged actions through a single sudo** - every root operation is
@@ -49,7 +48,7 @@ bakar setup [OPTIONS]
 5. **Records applied values into global `[host]`** - the host-knob values it
    applied are written to the `[host]` section of `~/.config/bakar/config.toml`
    via `bakar settings` (`host.inotify_instances`, `host.inotify_watches`,
-   `host.swappiness_max`, `host.nofile_soft`). It never writes a workspace
+   `host.swappiness_max`). It never writes a workspace
    `.bakar.toml`; pin host expectations in-repo only by editing it yourself.
 
 ## Buildtools auto-provisioning (host mode)
@@ -83,9 +82,6 @@ These land in the single confirmed script:
 | Action | What it does |
 |--------|--------------|
 | sysctl | Writes `/etc/sysctl.d/99-bakar.conf` (a removable drop-in, never `/etc/sysctl.conf`) and runs `sysctl --system` |
-| docker `daemon.json` | Merges `default-ulimits.nofile` and `storage-driver: overlay2` via a parse-validated `python3` round-trip, after backing up `daemon.json.bakar.bak`; pre-existing keys are preserved |
-| docker service | `systemctl enable --now docker` |
-| docker group | `usermod -aG docker $USER`, with a warning that the change needs a new login session |
 
 ## Advisory only
 
@@ -95,9 +91,6 @@ These are reported in the plan but never auto-applied:
 - Low free disk.
 - An unsupported workspace filesystem.
 - The container's Python version.
-- Docker engine install - when docker is absent, `setup` prints the official
-  per-distro install command as text and contributes no docker-engine action (and
-  no docker-dependent action).
 
 ## Idempotency
 
@@ -125,7 +118,7 @@ than hanging on a prompt.
 ## After setup
 
 Run `bakar doctor` to confirm the remediated host-environment checks (sysctl,
-docker-ulimits, docker-storage-driver, git-global-config, container-image) flip
+git-global-config) flip
 to PASS. `doctor` verifies the machine against the `[host]` values `setup` wrote.
 
 ## See also

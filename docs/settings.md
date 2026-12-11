@@ -47,7 +47,6 @@ All keys use dotted notation (`section.subsection.key`).
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `build.kas_container_image` | string | Custom kas-container image tag |
 | `build.show_doctor_report` | bool | Show the doctor report before every build (default: `true`); doctor checks always run regardless |
 | `build.dl_dir` | string | Override `DL_DIR` (shared download cache) |
 | `build.sstate_dir` | string | Override `SSTATE_DIR` (sstate cache) |
@@ -104,7 +103,6 @@ the built-in floor.
 | `host.inotify_instances` | int | `fs.inotify.max_user_instances` sysctl floor (default: `4096`) |
 | `host.inotify_watches` | int | `fs.inotify.max_user_watches` sysctl floor (default: `524288`) |
 | `host.swappiness_max` | int | `vm.swappiness` sysctl ceiling (default: `20`) |
-| `host.nofile_soft` | int | Docker `default-ulimits` `nofile` soft floor (default: `8192`) |
 | `host.mem_min_gb` | float | Minimum available+swap memory floor in GB (default: `16.0`) |
 
 ### Layers settings (`layers.*`)

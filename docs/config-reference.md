@@ -55,9 +55,6 @@ section or key, and the load stops.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `show_doctor_report` | bool | `true` | Show the pre-flight doctor report before every build and sync. Set to `false` to print only build-blocking issues; the global `--hide-doctor-report` flag does the same for one invocation. Doctor checks always run - a BLOCK-severity failure aborts regardless. |
-| `container` | bool | `false` | Route builds through `kas-container` instead of running `kas` on the host. Host execution is the default; this is the opt-in. Overridden by a workspace `.bakar.toml` `[build]` value, by `BAKAR_CONTAINER`, and by the global `--container` flag. |
-| `host_mode` | bool | `false` | Accepted and ignored. The key still parses so existing configs load, but it does not select host execution or anything else: host is already the default and `container` is the only opt-in away from it. |
-| `kas_container_image` | string | `jetm/kas-build-env:latest` | kas-container image tag. Names the image used once the container path is opted into via `container`; setting it does not select the container. Overridden by a workspace `.bakar.toml` `[build]` value and by the `KAS_CONTAINER_IMAGE` env var. |
 | `dl_dir` | string | *(not set)* | Override `DL_DIR` (shared download cache path). Passed to kas-container as an env var. |
 | `sstate_dir` | string | *(not set)* | Override `SSTATE_DIR` (sstate cache path). Passed to kas-container as an env var. |
 | `sstate_mirrors` | string | *(not set)* | Raw `SSTATE_MIRRORS` value passed to the build. Use `sstate_mirror_url` unless you need full control over the mirror syntax. |
@@ -149,7 +146,6 @@ workspace `.bakar.toml` `[host]` > user `config.toml` `[host]` > built-in floor.
 | `inotify_instances` | int | `4096` | Floor for the `fs.inotify.max_user_instances` sysctl. Must be `> 0`. |
 | `inotify_watches` | int | `524288` | Floor for the `fs.inotify.max_user_watches` sysctl. Must be `> 0`. |
 | `swappiness_max` | int | `20` | Ceiling for the `vm.swappiness` sysctl (the check fails when the live value exceeds this). Must be `> 0`. |
-| `nofile_soft` | int | `8192` | Floor for the Docker daemon's `default-ulimits` `nofile` soft limit. Must be `> 0`. |
 | `mem_min_gb` | float | `16.0` | Minimum available-plus-swap memory floor in GB. Must be `> 0`. |
 
 ### `[layers]` - display preferences
@@ -204,7 +200,6 @@ snapshot_untracked_cap_mb = 50
 inotify_instances = 4096
 inotify_watches = 524288
 swappiness_max = 20
-nofile_soft = 8192
 mem_min_gb = 16.0
 
 [layers]
@@ -256,17 +251,13 @@ file.
 
 A top-level table (not under `[defaults]`) that overrides the user
 `config.toml` `[build]` value for this workspace. Precedence: workspace
-`.bakar.toml` `[build]` > user `config.toml` `[build]` > built-in default; the
-`KAS_CONTAINER_IMAGE` env var still beats all three.
+`.bakar.toml` `[build]` > user `config.toml` `[build]` > built-in default.
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `kas_container_image` | string | Workspace override for the kas-container image tag. Names the image used once the container path is opted into; it does not select the container on its own. |
-| `container` | bool | Workspace opt-in to `kas-container`. Beaten by `BAKAR_CONTAINER` and the `--container` flag; beats the user `[build] container`. |
 | `ccache` | bool | Workspace override for the ccache overlay. Beaten by `BAKAR_CCACHE`; beats the user `[build] ccache`. |
 | `rm_work` | bool | Workspace override for stripping each recipe's WORKDIR. Beaten by `BAKAR_RM_WORK`; beats the user `[build] rm_work`. |
 | `show_baseline_drift` | bool | Workspace override for the live-UI baseline drift coloring. Beaten by `BAKAR_SHOW_BASELINE_DRIFT`; beats the user `[build] show_baseline_drift`. |
-| `host_mode` | bool | Accepted and ignored, as in the user config. Host execution is the default and this key changes nothing. |
 
 ### `[host]`
 
@@ -280,7 +271,6 @@ defaults as the user-config `[host]` section above; precedence is workspace
 | `inotify_instances` | int | Workspace override for the `fs.inotify.max_user_instances` floor. |
 | `inotify_watches` | int | Workspace override for the `fs.inotify.max_user_watches` floor. |
 | `swappiness_max` | int | Workspace override for the `vm.swappiness` ceiling. |
-| `nofile_soft` | int | Workspace override for the Docker `default-ulimits` `nofile` soft floor. |
 | `mem_min_gb` | float | Workspace override for the minimum memory floor in GB. |
 
 ### Example
@@ -309,14 +299,12 @@ An absent file produces an empty vendor list.
 | `family` | string | yes | Base BSP family to inherit from: `nxp`, `ti`, `qcom`, `generic`, or `bbsetup`. |
 | `manifest_regex` | string | yes | Python regex matched against the manifest filename (not the full path). Max 200 characters. Must compile. |
 | `repo_url` | string | no | Override the repo manifest URL for this vendor. |
-| `kas_container_image` | string | no | Override the kas-container image for this vendor. |
 | `default_machine` | string | no | Default MACHINE when none is specified. |
 | `default_distro` | string | no | Default DISTRO. |
 | `default_image` | string | no | Default image target. |
 | `default_manifest` | string | no | Default manifest filename. |
 | `default_branch` | string | no | Default repo branch. |
 | `branch_by_manifest_prefix` | `{string: string}` | no | Map manifest filename prefix → repo branch. Lets one vendor entry cover multiple release trains. |
-| `tuning_overlay` | string | no | Tuning overlay name or path appended to every build for this vendor. |
 
 ### Example
 
@@ -355,20 +343,12 @@ still take precedence over env vars.
 | `BAKAR_REPO_BRANCH` | `--branch`, repo branch | `BAKAR_REPO_BRANCH=lf-6.12.y-var01` |
 | `BAKAR_REPO_URL` | `defaults.nxp.repo_url` | `BAKAR_REPO_URL=https://github.com/MyOrg/bsp.git` |
 
-### Container
-
-| Variable | Description |
-|----------|-------------|
-| `BAKAR_CONTAINER` | Set to `1` to route the build through `kas-container` for one invocation. Host execution is the default; this is the opt-in, equivalent to the global `--container` flag. Beats the workspace and user `[build] container` toggles. |
-| `BAKAR_HOST_MODE` | Accepted and ignored: bakar does not read this variable. Host execution is the default; the only opt-in away from it is `BAKAR_CONTAINER`, `--container` or a `[build] container` toggle. |
-| `KAS_CONTAINER_IMAGE` | Override the kas-container image for one invocation. Takes precedence over both the workspace `.bakar.toml` `[build]` value and `build.kas_container_image` in the user config. Names the image only; it does not select the container path. |
-
 ### Build toggles
 
 Each variable toggles one `[build]` boolean for one invocation. A set,
 non-blank value is true when it is `1`, `true`, `yes` or `on` (any case) and
 false for anything else; an unset or blank variable is skipped and the next
-tier decides. `BAKAR_CONTAINER` is parsed the same way.
+tier decides.
 
 | Variable | `[build]` key | Resolution (highest first) |
 |----------|---------------|----------------------------|
