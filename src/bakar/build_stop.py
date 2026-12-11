@@ -1053,32 +1053,52 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
 
     # Any other recorded mode (a legacy pidfile, or a record naming the removed
     # container mode) has no stop path: nothing here knows how to target it.
-    # Keep the record of a build that may still be running (a sidecar naming
-    # another mode, or a legacy pidfile whose PGID is live): kas_lock reads it to
-    # refuse a second build in the same tree, and the PGID is the user's lead for
-    # stopping it by hand.
-    names_other_mode = _parse_meta(run_dir) is not None
-    legacy_live = False
-    if not names_other_mode and record.pgid is not None:
+    # Keep the record only while its wrapper PGID is live: kas_lock reads a live
+    # record to refuse a second build in the same tree, and the PGID is the
+    # user's lead for stopping it by hand. A record whose process is gone is
+    # stale and is handled like a run with no record.
+    still_live = False
+    if record.pgid is not None:
         live, _pgid, cmdline_ok = is_build_running(run_dir)
-        legacy_live = live and cmdline_ok
-    if not (names_other_mode or legacy_live):
+        still_live = live and cmdline_ok
+    if not still_live:
         return _stop_unrecorded_run(run_dir, cfg)
     _say("cannot target build: unknown launch mode (an older bakar, maybe a container build); stop it manually")
-    pgid_note = f"recorded PGID {record.pgid}; " if record.pgid is not None else ""
-    _say(f"  {pgid_note}the launch record is kept so bakar still sees this build")
+    _say(f"  recorded PGID {record.pgid}; the launch record is kept so bakar still sees this build")
     return False
 
 
+def _sibling_with_live_record(run_dir: Path) -> Path | None:
+    """Another run directory in the same tree whose launch record names a live wrapper."""
+    try:
+        siblings = sorted(run_dir.parent.iterdir())
+    except OSError:
+        return None
+    for sibling in siblings:
+        if sibling == run_dir or not sibling.is_dir():
+            continue
+        live, _pgid, cmdline_ok = is_build_running(sibling)
+        if live and cmdline_ok:
+            return sibling
+    return None
+
+
 def _stop_unrecorded_run(run_dir: Path, cfg: BuildConfig | None) -> bool:
-    """Handle a run with no usable launch record.
+    """Handle a run with no live launch record.
 
     The record is removed when a build ends, so a finished host run lands here:
-    there is nothing to stop. Clear a stale lock or socket and drop any
-    unusable leftover record, but only when no cooker or bitbake server is
-    running for the tree, because a run with no record can also be a build still
-    in its pre-launch phase. Always False: no build was targeted.
+    there is nothing to stop. Clear a stale lock or socket and drop any stale
+    leftover record, but only when nothing in the tree can still be running. That
+    means no cooker or bitbake server, and no sibling run whose launch record is
+    live: a pre-upgrade container build mounts the tree at /work, so the host
+    argv scan cannot see its cooker and its lock would read as stale. A run with
+    no record can also be a build still in its pre-launch phase. Always False: no
+    build was targeted.
     """
+    holder = _sibling_with_live_record(run_dir)
+    if holder is not None:
+        _say(f"cannot target build: run {holder.name} still has a live launch record; stop it manually")
+        return False
     topdir = run_dir.parent.parent
     if proc_tree._collect_build_pids(topdir, None).cooker or proc_tree._bitbake_server_alive(run_dir):
         _say("cannot target build: no launch record, but a build process is still running; stop it manually")
