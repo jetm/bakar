@@ -20,7 +20,6 @@ key a pulled delta carries equals the one a local refresh of the same tree write
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import fcntl
 import hashlib
 import os
@@ -96,21 +95,17 @@ def resolve_host_cfg(workspace: Path, kas_yaml: Path, *, mode: str | None, build
 
     This is the refresh command's own resolution (``_resolve_refresh_cfg``), so
     the recipe locator, layer reader and package-data reader see the tree the
-    build used. Three inputs of that resolution are process state rather than
+    build used. Two inputs of that resolution are process state rather than
     arguments, so each is applied for the call and restored in a ``finally``:
-    the global ``--host``/``--container`` choice (``mode``, from the run's
-    ``build_config`` event), the dispatch's ``BAKAR_WORKTREE_BUILD_DIR`` (it
-    decides ``bsp_root``, which the describing process does not have set), and
-    ``BAKAR_REPO_POLICY``, which the workspace routing may set. Anything the
-    resolution prints goes to stderr so stdout carries only the document.
+    the dispatch's ``BAKAR_WORKTREE_BUILD_DIR`` (it decides ``bsp_root``, which
+    the describing process does not have set) and ``BAKAR_REPO_POLICY``, which
+    the workspace routing may set. A recorded ``mode`` of ``container`` resolves
+    as host; ``mode`` no longer selects anything. Anything the resolution prints
+    goes to stderr so stdout carries only the document.
     """
-    import bakar.commands._app as state
     from bakar.commands.feed import _resolve_refresh_cfg  # deferred: feed.py imports this module
 
-    saved_opts = state._GLOBAL_OPTIONS
     saved_env = {key: os.environ.get(key) for key in (BUILD_DIR_ENV, REPO_POLICY_ENV)}
-    if mode in ("host", "container"):
-        state._GLOBAL_OPTIONS = dataclasses.replace(saved_opts, host=mode == "host", container=mode == "container")
     if build_dir:
         os.environ[BUILD_DIR_ENV] = build_dir
     try:
@@ -122,7 +117,6 @@ def resolve_host_cfg(workspace: Path, kas_yaml: Path, *, mode: str | None, build
             f"(exit {exc.exit_code}); the message above names the cause"
         ) from exc
     finally:
-        state._GLOBAL_OPTIONS = saved_opts
         for key, value in saved_env.items():
             if value is None:
                 os.environ.pop(key, None)

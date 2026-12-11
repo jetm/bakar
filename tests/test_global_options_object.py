@@ -26,8 +26,6 @@ def _call(**flags: Any) -> None:
     kwargs: dict[str, Any] = {
         "version": False,
         "hide_doctor_report": False,
-        "host": False,
-        "container": False,
         "no_scope": False,
         "sccache_dist": False,
         "sccache_scheduler": None,
@@ -44,8 +42,6 @@ def _call(**flags: Any) -> None:
 def test_object_carries_each_flag() -> None:
     _call(
         hide_doctor_report=True,
-        host=True,
-        container=True,
         no_scope=True,
         sccache_dist=True,
         sccache_scheduler="http://s:1",
@@ -54,8 +50,6 @@ def test_object_carries_each_flag() -> None:
     )
     opts = _app._GLOBAL_OPTIONS
     assert opts.hide_doctor_report
-    assert opts.host
-    assert opts.container
     assert opts.no_scope
     assert opts.sccache_dist
     assert opts.sccache_scheduler == "http://s:1"
@@ -67,13 +61,11 @@ def test_object_carries_each_flag() -> None:
 
 
 def test_second_invocation_replaces_first() -> None:
-    _call(host=True, mold_global=True, mold_baseline=True, plain=True)
-    _call(container=True, rich_output=True, sccache_scheduler="x")
+    _call(mold_global=True, mold_baseline=True, plain=True)
+    _call(rich_output=True, sccache_scheduler="x")
     opts = _app._GLOBAL_OPTIONS
-    assert not opts.host
     assert not opts.mold_global
     assert not opts.plain
-    assert opts.container
     assert opts.rich_output
     assert opts.sccache_scheduler == "x"
     _call()

@@ -631,11 +631,8 @@ def spy_resolution(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
     seen: list[dict[str, object]] = []
 
     def spy(workspace: Path | None, kas_yaml: Path) -> str:
-        opts = app_state._GLOBAL_OPTIONS
         seen.append(
             {
-                "host": opts.host,
-                "container": opts.container,
                 "build_dir": os.environ.get("BAKAR_WORKTREE_BUILD_DIR"),
                 "args": (workspace, kas_yaml),
             }
@@ -647,18 +644,14 @@ def spy_resolution(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
     return seen
 
 
-@pytest.mark.parametrize(
-    ("mode", "flags"), [("host", (True, False)), ("container", (False, True)), (None, (False, False))]
-)
+@pytest.mark.parametrize("mode", ["host", None])
 def test_recorded_mode_is_applied_during_resolution_only(
-    spy_resolution: list[dict[str, object]], mode: str | None, flags: tuple[bool, bool]
+    spy_resolution: list[dict[str, object]], mode: str | None
 ) -> None:
     before = app_state._GLOBAL_OPTIONS
     cfg = describe.resolve_host_cfg(Path("/ws"), Path("/ws/k.yml"), mode=mode, build_dir="build-x")
     assert cfg == "cfg"
-    assert spy_resolution == [
-        {"host": flags[0], "container": flags[1], "build_dir": "build-x", "args": (Path("/ws"), Path("/ws/k.yml"))}
-    ]
+    assert spy_resolution == [{"build_dir": "build-x", "args": (Path("/ws"), Path("/ws/k.yml"))}]
     assert app_state._GLOBAL_OPTIONS is before
     assert "BAKAR_WORKTREE_BUILD_DIR" not in os.environ
 
@@ -690,15 +683,10 @@ def test_real_resolution_from_the_recorded_kas_path_and_workspace(
     before = app_state._GLOBAL_OPTIONS
 
     host_cfg = describe.resolve_host_cfg(layout.ws, layout.kas_yaml, mode="host", build_dir="build-{stem}-dispatched")
-    container_cfg = describe.resolve_host_cfg(
-        layout.ws, layout.kas_yaml, mode="container", build_dir="build-{stem}-dispatched"
-    )
 
     assert host_cfg.workspace == layout.ws
     assert host_cfg.bsp_root == layout.ws / "build-m-dispatched"
     assert host_cfg.host_mode is True
-    assert container_cfg.host_mode is False
-    assert container_cfg.bsp_root == layout.ws / "build-m-dispatched"
     assert app_state._GLOBAL_OPTIONS is before
     assert "BAKAR_WORKTREE_BUILD_DIR" not in os.environ
 
