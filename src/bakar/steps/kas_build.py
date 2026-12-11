@@ -910,10 +910,7 @@ def _shell_export_lines(cfg: BuildConfig) -> list[str]:
     """
     lines: list[str] = []
     for key, value in _build_env(cfg, ensure_hashserv=False).items():
-        if value is None:
-            continue
-        quoted = shlex.quote(str(value))
-        lines.append(f"export {key}={quoted}")
+        lines.append(f"export {key}={shlex.quote(value)}")
     return lines
 
 

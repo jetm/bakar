@@ -179,7 +179,7 @@ def test_unit_name_carries_scope_suffix(tmp_path: Path) -> None:
 # wrap_build_command
 # ---------------------------------------------------------------------------
 
-_CMD = ["kas-container", "build", "foo.yml:bar.yml"]
+_CMD = ["kas", "build", "foo.yml:bar.yml"]
 
 
 def test_wrap_disabled_returns_cmd_unchanged(tmp_path: Path) -> None:
@@ -462,7 +462,7 @@ def test_run_build_scopes_the_command(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_run_build_unscoped_when_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = _capture_run_build_ctx(tmp_path, monkeypatch, scope=False)
     assert ctx.cmd[0] != "systemd-run"
-    assert ctx.cmd[0] in ("kas", "kas-container")
+    assert ctx.cmd[0] == "kas"
 
 
 def test_run_shell_live_scopes_the_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
