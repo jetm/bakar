@@ -49,7 +49,7 @@ class Cfg:
     bsp_root = Path("/ws")
     workspace = Path("/ws")
     kas_work_dir = Path("/ws")
-    host_mode = False
+    host_mode = True
 
 
 def _call(runner, recipes=("a", "b")):
@@ -131,19 +131,7 @@ def test_runtime_error_from_context_setup_maps_all_none(monkeypatch):
 
 
 def test_failure_to_start_maps_all_none():
-    assert _call(FakeRunner(raises=OSError("no docker"))) == {"a": None, "b": None}
-
-
-def test_container_path_translated_against_the_kas_work_dir(tmp_path):
-    # meta-avocado: kas-container binds the workspace at /work, while bsp_root is a build-* subdirectory of it.
-    class C(Cfg):
-        workspace = tmp_path
-        bsp_root = tmp_path / "build-qemu"
-        kas_work_dir = tmp_path
-
-    runner = FakeRunner("a\t/work/meta-openembedded/meta-oe/a.bb\n")
-    got = resolve_recipe_files(C(), "x.yml", ["a"], runner=runner)
-    assert got == {"a": (tmp_path / "meta-openembedded/meta-oe/a.bb").resolve()}
+    assert _call(FakeRunner(raises=OSError("no kas"))) == {"a": None, "b": None}
 
 
 def test_host_mode_path_starting_with_work_is_left_alone(tmp_path):
@@ -151,7 +139,6 @@ def test_host_mode_path_starting_with_work_is_left_alone(tmp_path):
         workspace = tmp_path
         bsp_root = tmp_path / "build-qemu"
         kas_work_dir = tmp_path
-        host_mode = True
 
     runner = FakeRunner("a\t/work/meta/a.bb\n")
     got = resolve_recipe_files(C(), "x.yml", ["a"], runner=runner)

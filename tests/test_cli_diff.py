@@ -97,8 +97,7 @@ def test_byo_invokes_kas_diff_with_both_configs(
 
     assert result.exit_code == 0, result.output
     argv = captured["argv"]
-    # exe is "kas" or "kas-container" depending on host_mode auto-detect.
-    assert argv[0] in ("kas", "kas-container")
+    assert argv[0] == "kas"
     assert argv[1] == "diff"
     assert "a.yml" in argv
     assert "b.yml" in argv

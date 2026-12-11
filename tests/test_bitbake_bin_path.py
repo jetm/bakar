@@ -12,8 +12,6 @@ PATH (the bitbake-launch environment). Two consequences under test:
   buildtools gcc wins over the rolling ``/usr/bin/gcc`` while the launch can
   still find bitbake. By default it does not prepend bakar's venv: BB_PYTHON3
   is the SDK python (set by _provision_buildtools), which ships bitbake's deps.
-
-Container mode early-returns: no bitbake_bin injection there.
 """
 
 from __future__ import annotations
@@ -140,14 +138,6 @@ def test_host_mode_missing_bitbake_bin_raises(tmp_path: Path, monkeypatch: pytes
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
     with pytest.raises(kas_build.BitbakeBinMissingError):
         kas_build._apply_host_mode_env(cfg, None, passthrough)
-
-
-def test_container_mode_leaves_path_unchanged(tmp_path: Path) -> None:
-    """Container mode early-returns: no bitbake_bin injection, PATH untouched."""
-    cfg = _make_cfg(tmp_path, host_mode=False)
-    passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    kas_build._apply_host_mode_env(cfg, None, passthrough)
-    assert passthrough["PATH"] == "/usr/bin:/bin"
 
 
 def test_host_mode_no_existence_check_when_provision_disabled(tmp_path: Path) -> None:
