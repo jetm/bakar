@@ -56,9 +56,9 @@ def dump(
 ) -> None:
     """Flatten the build kas YAML plus tuning overlay into a single resolved YAML.
 
-    Runs ``kas dump`` on the build-YAML-plus-overlay argument, honoring
-    container-vs-host mode. With no ``--output`` the resolved YAML is printed
-    to stdout; otherwise it is written to the given path.
+    Runs host ``kas dump`` on the build-YAML-plus-overlay argument. With no
+    ``--output`` the resolved YAML is printed to stdout; otherwise it is
+    written to the given path.
 
     ``--on HOST`` runs the same dump on HOST and prints its output here; it
     cannot be combined with ``--output`` (redirect stdout instead).

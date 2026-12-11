@@ -454,7 +454,7 @@ def _unusable_record(host: str, proc: subprocess.CompletedProcess[str]) -> None:
 def _typed_global_flags(command: str) -> list[str]:
     """The tokens the user typed before ``command`` on the local command line, in typed order.
 
-    These are the global flags (``--host``, ``--container``, ``--mold``, ...) that
+    These are the global flags (``--mold``, ...) that
     fold into the config; the remote bakar needs them ahead of the subcommand to
     resolve the same config. Empty when ``command`` is not on the command line.
     """

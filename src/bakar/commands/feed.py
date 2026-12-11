@@ -319,7 +319,7 @@ def sync(
 
 
 def _resolve_refresh_cfg(workspace: Path | None, kas_yaml: Path):
-    """Resolve the build config with the global ``--host``/``--container`` flags applied.
+    """Resolve the build config with the global flags applied.
 
     ``refresh`` launches kas, unlike the other feed verbs, so it cannot use
     ``_resolve_daemon_cfg`` (plain ``resolve``).
