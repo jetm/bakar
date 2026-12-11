@@ -2,25 +2,20 @@
 
 :func:`HostProfile.detect` reads the machine state the setup plan and the
 per-action ``is_satisfied`` checks compare against: hardware capacity, the
-distro package manager, docker availability, and the live values of the
-sysctl/ulimit knobs setup may remediate. Detection NEVER mutates the host -
-every read is a file read, a ``shutil``/``os`` query, or a group lookup; no
-subprocess is spawned.
+distro package manager, and the live values of the sysctl knobs setup may
+remediate. Detection NEVER mutates the host - every read is a file read or a
+``shutil``/``os`` query; no subprocess is spawned.
 """
 
 from __future__ import annotations
 
-import grp
-import json
 import os
-import pwd
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 _OS_RELEASE = Path("/etc/os-release")
 _MEMINFO = Path("/proc/meminfo")
-_DAEMON_JSON = Path("/etc/docker/daemon.json")
 
 # distro ``ID`` / ``ID_LIKE`` token -> package manager. The first token that
 # matches wins; an unrecognised distro yields ``None`` (advisory-only install).
@@ -37,10 +32,10 @@ _PKG_MANAGER_BY_DISTRO: dict[str, str] = {
 class HostProfile:
     """A read-only snapshot of host state relevant to ``bakar setup``.
 
-    The live sysctl/ulimit fields carry the values an Action's
-    ``is_satisfied`` compares against its recommended target constants; a
-    ``None`` field means the value was unreadable (treated as not-satisfied
-    so the remediation still runs).
+    The live sysctl fields carry the values an Action's ``is_satisfied``
+    compares against its recommended target constants; a ``None`` field means
+    the value was unreadable (treated as not-satisfied so the remediation
+    still runs).
     """
 
     cpu_count: int
@@ -48,12 +43,9 @@ class HostProfile:
     disk_free_gb: float
     distro_id: str | None
     pkg_manager: str | None
-    in_docker_group: bool
-    docker_installed: bool
     inotify_instances: int | None
     inotify_watches: int | None
     swappiness: int | None
-    docker_nofile_soft: int | None
 
     @classmethod
     def detect(cls) -> HostProfile:
@@ -65,12 +57,9 @@ class HostProfile:
             disk_free_gb=_free_disk_gb(Path.home()),
             distro_id=distro_id,
             pkg_manager=pkg_manager,
-            in_docker_group=_in_docker_group(),
-            docker_installed=shutil.which("docker") is not None,
             inotify_instances=_read_sysctl("fs.inotify.max_user_instances"),
             inotify_watches=_read_sysctl("fs.inotify.max_user_watches"),
             swappiness=_read_sysctl("vm.swappiness"),
-            docker_nofile_soft=_docker_nofile_soft(),
         )
 
 
@@ -135,25 +124,6 @@ def _free_disk_gb(path: Path) -> float:
         return 0.0
 
 
-def _in_docker_group() -> bool:
-    """Whether the current user is a member of the ``docker`` group.
-
-    Checks both the group's member list and the case where ``docker`` is the
-    user's primary group. Returns ``False`` when no ``docker`` group exists.
-    """
-    try:
-        docker_group = grp.getgrnam("docker")
-    except KeyError:
-        return False
-    try:
-        user = pwd.getpwuid(os.getuid())
-    except KeyError:
-        return False
-    if user.pw_name in docker_group.gr_mem:
-        return True
-    return user.pw_gid == docker_group.gr_gid
-
-
 def _read_sysctl(key: str) -> int | None:
     """Read an integer sysctl from ``/proc/sys`` (mirrors diagnostics)."""
     path = Path("/proc/sys") / key.replace(".", "/")
@@ -161,18 +131,3 @@ def _read_sysctl(key: str) -> int | None:
         return int(path.read_text().strip())
     except FileNotFoundError, ValueError:
         return None
-
-
-def _docker_nofile_soft() -> int | None:
-    """Live ``default-ulimits.nofile.Soft`` from ``/etc/docker/daemon.json``.
-
-    Returns ``None`` when daemon.json is absent or unparseable; mirrors the
-    read in :func:`bakar.diagnostics.check_docker_ulimits`.
-    """
-    try:
-        data = json.loads(_DAEMON_JSON.read_text())
-    except OSError, json.JSONDecodeError:
-        return None
-    nofile = data.get("default-ulimits", {}).get("nofile", {})
-    soft = nofile.get("Soft")
-    return soft if isinstance(soft, int) else None

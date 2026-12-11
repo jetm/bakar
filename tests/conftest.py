@@ -132,12 +132,9 @@ _BASE_HOST_PROFILE: dict[str, Any] = {
     "disk_free_gb": 400.0,
     "distro_id": "arch",
     "pkg_manager": "pacman",
-    "in_docker_group": True,
-    "docker_installed": True,
     "inotify_instances": 8192,
     "inotify_watches": 1048576,
     "swappiness": 10,
-    "docker_nofile_soft": 65536,
 }
 
 
