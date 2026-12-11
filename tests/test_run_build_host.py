@@ -1,43 +1,36 @@
-"""Unit tests for the exe selection inside ``run_build``.
+"""Unit test for the executable the kas steps spawn.
 
-``run_build()`` in :mod:`bakar.steps.kas_build` spawns ``kas`` for the
-child process. Exercising the full ``run_build`` end-to-end is
-impractical: it allocates a PTY, starts daemon sampler threads,
-drives a Rich progress UI in the foreground, and depends on
-``materialize_overlay``/``_resolve_user_yaml`` against a real bsp_root
-tree. Mocking every side effect produces a test whose harness is larger
-than the system under test.
-
-These tests instead exercise the command-list assembly directly on a
-constructed ``BuildConfig`` (the same ``_make_cfg`` shape used by
-``test_kas_env.py``).
+``run_build()`` in :mod:`bakar.steps.kas_build` is impractical to drive end
+to end: it allocates a PTY, starts daemon sampler threads and drives a Rich
+progress UI. ``_run_kas_dump`` is the smallest real function that assembles a
+kas argv and spawns it, so this test patches ``subprocess.run`` under it and
+inspects the argv it was given.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+from bakar.steps.kas_build import _run_kas_dump
 from tests.conftest import make_build_config
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    from bakar.config import BuildConfig
 
 pytestmark = pytest.mark.unit
 
 
-def _make_cfg(workspace: Path) -> BuildConfig:
-    """Construct a minimal BuildConfig in host mode.
+def test_kas_dump_spawns_plain_kas(tmp_path: Path) -> None:
+    cfg = make_build_config(workspace=tmp_path, host_mode=True, ccache=True)
+    wrapper = cfg.bsp_root / "wrapper.yml"
+    wrapper.parent.mkdir(parents=True, exist_ok=True)
+    wrapper.write_text("header:\n  version: 16\n", encoding="utf-8")
+    done = subprocess.CompletedProcess(args=[], returncode=0, stdout="header:\n  version: 16\n", stderr="")
 
-    Mirrors :func:`tests.test_kas_env._make_cfg`; the fields not exercised
-    here are filled with plausible NXP values.
-    """
-    return make_build_config(workspace=workspace, host_mode=True, ccache=True)
+    with patch("bakar.steps.kas_build.subprocess.run", return_value=done) as run:
+        _run_kas_dump(cfg, wrapper, Path("overlay.yml"))
 
-
-def test_exe_selection_host_mode_selects_kas(tmp_path: Path) -> None:
-    cfg = _make_cfg(tmp_path)
-    assert ("kas" if cfg.host_mode else "kas-container") == "kas"
+    argv = run.call_args.args[0]
+    assert argv[0] == "kas"
+    assert not any("kas-container" in part for part in argv)
