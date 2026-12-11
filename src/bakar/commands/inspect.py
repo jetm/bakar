@@ -353,7 +353,7 @@ def inspect(
 ) -> None:
     """Print a deep per-recipe inspection report.
 
-    Combines two bitbake calls inside kas-container:
+    Combines two bitbake calls through kas:
 
     \b
     1. bitbake-layers show-recipes <recipe>  (Identity: layer, version)

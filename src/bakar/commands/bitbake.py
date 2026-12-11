@@ -1,7 +1,7 @@
 """bakar bitbake and clean-recipe subcommands - recipe-level passthrough.
 
 ``bakar bitbake <target>`` runs ``bitbake <target>`` (or ``bitbake -c <task>
-<target>``) inside kas-container for any workspace family, with the run
+<target>``) through kas for any workspace family, with the run
 logged to the per-run dir. ``bakar clean-recipe <recipe>`` is a thin alias
 for ``bitbake -c cleansstate <recipe>``.
 
@@ -209,7 +209,7 @@ def _prepare_run(
     workspace: Path | None,
     kas_yaml: str | None,
 ):
-    """Resolve config and materialize overlay layers for a kas-container run.
+    """Resolve config and materialize overlay layers for a kas run.
 
     Shared by ``_run_task`` and ``build_targets`` so both dispatch identically.
     Returns ``(cfg, overlay_source, extra_overlays)``.
@@ -271,7 +271,7 @@ def _run_task(
     command_override: str | None = None,
     detach_mode: DetachMode = "unsupported",
 ) -> None:
-    """Dispatch and run a bitbake task for ``target`` inside kas-container.
+    """Dispatch and run a bitbake task for ``target`` through kas.
 
     Routing:
 
@@ -478,7 +478,7 @@ def bitbake(
         ),
     ] = None,
 ) -> None:
-    """Run ``bitbake <target>`` inside kas-container, logged to the run dir.
+    """Run ``bitbake <target>`` through kas, logged to the run dir.
 
     \b
     Default: bitbake <target>
@@ -541,7 +541,7 @@ def clean_recipe(
     ] = None,
     workspace: WorkspaceOption = None,
 ) -> None:
-    """Run ``bitbake -c cleansstate <recipe>`` inside kas-container.
+    """Run ``bitbake -c cleansstate <recipe>`` through kas.
 
     Convenience alias for the most common cleanup task; shares the same
     task-execution path as ``bakar bitbake``, logged to the run dir, and
@@ -592,7 +592,7 @@ def rebuild(
     """Rebuild a recipe from scratch: ``bitbake -c cleansstate <recipe> && bitbake <recipe>``.
 
     Wipes the recipe's sstate and work directory, then rebuilds it, in one
-    kas-container invocation logged to the run dir. Use when a recipe's cached
+    kas invocation logged to the run dir. Use when a recipe's cached
     output is stale or corrupt and a plain ``bakar bitbake`` would pull the bad
     sstate. The ``&&`` chain short-circuits: a failed cleansstate skips the
     build. Exits with bitbake's own exit code.

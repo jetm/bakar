@@ -1,7 +1,7 @@
 """bakar getvar subcommand - variable resolution and provenance.
 
 Runs ``bitbake-getvar <VAR>`` (no recipe) or ``bitbake-getvar -r <recipe> <VAR>``
-inside kas-container to resolve a BitBake variable. With ``--history``, runs
+through kas to resolve a BitBake variable. With ``--history``, runs
 ``bitbake -e`` instead and extracts the include-chain source locations via
 :func:`bakar.inspect_parse.extract_var_history`.
 """
@@ -133,7 +133,7 @@ def getvar(
         ),
     ] = None,
 ) -> None:
-    """Resolve a BitBake variable inside kas-container.
+    """Resolve a BitBake variable through kas.
 
     Without ``--recipe``, runs ``bitbake-getvar <VAR>`` (global context).
     With ``--recipe``, scopes to that recipe's parse context.
