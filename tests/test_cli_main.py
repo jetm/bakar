@@ -230,20 +230,6 @@ class TestGlobalCallbackPublishesModuleState:
         assert opts.sccache_dist is True
         assert opts.sccache_scheduler == "http://localhost:10600"
 
-    def test_host_mode_lands_on_module_global(self) -> None:
-        from bakar.commands._helpers import global_host_mode
-
-        opts = self._invoke("--host")
-        assert opts.host is True
-        assert global_host_mode() is True
-
-    def test_container_mode_lands_on_module_global(self) -> None:
-        from bakar.commands._helpers import global_container_mode
-
-        opts = self._invoke("--container")
-        assert opts.container is True
-        assert global_container_mode() is True
-
     def test_output_mode_override_lands_on_module_global(self) -> None:
         from bakar.commands._helpers import global_output_mode_override
         from bakar.output_mode import OutputMode

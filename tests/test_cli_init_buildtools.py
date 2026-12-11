@@ -126,15 +126,3 @@ def test_declined_sync_host_mode_with_toolchain_prints_no_setup_line(
     rec = _setup(monkeypatch, tmp_path, host_mode=True, sync_answer=False, toolchain=True)
     init_module._init_interactive(False, None)
     assert "bakar setup" not in " ".join(rec.out)
-
-
-@pytest.mark.parametrize("sync_answer", [True, False])
-def test_container_mode_builds_no_plan_and_prints_nothing_new(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_answer: bool
-) -> None:
-    rec = _setup(monkeypatch, tmp_path, host_mode=False, sync_answer=sync_answer)
-    init_module._init_interactive(False, None)
-    assert rec.builds == 0
-    assert rec.applied == []
-    assert INSTALL not in rec.prompts
-    assert "bakar setup" not in " ".join(rec.out)

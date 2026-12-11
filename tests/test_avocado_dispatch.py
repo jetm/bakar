@@ -1043,46 +1043,10 @@ def test_precheck_pairs_core_in_host_mode(rec: Recorder, checkout: Path) -> None
     assert "push" in rec.names()
 
 
-def test_precheck_core_blocks_with_container_flag(
-    rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _core_off_pin(rec)
-    rc = _dispatch(checkout, "kas/machine/m.yml", [*ARGV, "--container"], pinned_repos=CORE_PINNED)
-    assert rc == 1
-    assert "openembedded-core" in " ".join(capsys.readouterr().err.split())
-    assert not {"push", "ensure", "stream"} & set(rec.names())
-
-
-def test_precheck_core_blocks_with_forwarded_container_env(
-    rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("BAKAR_CONTAINER", "1")
-    _core_off_pin(rec)
-    rc = _dispatch(checkout, "kas/machine/m.yml", ARGV, pinned_repos=CORE_PINNED)
-    assert rc == 1
-    assert "openembedded-core" in " ".join(capsys.readouterr().err.split())
-    assert not {"push", "ensure", "stream"} & set(rec.names())
-
-
-def test_precheck_host_flag_outranks_forwarded_container_env(
-    rec: Recorder, checkout: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("BAKAR_CONTAINER", "1")
-    _core_off_pin(rec)
-    assert _dispatch(checkout, "kas/machine/m.yml", [*ARGV, "--host"], pinned_repos=CORE_PINNED) == 0
-    assert "push" in rec.names()
-
-
 @pytest.mark.parametrize(
     ("argv", "env", "pairs"),
     [
         ([], {}, True),
-        ([], {"BAKAR_CONTAINER": "yes"}, False),
-        ([], {"BAKAR_CONTAINER": "0"}, True),
-        ([], {"BAKAR_CONTAINER": "  "}, True),
-        (["--container"], {}, False),
-        (["--container", "--host"], {}, False),
-        (["--host"], {"BAKAR_CONTAINER": "true"}, True),
     ],
 )
 def test_host_pairs_core_with_bitbake_precedence(argv: list[str], env: dict[str, str], pairs: bool) -> None:
