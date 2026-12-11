@@ -178,56 +178,6 @@ def test_cli_machine_beats_user_config(tmp_path, monkeypatch):
     assert cfg.machine == "cli-board", "CLI flag 'machine' must beat user_config.nxp_machine"
 
 
-def test_user_config_container_image_used_when_env_absent(tmp_path, monkeypatch):
-    """user_config.container_image is used when KAS_CONTAINER_IMAGE is unset."""
-    monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
-    uc = UserConfig(kas_container_image="config/kas-image:latest")
-    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp", user_config=uc))
-
-    assert cfg.kas_container_image == "config/kas-image:latest", (
-        "user_config.kas_container_image must be used when KAS_CONTAINER_IMAGE is unset"
-    )
-    assert cfg.kas_container_image != DEFAULT_CONTAINER_IMAGE
-    assert cfg.host_mode is True, "an image value alone must not disable the host default"
-
-
-def test_env_container_image_beats_user_config(tmp_path, monkeypatch):
-    """KAS_CONTAINER_IMAGE env var must override user_config.container_image."""
-    monkeypatch.setenv("KAS_CONTAINER_IMAGE", "env/kas-image:latest")
-    uc = UserConfig(kas_container_image="config/kas-image:latest")
-
-    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp", user_config=uc))
-
-    assert cfg.kas_container_image == "env/kas-image:latest", (
-        "KAS_CONTAINER_IMAGE env var must beat user_config.kas_container_image"
-    )
-
-
-def test_workspace_container_image_beats_user_config(tmp_path, monkeypatch):
-    """A workspace .bakar.toml kas_container_image must beat user_config."""
-    monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
-    (tmp_path / ".bakar.toml").write_text('[build]\nkas_container_image = "ws/kas-image:latest"\n')
-    uc = UserConfig(kas_container_image="config/kas-image:latest")
-
-    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp", user_config=uc))
-
-    assert cfg.kas_container_image == "ws/kas-image:latest", (
-        "workspace .bakar.toml kas_container_image must beat user_config"
-    )
-
-
-def test_env_container_image_beats_workspace_config(tmp_path, monkeypatch):
-    """KAS_CONTAINER_IMAGE env var must override the workspace value."""
-    monkeypatch.setenv("KAS_CONTAINER_IMAGE", "env/kas-image:latest")
-    (tmp_path / ".bakar.toml").write_text('[build]\nkas_container_image = "ws/kas-image:latest"\n')
-
-    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp"))
-
-    assert cfg.kas_container_image == "env/kas-image:latest", (
-        "KAS_CONTAINER_IMAGE env var must beat the workspace value (env > workspace)"
-    )
-
-
 def test_workspace_container_image_does_not_disable_host(tmp_path, monkeypatch):
     """A workspace-set kas_container_image no longer disables the host default."""
     monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)

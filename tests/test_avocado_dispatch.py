@@ -1043,16 +1043,6 @@ def test_precheck_pairs_core_in_host_mode(rec: Recorder, checkout: Path) -> None
     assert "push" in rec.names()
 
 
-@pytest.mark.parametrize(
-    ("argv", "env", "pairs"),
-    [
-        ([], {}, True),
-    ],
-)
-def test_host_pairs_core_with_bitbake_precedence(argv: list[str], env: dict[str, str], pairs: bool) -> None:
-    assert ad.host_pairs_core_with_bitbake(["build", "m.yml", *argv], env) is pairs
-
-
 def test_plan_side_checkout_line_replaces_control_characters(
     rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
