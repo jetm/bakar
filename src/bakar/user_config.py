@@ -14,7 +14,7 @@ from bakar import release_workspace
 
 # Bumped whenever a forward migration is added below. A config.toml without a
 # config_version field is treated as version 0 and migrated to this version.
-CURRENT_CONFIG_VERSION = 3
+CURRENT_CONFIG_VERSION = 4
 
 _STR_FIELDS = {
     "nxp_machine",
@@ -26,7 +26,6 @@ _STR_FIELDS = {
     "ti_distro",
     "ti_image",
     "ti_manifest",
-    "kas_container_image",
     "dl_dir",
     "sstate_dir",
     "sstate_mirrors",
@@ -62,8 +61,6 @@ _BOOL_FIELDS = {
     "ccache",
     "rm_work",
     "show_baseline_drift",
-    "container",
-    "host_mode",
     "stop_on_error",
     "scope",
     "journal",
@@ -75,7 +72,6 @@ _INT_FIELDS: set[str] = {
     "host_inotify_instances",
     "host_inotify_watches",
     "host_swappiness_max",
-    "host_nofile_soft",
     "nproc",
     "parallel_make",
     "bb_number_threads",
@@ -98,12 +94,11 @@ _PSI_FIELDS = {"pressure_max_cpu", "pressure_max_io", "pressure_max_memory"}
 _SCOPE_FRACTION_FIELDS = {"scope_memory_high", "scope_memory_max"}
 # systemd scope weights (CPUWeight/IOWeight); 0 disables, else 1..10000.
 _SCOPE_WEIGHT_FIELDS = {"scope_cpu_weight", "scope_io_weight"}
-# The five [host] threshold fields; all require a strictly positive value.
+# The four [host] threshold fields; all require a strictly positive value.
 _HOST_FIELDS = {
     "host_inotify_instances",
     "host_inotify_watches",
     "host_swappiness_max",
-    "host_nofile_soft",
     "host_mem_min_gb",
 }
 
@@ -122,7 +117,6 @@ class UserConfig:
     ti_image: str | None = None
     ti_manifest: str | None = None
     # [build]
-    kas_container_image: str | None = None
     show_doctor_report: bool = True
     dl_dir: str | None = None
     sstate_dir: str | None = None
@@ -185,13 +179,6 @@ class UserConfig:
     # Live build UI: load per-task timing baselines and color drifting tasks.
     # Default off so a fresh checkout renders no misleading drift.
     show_baseline_drift: bool = False
-    # Opt into the kas-container path. Default off: host is the structural
-    # default and the container is reachable only by setting this (or
-    # --container / BAKAR_CONTAINER / [build] container in the workspace).
-    container: bool = False
-    # Retained back-compat alias: only ever forced the host path, which is now
-    # the default, so this is a no-op kept so existing configs keep parsing.
-    host_mode: bool = False
     pressure_max_cpu: float | None = None
     pressure_max_io: float | None = None
     pressure_max_memory: float | None = None
@@ -305,7 +292,6 @@ class UserConfig:
     host_inotify_instances: int = 4096
     host_inotify_watches: int = 524288
     host_swappiness_max: int = 20
-    host_nofile_soft: int = 8192
     host_mem_min_gb: float = 16.0
     # Schema version of the on-disk config.toml this object was loaded from.
     config_version: int = CURRENT_CONFIG_VERSION
@@ -328,7 +314,6 @@ _TI_KEYS = {
     "manifest": "ti_manifest",
 }
 _BUILD_KEYS = {
-    "kas_container_image": "kas_container_image",
     "show_doctor_report": "show_doctor_report",
     "dl_dir": "dl_dir",
     "sstate_dir": "sstate_dir",
@@ -351,8 +336,6 @@ _BUILD_KEYS = {
     "ccache": "ccache",
     "rm_work": "rm_work",
     "show_baseline_drift": "show_baseline_drift",
-    "container": "container",
-    "host_mode": "host_mode",
     "pressure_max_cpu": "pressure_max_cpu",
     "pressure_max_io": "pressure_max_io",
     "pressure_max_memory": "pressure_max_memory",
@@ -399,7 +382,6 @@ _HOST_KEYS = {
     "inotify_instances": "host_inotify_instances",
     "inotify_watches": "host_inotify_watches",
     "swappiness_max": "host_swappiness_max",
-    "nofile_soft": "host_nofile_soft",
     "mem_min_gb": "host_mem_min_gb",
 }
 
@@ -594,16 +576,22 @@ def _migrate_config(raw: dict[str, object], from_version: int) -> dict[str, obje
             if build.pop("doctor") is False:
                 build["show_doctor_report"] = False
         migrated = 2
-    # Version 2 -> 3: [build] container_image renamed to kas_container_image to match
-    # the KAS_CONTAINER_IMAGE env var it mirrors.
+    # Version 2 -> 3: no structural change. The container_image rename that lived here
+    # is moot: the 3 -> 4 step drops the key either way.
     if migrated < 3:
-        build = raw.get("build")
-        if isinstance(build, dict) and "container_image" in build:
-            if "kas_container_image" not in build:
-                build["kas_container_image"] = build.pop("container_image")
-            else:
-                build.pop("container_image")
         migrated = 3
+    # Version 3 -> 4: the kas-container path is gone, so its settings are dropped.
+    # [build] container, host_mode, kas_container_image and container_image no
+    # longer exist, and neither does [host] nofile_soft (the container's ulimit).
+    if migrated < 4:
+        build = raw.get("build")
+        if isinstance(build, dict):
+            for key in ("container", "host_mode", "kas_container_image", "container_image"):
+                build.pop(key, None)
+        host = raw.get("host")
+        if isinstance(host, dict):
+            host.pop("nofile_soft", None)
+        migrated = 4
     raw["config_version"] = migrated
     return raw
 

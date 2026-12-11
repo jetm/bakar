@@ -52,7 +52,7 @@ def test_legacy_config_migration_persists_version_to_disk(tmp_path: Path) -> Non
         tmp_path / "config.toml",
         """\
         [build]
-        kas_container_image = "jetm/kas-build-env:latest"
+        dl_dir = "/data/dl"
         """,
     )
 
@@ -62,7 +62,7 @@ def test_legacy_config_migration_persists_version_to_disk(tmp_path: Path) -> Non
         on_disk = tomllib.load(f)
     assert on_disk["config_version"] == CURRENT_CONFIG_VERSION
     # Pre-existing keys survive the rewrite.
-    assert on_disk["build"]["kas_container_image"] == "jetm/kas-build-env:latest"
+    assert on_disk["build"]["dl_dir"] == "/data/dl"
 
 
 def test_v1_to_v2_migrates_doctor_false_to_show_doctor_report(tmp_path: Path) -> None:
@@ -181,31 +181,78 @@ def test_bool_version_rejected(tmp_path: Path) -> None:
 
 
 def test_migrate_config_stamps_current_version_from_zero() -> None:
-    raw: dict[str, Any] = {"build": {"kas_container_image": "x"}}
-    out = _migrate_config(raw, 0)
-    assert out["config_version"] == CURRENT_CONFIG_VERSION
-    assert out["build"] == {"kas_container_image": "x"}
-
-
-def test_v2_to_v3_renames_container_image_to_kas_container_image() -> None:
-    raw: dict[str, Any] = {"build": {"container_image": "custom/kas:4.7"}}
-    out = _migrate_config(raw, 2)
-    assert out["config_version"] == CURRENT_CONFIG_VERSION
-    assert out["build"] == {"kas_container_image": "custom/kas:4.7"}
-
-
-def test_v2_to_v3_no_op_when_container_image_absent() -> None:
     raw: dict[str, Any] = {"build": {"dl_dir": "/data/dl"}}
-    out = _migrate_config(raw, 2)
+    out = _migrate_config(raw, 0)
     assert out["config_version"] == CURRENT_CONFIG_VERSION
     assert out["build"] == {"dl_dir": "/data/dl"}
 
 
-def test_v2_to_v3_preserves_kas_container_image_when_both_keys_present() -> None:
-    raw: dict[str, Any] = {"build": {"container_image": "old/kas:1.0", "kas_container_image": "new/kas:2.0"}}
+def test_v3_to_v4_drops_removed_container_keys() -> None:
+    raw: dict[str, Any] = {
+        "build": {
+            "container": True,
+            "host_mode": True,
+            "kas_container_image": "x/kas:1",
+            "container_image": "old/kas:1",
+            "dl_dir": "/data/dl",
+        },
+        "host": {"nofile_soft": 4096, "inotify_instances": 1024},
+    }
+    out = _migrate_config(raw, 3)
+    assert out["config_version"] == 4
+    assert out["build"] == {"dl_dir": "/data/dl"}
+    assert out["host"] == {"inotify_instances": 1024}
+
+
+def test_v3_to_v4_no_op_when_keys_absent() -> None:
+    raw: dict[str, Any] = {"build": {"dl_dir": "/data/dl"}}
+    out = _migrate_config(raw, 3)
+    assert out["config_version"] == 4
+    assert out["build"] == {"dl_dir": "/data/dl"}
+
+
+def test_v2_config_container_image_is_dropped() -> None:
+    raw: dict[str, Any] = {"build": {"container_image": "custom/kas:4.7"}}
     out = _migrate_config(raw, 2)
     assert out["config_version"] == CURRENT_CONFIG_VERSION
-    assert out["build"] == {"kas_container_image": "new/kas:2.0"}
+    assert out["build"] == {}
+
+
+def test_v3_file_with_removed_keys_loads_silently_and_rewrites_once(
+    tmp_path: Path, recwarn: pytest.WarningsRecorder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_file = _write(
+        tmp_path / "config.toml",
+        """\
+        config_version = 3
+
+        [build]
+        container = true
+        host_mode = true
+        kas_container_image = "x/kas:1"
+        dl_dir = "/data/dl"
+
+        [host]
+        nofile_soft = 4096
+        """,
+    )
+
+    cfg = load_user_config(config_file)
+
+    assert cfg.dl_dir == "/data/dl"
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert not recwarn.list
+    with config_file.open("rb") as f:
+        on_disk = tomllib.load(f)
+    assert on_disk["config_version"] == 4
+    assert on_disk["build"] == {"dl_dir": "/data/dl"}
+    assert "nofile_soft" not in on_disk.get("host", {})
+
+    # Second load: already v4, not rewritten.
+    after_first = config_file.read_bytes()
+    load_user_config(config_file)
+    assert config_file.read_bytes() == after_first
 
 
 def test_migrate_config_no_op_at_current_version() -> None:
