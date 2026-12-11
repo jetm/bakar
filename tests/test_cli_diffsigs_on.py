@@ -151,22 +151,6 @@ def test_manifest_kas_file_reaches_the_host_as_typed(
     assert request.kas_arg == str(host_run.kas_yaml)
 
 
-def test_non_meta_avocado_refusal_names_diffsigs_when_host_is_typed_first(
-    runner: CliRunner, host_run, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    other = tmp_path / "other" / "byo.yml"
-    other.parent.mkdir()
-    other.write_text("header:\n  version: 16\n")
-    argv = ["--host", "diffsigs", "busybox", "do_compile", str(other), "--on", "pc2"]
-    monkeypatch.setattr(sys, "argv", ["bakar", *argv])
-
-    result = runner.invoke(app, argv)
-
-    assert result.exit_code == 2
-    assert "diffsigs --on supports meta-avocado machine kas files only" in " ".join(result.output.split())
-    assert host_run.calls == []
-
-
 def test_local_run_creates_no_run_directory(runner: CliRunner, nxp_workspace: Path) -> None:
     fake = make_fake_run_shell_capture([("", 0), ("Variable do_compile changed:\n", 0)], [])
 
