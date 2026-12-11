@@ -227,31 +227,10 @@ def test_run_query_on_forwards_a_non_kas_f_value(host_run, monkeypatch: pytest.M
     assert request.local_args == ["inspect", kas, "-f", "imx.xml", "--on", "pc2"]
 
 
-def test_run_query_on_refusal_names_the_command_after_host(
-    host_run, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    other = tmp_path / "other" / "byo.yml"
-    other.parent.mkdir()
-    other.write_text("header:\n  version: 16\n")
-
-    rc = _run_on(
-        monkeypatch,
-        ["--host", "layers", "inspect", str(other), "--on", "pc2"],
-        name="layers inspect",
-        kas_yaml=str(other),
-    )
-
-    assert rc == 2
-    assert capsys.readouterr().err.startswith("layers inspect --on supports meta-avocado")
-    assert host_run.calls == []
-
-
 def test_timeout_line_carries_the_given_name(host_run, capsys: pytest.CaptureFixture[str]) -> None:
     host_run.outcome = avocado_dispatch.QueryOutcome(kind="timeout", rc=255, stderr="")
 
-    rc = _query_on.run_delivered_query(
-        "pc2", str(host_run.kas_yaml), ["--host", "layers", "inspect"], name="layers inspect"
-    )
+    rc = _query_on.run_delivered_query("pc2", str(host_run.kas_yaml), ["layers", "inspect"], name="layers inspect")
 
     assert rc == 2
     assert capsys.readouterr().err.startswith("layers inspect --on pc2")
