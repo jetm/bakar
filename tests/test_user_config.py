@@ -21,7 +21,6 @@ def test_missing_file_returns_defaults(tmp_path: Path) -> None:
     assert result == UserConfig()
     assert result.nxp_machine is None
     assert result.ti_manifest is None
-    assert result.kas_container_image is None
     assert result.show_doctor_report is True
     assert result.show_hashes is False
 
@@ -47,7 +46,6 @@ def test_full_file_populates_every_field(tmp_path: Path) -> None:
         manifest = "processor-sdk-scarthgap.txt"
 
         [build]
-        kas_container_image = "jetm/kas-build-env:latest"
         show_doctor_report = false
 
         [layers]
@@ -67,7 +65,6 @@ def test_full_file_populates_every_field(tmp_path: Path) -> None:
     assert cfg.ti_distro == "arago"
     assert cfg.ti_image == "var-thin-image"
     assert cfg.ti_manifest == "processor-sdk-scarthgap.txt"
-    assert cfg.kas_container_image == "jetm/kas-build-env:latest"
     assert cfg.show_doctor_report is False
     assert cfg.show_hashes is True
 
@@ -90,7 +87,6 @@ def test_partial_file_leaves_unsupplied_fields_at_defaults(tmp_path: Path) -> No
     # Everything else stays at the dataclass defaults.
     assert cfg.nxp_distro is None
     assert cfg.ti_machine is None
-    assert cfg.kas_container_image is None
     assert cfg.show_doctor_report is True
 
 
@@ -293,7 +289,6 @@ def test_host_defaults_equal_diagnostics_literals() -> None:
     assert cfg.host_inotify_instances == 4096
     assert cfg.host_inotify_watches == 524288
     assert cfg.host_swappiness_max == 20
-    assert cfg.host_nofile_soft == 8192
     assert cfg.host_mem_min_gb == 16.0
     assert isinstance(cfg.host_mem_min_gb, float)
 
@@ -305,7 +300,6 @@ def test_host_table_loads_into_fields(tmp_path: Path) -> None:
         inotify_instances = 8192
         inotify_watches   = 1048576
         swappiness_max    = 10
-        nofile_soft       = 16384
         mem_min_gb        = 32.0
     """)
     config_file = tmp_path / "config.toml"
@@ -317,7 +311,6 @@ def test_host_table_loads_into_fields(tmp_path: Path) -> None:
     assert isinstance(cfg.host_inotify_instances, int) and not isinstance(cfg.host_inotify_instances, bool)
     assert cfg.host_inotify_watches == 1048576
     assert cfg.host_swappiness_max == 10
-    assert cfg.host_nofile_soft == 16384
     assert cfg.host_mem_min_gb == 32.0
     assert isinstance(cfg.host_mem_min_gb, float)
 
@@ -334,7 +327,7 @@ def test_host_table_absent_leaves_defaults(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "field",
-    ["inotify_instances", "inotify_watches", "swappiness_max", "nofile_soft"],
+    ["inotify_instances", "inotify_watches", "swappiness_max"],
 )
 def test_host_int_field_non_integer_raises_naming_field(tmp_path: Path, field: str) -> None:
     """A non-integer value for an int host field raises ValueError naming the field."""
@@ -347,7 +340,7 @@ def test_host_int_field_non_integer_raises_naming_field(tmp_path: Path, field: s
 
 @pytest.mark.parametrize(
     "field",
-    ["inotify_instances", "inotify_watches", "swappiness_max", "nofile_soft", "mem_min_gb"],
+    ["inotify_instances", "inotify_watches", "swappiness_max", "mem_min_gb"],
 )
 def test_host_field_non_positive_raises_naming_field(tmp_path: Path, field: str) -> None:
     """A zero or negative value for any host field raises ValueError naming the field."""
@@ -372,7 +365,6 @@ def test_host_mem_min_gb_non_numeric_raises_naming_field(tmp_path: Path) -> None
         "host.inotify_instances",
         "host.inotify_watches",
         "host.swappiness_max",
-        "host.nofile_soft",
         "host.mem_min_gb",
     ],
 )

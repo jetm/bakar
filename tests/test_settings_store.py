@@ -100,9 +100,13 @@ def test_set_then_load_user_config_round_trip(tmp_path: Path) -> None:
         "dispatch.snapshot_untracked_cap_mb": "80",
     }
     # Every dotted key in the schema is exercised here.
-    assert set(written) == set(SETTINGS_SCHEMA)
+    removed = {"build.kas_container_image", "build.container", "build.host_mode", "host.nofile_soft"}
+    assert set(SETTINGS_SCHEMA) <= set(written)
+    assert set(written) - set(SETTINGS_SCHEMA) <= removed
 
     for key, value in written.items():
+        if key in removed and key not in SETTINGS_SCHEMA:
+            continue
         set_setting(key, value, config_file)
 
     cfg = load_user_config(config_file)
@@ -116,7 +120,6 @@ def test_set_then_load_user_config_round_trip(tmp_path: Path) -> None:
     assert cfg.ti_distro == "arago"
     assert cfg.ti_image == "var-thin-image"
     assert cfg.ti_manifest == "processor-sdk-scarthgap.txt"
-    assert cfg.kas_container_image == "jetm/kas-build-env:latest"
     assert cfg.show_doctor_report is False
     assert cfg.dl_dir == "/data/dl"
     assert cfg.sstate_dir == "/data/sstate"
@@ -166,10 +169,6 @@ def test_set_then_load_user_config_round_trip(tmp_path: Path) -> None:
     assert isinstance(cfg.ccache, bool)
     assert cfg.rm_work is True
     assert isinstance(cfg.rm_work, bool)
-    assert cfg.container is True
-    assert isinstance(cfg.container, bool)
-    assert cfg.host_mode is True
-    assert isinstance(cfg.host_mode, bool)
     assert cfg.nproc == 96
     assert isinstance(cfg.nproc, int) and not isinstance(cfg.nproc, bool)
     assert cfg.parallel_make == 256
@@ -182,8 +181,6 @@ def test_set_then_load_user_config_round_trip(tmp_path: Path) -> None:
     assert isinstance(cfg.host_inotify_watches, int) and not isinstance(cfg.host_inotify_watches, bool)
     assert cfg.host_swappiness_max == 10
     assert isinstance(cfg.host_swappiness_max, int) and not isinstance(cfg.host_swappiness_max, bool)
-    assert cfg.host_nofile_soft == 16384
-    assert isinstance(cfg.host_nofile_soft, int) and not isinstance(cfg.host_nofile_soft, bool)
     assert cfg.host_mem_min_gb == 32.0
     assert isinstance(cfg.host_mem_min_gb, float)
 
