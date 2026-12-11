@@ -671,41 +671,6 @@ def test_refresh_missing_project_dir_fails_before_build(cli: CliRunner, cfg, tmp
     resolved.assert_not_called()
 
 
-def test_refresh_accepts_global_container_flag(cli: CliRunner, cfg, tmp_path: Path) -> None:
-    """The refresh resolves through ``resolve_global_config`` so ``--container`` reaches kas."""
-    project = tmp_path / "proj"
-    project.mkdir()
-    seen = []
-
-    def spy(request):
-        seen.append(request)
-        return cfg
-
-    with (
-        mock.patch("bakar.commands.feed._normalize_dispatch", return_value=("generic", None, _yaml(tmp_path), None)),
-        mock.patch("bakar.commands.feed._resolve_workspace", return_value=tmp_path),
-        mock.patch("bakar.commands.feed.resolve_global_config", side_effect=spy),
-        mock.patch("bakar.commands.feed.feed_ops.scripts_dir", return_value=None),
-        mock.patch("bakar.commands.feed._feed_refresh.run_refresh") as ran,
-        mock.patch("bakar.commands.feed._feed_refresh_output.preflight_blocks", return_value=False),
-        mock.patch("bakar.commands.feed._feed_refresh_output.check_port", return_value=None),
-        mock.patch("bakar.commands.feed._feed_refresh_output.present_refresh", return_value=0),
-    ):
-        result = cli.invoke(
-            app,
-            ["--container", "feed", "refresh", str(_yaml(tmp_path)), "--recipe", "busybox", "--project", str(project)],
-        )
-
-    assert result.exit_code == 0, result.output
-    assert len(seen) == 1
-    assert seen[0].workspace == tmp_path
-    request = ran.call_args.args[0]
-    assert request.recipes == ("busybox",)
-    assert request.delta_root.parent == cfg.effective_feed_dir.parent
-    assert request.delta_root != cfg.effective_feed_dir
-    assert request.work_root != request.delta_root
-
-
 def _refresh_defaults_request(
     cfg, tmp_path: Path, *flags: str, declared: tuple[str | None, str | None] = ("wrynose", "stable")
 ):

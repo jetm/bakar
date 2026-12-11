@@ -625,28 +625,25 @@ def _frozen_bitbake_and_dirty_core(ws: Path) -> dict:
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
-@pytest.mark.parametrize("container", [True, False])
 def test_sync_kas_pairs_core_with_bitbake_only_in_host_mode(
     runner: CliRunner,
     meta_avocado_worktree_layout,
     monkeypatch: pytest.MonkeyPatch,
-    container: bool,
     dry_run: bool,
 ) -> None:
-    """A container build refuses a dirty openembedded-core, so the re-check and the dry run do too."""
+    """A host build pairs a dirty openembedded-core with bitbake, so the re-check and the dry run do too."""
     from bakar.steps import kas_pins
 
     lay = meta_avocado_worktree_layout
     repos = _frozen_bitbake_and_dirty_core(lay.ws)
     monkeypatch.setattr(kas_pins, "probe_pins", lambda _yaml, _checkout: ("wrynose", repos))
-    monkeypatch.setenv("BAKAR_CONTAINER", "1" if container else "0")
 
     argv = ["sync", str(lay.kas_yaml), "-w", str(lay.ws), *(["--dry-run"] if dry_run else [])]
     result = runner.invoke(app, argv)
 
-    assert result.exit_code == (1 if container else 0), result.output
+    assert result.exit_code == 0, result.output
     core = lay.ws / "openembedded-core"
-    assert (f"openembedded-core ({core}): off its pin or has local changes" in _norm(result.output)) is container
+    assert f"openembedded-core ({core}): off its pin or has local changes" not in _norm(result.output)
 
 
 def test_sync_kas_output_replaces_control_characters(

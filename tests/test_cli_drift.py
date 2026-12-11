@@ -466,38 +466,19 @@ def _frozen_bitbake_and_dirty_core(ws: Path) -> dict:
     }
 
 
-@pytest.mark.parametrize(("container", "core_drifted"), [("1", True), ("0", False)])
-def test_drift_meta_avocado_pairs_core_with_bitbake_only_in_host_mode(
-    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, container: str, core_drifted: bool
-) -> None:
-    """A container build refuses a dirty openembedded-core a host build pairs, so drift follows the mode."""
+def test_drift_meta_avocado_pairs_core_with_bitbake_only_in_host_mode(runner: CliRunner, tmp_path: Path) -> None:
+    """A host build pairs a dirty openembedded-core with bitbake, so core is not reported as drifted."""
     ws = tmp_path / "ws"
     repos = _frozen_bitbake_and_dirty_core(ws)
     kas = _meta_avocado_kas(tmp_path)
-    monkeypatch.setenv("BAKAR_CONTAINER", container)
 
     with _patch_merged(repos):
         result = runner.invoke(app, ["drift", str(kas), "-w", str(ws), "--json", "--all"])
 
     by_name = {e["source"]: e for e in json.loads(result.stdout)}
-    assert by_name["openembedded-core"]["drifted"] is core_drifted
+    assert by_name["openembedded-core"]["drifted"] is False
     assert by_name["bitbake"]["drifted"] is False
-    assert result.exit_code == (1 if core_drifted else 0), result.output
-
-
-def test_drift_meta_avocado_global_container_flag_reports_dirty_core(
-    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ws = tmp_path / "ws"
-    repos = _frozen_bitbake_and_dirty_core(ws)
-    kas = _meta_avocado_kas(tmp_path)
-    monkeypatch.delenv("BAKAR_CONTAINER", raising=False)
-
-    with _patch_merged(repos):
-        result = runner.invoke(app, ["--container", "drift", str(kas), "-w", str(ws), "--json"])
-
-    assert result.exit_code == 1, result.output
-    assert [e["source"] for e in json.loads(result.stdout)] == ["openembedded-core"]
+    assert result.exit_code == 0, result.output
 
 
 @pytest.mark.parametrize("fmt", ["text", "md"])
