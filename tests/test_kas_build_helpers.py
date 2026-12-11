@@ -76,7 +76,7 @@ pytestmark = pytest.mark.unit
 # ---------------------------------------------------------------------------
 
 
-def _make_nxp_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfig:
+def _make_nxp_cfg(workspace: Path) -> BuildConfig:
     """Construct a minimal NXP BuildConfig anchored at ``workspace``.
 
     The ``nxp`` subdirectory is created so ``cfg.bsp_root`` resolves to
@@ -85,7 +85,7 @@ def _make_nxp_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfig:
     """
     bsp_root = workspace / "nxp"
     bsp_root.mkdir(parents=True, exist_ok=True)
-    return BuildConfig(
+    cfg = BuildConfig(
         workspace=workspace,
         bsp_family="nxp",
         machine="imx8mp-var-dart",
@@ -95,8 +95,9 @@ def _make_nxp_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfig:
         repo_url="https://example.invalid/repo.git",
         repo_branch="scarthgap",
         kas_container_image="jetm/kas-build-env:latest",
-        host_mode=host_mode,
     )
+    cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
+    return cfg
 
 
 def _make_meta_avocado_cfg(workspace: Path) -> tuple[BuildConfig, Path]:
@@ -326,26 +327,9 @@ def test_resolve_user_yaml_meta_avocado_path_via_symlink(tmp_path: Path) -> None
 
 
 def test_ccache_args_host_mode_returns_empty(tmp_path: Path) -> None:
-    """Host mode bypasses kas-container so no ``--runtime-args`` is emitted."""
-    cfg = _make_nxp_cfg(tmp_path, host_mode=True)
+    """Host mode emits no ``--runtime-args``."""
+    cfg = _make_nxp_cfg(tmp_path)
     assert _ccache_args(cfg) == []
-
-
-def test_ccache_args_container_mode_ccache_disabled_returns_empty(tmp_path: Path) -> None:
-    """Container mode with ccache off (the default) emits no --runtime-args at all."""
-    cfg = _make_nxp_cfg(tmp_path, host_mode=False)
-    assert cfg.ccache is False
-    assert _ccache_args(cfg) == []
-
-
-def test_ccache_args_container_mode_returns_two_element_list(tmp_path: Path) -> None:
-    """Container mode with ccache enabled emits exactly two elements: the flag and one string value."""
-    cfg = replace(_make_nxp_cfg(tmp_path, host_mode=False), ccache=True)
-    args = _ccache_args(cfg)
-    assert len(args) == 2
-    assert args[0] == "--runtime-args"
-    # The bind-mount string targets the workspace ccache dir.
-    assert f"-v {cfg.workspace / 'ccache'}:/work/ccache:rw" in args[1]
 
 
 # ---------------------------------------------------------------------------
@@ -1290,6 +1274,10 @@ def _stub_capture_launch(monkeypatch: pytest.MonkeyPatch, proc: _FakeCaptureProc
     # real subprocesses via bakar.mounts, which would otherwise pick up the
     # fake Popen patched below onto the shared subprocess module.
     monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
+    # _build_env pre-starts the host-mode prserv/hashserv daemons, which probe
+    # real subprocesses and would pick up the fake Popen patched below.
+    monkeypatch.setattr("bakar.steps.kas_build.prserv.ensure_running", lambda *_a, **_kw: None)
+    monkeypatch.setattr("bakar.steps.kas_build.hashserv.ensure_running", lambda *_a, **_kw: None)
 
     @contextlib.contextmanager
     def _noop_marker(_cfg: object, _log: object):
@@ -1346,9 +1334,8 @@ def test_run_shell_capture_keyboard_interrupt_skips_escalation_when_not_isolated
     attempt, no step_fail event.
 
     A caller that never asked for isolation shares bakar's own process group,
-    so escalate_process_tree's pgid check would refuse it and a container-mode
-    escalation would stop the wrong container out from under a caller that
-    never opted into any of this. Gating on isolate_process_group is what
+    so escalate_process_tree's pgid check would refuse it. Gating on
+    isolate_process_group is what
     keeps the seven callers that never set timeout=/isolate_process_group=True
     seeing an ordinary Ctrl-C.
     """
@@ -1366,10 +1353,6 @@ def test_run_shell_capture_keyboard_interrupt_skips_escalation_when_not_isolated
         "bakar.steps.kas_build.build_stop.escalate_process_tree",
         lambda *a, **k: escalate_calls.append((a, k)) or [],
     )
-    monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_container_tree",
-        lambda *a, **k: escalate_calls.append((a, k)) or True,
-    )
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         ctx = _capture_ctx(cfg, log)
@@ -1377,7 +1360,7 @@ def test_run_shell_capture_keyboard_interrupt_skips_escalation_when_not_isolated
             run_shell_capture(ctx, "bitbake -e", ShellCapture(stdout_path=log.run_dir / "out.log"))
         events_path = log.events_path
 
-    assert escalate_calls == []  # neither ladder was even consulted
+    assert escalate_calls == []  # the ladder was not even consulted
     # Only the reap wait must be absent too - a single wait() call, not the
     # timeout-path's wait-then-reap pair.
     assert proc.wait_timeouts == [None]
@@ -1409,56 +1392,6 @@ def test_run_shell_capture_isolates_the_group_only_when_asked(tmp_path: Path, mo
     assert launches[0]["start_new_session"] is True
 
 
-def test_run_shell_capture_labels_the_container_only_when_isolated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The bakar.run_id container label is only attached when isolate_process_group
-    requests the escalation path that resolves a container by that label.
-
-    Labelling every caller's container would make it carry the same
-    bakar.run_id as the build's own container - and _container_id
-    (docker/podman ps -q -f label=...) returns whichever one answers first,
-    so an unrelated caller's container could get stopped instead of the one a
-    timeout actually meant to target.
-    """
-    cfg = _make_nxp_cfg(tmp_path)  # host_mode=False: container mode, where the label matters
-    commands: list[list[str]] = []
-
-    def _fake_popen(cmd: list[str], **_kwargs: Any) -> _FakeCaptureProc:
-        commands.append(cmd)
-        return _FakeCaptureProc(rc=0)
-
-    monkeypatch.setattr(
-        "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=None),
-    )
-    # Not exercising the cache-mount/daemon-state launch gate here - it probes
-    # real subprocesses via bakar.mounts, which would otherwise pick up the
-    # fake Popen patched below onto the shared subprocess module.
-    monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
-
-    @contextlib.contextmanager
-    def _noop_marker(_cfg: object, _log: object):
-        yield
-
-    monkeypatch.setattr("bakar.steps.kas_build.lock_owner_marker", _noop_marker)
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.Popen", _fake_popen)
-
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
-        ctx = _capture_ctx(cfg, log)
-        run_shell_capture(ctx, "bitbake -e", ShellCapture(stdout_path=log.run_dir / "out.log"))  # not isolated
-        run_shell_capture(
-            ctx,
-            "bitbake -g x",
-            ShellCapture(stdout_path=log.run_dir / "out2.log", timeout=900.0, isolate_process_group=True),
-        )
-
-    unlabeled_cmd = " ".join(commands[0])
-    labeled_cmd = " ".join(commands[1])
-    assert f"bakar.run_id={log.run_id}" not in unlabeled_cmd
-    assert f"bakar.run_id={log.run_id}" in labeled_cmd
-
-
 def test_run_shell_capture_timeout_escalates_the_tree_and_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1470,18 +1403,11 @@ def test_run_shell_capture_timeout_escalates_the_tree_and_raises(
     raise keeps a hang distinguishable from a command that merely exited
     non-zero, which the return code cannot express.
     """
-    # This test is specifically about the host-side ladder, reached here via
-    # the no-container-resolves fallback. The container-mode branch itself is
-    # covered by the two tests immediately below.
     cfg = _make_nxp_cfg(tmp_path)
     # One timeout on the bounded wait, then the post-kill reap succeeds.
     proc = _FakeCaptureProc(pid=4242, rc=-9, timeouts=1)
     _stub_capture_launch(monkeypatch, proc)
 
-    monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_container_tree",
-        lambda run_id: False,
-    )
     escalated: list[tuple[int, Path]] = []
     monkeypatch.setattr(
         "bakar.steps.kas_build.build_stop.escalate_process_tree",
@@ -1506,78 +1432,6 @@ def test_run_shell_capture_timeout_escalates_the_tree_and_raises(
     assert len(fails) == 1
     assert "no exit after" in fails[0]["reason"]
     assert fails[0]["exit_code"] == -9
-
-
-def test_run_shell_capture_timeout_prefers_the_container_ladder_in_container_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """In container mode, a resolved container is stopped instead of the host tree.
-
-    The child ``run_shell_capture`` launches in container mode is the host-side
-    ``kas-container`` client; killing only that client's process tree leaves the
-    container - and the bitbake cooker inside it - running. When the container
-    resolves, only the container ladder runs.
-    """
-    cfg = _make_nxp_cfg(tmp_path, host_mode=False)
-    proc = _FakeCaptureProc(pid=4242, rc=-9, timeouts=1)
-    _stub_capture_launch(monkeypatch, proc)
-
-    container_calls: list[str] = []
-    monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_container_tree",
-        lambda run_id: container_calls.append(run_id) or True,
-    )
-    host_calls: list[tuple[int, Path]] = []
-    monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_process_tree",
-        lambda pid, run_dir: host_calls.append((pid, run_dir)) or [],
-    )
-
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
-        ctx = _capture_ctx(cfg, log)
-        with pytest.raises(subprocess.TimeoutExpired):
-            run_shell_capture(
-                ctx,
-                "bitbake -g x",
-                ShellCapture(stdout_path=log.run_dir / "out.log", timeout=900.0, isolate_process_group=True),
-            )
-
-    assert container_calls == [log.run_id]
-    assert host_calls == []
-
-
-def test_run_shell_capture_timeout_falls_back_to_host_ladder_when_no_container_resolves(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """In container mode, an unresolved container falls back to the host tree.
-
-    A stopped runtime, a race that already reaped the container, or a runtime
-    detection failure must not leave the timed-out child unsignalled.
-    """
-    cfg = _make_nxp_cfg(tmp_path, host_mode=False)
-    proc = _FakeCaptureProc(pid=4242, rc=-9, timeouts=1)
-    _stub_capture_launch(monkeypatch, proc)
-
-    monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_container_tree",
-        lambda run_id: False,
-    )
-    host_calls: list[tuple[int, Path]] = []
-    monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_process_tree",
-        lambda pid, run_dir: host_calls.append((pid, run_dir)) or [],
-    )
-
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
-        ctx = _capture_ctx(cfg, log)
-        with pytest.raises(subprocess.TimeoutExpired):
-            run_shell_capture(
-                ctx,
-                "bitbake -g x",
-                ShellCapture(stdout_path=log.run_dir / "out.log", timeout=900.0, isolate_process_group=True),
-            )
-
-    assert host_calls == [(4242, log.run_dir)]
 
 
 # ---------------------------------------------------------------------------
@@ -1622,111 +1476,6 @@ def test_run_kas_subcommand_timeout_returns_124_without_raising(
         rc = run_kas_subcommand(ctx, KasSubcommand(subcommand="dump", extra_args=[], timeout=60.0))
 
     assert rc == 124
-
-
-def test_run_kas_subcommand_timeout_escalates_the_container_in_container_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """subprocess.run's own timeout kills only the host-side kas-container client;
-    in container mode the container it launched survives and must be stopped
-    through escalate_container_tree, or it (and whatever it is running) is
-    orphaned."""
-    cfg = _make_nxp_cfg(tmp_path)  # host_mode=False: container mode
-
-    def _fake_run(_cmd, *, timeout, **_kwargs):
-        raise subprocess.TimeoutExpired(cmd="kas-container", timeout=timeout)
-
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.run", _fake_run)
-    escalate_calls: list[str] = []
-    monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_container_tree",
-        lambda run_id: escalate_calls.append(run_id) or True,
-    )
-
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
-        ctx = _capture_ctx(cfg, log)
-        rc = run_kas_subcommand(ctx, KasSubcommand(subcommand="dump", extra_args=[], timeout=60.0))
-
-    assert rc == 124
-    assert escalate_calls == [log.run_id]
-
-
-def test_run_kas_subcommand_timeout_surfaces_an_unverified_container_escalation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """When escalate_container_tree cannot verify the container stopped,
-    subprocess.run has already reaped the only host-side process there is -
-    so there is no process-tree fallback to reach for the way
-    run_shell_capture reaches for one. The failure must say so rather than
-    reading identically to a clean stop."""
-    cfg = _make_nxp_cfg(tmp_path)  # container mode
-
-    def _fake_run(_cmd, *, timeout, **_kwargs):
-        raise subprocess.TimeoutExpired(cmd="kas-container", timeout=timeout)
-
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.run", _fake_run)
-    monkeypatch.setattr("bakar.steps.kas_build.build_stop.escalate_container_tree", lambda _run_id: False)
-
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
-        ctx = _capture_ctx(cfg, log)
-        rc = run_kas_subcommand(ctx, KasSubcommand(subcommand="dump", extra_args=[], timeout=60.0))
-        events_path = log.events_path
-
-    assert rc == 124
-    events = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines() if line]
-    fail_events = [e for e in events if e.get("event") == "step_fail" and e.get("step") == "kas_subcommand"]
-    assert len(fail_events) == 1
-    assert "did not verify" in fail_events[0]["reason"]
-
-
-def test_run_kas_subcommand_timeout_does_not_escalate_a_container_in_host_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Host mode has no container to escalate - subprocess.run's own timeout
-    kill of the direct kas child is already sufficient there."""
-    cfg = _make_nxp_cfg(tmp_path, host_mode=True)
-
-    def _fake_run(_cmd, *, timeout, **_kwargs):
-        raise subprocess.TimeoutExpired(cmd="kas", timeout=timeout)
-
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.run", _fake_run)
-    escalate_calls: list[str] = []
-    monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_container_tree",
-        lambda run_id: escalate_calls.append(run_id) or True,
-    )
-
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
-        ctx = _capture_ctx(cfg, log)
-        rc = run_kas_subcommand(ctx, KasSubcommand(subcommand="dump", extra_args=[], timeout=60.0))
-
-    assert rc == 124
-    assert escalate_calls == []
-
-
-def test_run_kas_subcommand_labels_the_container_only_when_timeout_is_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The run_id label is only attached when a timeout was requested - an
-    unconditional label would make bakar dump/lock's containers carry the
-    same bakar.run_id as the build's own, which _container_id cannot
-    disambiguate."""
-    cfg = _make_nxp_cfg(tmp_path)  # container mode
-    commands: list[list[str]] = []
-
-    def _fake_run(cmd, **_kwargs):
-        commands.append(cmd)
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.run", _fake_run)
-
-    with RunLogger(runs_dir=cfg.runs_dir) as log:
-        ctx = _capture_ctx(cfg, log)
-        run_kas_subcommand(ctx, KasSubcommand(subcommand="dump", extra_args=[]))  # no timeout
-        run_kas_subcommand(ctx, KasSubcommand(subcommand="dump", extra_args=[], timeout=60.0))
-
-    assert f"bakar.run_id={log.run_id}" not in " ".join(commands[0])
-    assert f"bakar.run_id={log.run_id}" in " ".join(commands[1])
 
 
 # ---------------------------------------------------------------------------
@@ -2357,7 +2106,7 @@ _CCACHE_OVERLAY = (
 
 def test_inject_literal_ccache_host_mode_rewrites_dir(tmp_path: Path) -> None:
     """Host mode rewrites CCACHE_DIR to the effective host path; leaves the rest."""
-    cfg = _make_nxp_cfg(tmp_path, host_mode=True)
+    cfg = _make_nxp_cfg(tmp_path)
 
     result = _inject_literal_ccache(cfg, _CCACHE_OVERLAY)
 
@@ -2371,19 +2120,11 @@ def test_inject_literal_ccache_host_mode_rewrites_dir(tmp_path: Path) -> None:
     assert "CCACHE_DISABLE:pn-nodejs" in result
 
 
-def test_inject_literal_ccache_container_mode_sets_work_path(tmp_path: Path) -> None:
-    """Container mode rewrites the neutral default to the /work bind-mount target."""
-    cfg = _make_nxp_cfg(tmp_path, host_mode=False)
-    result = _inject_literal_ccache(cfg, _CCACHE_OVERLAY)
-    assert 'CCACHE_DIR = "/work/ccache"' in result
-    assert "${TOPDIR}/ccache" not in result
-
-
 def test_inject_literal_ccache_uses_explicit_ccache_dir(tmp_path: Path) -> None:
     import dataclasses
 
     explicit = tmp_path / "my-cache"
-    cfg = dataclasses.replace(_make_nxp_cfg(tmp_path, host_mode=True), ccache_dir=str(explicit))
+    cfg = dataclasses.replace(_make_nxp_cfg(tmp_path), ccache_dir=str(explicit))
     result = _inject_literal_ccache(cfg, _CCACHE_OVERLAY)
     assert f'CCACHE_DIR = "{cfg.effective_ccache_dir}"' in result
     assert str(explicit) in result
@@ -2392,21 +2133,21 @@ def test_inject_literal_ccache_uses_explicit_ccache_dir(tmp_path: Path) -> None:
 def test_inject_literal_ccache_uses_shared_dir(tmp_path: Path) -> None:
     import dataclasses
 
-    cfg = dataclasses.replace(_make_nxp_cfg(tmp_path, host_mode=True), ccache_shared=True)
+    cfg = dataclasses.replace(_make_nxp_cfg(tmp_path), ccache_shared=True)
     result = _inject_literal_ccache(cfg, _CCACHE_OVERLAY)
     assert f'CCACHE_DIR = "{cfg.effective_ccache_dir}"' in result
 
 
 def test_inject_literal_ccache_preserves_indentation(tmp_path: Path) -> None:
     """The rewritten line keeps the original 4-space indentation."""
-    cfg = _make_nxp_cfg(tmp_path, host_mode=True)
+    cfg = _make_nxp_cfg(tmp_path)
     result = _inject_literal_ccache(cfg, _CCACHE_OVERLAY)
     assert f'    CCACHE_DIR = "{cfg.effective_ccache_dir}"\n' in result
 
 
 def test_materialize_ccache_overlay_host_mode_rewrites_dir(tmp_path: Path) -> None:
     """materialize_overlay rewrites the ccache dir in host mode and creates it."""
-    cfg = _make_nxp_cfg(tmp_path, host_mode=True)
+    cfg = _make_nxp_cfg(tmp_path)
     src = tmp_path / "bakar-tuning-ccache.yml"
     src.write_text(_CCACHE_OVERLAY, encoding="utf-8")
 
@@ -2416,18 +2157,6 @@ def test_materialize_ccache_overlay_host_mode_rewrites_dir(tmp_path: Path) -> No
     assert f'CCACHE_DIR = "{cfg.effective_ccache_dir}"' in text
     assert "/work/ccache" not in text
     assert cfg.effective_ccache_dir.is_dir()
-
-
-def test_materialize_ccache_overlay_container_mode_sets_work_path(tmp_path: Path) -> None:
-    """Container mode injects the /work/ccache bind-mount target from the neutral default."""
-    cfg = _make_nxp_cfg(tmp_path, host_mode=False)
-    src = tmp_path / "bakar-tuning-ccache.yml"
-    src.write_text(_CCACHE_OVERLAY, encoding="utf-8")
-
-    rel = materialize_overlay(cfg, src)
-    text = (cfg.bsp_root / rel).read_text(encoding="utf-8")
-
-    assert 'CCACHE_DIR = "/work/ccache"' in text
 
 
 def test_shipped_ccache_overlay_has_no_work_path() -> None:
@@ -2453,7 +2182,7 @@ _TMPDIR_OVERLAY = (
 
 def test_materialize_overlays_carry_no_tmpdir(tmp_path: Path) -> None:
     """With sccache+mold enabled, no materialized overlay, main or extra, assigns TMPDIR."""
-    cfg = replace(_make_nxp_cfg(tmp_path, host_mode=True), sccache_dist=True, mold=True)
+    cfg = replace(_make_nxp_cfg(tmp_path), sccache_dist=True, mold=True)
     main = tmp_path / "bakar-tuning-nxp.yml"
     main.write_text(_TMPDIR_OVERLAY, encoding="utf-8")
     sccache = tmp_path / "bakar-tuning-sccache.yml"

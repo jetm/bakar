@@ -350,25 +350,6 @@ def test_dry_run_env_does_not_start_sccache_server(tmp_path: Path, monkeypatch: 
     assert calls == []
 
 
-@pytest.mark.unit
-def test_container_sccache_build_does_not_start_host_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Container mode runs sccache inside the container; no host server is pre-started."""
-    from dataclasses import replace
-
-    from bakar.steps import kas_build
-
-    calls: list[str | None] = []
-    monkeypatch.setattr(kas_build.sccache_server, "ensure_running", lambda url=None, **kw: calls.append(url) or True)
-    cfg = replace(
-        _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://localhost:10600"),
-        host_mode=False,
-    )
-
-    kas_build._build_env(cfg, ensure_hashserv=True)
-
-    assert calls == []
-
-
 # ---------------------------------------------------------------------------
 # Task 2.1: the sccache tuning overlay and its append helper. When
 # cfg.use_sccache_dist, _sccache_extra_overlays() returns the
@@ -504,17 +485,6 @@ def test_overlay_host_extra_overlays_returns_path_in_host_mode() -> None:
 
 
 @pytest.mark.unit
-def test_overlay_host_extra_overlays_empty_in_container_mode() -> None:
-    """When host_mode is False the helper returns an empty list (falsifier)."""
-    from bakar.commands._helpers import _host_extra_overlays
-
-    cfg = _overlay_cfg(host_mode=False)
-    result = _host_extra_overlays(cfg)
-
-    assert result == []
-
-
-@pytest.mark.unit
 def test_host_overlay_in_tuning_stack_in_host_mode() -> None:
     """_tuning_extra_overlays includes the host overlay when host_mode is on."""
     from bakar.commands._helpers import _tuning_extra_overlays
@@ -523,17 +493,6 @@ def test_host_overlay_in_tuning_stack_in_host_mode() -> None:
     names = [p.name for p in _tuning_extra_overlays(cfg)]
 
     assert "bakar-tuning-host.yml" in names
-
-
-@pytest.mark.unit
-def test_host_overlay_absent_from_tuning_stack_in_container_mode() -> None:
-    """_tuning_extra_overlays omits the host overlay in container mode (falsifier)."""
-    from bakar.commands._helpers import _tuning_extra_overlays
-
-    cfg = _overlay_cfg(host_mode=False)
-    names = [p.name for p in _tuning_extra_overlays(cfg)]
-
-    assert "bakar-tuning-host.yml" not in names
 
 
 @pytest.mark.unit
@@ -937,27 +896,6 @@ def test_sccache_class_zeroes_stats_at_build_started() -> None:
 
 
 @pytest.mark.unit
-def test_sccache_summary_targets_task_sccache_env_in_container() -> None:
-    """The build-end summary must query the same sccache server the compile tasks
-    use. In container mode tasks read SCCACHE_CONF/SCCACHE_DIR mapped from the
-    container-injected BAKAR_* vars (per-task python block); this handler runs in
-    the cooker, whose environment has only the BAKAR_* vars. Without the same
-    mapping its sccache targets the default cache dir - absent and unwritable in
-    the container - so --zero-stats never starts a server and --show-stats reports
-    zero, silently dropping the summary. Falsifier: drop the env mapping and the
-    container-mode summary regresses to never printing.
-    """
-    text = _sccache_bbclass_text()
-    summary = text.split("python sccache_dist_summary")[1]
-
-    # The handler maps both BAKAR_* vars onto the names sccache reads.
-    for var in ("BAKAR_SCCACHE_CONF", "BAKAR_SCCACHE_DIR", "SCCACHE_CONF", "SCCACHE_DIR"):
-        assert var in summary, f"{var} missing from the summary handler env mapping"
-    # And passes the constructed env to both the zero-stats and show-stats calls.
-    assert summary.count("env=env") >= 2
-
-
-@pytest.mark.unit
 def test_sccache_guard_rejects_config_without_auth_token() -> None:
     """The guard fatals when SCCACHE_CONF lacks a dist scheduler_url or token.
 
@@ -1076,7 +1014,7 @@ def test_materialize_cache_classify_layer_copies_class_into_bsp_root(tmp_path: o
 
 @pytest.mark.unit
 def test_build_kas_arg_materializes_cache_classify_layer_unconditionally(tmp_path: Path) -> None:
-    """_build_kas_arg materializes the cache-classify layer even when sccache_dist and host_mode are both off.
+    """_build_kas_arg materializes the cache-classify layer even when sccache_dist is off.
 
     Confirms the fix for a gap where the layer's overlay was always appended
     to _tuning_extra_overlays but nothing ever copied the layer itself into
@@ -1099,7 +1037,6 @@ def test_build_kas_arg_materializes_cache_classify_layer_unconditionally(tmp_pat
         kas_container_image="img:latest",
         kas_yaml_override=root / "my.yml",
         sccache_dist=False,
-        host_mode=False,
     )
     kas_yaml = root / "my.yml"
     kas_yaml.write_text("header:\n  version: 18\n", encoding="utf-8")
@@ -1422,63 +1359,6 @@ def test_doctor_sccache_fails_when_scheduler_url_unset(monkeypatch: pytest.Monke
 
 
 @pytest.mark.unit
-def test_doctor_sccache_skips_in_container_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The host-side preflight is skipped in container mode when the config is sane.
-
-    The reachability probe is host-side and does not reflect the in-container
-    client's path to the scheduler, so the gate is scoped to host_mode. With no
-    sccache config present (HOME points at an empty dir), there is nothing
-    container-specific to flag, so the check SKIPs. The gate must short-circuit
-    before the binary check: with the binary monkeypatched absent, the pre-gate
-    behaviour would FAIL, so a SKIP proves the gate fired first.
-    """
-    import shutil
-    from dataclasses import replace
-
-    from bakar.diagnostics import Status, check_sccache_dist
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-
-    cfg = replace(
-        _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://localhost:10600"),
-        host_mode=False,
-    )
-    result = check_sccache_dist(cfg)
-
-    assert result.status is Status.SKIP
-
-
-@pytest.mark.unit
-def test_doctor_sccache_warns_localhost_scheduler_in_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Container mode warns when the sccache config names a localhost scheduler.
-
-    localhost inside the container is the container itself, so a localhost
-    scheduler_url silently forces every compile local. The host-side probe cannot
-    catch this, so the check reads the config and warns, making the precondition
-    (a host LAN scheduler address) discoverable.
-    """
-    from dataclasses import replace
-
-    from bakar.diagnostics import Severity, Status, check_sccache_dist
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    conf = tmp_path / ".config" / "sccache" / "config"
-    conf.parent.mkdir(parents=True)
-    conf.write_text('[dist]\nscheduler_url = "http://localhost:10600"\n')
-
-    cfg = replace(
-        _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://localhost:10600"),
-        host_mode=False,
-    )
-    result = check_sccache_dist(cfg)
-
-    assert result.status is Status.FAIL
-    assert result.severity is Severity.WARN
-    assert "localhost" in result.message
-
-
-@pytest.mark.unit
 def test_doctor_sccache_reports_cluster_capacity_host_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     """The host-mode preflight surfaces live cluster capacity so the user knows
     what distributed build power to expect."""
@@ -1513,134 +1393,6 @@ def test_doctor_sccache_reports_cluster_capacity_host_mode(monkeypatch: pytest.M
     assert "2 build server" in result.message
     assert "64 cpu" in result.message
     assert "3 job" in result.message
-
-
-@pytest.mark.unit
-def test_doctor_sccache_reports_capacity_container_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Container mode (the common build path) also reports cluster capacity when
-    the configured scheduler is routable, so the user knows what to expect."""
-    import subprocess
-    import types
-    from dataclasses import replace
-
-    from bakar.diagnostics import check_sccache_dist
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    conf = tmp_path / ".config" / "sccache" / "config"
-    conf.parent.mkdir(parents=True)
-    conf.write_text('[dist]\nscheduler_url = "http://10.42.0.1:10600"\n')
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *a, **k: types.SimpleNamespace(
-            stdout='{"SchedulerStatus":["http://10.42.0.1:10600/",{"num_servers":2,"num_cpus":64,"in_progress":0}]}',
-            stderr="",
-            returncode=0,
-        ),
-    )
-
-    cfg = replace(
-        _doctor_cfg(sccache_dist=True, sccache_scheduler_url="http://10.42.0.1:10600"),
-        host_mode=False,
-    )
-    result = check_sccache_dist(cfg)
-
-    assert "2 build server" in result.message
-    assert "64 cpu" in result.message
-
-
-# ---------------------------------------------------------------------------
-# Container path (task 5.1): _ccache_args bind-mounts the sccache binary and
-# client config and adds the host-gateway when the scheduler targets localhost;
-# _build_env rewrites a localhost scheduler URL to host.docker.internal for the
-# in-container client (mirroring the hashequiv rewrite). The ``runtime_args``
-# keyword groups the _ccache_args tests for the task's verify command.
-# ---------------------------------------------------------------------------
-
-
-def _container_sccache_cfg(workspace: Path, *, scheduler_url: str = "http://localhost:10600") -> Any:
-    """A container-mode (host_mode=False) BuildConfig with sccache enabled."""
-    from dataclasses import replace
-
-    cfg = _sccache_build_cfg(workspace, sccache_dist=True, sccache_scheduler_url=scheduler_url)
-    return replace(cfg, host_mode=False)
-
-
-def _container_cfg_no_sccache(workspace: Path) -> Any:
-    """A container-mode BuildConfig with sccache and hashequiv both off.
-
-    ``ccache=True`` so the falsifier guard below has a non-empty
-    ``--runtime-args`` string to check for the absence of sccache/host-gateway
-    content; ccache off (the default) would make ``_ccache_args`` return ``[]``.
-    """
-    from dataclasses import replace
-
-    cfg = _sccache_build_cfg(workspace, sccache_dist=False)
-    return replace(cfg, host_mode=False, ccache=True)
-
-
-@pytest.mark.unit
-def test_runtime_args_container_mounts_sccache_when_enabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Container runtime-args mount the sccache binary + config and inject SCCACHE_CONF/DIR.
-
-    sccache reads its scheduler URL and auth token only from the config file, so
-    the config is mounted read-only and SCCACHE_CONF points at it (kas gives the
-    container a throwaway HOME, so XDG discovery would miss it). SCCACHE_DIR
-    redirects the disk cache under /work because the config's ~/.cache/sccache is
-    absent in the container. The binary lands in /usr/bin (kas sanitizes bitbake's
-    PATH and drops /usr/local/bin). No host-gateway is needed: the config names a
-    host LAN scheduler reachable from the container as-is.
-    """
-    import shutil
-
-    from bakar.steps.kas_build import _ccache_args
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    conf = tmp_path / ".config" / "sccache" / "config"
-    conf.parent.mkdir(parents=True)
-    conf.write_text('[dist]\nscheduler_url = "http://192.168.8.174:10600"\n')
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/sccache" if name == "sccache" else None)
-
-    cfg = _container_sccache_cfg(tmp_path)
-    args = _ccache_args(cfg)
-
-    assert args[0] == "--runtime-args"
-    s = args[1]
-    assert "-v /usr/bin/sccache:/usr/bin/sccache:ro" in s, s
-    assert f"-v {conf}:{conf}:ro" in s, s
-    assert f"-e BAKAR_SCCACHE_CONF={conf}" in s, s
-    assert "-e BAKAR_SCCACHE_DIR=/work/.sccache-cache" in s, s
-    # sccache reaches the scheduler via the config's LAN address, so it needs no
-    # host-gateway (and this cfg leaves hashequiv off).
-    assert "--add-host" not in s, s
-
-
-@pytest.mark.unit
-def test_runtime_args_container_omits_sccache_when_disabled(tmp_path: Path) -> None:
-    """With sccache disabled, no sccache mount and no host-gateway appear (falsifier guard)."""
-    from bakar.steps.kas_build import _ccache_args
-
-    cfg = _container_cfg_no_sccache(tmp_path)
-    args = _ccache_args(cfg)
-
-    s = args[1]
-    assert "sccache" not in s, s
-    assert "--add-host" not in s, s
-
-
-@pytest.mark.unit
-def test_container_env_rewrites_scheduler_to_host_docker_internal(tmp_path: Path) -> None:
-    """In container mode the exported scheduler URL swaps localhost for host.docker.internal.
-
-    localhost inside the container is the container itself; the scheduler runs on
-    the host, reachable via the host-gateway alias. Mirrors the hashequiv rewrite.
-    """
-    from bakar.steps.kas_build import _build_env
-
-    cfg = _container_sccache_cfg(tmp_path)
-    env = _build_env(cfg, ensure_hashserv=False)
-
-    assert env["BAKAR_SCCACHE_SCHEDULER_URL"] == "http://host.docker.internal:10600"
 
 
 @pytest.mark.unit
@@ -1698,35 +1450,6 @@ def test_host_inject_exports_server_uds(tmp_path: Path) -> None:
     out = _inject_literal_sccache(cfg, text)
 
     assert f'export SCCACHE_SERVER_UDS = "{sccache_server.default_uds_path()}"' in out
-
-
-@pytest.mark.unit
-def test_container_inject_still_exports_conf_not_uds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Container mode keeps baking SCCACHE_CONF and never emits the host UDS export.
-
-    The host-mode UDS branch must not perturb the container path, which routes the
-    in-container client at the container daemon via SCCACHE_CONF/DIR, not a host
-    socket (falsifier guard for the new branch).
-    """
-    from dataclasses import replace
-
-    from bakar.steps.kas_build import _inject_literal_sccache
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    conf = tmp_path / ".config" / "sccache" / "config"
-    conf.parent.mkdir(parents=True)
-    conf.write_text('[dist]\nscheduler_url = "http://192.168.8.172:10600"\n')
-
-    cfg = replace(
-        _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://192.168.8.172:10600"),
-        host_mode=False,
-    )
-    text = 'local_conf_header:\n  zz-bakar-50-sccache: |\n    INHERIT += "sccache"\n'
-
-    out = _inject_literal_sccache(cfg, text)
-
-    assert f'export SCCACHE_CONF = "{conf}"' in out
-    assert "SCCACHE_SERVER_UDS" not in out
 
 
 # ---------------------------------------------------------------------------
