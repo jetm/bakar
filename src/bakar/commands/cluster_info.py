@@ -89,7 +89,7 @@ def cluster_info(
                 console.print(f"    {node}", highlight=False)
 
     if daemon.running:
-        console.print(f"  build daemon (container {daemon.container or '?'}):", highlight=False)
+        console.print("  build daemon:", highlight=False)
         if daemon.error:
             console.print(f"    [yellow]stats unavailable:[/] {daemon.error}", highlight=False)
         else:

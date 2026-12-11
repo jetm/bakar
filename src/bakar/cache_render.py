@@ -41,7 +41,6 @@ def daemon_doc(report: BuildDaemonReport) -> dict[str, Any] | None:
     if not report.running:
         return None
     return {
-        "container": report.container,
         "error": report.error,
         "cache_hits": report.cache_hits,
         "cache_misses": report.cache_misses,
