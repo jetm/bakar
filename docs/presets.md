@@ -71,15 +71,6 @@ machine  = "my-board"
 image    = "core-image-minimal"
 ```
 
-### Optional fields
-
-All presets accept two optional tuning fields:
-
-| Field | Description |
-|-------|-------------|
-| `container_image` | Override the kas-container image for this preset |
-| `tuning_overlay` | Path to an extra kas overlay appended for this preset |
-
 ### Field reference
 
 | Field | Required for | Type | Notes |
@@ -95,8 +86,6 @@ All presets accept two optional tuning fields:
 | `branches` | nxp/ti multi | list | One branch per release; must match `manifests` length |
 | `kas_yaml` | bbsetup/generic single | string | Path to kas YAML |
 | `kas_yamls` | bbsetup/generic multi | list | One kas YAML path per release |
-| `container_image` | - | string | Override kas-container image |
-| `tuning_overlay` | - | string | Extra overlay path appended at build time |
 
 Use either single-release fields (`manifest`/`kas_yaml`) or multi-release fields (`manifests`/`kas_yamls`) - not both.
 
