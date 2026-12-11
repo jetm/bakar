@@ -242,6 +242,7 @@ def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -
         "against defaults and nothing at runtime distinguishes that from a None value"
     )
 
+
 # ---------------------------------------------------------------------------
 # host-preflight -> buildtools provisioning
 #
