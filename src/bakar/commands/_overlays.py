@@ -127,7 +127,7 @@ _HUB_MOUNT_WARNED: set[Path] = set()
 def _hub_mount_extra_overlays(cfg: BuildConfig) -> list[Path]:
     """Return the hub-mount overlay path when ``cfg.use_hub_mount`` and a directory is ready.
 
-    Nothing is probed unless ``cfg.use_hub_mount`` holds (keys set, host mode).
+    Nothing is probed unless ``cfg.use_hub_mount`` holds (keys set).
     Each directory that is not ready prints one warning and the build proceeds
     without it; the overlay is dropped only when every directory is.
     """
@@ -135,8 +135,8 @@ def _hub_mount_extra_overlays(cfg: BuildConfig) -> list[Path]:
         return []
     from bakar.steps import hub_mount
 
-    ready = hub_mount.ready_dirs(cfg.dl_mirror_paths, host_mode=True)
-    for status in hub_mount.dropped_dirs(cfg.dl_mirror_paths, host_mode=True):
+    ready = hub_mount.ready_dirs(cfg.dl_mirror_paths)
+    for status in hub_mount.dropped_dirs(cfg.dl_mirror_paths):
         if status.path in _HUB_MOUNT_WARNED:
             continue
         _HUB_MOUNT_WARNED.add(status.path)
@@ -165,7 +165,7 @@ def _mold_extra_overlays(cfg: BuildConfig) -> list[Path]:
 
 
 def _uninative_extra_overlays(cfg: BuildConfig) -> list[Path]:
-    """Return the uninative overlay path for host-mode builds on Arch-like hosts.
+    """Return the uninative overlay path for builds on Arch-like hosts.
 
     Points uninative at a tarball built from the host's own glibc commit, so
     oe-core's UNINATIVE_MAXGLIBCVERSION cap (which trails the host libc on a
@@ -187,7 +187,7 @@ def _uninative_extra_overlays(cfg: BuildConfig) -> list[Path]:
 
 
 def _arch_probe_extra_overlays(cfg: BuildConfig) -> list[Path]:
-    """Return the host-probe containment overlay for host-mode builds on Arch-like hosts.
+    """Return the host-probe containment overlay for builds on Arch-like hosts.
 
     Arch-family distros ship development headers in the base system that
     Debian-family hosts keep in separate -dev packages. Native recipes running
@@ -247,7 +247,7 @@ def _host_extra_overlays(cfg: BuildConfig) -> list[Path]:
 def _tuning_extra_overlays(cfg: BuildConfig) -> list[Path]:
     """Return all opt-in tuning overlay paths for cfg.
 
-    cache-classify (always on) + host (host-mode rpm isolation) + ccache (when
+    cache-classify (always on) + host (rpm isolation) + ccache (when
     effective) + hashequiv + shared-cache + hub-cache + hub-mount + sccache + mold + uninative. The
     cache-classify overlay is unconditional so plain-ccache builds still get the
     cache-hit emitter; every other entry is gated on its toggle. List order does

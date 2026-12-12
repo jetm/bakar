@@ -541,7 +541,7 @@ def insights(
     # fire without this. Resolve the config from the run's own root (as
     # ``bakar report`` does) to recover the same scoped path.
     cfg = resolve_run_config(run_dir, family, manifest)
-    baselines_path = task_timings.timings_path_for(cfg.bsp_root, cfg.machine, host_mode=cfg.host_mode)
+    baselines_path = task_timings.timings_path_for(cfg.bsp_root, cfg.machine)
 
     threshold_bytes = _parse_size_bytes(growth_threshold) if growth_threshold is not None else None
 
