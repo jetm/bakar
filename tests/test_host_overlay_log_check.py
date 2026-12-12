@@ -7,8 +7,7 @@ build where every task succeeded still exits non-zero.
 
 The exclusion rides the host-mode gate rather than the Arch+uninative gate used
 by ``bakar-tuning-arch-probes``: nothing about this failure involves the
-uninative loader, and a container build gets the image's own locale rather than
-inheriting the host's.
+uninative loader.
 """
 
 from __future__ import annotations

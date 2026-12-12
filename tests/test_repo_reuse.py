@@ -273,7 +273,7 @@ def test_overlay_parses_and_omits_missing(tmp_path: Path) -> None:
 
 
 def test_overlay_path_under_the_workspace_is_relative(tmp_path: Path) -> None:
-    """kas resolves a relative path against KAS_WORK_DIR, which is ``/work`` in the container."""
+    """kas resolves a relative path against KAS_WORK_DIR, which is the workspace root."""
     ws = tmp_path / "ws"
     states = [
         RepoState("meta-a", ws / "layers" / "meta-a", PIN, "frozen"),
