@@ -66,7 +66,12 @@ def clean(
             "clean that build dir (workspace/build-<stem>) instead of an nxp/ti BSP dir.",
         ),
     ] = None,
-    all: Annotated[bool, typer.Option("--all", help="Also remove the generated kas YAML")] = False,
+    all: Annotated[
+        bool,
+        typer.Option(
+            "--all", help="Also remove the generated kas YAML (a kas YAML passed on the command line is never removed)"
+        ),
+    ] = False,
     bsp: Annotated[
         str | None,
         typer.Option("--bsp", help="BSP family to clean: 'nxp' or 'ti'. Auto-detected from cwd if omitted."),
@@ -77,7 +82,9 @@ def clean(
     ] = None,
     workspace: WorkspaceOption = None,
 ) -> None:
-    """Remove the build/ directory. Use --all to also drop the kas YAML.
+    """Remove the build/ directory. Use --all to also drop the generated kas YAML.
+
+    A kas YAML passed on the command line is never removed by --all.
 
     Pass a kas YAML positionally to clean a BYO/meta-avocado build dir
     (``workspace/build-<yaml-stem>/build``), mirroring ``bakar build my.yml``;
@@ -111,6 +118,8 @@ def clean(
 
         hashserv.stop(cfg.hashserv_state_key)
     _clean_build_dir(cfg, gated=True)
-    if all and cfg.kas_yaml.exists():
+    if all and kas_yaml is not None:
+        console.print(f"[yellow]kept[/] {cfg.kas_yaml}: --all removes only a generated kas YAML, never one you pass")
+    elif all and cfg.kas_yaml.exists():
         cfg.kas_yaml.unlink()
         console.print(f"[green]removed[/] {cfg.kas_yaml}")
