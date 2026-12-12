@@ -237,7 +237,7 @@ def _real_probe(
     from bakar.observability import RunLogger
     from bakar.steps import kas_build
 
-    cfg: Any = SimpleNamespace(host_mode=True, bsp_root=tmp_path, workspace=tmp_path)
+    cfg: Any = SimpleNamespace(bsp_root=tmp_path, workspace=tmp_path)
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg: cache_refusal)
     monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: SimpleNamespace(removed=[], refusal=None))
     monkeypatch.setattr(kas_build, "_build_kas_arg", lambda *_a, **_k: "kas.yml")

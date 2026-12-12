@@ -144,8 +144,8 @@ def test_getvar_colon_overlay_forwarded_to_ctx(
 
     assert result.exit_code == 0, result.output
     assert len(calls) == 1
-    # host_mode defaults on (no container image), so the host isolation overlay
-    # is appended; filter it to assert the user colon-overlay forwarding.
+    # The host isolation overlay is always
+    # appended; filter it to assert the user colon-overlay forwarding.
     # cache-classify is always on, so 2 extras remain: the user's colon
     # overlay and the always-on cache-classify tuning overlay.
     extras = [o for o in calls[0]["extra_overlays"] if o.name != "bakar-tuning-host.yml"]
@@ -206,8 +206,8 @@ def test_getvar_single_yaml_no_extras(
         )
 
     assert result.exit_code == 0, result.output
-    # host_mode defaults on (no container image), so the host isolation
-    # overlay is appended; filter it out along with the always-on
+    # The host isolation
+    # overlay is always appended; filter it out along with the always-on
     # cache-classify overlay, leaving zero USER-supplied extra overlays.
     user_extras = [
         o

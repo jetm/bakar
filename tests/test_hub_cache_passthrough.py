@@ -25,7 +25,6 @@ def _cfg(tmp_path: Path, *, dl_mirror_url: str | None = None) -> BuildConfig:
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         dl_mirror_url=dl_mirror_url,
     )
 
