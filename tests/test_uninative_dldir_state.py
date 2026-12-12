@@ -40,7 +40,7 @@ def _neutralise_cache_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SSTATE_DIR", raising=False)
 
 
-def _cfg(*, host_mode: bool = True, uninative: bool = True, cluster: bool = False) -> BuildConfig:
+def _cfg(*, uninative: bool = True, cluster: bool = False) -> BuildConfig:
     """Return a minimal BuildConfig for the uninative cache-state checks."""
     return BuildConfig(
         workspace=Path("/tmp"),
@@ -51,8 +51,6 @@ def _cfg(*, host_mode: bool = True, uninative: bool = True, cluster: bool = Fals
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
-        host_mode=host_mode,
         uninative=uninative,
         cluster=cluster,
     )
@@ -331,7 +329,6 @@ def test_mirror_hit_skips_when_dl_dir_absent(monkeypatch: pytest.MonkeyPatch, tm
     ("kwargs", "fragment_needle"),
     [
         ({"uninative": False}, "uninative is off"),
-        ({"host_mode": False}, "container build"),
     ],
 )
 def test_cache_checks_skip_when_gate_closed(

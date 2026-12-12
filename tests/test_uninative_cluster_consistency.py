@@ -47,7 +47,7 @@ def _neutralise_cache_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BAKAR_CLUSTER", raising=False)
 
 
-def _cfg(*, host_mode: bool = True, uninative: bool = True, cluster: bool = True) -> BuildConfig:
+def _cfg(*, uninative: bool = True, cluster: bool = True) -> BuildConfig:
     """Return a minimal BuildConfig for the cluster-consistency check."""
     return BuildConfig(
         workspace=Path("/tmp"),
@@ -58,8 +58,6 @@ def _cfg(*, host_mode: bool = True, uninative: bool = True, cluster: bool = True
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
-        host_mode=host_mode,
         uninative=uninative,
         cluster=cluster,
     )

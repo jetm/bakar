@@ -59,7 +59,7 @@ def _patch_results(monkeypatch: pytest.MonkeyPatch, results: Iterable[CheckResul
 
 # workspace is a non-existent dir so _git_identity_probe_dir returns None (probe_dir
 # unset); the git argv then stays plain, which these mapping tests assert against.
-_CFG: Any = SimpleNamespace(kas_container_image="jetm/kas-build-env:latest", workspace=Path("/nonexistent"))
+_CFG: Any = SimpleNamespace(workspace=Path("/nonexistent"))
 
 
 def _types(actions: list) -> set[type]:
@@ -206,13 +206,11 @@ def test_git_action_uses_supplied_identity(monkeypatch: pytest.MonkeyPatch) -> N
 class _ResolvedCfg:
     """A dataclass stand-in for the resolved ``BuildConfig``.
 
-    Must be a real dataclass (not ``SimpleNamespace``) so build()'s
-    ``replace(cfg, host_mode=False)`` works as it does on the frozen
-    ``BuildConfig`` resolve() actually returns.
+    A real dataclass (not ``SimpleNamespace``), matching the frozen
+    ``BuildConfig`` shape resolve() actually returns.
     """
 
-    kas_container_image: str
-    host_mode: bool = True
+    workspace: Path
 
 
 def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,7 +221,7 @@ def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -
         assert request.workspace is not None, "plan.py must pass workspace"
         captured["workspace"] = request.workspace
         captured["user_config"] = request.user_config
-        return _ResolvedCfg(kas_container_image="resolved/image:1.0")
+        return _ResolvedCfg(workspace=Path("/resolved"))
 
     monkeypatch.setattr(plan_mod.config, "resolve", _fake_resolve)
     _patch_results(monkeypatch, [])
@@ -246,9 +244,8 @@ def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -
 # ---------------------------------------------------------------------------
 # host-preflight -> buildtools provisioning
 #
-# The remediation is gated on (1) host mode being the effective default, (2) the
-# host-preflight check FAILing, and (3) the active workspace exposing
-# openembedded-core/scripts/install-buildtools. The already-present case is
+# The remediation is gated on (1) the host-preflight check FAILing and (2) the active
+# workspace exposing openembedded-core/scripts/install-buildtools. The already-present case is
 # dropped by the existing is_satisfied filter (detect_buildtools().present).
 # ---------------------------------------------------------------------------
 
@@ -262,12 +259,12 @@ def _workspace_with_installer(tmp_path) -> Any:
 
 
 def _host_cfg(workspace) -> Any:
-    """A host-mode cfg pointing at ``workspace`` (host mode is the effective default)."""
-    return SimpleNamespace(kas_container_image="img:1", host_mode=True, workspace=workspace)
+    """A cfg pointing at ``workspace``."""
+    return SimpleNamespace(workspace=workspace)
 
 
-def test_host_preflight_failing_in_host_mode_adds_buildtools_actions(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    """Host mode default + host-preflight FAIL + installer present -> install action."""
+def test_host_preflight_failing_adds_buildtools_actions(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Host-preflight FAIL + installer present -> install action."""
     _patch_results(monkeypatch, [_fail("host-preflight")])
     # The toolchain is absent, so the install action is not dropped at stage two.
     monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: False)
@@ -295,7 +292,7 @@ def test_host_preflight_toolchain_already_present_is_dropped(monkeypatch: pytest
 
 
 def test_host_preflight_without_installer_adds_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    """Host mode default but no install-buildtools script in the workspace -> nothing added."""
+    """No install-buildtools script in the workspace -> nothing added."""
     _patch_results(monkeypatch, [_fail("host-preflight")])
     monkeypatch.setattr(BuildtoolsInstallAction, "is_satisfied", lambda _self, _p: False)
     # tmp_path has no openembedded-core/scripts/install-buildtools.
