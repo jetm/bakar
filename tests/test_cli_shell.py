@@ -30,8 +30,6 @@ _MANIFEST = "imx-6.6.52-2.2.0.xml"
 @pytest.fixture(autouse=True)
 def _clean_user_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("bakar.commands._app._load_user_config_safe", UserConfig)
-    monkeypatch.delenv("BAKAR_HOST_MODE", raising=False)
-    monkeypatch.delenv("BAKAR_CONTAINER", raising=False)
 
 
 def _fake_run_shell(rc: int, calls: list[dict]):

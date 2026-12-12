@@ -119,10 +119,9 @@ RELOCATED_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.diagnostics", "_build_daemon_report_from_stats"),
     # The probes took the last module-level reader of build_stop with them, so
     # diagnostics dropped the binding. Pinned because a re-export would silently
-    # revive the stale patch path: tests/test_diagnostics.py patches
-    # the detect_runtime attribute of bakar.probes' build_stop binding, and the
-    # bakar.diagnostics spelling
-    # it replaced would start resolving again while intercepting nothing.
+    # revive the stale patch path: tests/test_diagnostics.py patches build_stop
+    # through the bakar.build_stop module itself, and a bakar.diagnostics
+    # spelling would start resolving again while intercepting nothing.
     ("bakar.diagnostics", "build_stop"),
 ]
 
