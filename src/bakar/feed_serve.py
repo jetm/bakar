@@ -27,11 +27,11 @@ The bound port is recorded alongside the PID rather than re-derived, because
 ``status`` has no other way to know it: the port is a command-line argument, so a
 server started on one port would otherwise be reported on the default.
 
-Docker is deliberately not used, though production's local tier offers it. The
-render output needs nothing more than a static server, and the container path's
-only advantage - reaching the feed by hostname from inside a container network -
-matters on macOS rather than here. The two-image confusion it brings is the top
-troubleshooting item in the existing tier's own guide.
+A container runtime is deliberately not used, though production's local tier
+offers one. The render output needs nothing more than a static server, and the
+container path's only advantage - reaching the feed by hostname from inside a
+container network - matters on macOS rather than here. The two-image confusion
+it brings is the top troubleshooting item in the existing tier's own guide.
 """
 
 from __future__ import annotations

@@ -337,7 +337,7 @@ def analyze(
 ) -> dict[str, object]:
     """Assemble every insight into one dict for JSON/text rendering.
 
-    Container-free: callers pass the already-retrieved artifact text.  The
+    Callers pass the already-retrieved artifact text.  The
     returned dict carries ``package_count``, ``blast_radius``, ``longest_chain``,
     ``cycle``, and ``critical`` keys.  A malformed or empty dot yields both an
     empty PN graph and an empty task graph, so the numeric insights degrade to
