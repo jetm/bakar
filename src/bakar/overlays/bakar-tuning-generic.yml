@@ -30,7 +30,7 @@ header:
 env:
   PYTHONMALLOC: malloc
   # Passthrough-only (null = no default): bakar injects the per-run event-log
-  # path via `docker -e`, but bitbake reads BB_DEFAULT_EVENTLOG from its
+  # path via the environment, but bitbake reads BB_DEFAULT_EVENTLOG from its
   # datastore (cooker.py), and clean_environment scrubs env vars not in
   # BB_ENV_PASSTHROUGH_ADDITIONS. Declaring it here makes kas whitelist it,
   # so the live build UI's event tailer finds the log at the run-dir path.
@@ -45,7 +45,7 @@ env:
   # [build] parallel_make / bb_number_threads so the thread lines below can
   # decouple compile -j from recipe concurrency. clean_environment scrubs vars
   # absent from BB_ENV_PASSTHROUGH_ADDITIONS, so they must be whitelisted here
-  # to survive into the container. Unset -> the os.environ.get falls back to NPROC.
+  # to survive into the build. Unset -> the os.environ.get falls back to NPROC.
   BAKAR_PARALLEL_MAKE: null
   BAKAR_BB_NUMBER_THREADS: null
   # Passthrough-only (null = no default): the value is resolved per-host in
@@ -148,7 +148,7 @@ local_conf_header:
     export HEX_HTTP_TIMEOUT = "120"
 
     # Never peer with the public Yocto hashserv. Connecting to
-    # wss://hashserv.yoctoproject.org/ws from inside the container hangs
+    # wss://hashserv.yoctoproject.org/ws hangs
     # task initialisation when the host is unreachable. The local
     # bakar-managed hashserv (BB_HASHSERVE) is used instead when running.
     # Plain `=` suffices now that the zz-bakar key sorts this section last, so it
@@ -164,7 +164,7 @@ local_conf_header:
     # reachability probe is pointless here. Empty disables it.
     CONNECTIVITY_CHECK_URIS = ""
 
-    # Disable rm_work while bakar is in use. The kas-build-env container enables
+    # Disable rm_work while bakar is in use. The Avocado build environment can enable
     # it (AVOCADO_RM_WORK=1), which cleans recipe-sysroot-native after each task
     # and breaks recipes whose later tasks need native binaries (e.g.
     # do_stone_provision needs stone and fwup). INHERIT:remove misses the copy
