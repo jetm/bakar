@@ -48,16 +48,13 @@ def _stub_doctor_checks():
 
 
 def _make_cfg(workspace: Path, *, use_hashequiv: bool = False) -> BuildConfig:
-    """A container-mode generic cfg for the build-wiring tests in this module.
+    """A generic cfg for the build-wiring tests in this module.
 
     These cases assert overlay materialization, run-dir bookkeeping and PID
-    handling around a faked kas-container subprocess; the host path would
-    additionally demand a provisioned bitbake bin directory none of them set
-    up. Pinning the mode keeps them testing the wiring they were written for.
+    handling around a faked kas subprocess.
     """
     return BuildConfig(
         workspace=workspace,
-        host_mode=False,
         bsp_family="generic",
         machine="generic",
         distro="generic",
@@ -65,7 +62,6 @@ def _make_cfg(workspace: Path, *, use_hashequiv: bool = False) -> BuildConfig:
         manifest="",
         repo_url="https://example.invalid/repo.git",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
         use_hashequiv=use_hashequiv,
     )
 
@@ -223,8 +219,7 @@ def test_user_overlay_named_in_build_log(
     assert events, "no events.jsonl written"
     text = "\n".join(p.read_text() for p in events)
     # 5 overlays: the user YAML, the generic base, the user's bringup.yml, the
-    # always-on cache-classify tuning overlay, and the host-mode isolation
-    # overlay (host_mode defaults on with no container image configured).
+    # always-on cache-classify tuning overlay, and the host isolation overlay.
     # ccache is off by default, so its tuning overlay is not in this stack.
     assert "merging 5 overlays" in text
     assert "bringup.yml" in text

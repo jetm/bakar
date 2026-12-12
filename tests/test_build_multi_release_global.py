@@ -1,4 +1,4 @@
-"""The multi-release fan-out resolves host mode for every release.
+"""The multi-release fan-out resolves its config for every release.
 
 Every other multi-release test replaces ``_run_single_preset_release``
 outright, so nothing pinned that it resolves its config through
@@ -44,7 +44,7 @@ def _hermetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield
 
 
-def _host_modes(runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str]) -> list[bool]:
+def _built_cfgs(runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str]) -> list[Any]:
     _stub_user_config_loader(monkeypatch, hashserv=False)
     _stub_preset_loader(monkeypatch, [_make_multi_release_bbsetup_preset(tmp_path)])
     seen: list[Any] = []
@@ -59,10 +59,10 @@ def _host_modes(runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
     assert result.exit_code == 0, result.output
     assert len(seen) == 2, "expected one kas build per release"
-    return [cfg.host_mode for cfg in seen]
+    return seen
 
 
-def test_multi_release_default_without_flag_is_host(
+def test_multi_release_runs_one_build_per_release(
     runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    assert _host_modes(runner, monkeypatch, tmp_path, []) == [True, True]
+    assert len(_built_cfgs(runner, monkeypatch, tmp_path, [])) == 2
