@@ -30,8 +30,6 @@ def _cfg(tmp_path: Path, *, paths: str | None) -> BuildConfig:
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
-        host_mode=True,
         dl_mirror_paths=paths,
     )
 
