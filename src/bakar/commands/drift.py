@@ -1,9 +1,10 @@
 """bakar drift subcommand - compare workspace sources against pinned state.
 
 For each cloned source repo under the workspace, reports the pinned SHA (from
-the manifest XML for NXP/TI families, or the kas lockfile for BYO/bbsetup)
+the manifest XML for NXP/TI families, or the lockfile ``kas lock`` writes next
+to the kas YAML for BYO/bbsetup)
 against the actual on-disk HEAD. Sources whose HEAD matches the pin are clean;
-``--all`` includes them in the output.
+``--all`` includes them in the output. The exit status follows drift alone.
 
 Pin-key reconciliation: manifest pins use keys like ``"sources/meta-imx"``
 (relative to ``bsp_root``), while :func:`~bakar.layers.discover_source_repos`
@@ -42,16 +43,18 @@ if TYPE_CHECKING:
 _MANIFEST_FAMILIES = pin_state._MANIFEST_FAMILIES
 
 
-def _locate_lockfile(cfg_bsp_root: Path, kas_yaml: Path | None) -> Path | None:
+def _locate_lockfile(cfg_bsp_root: Path, kas_yaml: Path) -> Path | None:
     """Return the kas lockfile path when it exists, or None.
 
-    Looks for ``kas.lock`` next to the kas YAML (BYO convention) or at
-    ``<bsp_root>/kas.lock`` (bbsetup convention).
+    Tries the lockfile ``kas lock`` writes for ``kas_yaml`` (``<name>.lock.yml``
+    for ``<name>.yml``), then the legacy ``kas.lock`` beside the YAML, then the
+    legacy file at ``<bsp_root>/kas.lock``.
     """
-    candidates: list[Path] = []
-    if kas_yaml is not None:
-        candidates.append(kas_yaml.parent / "kas.lock")
-    candidates.append(cfg_bsp_root / "kas.lock")
+    candidates = [
+        kas_yaml.parent / pin_state.kas_lockfile_name(kas_yaml),
+        kas_yaml.parent / pin_state.LEGACY_LOCKFILE_NAME,
+        cfg_bsp_root / pin_state.LEGACY_LOCKFILE_NAME,
+    ]
     for cand in candidates:
         if cand.is_file():
             return cand
@@ -91,11 +94,13 @@ def drift(
     Pin sources differ by workspace family:
 
     - **NXP/TI**: pins are read from the manifest XML (``--manifest/-f``).
-    - **BYO/bbsetup**: pins are read from a ``kas.lock`` file next to the kas
-      YAML, falling back to each source's current git HEAD (zero drift reported).
+    - **BYO/bbsetup**: pins are read from the lockfile ``kas lock`` writes next
+      to the kas YAML (``<name>.lock.yml`` for ``<name>.yml``; a legacy
+      ``kas.lock`` is still read), falling back to each source's current git
+      HEAD (zero drift reported).
 
-    Exits 0 when no sources have drifted (or when ``--all`` is used).
-    Exits 2 when the pin input required by the family is not found.
+    Exits 1 when any source has drifted, also with --all, --json or --format;
+    exits 0 when none has; exits 2 when the pin input is not found.
 
     With ``--on HOST`` the pins come from a meta-avocado kas file read here and
     the clones are inspected read-only on the host's release workspace.
@@ -140,7 +145,7 @@ def drift(
             console.print(f"[red]Cannot read pins:[/] {exc}")
             raise typer.Exit(code=2) from None
     else:
-        lockfile = _locate_lockfile(cfg.bsp_root, kas_yaml)
+        lockfile = _locate_lockfile(cfg.bsp_root, cfg.kas_yaml)
         try:
             raw_pins = pin_state.read_pins(
                 family,

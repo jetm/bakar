@@ -320,6 +320,105 @@ def test_drift_exits_nonzero_when_drift_detected(runner: CliRunner, tmp_path: Pa
     assert result.exit_code != 0, result.output
 
 
+def test_drift_all_exits_1_when_a_source_drifted(runner: CliRunner, tmp_path: Path, kas_yaml: Path) -> None:
+    """--all lists clean sources too, but a drifted one still makes the exit status 1."""
+    _make_git_repo(tmp_path / "sources" / "poky")
+    _make_git_repo(tmp_path / "sources" / "meta-oe")
+    clean_sha = _git_head(tmp_path / "sources" / "meta-oe")
+    (tmp_path / "kas.lock").write_text(
+        json.dumps({"repos": {"poky": {"commit": "0" * 40}, "meta-oe": {"commit": clean_sha}}})
+    )
+
+    result = runner.invoke(app, ["drift", str(kas_yaml), "-w", str(tmp_path), "--all"])
+
+    assert result.exit_code == 1, result.output
+    assert "meta-oe" in result.output
+    assert "DRIFTED" in result.output
+
+
+def test_drift_all_exits_0_when_every_source_is_clean(runner: CliRunner, tmp_path: Path, kas_yaml: Path) -> None:
+    _make_git_repo(tmp_path / "sources" / "poky")
+    sha = _git_head(tmp_path / "sources" / "poky")
+    (tmp_path / "kas.lock").write_text(json.dumps({"repos": {"poky": {"commit": sha}}}))
+
+    result = runner.invoke(app, ["drift", str(kas_yaml), "-w", str(tmp_path), "--all"])
+
+    assert result.exit_code == 0, result.output
+    assert "clean" in result.output
+
+
+def test_drift_help_states_the_exit_status_and_lockfile() -> None:
+    import typer.main
+
+    command = typer.main.get_command(app)
+    help_text = " ".join(command.commands["drift"].help.split())  # ty: ignore[missing-attribute]
+
+    assert "Exits 1" in help_text
+    assert "kas lock" in help_text
+    assert "or when --all is used" not in help_text
+
+
+# ---------------------------------------------------------------------------
+# lockfile written by `kas lock`
+# ---------------------------------------------------------------------------
+
+
+def _yaml_lock(sha: str) -> str:
+    return f"header:\n  version: 14\noverrides:\n  repos:\n    poky:\n      commit: {sha}\n"
+
+
+def test_drift_reads_the_lockfile_named_after_the_yaml(runner: CliRunner, tmp_path: Path, kas_yaml: Path) -> None:
+    _make_git_repo(tmp_path / "sources" / "poky")
+    actual_sha = _git_head(tmp_path / "sources" / "poky")
+    pinned_sha = "c" * 40
+    (tmp_path / "machine.lock.yml").write_text(_yaml_lock(pinned_sha))
+
+    result = runner.invoke(app, ["drift", str(kas_yaml), "-w", str(tmp_path)])
+
+    assert result.exit_code == 1, result.output
+    assert "DRIFTED" in result.output
+    assert actual_sha[:8] in result.output
+    assert pinned_sha[:8] in result.output
+
+
+def test_drift_prefers_the_lockfile_named_after_the_yaml(runner: CliRunner, tmp_path: Path, kas_yaml: Path) -> None:
+    _make_git_repo(tmp_path / "sources" / "poky")
+    (tmp_path / "machine.lock.yml").write_text(_yaml_lock(_git_head(tmp_path / "sources" / "poky")))
+    (tmp_path / "kas.lock").write_text(json.dumps({"repos": {"poky": {"commit": "d" * 40}}}))
+
+    result = runner.invoke(app, ["drift", str(kas_yaml), "-w", str(tmp_path)])
+
+    assert result.exit_code == 0, result.output
+    assert "DRIFTED" not in result.output
+
+
+def test_drift_still_reads_a_legacy_kas_lock(runner: CliRunner, tmp_path: Path, kas_yaml: Path) -> None:
+    _make_git_repo(tmp_path / "sources" / "poky")
+    (tmp_path / "kas.lock").write_text(json.dumps({"repos": {"poky": {"commit": "d" * 40}}}))
+
+    result = runner.invoke(app, ["drift", str(kas_yaml), "-w", str(tmp_path)])
+
+    assert result.exit_code == 1, result.output
+
+
+def test_locate_lockfile_finds_the_bbsetup_generated_yaml_lockfile(tmp_path: Path) -> None:
+    from bakar.commands.drift import _locate_lockfile
+
+    lock = tmp_path / "kas-bbsetup.lock.yml"
+    lock.write_text(_yaml_lock("a" * 40))
+
+    assert _locate_lockfile(tmp_path, tmp_path / "kas-bbsetup.yml") == lock
+
+
+def test_drift_unreadable_named_lockfile_exits_2(runner: CliRunner, tmp_path: Path, kas_yaml: Path) -> None:
+    (tmp_path / "machine.lock.yml").write_text("overrides: [\n")
+
+    result = runner.invoke(app, ["drift", str(kas_yaml), "-w", str(tmp_path)])
+
+    assert result.exit_code == 2, result.output
+    assert "machine.lock.yml" in result.output
+
+
 # ---------------------------------------------------------------------------
 # meta-avocado kas files (pins from the merged kas configuration)
 # ---------------------------------------------------------------------------
