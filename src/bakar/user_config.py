@@ -199,7 +199,7 @@ class UserConfig:
     # rendering a misleadingly-normal live view while it waits for the drain).
     stop_on_error: bool = True
     # Transient systemd scope. When True (default) `bakar build` and the live
-    # `bakar bitbake` path run kas/kas-container inside a `systemd-run --user
+    # `bakar bitbake` path run kas inside a `systemd-run --user
     # --scope`, so the build survives terminal/session teardown; cgroup memory
     # containment is opt-in and OFF by default (see scope_memory_* below). The
     # knobs below tune the scope's resource controls; see bakar.build_scope.

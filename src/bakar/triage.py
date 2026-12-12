@@ -235,13 +235,13 @@ def _scan_recipe_errors(kas_log: Path, cap: int = 10, *, text: str | None = None
 
 
 def translate_container_path(container_path: str, workspace: Path) -> str:
-    """Rewrite a leading ``/work/`` container prefix to a host path under
+    """Rewrite a leading ``/work/`` prefix to a host path under
     ``workspace``.
 
-    Only the first occurrence of the prefix is replaced. A path that does
-    not start with ``/work/`` is returned unchanged - the ``/work`` bind
-    mount is the only container-to-host mapping bakar controls, so a path
-    outside it is already a host path and must pass through verbatim.
+    Only runs recorded before the container path was removed carry a
+    ``/work/`` prefix. Only the first occurrence of the prefix is replaced.
+    A path that does not start with ``/work/`` is returned unchanged: it is
+    already a host path and must pass through verbatim.
     """
     if not container_path.startswith("/work/"):
         return container_path
@@ -363,7 +363,7 @@ _SUGGESTIONS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(r"Name or service not known|Temporary failure in name resolution|Connection timed out"),
         "Network failure. 'Name or service not known' / 'Temporary failure in name resolution' indicates "
-        "a DNS problem - check that the container has a working resolver. 'Connection timed out' indicates "
+        "a DNS problem - check that the host has a working resolver. 'Connection timed out' indicates "
         "a routing or firewall issue. In both cases verify your network access and consider setting a "
         "PREMIRROR to serve sources locally.",
     ),
