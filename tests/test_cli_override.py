@@ -295,3 +295,13 @@ def test_status_default_action(
     assert mock_status.call_count >= 1
     assert mock_apply.call_count == 0
     assert mock_revert.call_count == 0
+
+
+def test_override_help_names_status_as_the_default_action() -> None:
+    """The ``--status`` help names the default action; ``--apply`` does not."""
+    import typer.main
+
+    cmd = typer.main.get_command(app).commands["bitbake-override"]  # ty: ignore[missing-attribute]
+    helps = {opt: p.help or "" for p in cmd.params for opt in p.opts}
+    assert "default" in helps["--status"]
+    assert "default" not in helps["--apply"]

@@ -19,7 +19,7 @@ from bakar.steps import bitbake_override as step_override
 def bitbake_override_cmd(
     apply_flag: Annotated[
         bool,
-        typer.Option("--apply", help="Apply the override (default action)."),
+        typer.Option("--apply", help="Apply the override."),
     ] = False,
     revert_flag: Annotated[
         bool,
@@ -27,7 +27,7 @@ def bitbake_override_cmd(
     ] = False,
     status_flag: Annotated[
         bool,
-        typer.Option("--status", help="Print current override state and exit."),
+        typer.Option("--status", help="Print current override state and exit (default action)."),
     ] = False,
     branch: Annotated[
         str | None,
