@@ -168,7 +168,6 @@ def test_old_config_without_parallelism_keys_loads(tmp_path: Path) -> None:
         machine = "imx8mp-var-dart"
 
         [build]
-        kas_container_image = "jetm/kas-build-env:latest"
         scheduler = "completion"
     """)
     config_file = tmp_path / "config.toml"
@@ -258,7 +257,6 @@ def _make_cfg(
     cfg = make_build_config(
         workspace=workspace,
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
         nproc=nproc,
         parallel_make=parallel_make,
         bb_number_threads=bb_number_threads,

@@ -49,7 +49,6 @@ def _plain(text: str) -> str:
 @pytest.fixture
 def cfg(tmp_path: Path) -> SimpleNamespace:
     return SimpleNamespace(
-        host_mode=True,
         resolved_tmpdir=tmp_path / "tmp",
         machine=MACHINE,
         workspace=tmp_path / "ws",
