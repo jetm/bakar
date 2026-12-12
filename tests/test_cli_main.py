@@ -199,7 +199,7 @@ class TestGlobalCallbackPublishesModuleState:
     """The ``@app.callback()`` shim must still publish its flags on the options object.
 
     Readers resolve the published ``_GLOBAL_OPTIONS`` on ``bakar.commands._app`` at
-    call time (``global_host_mode()`` and friends in commands/_helpers.py), so a
+    call time (the ``global_*()`` helpers in commands/_helpers.py), so a
     callback that carries the values without publishing them leaves every reader
     on its import-time default.
     """

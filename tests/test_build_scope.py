@@ -59,7 +59,6 @@ def _cfg(workspace: Path, **overrides: Any) -> BuildConfig:
         manifest="",
         repo_url="https://example.invalid/repo.git",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
     )
     return replace(base, **overrides) if overrides else base
 
