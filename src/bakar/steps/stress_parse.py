@@ -2,7 +2,7 @@
 
 The bitbake parser fork-race is probabilistic: a single passing parse
 is not evidence the override holds. This step loops parse-only N times
-inside ``kas-container``, captures each iteration's stdout+stderr to
+through ``kas shell``, captures each iteration's stdout+stderr to
 its own log file, and scans for any of the canonical fork-race
 signatures from :mod:`bakar.fork_race_signatures`.
 
@@ -255,7 +255,7 @@ def _build_command(
     return cmd
 
 
-def _write_host_mode_postfile(out_dir: Path) -> Path:
+def _write_postfile(out_dir: Path) -> Path:
     """Write a postfile that disables OE-core's host-distro sanity check.
 
     Returns the absolute path. The postfile is written once per
@@ -355,7 +355,7 @@ def run(ctx: StressParseContext) -> dict:
     out_dir = log.run_dir / "stress-parse"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    postfile = str(_write_host_mode_postfile(out_dir))
+    postfile = str(_write_postfile(out_dir))
     command = _build_command(
         target,
         parse_threads,
