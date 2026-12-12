@@ -36,7 +36,6 @@ class Requirement:
     fix: str
     needs_values: bool = False
     skip_ok: bool = False
-    host_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +119,7 @@ def _build_catalog() -> tuple[Feature, ...]:
         markers=("build.ccache",),
         off=_off_unset("build.ccache", "build.ccache_shared", "build.ccache_dir"),
         requirements=(
-            Requirement("binary", "ccache", hard=True, fix="install ccache", host_only=True),
+            Requirement("binary", "ccache", hard=True, fix="install ccache"),
             _check(
                 "ccache-health",
                 "run `bakar doctor` and see the ccache section of the guide",
@@ -245,7 +244,6 @@ def _build_catalog() -> tuple[Feature, ...]:
                 "/usr/share/yocto-uninative/uninative.inc",
                 hard=True,
                 fix="install the yocto-uninative-tarball package",
-                host_only=True,
             ),
             _check(
                 "uninative-fragment",
@@ -253,7 +251,6 @@ def _build_catalog() -> tuple[Feature, ...]:
                 "(its generated fragment is malformed), or set build.uninative to false",
                 hard=True,
                 needs_values=True,
-                host_only=True,
             ),
         ),
     )
@@ -352,7 +349,7 @@ def _build_catalog() -> tuple[Feature, ...]:
         markers=("build.sccache_dist", "build.sccache_scheduler_url"),
         off=_off_unset("build.sccache_dist", "build.sccache_scheduler_url"),
         requirements=(
-            Requirement("binary", "sccache", hard=True, fix="install sccache", host_only=True),
+            Requirement("binary", "sccache", hard=True, fix="install sccache"),
             _check(
                 "sccache-dist",
                 "check the scheduler URL, then re-run `bakar doctor`",

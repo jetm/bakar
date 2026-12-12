@@ -157,12 +157,6 @@ def link_mirror(
     ] = False,
 ) -> None:
     """Link files held by the mirror directories into the downloads directory."""
-    if _configured("container") is True:
-        console.print(
-            "[red]the user configuration selects the container build; "
-            "mirror directories are not used in a container build[/]"
-        )
-        raise typer.Exit(code=1)
     dl_dir = _dir("DL_DIR", _configured("dl_dir"))
     if dl_dir is None:
         console.print("[red]no downloads directory: set DL_DIR or build.dl_dir to an existing directory[/]")
