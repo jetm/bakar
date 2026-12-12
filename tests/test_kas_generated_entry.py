@@ -84,7 +84,6 @@ def _cfg(tmp_path: Path, kas_yaml: Path) -> BuildConfig:
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=kas_yaml,
     )
 
