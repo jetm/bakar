@@ -56,7 +56,7 @@ def _read_bitbake_server_pid(run_dir: Path) -> int | None:
     line/token (see bitbake/lib/bb/server/process.py), and
     bb.daemonize.createDaemon double-forks + calls os.setsid() to start it -
     the server leads a brand-new session, so it is NEVER a member of the
-    kas-container/kas process group ``build.pid`` records. killpg(pgid, ...)
+    kas process group ``build.pid`` records. killpg(pgid, ...)
     structurally cannot reach it: the server can (and by design does) outlive
     the client that launched it, e.g. to serve a warm cooker to a later
     bitbake invocation, or here, because something killed the client (a
@@ -64,7 +64,7 @@ def _read_bitbake_server_pid(run_dir: Path) -> int | None:
     interrupt. This is the only liveness signal that actually reaches it.
 
     Returns None when the lock is missing, empty, or unparseable - already
-    exited, a mid-write race, or a container build with no host-side lock.
+    exited, or a mid-write race.
     """
     return read_lock_pid(run_dir.parent.parent / "bitbake.lock")
 

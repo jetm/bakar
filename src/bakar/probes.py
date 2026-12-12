@@ -314,16 +314,6 @@ def probe_ccache(ccache_dir: Path) -> CcacheReport:
     return CcacheReport(available=True, cache_hits=hit_direct + hit_preprocessed, cache_misses=misses)
 
 
-def _query_cluster_capacity() -> str | None:
-    """Run `sccache --dist-status` and return its capacity summary, or None.
-
-    Used by the container path, which has no host-side reachability probe of its
-    own; the scheduler's capacity is global, so the host can still report it.
-    """
-    report = probe_cluster()
-    return None if report.capacity is None else _format_capacity(report.capacity)
-
-
 def http_reachable(url: str, timeout: float = 3.0) -> bool:
     """Return True when ``url`` answers an HTTP request at all.
 

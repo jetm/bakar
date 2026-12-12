@@ -234,7 +234,7 @@ def _prepare_run(
     if cfg.use_sccache_dist:
         materialize_sccache_layer(cfg)
     extra_overlays = _combine_overlays_with_tuning(stack.extras, cfg)
-    # Host mode needs the meta-bakar-host layer (rpm transaction-plugin guard)
+    # Host builds need the meta-bakar-host layer (rpm transaction-plugin guard)
     # even when sccache is off, where the branch above skips tuning overlays.
     # Materialize the layer and append its overlay, deduped against whatever the
     # sccache branch already combined in.
