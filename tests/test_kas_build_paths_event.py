@@ -101,7 +101,7 @@ def _spy_entry(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def _ctx(tmp_path: Path) -> Any:
-    cfg = SimpleNamespace(sstate_mirrors_source="none", bsp_root=tmp_path, host_mode=True)
+    cfg = SimpleNamespace(sstate_mirrors_source="none", bsp_root=tmp_path)
     return SimpleNamespace(
         cfg=cfg,
         log=MagicMock(),
@@ -129,3 +129,18 @@ def test_run_shell_live_records_paths_before_any_spawn(tmp_path: Path, monkeypat
     with pytest.raises(_StopHereError):
         kas_build.run_shell_live(_ctx(tmp_path), "bitbake -e")
     assert order == ["record"]
+
+
+@pytest.mark.unit
+def test_kas_launch_step_start_carries_no_mode_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _spy_entry(monkeypatch)
+    ctx = _ctx(tmp_path)
+    with RunLogger(tmp_path / "runs") as log:
+        ctx.log = log
+        with pytest.raises(_StopHereError):
+            kas_build.run_build(ctx)
+        run_dir = log.run_dir
+
+    starts = _events(run_dir, "step_start")
+    assert [r["step"] for r in starts] == ["kas_build"]
+    assert all("host_mode" not in r for r in starts)

@@ -146,7 +146,6 @@ def test_resolve_use_sccache_dist_true_when_dist_set() -> None:
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         sccache_dist=True,
     )
     assert cfg.use_sccache_dist is True
@@ -168,7 +167,6 @@ def test_resolve_use_sccache_dist_false_by_default() -> None:
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
     )
     assert cfg.use_sccache_dist is False
 
@@ -270,7 +268,6 @@ def _sccache_build_cfg(
         manifest="imx-6.6.52-2.2.2.xml",
         repo_url="https://example.invalid/repo.git",
         repo_branch="imx-6.6.52-2.2.2",
-        kas_container_image="jetm/kas-build-env:5.2-f40",
         sccache_dist=sccache_dist,
         sccache_scheduler_url=sccache_scheduler_url,
     )
@@ -376,7 +373,6 @@ def _overlay_cfg(*, sccache_dist: bool = False, ccache: bool = True) -> Any:
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         sccache_dist=sccache_dist,
         ccache=ccache,
     )
@@ -518,7 +514,6 @@ def test_materialize_host_layer_copies_rpm_bbappend_into_bsp_root(tmp_path: Path
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         kas_yaml_override=root / "my.yml",
     )
 
@@ -956,7 +951,6 @@ def test_materialize_sccache_layer_copies_class_into_bsp_root(tmp_path: object) 
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         kas_yaml_override=root / "my.yml",
         sccache_dist=True,
     )
@@ -995,7 +989,6 @@ def test_materialize_cache_classify_layer_copies_class_into_bsp_root(tmp_path: o
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         kas_yaml_override=root / "my.yml",
         sccache_dist=False,
     )
@@ -1031,7 +1024,6 @@ def test_build_kas_arg_materializes_cache_classify_layer_unconditionally(tmp_pat
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         kas_yaml_override=root / "my.yml",
         sccache_dist=False,
     )
@@ -1076,7 +1068,6 @@ def test_materialize_sccache_layer_targets_workspace_for_meta_avocado(tmp_path: 
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         kas_yaml_override=avocado_yaml,
         sccache_dist=True,
     )
@@ -1134,7 +1125,6 @@ def test_bbclass_allowlists_heavy_recipes_and_omits_qemu(tmp_path: Path) -> None
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         kas_yaml_override=root / "my.yml",
         sccache_dist=True,
     )
@@ -1196,7 +1186,6 @@ def _doctor_cfg(
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         sccache_dist=sccache_dist,
         sccache_scheduler_url=sccache_scheduler_url,
     )
@@ -1393,7 +1382,7 @@ def test_doctor_sccache_reports_cluster_capacity(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.unit
 def test_host_env_keeps_localhost_scheduler(tmp_path: Path) -> None:
-    """Host mode leaves the scheduler URL untouched (no container rewrite)."""
+    """The scheduler URL reaches the build environment untouched."""
     from bakar.steps.kas_build import _build_env
 
     cfg = _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
@@ -1404,11 +1393,11 @@ def test_host_env_keeps_localhost_scheduler(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_host_env_omits_sccache_conf_and_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Host mode never sets the container-only config/cache overrides (falsifier guard).
+    """The build environment never sets a config or cache-dir override (falsifier guard).
 
-    In host mode the pre-started server already reads ~/.config/sccache/config and
-    the configured disk cache, so emitting these keys would override the host
-    cache dir for no reason. They must stay absent to keep host builds unchanged.
+    The pre-started server already reads ~/.config/sccache/config and the
+    configured disk cache, so emitting these keys would override the host cache
+    dir for no reason. They must stay absent.
     """
     from bakar.steps.kas_build import _build_env
 
