@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** Moved the user config to version 4. The removed keys are dropped once on first load, workspace `.bakar.toml` leftovers warn as unknown keys, and leftover `container_image` or `tuning_overlay` keys in presets and `container_image` or `kas_container_image` keys in vendor entries are ignored with a warning (vendor `tuning_overlay` is unchanged)
 - Removed the `host_mode` key from `step_start` journal events, and stopped passing `BAKAR_SCCACHE_CONF` and `BAKAR_SCCACHE_DIR` into builds
 
+### Fixed
+
+- **BREAKING** `bakar clean --all` no longer deletes a kas YAML passed on the command line; it removes the build directory, prints that it kept the file, and still removes the generated `kas-<family>.yml`
+- `bakar drift` and `bakar changelog` now read the lockfile `kas lock` writes (`<name>.lock.yml` next to the kas YAML, YAML or JSON; a legacy `kas.lock` still works)
+- Corrected the `--help` text of `bakar drift` (exit status and lockfile), `bakar bitbake-override` (default action), `bakar feed` (`compose`) and `feed refresh` (`--project`), and `bakar lock` (lockfile name)
+
 ## [0.45.0] - 2026-12-11
 
 ### Added
