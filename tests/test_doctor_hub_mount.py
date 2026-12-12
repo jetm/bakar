@@ -31,7 +31,7 @@ def _probe(monkeypatch: pytest.MonkeyPatch, states: dict[str, str]) -> list[list
 
 def test_all_ready_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     _probe(monkeypatch, {})
-    r = check_dl_mirror_paths_ready(_cfg(dl_mirror_paths="/a /b", host_mode=True))
+    r = check_dl_mirror_paths_ready(_cfg(dl_mirror_paths="/a /b"))
     assert r.status == Status.PASS
     assert "/a" in r.message
     assert "/b" in r.message
@@ -39,7 +39,7 @@ def test_all_ready_passes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_missing_directory_warns_and_names_it(monkeypatch: pytest.MonkeyPatch) -> None:
     _probe(monkeypatch, {"/b": "missing"})
-    r = check_dl_mirror_paths_ready(_cfg(dl_mirror_paths="/a /b", host_mode=True))
+    r = check_dl_mirror_paths_ready(_cfg(dl_mirror_paths="/a /b"))
     assert r.status == Status.FAIL
     assert r.severity == Severity.WARN
     assert "/b" in r.message
@@ -49,7 +49,7 @@ def test_missing_directory_warns_and_names_it(monkeypatch: pytest.MonkeyPatch) -
 
 def test_unresponsive_directory_is_never_block(monkeypatch: pytest.MonkeyPatch) -> None:
     _probe(monkeypatch, {"/a": "unresponsive"})
-    r = check_dl_mirror_paths_ready(_cfg(dl_mirror_paths="/a", host_mode=True))
+    r = check_dl_mirror_paths_ready(_cfg(dl_mirror_paths="/a"))
     assert r.status == Status.FAIL
     assert r.severity != Severity.BLOCK
     assert "unresponsive" in r.message
@@ -57,7 +57,7 @@ def test_unresponsive_directory_is_never_block(monkeypatch: pytest.MonkeyPatch) 
 
 def test_key_unset_skips_without_probing(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _probe(monkeypatch, {})
-    r = check_dl_mirror_paths_ready(_cfg(dl_mirror_paths=None, host_mode=True))
+    r = check_dl_mirror_paths_ready(_cfg(dl_mirror_paths=None))
     assert r.status == Status.SKIP
     assert calls == []
 
