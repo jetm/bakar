@@ -686,7 +686,6 @@ def test_real_resolution_from_the_recorded_kas_path_and_workspace(
 
     assert host_cfg.workspace == layout.ws
     assert host_cfg.bsp_root == layout.ws / "build-m-dispatched"
-    assert host_cfg.host_mode is True
     assert app_state._GLOBAL_OPTIONS is before
     assert "BAKAR_WORKTREE_BUILD_DIR" not in os.environ
 

@@ -24,8 +24,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 
-def _make_cfg(workspace: Path, bsp_family: str = "nxp", *, host_mode: bool = False) -> BuildConfig:
-    cfg = make_build_config(workspace=workspace, bsp_family=bsp_family, host_mode=host_mode)
+def _make_cfg(workspace: Path, bsp_family: str = "nxp") -> BuildConfig:
+    cfg = make_build_config(workspace=workspace, bsp_family=bsp_family)
     cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
     return cfg
 

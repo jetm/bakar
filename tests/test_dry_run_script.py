@@ -36,10 +36,9 @@ _needs_bash = pytest.mark.skipif(not _HAS_BASH, reason="bash not available")
 
 
 def _make_cfg(workspace: Path, family: BspFamily, manifest: str = "imx-6.12.49-2.2.0.xml") -> BuildConfig:
-    """Construct a minimal host-mode BuildConfig for ``family``."""
+    """Construct a minimal BuildConfig for ``family``."""
     return BuildConfig(
         workspace=workspace,
-        host_mode=True,
         bsp_family=family,
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
@@ -47,7 +46,6 @@ def _make_cfg(workspace: Path, family: BspFamily, manifest: str = "imx-6.12.49-2
         manifest=manifest,
         repo_url="https://example.invalid/none.git",
         repo_branch="walnascar",
-        kas_container_image="jetm/kas-build-env:latest",
     )
 
 
@@ -118,8 +116,8 @@ def test_generic_sync_step_uses_checkout(tmp_path: Path) -> None:
     assert "kas checkout" in script, script
 
 
-def test_host_mode_sync_step_uses_plain_kas_checkout(tmp_path: Path) -> None:
-    """A host-mode script checks out with plain ``kas``, never ``kas-container``.
+def test_sync_step_uses_plain_kas_checkout(tmp_path: Path) -> None:
+    """A script checks out with plain ``kas``, never ``kas-container``.
 
     The emitted script has to run on a machine with no container runtime. Only
     command lines are checked: the ``export`` lines can carry the workspace path,
