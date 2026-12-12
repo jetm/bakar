@@ -271,7 +271,6 @@ def _sccache_build_cfg(
         repo_url="https://example.invalid/repo.git",
         repo_branch="imx-6.6.52-2.2.2",
         kas_container_image="jetm/kas-build-env:5.2-f40",
-        host_mode=True,
         sccache_dist=sccache_dist,
         sccache_scheduler_url=sccache_scheduler_url,
     )
@@ -362,7 +361,7 @@ def test_dry_run_env_does_not_start_sccache_server(tmp_path: Path, monkeypatch: 
 # ---------------------------------------------------------------------------
 
 
-def _overlay_cfg(*, sccache_dist: bool = False, ccache: bool = True, host_mode: bool = False) -> Any:
+def _overlay_cfg(*, sccache_dist: bool = False, ccache: bool = True) -> Any:
     """Return a minimal BuildConfig for the overlay helper tests."""
     from pathlib import Path
 
@@ -380,7 +379,6 @@ def _overlay_cfg(*, sccache_dist: bool = False, ccache: bool = True, host_mode: 
         kas_container_image="img:latest",
         sccache_dist=sccache_dist,
         ccache=ccache,
-        host_mode=host_mode,
     )
 
 
@@ -472,11 +470,11 @@ def test_overlay_absent_from_tuning_stack_when_disabled() -> None:
 
 
 @pytest.mark.unit
-def test_overlay_host_extra_overlays_returns_path_in_host_mode() -> None:
-    """When host_mode is True the helper returns the host isolation overlay path."""
+def test_overlay_host_extra_overlays_returns_path() -> None:
+    """The helper returns the host isolation overlay path."""
     from bakar.commands._helpers import _host_extra_overlays
 
-    cfg = _overlay_cfg(host_mode=True)
+    cfg = _overlay_cfg()
     result = _host_extra_overlays(cfg)
 
     assert len(result) == 1
@@ -485,11 +483,11 @@ def test_overlay_host_extra_overlays_returns_path_in_host_mode() -> None:
 
 
 @pytest.mark.unit
-def test_host_overlay_in_tuning_stack_in_host_mode() -> None:
-    """_tuning_extra_overlays includes the host overlay when host_mode is on."""
+def test_host_overlay_in_tuning_stack() -> None:
+    """_tuning_extra_overlays includes the host overlay."""
     from bakar.commands._helpers import _tuning_extra_overlays
 
-    cfg = _overlay_cfg(host_mode=True)
+    cfg = _overlay_cfg()
     names = [p.name for p in _tuning_extra_overlays(cfg)]
 
     assert "bakar-tuning-host.yml" in names
@@ -522,7 +520,6 @@ def test_materialize_host_layer_copies_rpm_bbappend_into_bsp_root(tmp_path: Path
         repo_branch="main",
         kas_container_image="img:latest",
         kas_yaml_override=root / "my.yml",
-        host_mode=True,
     )
 
     dest = materialize_host_layer(cfg)
@@ -978,7 +975,7 @@ def test_materialize_cache_classify_layer_copies_class_into_bsp_root(tmp_path: o
     """materialize_cache_classify_layer drops the layer under <bsp_root>/.bakar/.
 
     Unlike materialize_sccache_layer/materialize_host_layer (gated on
-    sccache_dist/host_mode), the cache-classify overlay is the single
+    sccache_dist), the cache-classify overlay is the single
     unconditional entry in _tuning_extra_overlays - every build references
     it via the relative repos path .bakar/meta-bakar-cache-classify, so this
     materialization must run regardless of cfg's cache-backend settings.
@@ -1200,7 +1197,6 @@ def _doctor_cfg(
         repo_url="https://example.com",
         repo_branch="main",
         kas_container_image="img:latest",
-        host_mode=True,
         sccache_dist=sccache_dist,
         sccache_scheduler_url=sccache_scheduler_url,
     )
@@ -1359,7 +1355,7 @@ def test_doctor_sccache_fails_when_scheduler_url_unset(monkeypatch: pytest.Monke
 
 
 @pytest.mark.unit
-def test_doctor_sccache_reports_cluster_capacity_host_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_doctor_sccache_reports_cluster_capacity(monkeypatch: pytest.MonkeyPatch) -> None:
     """The host-mode preflight surfaces live cluster capacity so the user knows
     what distributed build power to expect."""
     import shutil
@@ -1426,6 +1422,24 @@ def test_host_env_omits_sccache_conf_and_dir(tmp_path: Path, monkeypatch: pytest
 
     assert "BAKAR_SCCACHE_CONF" not in env
     assert "BAKAR_SCCACHE_DIR" not in env
+
+
+@pytest.mark.unit
+def test_sccache_overlay_and_class_name_no_container_vars() -> None:
+    """Neither the overlay nor the class names the removed container-only variables."""
+    from pathlib import Path
+
+    import bakar
+
+    overlays = Path(bakar.__file__).parent / "overlays"
+    files = [
+        overlays / "bakar-tuning-sccache.yml",
+        overlays / "meta-bakar-sccache" / "classes" / "sccache.bbclass",
+    ]
+    for f in files:
+        text = f.read_text()
+        assert "BAKAR_SCCACHE_CONF" not in text, f.name
+        assert "BAKAR_SCCACHE_DIR" not in text, f.name
 
 
 @pytest.mark.unit

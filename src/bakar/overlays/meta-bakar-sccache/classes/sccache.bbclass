@@ -259,34 +259,15 @@ do_compile_ptest_base[network] = "1"
 do_compile_kernelmodules[network] = "1"
 do_bundle_initramfs[network] = "1"
 
-# Point the in-build sccache client at the configured scheduler. Container mode
-# bakes a literal `export SCCACHE_DIST_SCHEDULER_URL = "<url>"` into local.conf
-# (bakar _inject_literal_sccache) because kas's clean_environment drops the
-# BAKAR_* env this class would otherwise read - the same scrubbing that defeats
-# the BB_ENV_PASSTHROUGH_ADDITIONS whitelist. local.conf is parsed before
-# `INHERIT += "sccache"` pulls this class in, so a plain `=` here, parsed last,
-# would clobber that materialized literal back to the empty env lookup. Use a
-# weak default (??=) so the local.conf `=` always wins, with a bare `export` to
-# carry the export flag onto whichever value survives. Host mode injects nothing
-# and leaves this empty, which is correct: the pre-started daemon reads the
-# scheduler from ~/.config/sccache/config.
+# Point the in-build sccache client at the configured scheduler. A weak default
+# (??=) lets a literal `export SCCACHE_DIST_SCHEDULER_URL = "<url>"` set in
+# local.conf win; local.conf is parsed before `INHERIT += "sccache"` pulls this
+# class in, so a plain `=` here would clobber it back to the empty env lookup.
+# The bare `export` carries the export flag onto whichever value survives. When
+# nothing is set this stays empty, which is correct: the pre-started daemon
+# reads the scheduler from ~/.config/sccache/config.
 export SCCACHE_DIST_SCHEDULER_URL
 SCCACHE_DIST_SCHEDULER_URL ??= "${@os.environ.get('BAKAR_SCCACHE_SCHEDULER_URL', '')}"
-
-# Container mode only: deliver the auth config path and a writable disk cache to
-# the in-container client (bakar sets BAKAR_SCCACHE_CONF/BAKAR_SCCACHE_DIR there;
-# host mode leaves them unset, where the pre-started server already reads
-# ~/.config/sccache/config and the configured cache dir). Export only when set -
-# an empty SCCACHE_CONF would point the client at "" and lose the host-mode auth
-# token, so this must not mirror the always-exported scheduler line above.
-python () {
-    for envname, taskvar in (('BAKAR_SCCACHE_CONF', 'SCCACHE_CONF'),
-                             ('BAKAR_SCCACHE_DIR', 'SCCACHE_DIR')):
-        value = os.environ.get(envname)
-        if value:
-            d.setVar(taskvar, value)
-            d.setVarFlag(taskvar, 'export', '1')
-}
 
 # Build-end diagnostic: print one aggregate per-server distribution summary.
 # sccache schedules per compile job, not per recipe, so per-recipe->node
@@ -307,22 +288,7 @@ python sccache_dist_summary () {
     if not sccache:
         return
 
-    # Query the same sccache server the compile tasks use. In container mode the
-    # tasks get SCCACHE_CONF/SCCACHE_DIR from the per-task python block above
-    # (mapped from the container-injected BAKAR_* vars); this handler runs in the
-    # cooker, whose environment carries the BAKAR_* vars but not the SCCACHE_*
-    # ones. Without the same mapping the cooker's sccache targets the default
-    # cache dir - absent and unwritable in the container - so --zero-stats never
-    # starts a server and --show-stats reports zero, silently dropping the
-    # summary. Host mode leaves BAKAR_* unset, so the environment is unchanged
-    # there and the pre-started host server is queried as before.
     env = dict(os.environ)
-    for envname, sccname in (('BAKAR_SCCACHE_CONF', 'SCCACHE_CONF'),
-                             ('BAKAR_SCCACHE_DIR', 'SCCACHE_DIR')):
-        value = os.environ.get(envname)
-        if value:
-            env[sccname] = value
-
     if isinstance(e, bb.event.BuildStarted):
         subprocess.run([sccache, '--zero-stats'], env=env,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -370,8 +336,7 @@ sccache_dist_summary[eventmask] = "bb.event.BuildStarted bb.event.BuildCompleted
 #     throwaway compile and confirm it actually reached the cluster.
 #
 # Reads SCCACHE_CONF from the datastore (NOT os.environ, which clean_environment
-# scrubs - the exact failure this guards against) and maps it into the query env
-# like the summary handler does.
+# scrubs - the exact failure this guards against).
 python sccache_dist_guard () {
     import bb.event
     import json
@@ -387,10 +352,10 @@ python sccache_dist_guard () {
     if not sccache:
         bb.fatal('sccache-dist requested but the sccache binary is not on PATH in the build environment')
 
-    conf_path = d.getVar('SCCACHE_CONF') or os.environ.get('BAKAR_SCCACHE_CONF')
+    conf_path = d.getVar('SCCACHE_CONF')
     env = dict(os.environ)
     for sccname in ('SCCACHE_CONF', 'SCCACHE_DIR'):
-        value = d.getVar(sccname) or os.environ.get('BAKAR_' + sccname)
+        value = d.getVar(sccname)
         if value:
             env[sccname] = value
 
@@ -430,15 +395,13 @@ python sccache_dist_guard () {
 
     if num_servers < 1:
         bb.fatal(
-            'sccache-dist was requested (--sccache-dist) but the in-container client '
+            'sccache-dist was requested (--sccache-dist) but the sccache client '
             'is not reaching the scheduler, so every compile would run LOCAL-ONLY and '
             'the cluster would sit idle.\n'
             '  SCCACHE_CONF=%s\n'
             '  SCCACHE_DIST_SCHEDULER_URL=%s\n'
             '  sccache --dist-status: %s\n'
-            'Container builds need SCCACHE_CONF/SCCACHE_DIR materialized into local.conf '
-            '(bakar _inject_literal_sccache); host builds need the pre-started daemon '
-            'configured with the dist config.'
+            'The pre-started sccache daemon must be configured with the dist config.'
             % (d.getVar('SCCACHE_CONF') or '(unset)',
                d.getVar('SCCACHE_DIST_SCHEDULER_URL') or '(unset)',
                detail or '(no output)'))
