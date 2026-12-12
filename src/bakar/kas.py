@@ -214,7 +214,7 @@ def build_yaml_dict(opts: KasGenOptions) -> dict[str, Any]:
         # No manifest XML to parse (TI workflow): synthesize the repos
         # block directly from the bblayers map. ``path: sources/<repo>``
         # mirrors the on-disk layout that ``oe-layertool-setup.sh``
-        # produces, and the in-container view via KAS_WORK_DIR.
+        # produces.
         repos: OrderedDict[str, dict[str, Any]] = OrderedDict()
         if bblayers_map is not None:
             for repo_name in sorted(bblayers_map):
