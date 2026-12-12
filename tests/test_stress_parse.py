@@ -39,7 +39,6 @@ def _cfg(workspace: Path, family: str = "nxp") -> BuildConfig:
     if family == "ti":
         return BuildConfig(
             workspace=workspace,
-            host_mode=True,
             bsp_family="ti",
             machine="am62x-var-som",
             distro="arago",
@@ -47,11 +46,9 @@ def _cfg(workspace: Path, family: str = "nxp") -> BuildConfig:
             manifest="processor-sdk-scarthgap-chromium-11.00.09.04-config_var01.txt",
             repo_url="https://example.invalid/none.git",
             repo_branch="scarthgap",
-            kas_container_image="jetm/kas-build-env:latest",
         )
     return BuildConfig(
         workspace=workspace,
-        host_mode=True,
         bsp_family="nxp",
         machine="imx95-var-dart",
         distro="fsl-imx-xwayland",
@@ -59,7 +56,6 @@ def _cfg(workspace: Path, family: str = "nxp") -> BuildConfig:
         manifest="imx-6.12.49-2.2.0.xml",
         repo_url="https://example.invalid/none.git",
         repo_branch="walnascar",
-        kas_container_image="jetm/kas-build-env:latest",
     )
 
 
@@ -698,7 +694,6 @@ def test_lock_removal_uses_build_dir_name_not_hardcoded_build(tmp_path: Path, mo
         manifest="qcom-manifest.xml",
         repo_url="https://example.invalid/none.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
     )
     assert cfg.build_dir_name == "build-qcom-wayland"
     cfg.runs_dir.mkdir(parents=True, exist_ok=True)
