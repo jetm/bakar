@@ -280,10 +280,10 @@ def _named_epoch(path: Path) -> float | None:
 
     This reading is the build's START, which is what correlation actually wants,
     but the name carries no timezone. bitbake writes it from the build
-    container's clock, and kas-container runs UTC while this analysing host runs
-    UTC-6 - so reading it as LOCAL time put every capture exactly 6.00 h from its
-    own run's window and nothing ever correlated. Reading it as UTC fixes this
-    fleet and would break one whose builds run in local time, which is what
+    clock, which runs UTC while this analysing host runs UTC-6 - so reading it
+    as LOCAL time put every capture exactly 6.00 h from its own run's window
+    and nothing ever correlated. Reading it as UTC fixes this fleet and would
+    break one whose builds run in local time, which is what
     :func:`_mtime_epoch` backs up.
 
     ``None`` when the name is not ``YYYYMMDDHHMMSS``. That shape check is the

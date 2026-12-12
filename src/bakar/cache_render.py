@@ -1,7 +1,7 @@
 """Shared cluster/cache doc + render helpers for monitor and the build UI.
 
 ``bakar monitor`` and the live ``bakar build`` Rich UI both show the
-sccache-dist cluster line, the in-container sccache daemon's cache/dist line,
+sccache-dist cluster line, the sccache daemon's cache/dist line,
 and (for ccache builds) a ccache hit/miss line. The doc helpers turn the
 diagnostics report dataclasses into plain dicts (so the monitor JSON output is
 stable) and the render helpers turn those dicts into Rich ``Text`` so both
