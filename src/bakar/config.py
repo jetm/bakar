@@ -115,7 +115,6 @@ DEFAULT_QCOM_REPO_BRANCH = "qcom-linux-scarthgap"
 DEFAULT_QCOM_REPO_URL = "https://github.com/quic-yocto/qcom-manifest"
 
 DEFAULT_REPO_URL = "https://github.com/varigit/variscite-bsp-platform.git"
-DEFAULT_CONTAINER_IMAGE = "jetm/kas-build-env:latest"
 
 # NXP kernel -> variscite-bsp-platform branch mapping. The manifest XML
 # files only exist on the branch they were authored for (imx-6.12.*.xml
@@ -272,8 +271,7 @@ def pick_bool_tristate(
     wins (``1/true/yes/on`` truthy, else falsy); then ``ws_val`` when not
     ``None`` (its "unset" sentinel); then ``user_val`` when not ``None``.
     Callers apply any higher-precedence CLI flag above this helper - e.g.
-    the explicit container/host toggle at this module's ``effective_host_mode``
-    call site.
+    the explicit CLI toggle at the call site.
     """
     env_val = os.environ.get(env_key)
     if env_val is not None and env_val.strip() != "":
@@ -432,13 +430,10 @@ class BuildConfig:
     manifest: str
     repo_url: str
     repo_branch: str
-    kas_container_image: str = DEFAULT_CONTAINER_IMAGE
-    # Always True: kas runs directly on the host; the kas-container path is gone.
-    host_mode: bool = True
     kas_yaml_override: Path | None = field(default=None)
     # Build-tuning fields sourced from config.toml [build]. These carry the
     # user-supplied values down to _build_env() which emits them into the
-    # kas-container environment; env-var precedence is applied there, not here.
+    # kas environment; env-var precedence is applied there, not here.
     dl_dir: str | None = field(default=None)
     sstate_dir: str | None = field(default=None)
     sstate_mirrors: str | None = field(default=None)
@@ -476,7 +471,7 @@ class BuildConfig:
     # _run_pty_with_ui's error watchdog in steps/kas_build.py.
     stop_on_error: bool = True
     # Transient systemd scope. When True (the default) `bakar build` and the
-    # live `bakar bitbake` path run kas/kas-container inside a `systemd-run
+    # live `bakar bitbake` path run kas inside a `systemd-run
     # --user --scope` for session-survival and (opt-in) cgroup containment; see
     # bakar.build_scope. The knobs below tune the scope's resource controls.
     # None of these touch BB_NUMBER_THREADS / PARALLEL_MAKE.
@@ -590,7 +585,7 @@ class BuildConfig:
     # When False (the default while bakar is in use) the tuning stack strips
     # rm_work from both INHERIT and USER_CLASSES so recipe work dirs survive
     # (stone provisioning depends on previously-built native binaries). Set
-    # rm_work=True to keep the container's default rm_work behavior.
+    # rm_work=True to keep the default rm_work behavior.
     rm_work: bool = field(default=False)
     # When True, the live build UI loads persisted per-task timing baselines and
     # colors tasks that overrun their historical mean (drift). Default off so a
@@ -725,11 +720,8 @@ class BuildConfig:
 
     @property
     def use_hub_mount(self) -> bool:
-        """True when hub mirror directories are configured and the build runs on the host.
-
-        Container builds never see the mirror directories.
-        """
-        return bool(self.dl_mirror_paths) and self.host_mode
+        """True when hub mirror directories are configured."""
+        return bool(self.dl_mirror_paths)
 
     @property
     def use_sccache_dist(self) -> bool:
@@ -779,7 +771,7 @@ class BuildConfig:
 
     @property
     def kas_work_dir(self) -> Path:
-        """Host directory kas-container binds at ``/work``.
+        """Host directory kas uses as its work directory.
 
         ``KAS_WORK_DIR`` is set from this. meta-avocado binds the workspace
         (its ``bsp_root`` is a ``build-<stem>`` sibling inside it); every other
@@ -912,8 +904,8 @@ class BuildConfig:
     def default_kas_yaml(self) -> Path:
         """Path the manifest-flow generator writes its output to.
 
-        Lives under ``<bsp_root>/`` so kas-container - which mounts
-        ``KAS_WORK_DIR`` (= ``bsp_root``) as ``/work`` - can read it
+        Lives under ``<bsp_root>/`` so it sits inside the kas work
+        directory (``KAS_WORK_DIR`` = ``bsp_root``) and kas can read it
         without an extra bind mount.
         """
         return self.bsp_root / f"kas-{self.bsp_family}.yml"
@@ -996,10 +988,6 @@ class BSPSpec:
     image: str | None = None
     manifest: str | None = None
     repo_branch: str | None = None
-    # CLI --host: force the host path (back-compat alias; host is the default).
-    host_mode: bool = False
-    # CLI --container: opt into the kas-container path. Wins over host_mode.
-    container_mode: bool = False
 
 
 def compose_preset_output_path(preset: PresetEntry, release_index: int = 0) -> str:
@@ -1169,10 +1157,10 @@ def resolve(request: ResolveRequest) -> BuildConfig:
     workspace tier with no signature change at the call site. ``user_config``
     carries the values loaded from ``~/.config/bakar/config.toml``; ``None``
     (the default) preserves the pre-config behavior for direct callers.
-    ``spec`` is a :class:`BSPSpec` carrying the six BSP target fields
-    (``machine``, ``distro``, ``image``, ``manifest``, ``repo_branch``,
-    ``host_mode``). When ``None`` (the default), a :class:`BSPSpec` with all
-    fields at their defaults is used. ``repo_branch`` is special: it has no
+    ``spec`` is a :class:`BSPSpec` carrying the five BSP target fields
+    (``machine``, ``distro``, ``image``, ``manifest``, ``repo_branch``). When
+    ``None`` (the default), a :class:`BSPSpec` with all fields at their
+    defaults is used. ``repo_branch`` is special: it has no
     config field, so when neither arg nor env is set, NXP infers it from the
     manifest filename via :data:`BRANCH_BY_MANIFEST_PREFIX`; TI infers it from
     the ``processor-sdk-<poky>-...-<sdk>-config_<var>`` regex via
@@ -1382,8 +1370,6 @@ def resolve(request: ResolveRequest) -> BuildConfig:
             FallbackTiers(default=_resolve_repo_url(bsp_family, user_config)),
         ),
         repo_branch=resolved_branch,
-        kas_container_image=DEFAULT_CONTAINER_IMAGE,
-        host_mode=True,
         kas_yaml_override=kas_yaml.resolve() if kas_yaml is not None else None,
         dl_dir=user_config.dl_dir if user_config else None,
         sstate_dir=user_config.sstate_dir if user_config else None,
