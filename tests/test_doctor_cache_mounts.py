@@ -41,7 +41,6 @@ def _cfg(**over: Any) -> BuildConfig:
         "manifest": "x.xml",
         "repo_url": "https://example.com",
         "repo_branch": "main",
-        "kas_container_image": "img:latest",
         "sstate_dir": "/cache/sstate",
         "dl_dir": "/cache/downloads",
     }
