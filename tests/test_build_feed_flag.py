@@ -52,7 +52,6 @@ def _plain(text: str) -> str:
 def cfg(tmp_path: Path) -> SimpleNamespace:
     """The minimum ``_finish_build`` and ``_sync_feed`` read off a BuildConfig."""
     return SimpleNamespace(
-        host_mode=True,
         resolved_tmpdir=tmp_path / "tmp",
         machine="qemux86-64",
         workspace=tmp_path,

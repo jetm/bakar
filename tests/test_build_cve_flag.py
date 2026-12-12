@@ -53,7 +53,6 @@ def _plain(text: str) -> str:
 def cfg(tmp_path: Path) -> SimpleNamespace:
     """The minimum ``_finish_build`` and the report step read off a BuildConfig."""
     return SimpleNamespace(
-        host_mode=True,
         resolved_tmpdir=tmp_path / "tmp",
         machine=MACHINE,
         workspace=tmp_path,
