@@ -156,7 +156,6 @@ def _cfg(tmp_path: Path) -> tuple[BuildConfig, Path, Path]:
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=kas_yaml,
     )
     cfg.bsp_root.mkdir(parents=True, exist_ok=True)

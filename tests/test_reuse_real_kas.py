@@ -108,7 +108,6 @@ def _cfg(ws: Path, entry: Path) -> BuildConfig:
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=entry,
     )
     cfg.bsp_root.mkdir(parents=True, exist_ok=True)

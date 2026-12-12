@@ -40,7 +40,6 @@ def _nxp_cfg(workspace: Path) -> BuildConfig:
         manifest="imx-6.6.52-2.2.2.xml",
         repo_url="https://example.invalid/variscite-bsp.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
     )
 
 
