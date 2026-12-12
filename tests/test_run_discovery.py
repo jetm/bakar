@@ -131,7 +131,7 @@ def test_correlate_host_discoveries_multiple_worker_pids_collapse_to_one_row(
 # --- is_candidate_live: standalone per-candidate liveness check -------------
 
 
-def test_is_candidate_live_host_mode_alive(
+def test_is_candidate_live_host_alive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | None], None]
 ) -> None:
     """A host-mode candidate is live when is_build_running reports alive+cmdline_ok."""
@@ -147,7 +147,7 @@ def test_is_candidate_live_host_mode_alive(
     assert run_discovery.is_candidate_live(candidate) is True
 
 
-def test_is_candidate_live_host_mode_dead(
+def test_is_candidate_live_host_dead(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | None], None]
 ) -> None:
     """A host-mode candidate is not live when is_build_running reports dead."""
@@ -163,10 +163,8 @@ def test_is_candidate_live_host_mode_dead(
     assert run_discovery.is_candidate_live(candidate) is False
 
 
-def test_is_candidate_live_no_label_no_host_mode_is_false(
-    tmp_path: Path, nfs_probe: Callable[[bool | None], None]
-) -> None:
-    """A malformed/missing launch record (no container_label, not host mode) is not live."""
+def test_is_candidate_live_malformed_record_is_false(tmp_path: Path, nfs_probe: Callable[[bool | None], None]) -> None:
+    """A malformed/missing launch record (unparseable, so not a host launch) is not live."""
     nfs_probe(False)
     ws = tmp_path
     run_dir = _make_run_dir(ws / "nxp", "20260618-170000-666")

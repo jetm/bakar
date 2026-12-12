@@ -26,8 +26,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class _ResolvedCfg:
-    kas_container_image: str = "img:1"
-    host_mode: bool = True
+    pass
 
 
 @dataclass
