@@ -1,4 +1,4 @@
-"""The container mount root is one value: KAS_WORK_DIR, the event-log path and
+"""The kas work root is one value: KAS_WORK_DIR, the event-log path and
 the build-UI path translator must all agree on it, for every BSP family."""
 
 from __future__ import annotations
@@ -19,9 +19,9 @@ pytestmark = pytest.mark.unit
 _META_STEM = "avocado-x"
 
 
-def _cfg(family: str, workspace: Path, *, host_mode: bool = True) -> BuildConfig:
+def _cfg(family: str, workspace: Path) -> BuildConfig:
     if family in ("nxp", "ti"):
-        return make_build_config(workspace=workspace, bsp_family=family, host_mode=host_mode)
+        return make_build_config(workspace=workspace, bsp_family=family)
     if family == "generic":
         yml = workspace / "byo" / "my.yml"
         yml.parent.mkdir(parents=True)
@@ -30,7 +30,7 @@ def _cfg(family: str, workspace: Path, *, host_mode: bool = True) -> BuildConfig
         yml = workspace / "meta-avocado" / "kas" / f"{_META_STEM}.yml"
         yml.parent.mkdir(parents=True)
         yml.write_text("header: {version: 14}\n")
-    return make_build_config(workspace=workspace, bsp_family="generic", kas_yaml_override=yml, host_mode=host_mode)
+    return make_build_config(workspace=workspace, bsp_family="generic", kas_yaml_override=yml)
 
 
 FAMILIES = ["nxp", "ti", "generic", "meta-avocado"]

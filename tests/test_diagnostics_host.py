@@ -29,8 +29,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 
-def _make_cfg(workspace: Path, *, host_mode: bool = True) -> BuildConfig:
-    return make_build_config(workspace=workspace, host_mode=host_mode)
+def _make_cfg(workspace: Path) -> BuildConfig:
+    return make_build_config(workspace=workspace)
 
 
 @pytest.fixture(autouse=True)

@@ -1,6 +1,6 @@
 """Unit tests for bakar.diagnostics.
 
-``subprocess.run`` is patched so no real container is spawned.
+``subprocess.run`` is patched so no real subprocess is spawned.
 """
 
 from __future__ import annotations
@@ -60,7 +60,6 @@ def _cfg() -> BuildConfig:
         manifest="processor-sdk-scarthgap-chromium-11.00.09.04-config_var01.txt",
         repo_url="https://example.invalid/none.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
     )
 
 
@@ -70,7 +69,7 @@ def _mock_run(stdout: str, returncode: int = 0):
 
 
 def _host_cfg(bsp_family: BspFamily = "generic") -> BuildConfig:
-    """Build a BuildConfig with ``host_mode=True`` for host-build checks."""
+    """Build a generic BuildConfig for host-build checks."""
     return BuildConfig(
         workspace=Path("/tmp/fake-workspace"),
         bsp_family=bsp_family,
@@ -80,8 +79,6 @@ def _host_cfg(bsp_family: BspFamily = "generic") -> BuildConfig:
         manifest="generic.yml",
         repo_url="https://example.invalid/none.git",
         repo_branch="main",
-        kas_container_image="jetm/kas-build-env:latest",
-        host_mode=True,
     )
 
 
@@ -157,12 +154,12 @@ def _avocado_host_cfg() -> BuildConfig:
     )
 
 
-def test_check_host_tools_avocado_host_mode_requires_extra_hosttools(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_check_host_tools_avocado_requires_extra_hosttools(monkeypatch: pytest.MonkeyPatch) -> None:
     """meta-avocado host builds require gfortran + git-lfs on the host PATH.
 
     The avocado distro declares them as HOSTTOOLS (gfortran in kas/base.yml,
-    git-lfs in kas/extra/atecc.yml); the kas container image ships them, so a
-    host-mode build that lacks them dies at bitbake parse ("required tools ...
+    git-lfs in kas/extra/atecc.yml); a host
+    build that lacks them dies at bitbake parse ("required tools ...
     unavailable in PATH"). The doctor must catch that before the build runs. This
     is the falsifier guard: drop the avocado branch and this FAIL becomes a PASS.
     """
@@ -196,7 +193,7 @@ def test_check_host_tools_generic_label_omits_family_prefix(monkeypatch: pytest.
     assert nxp.message.startswith("NXP required binaries present")
 
 
-def test_check_host_tools_non_avocado_host_mode_omits_extra_hosttools(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_check_host_tools_non_avocado_omits_extra_hosttools(monkeypatch: pytest.MonkeyPatch) -> None:
     """A non-avocado host build does not require gfortran/git-lfs (falsifier guard)."""
     import shutil
 
@@ -217,7 +214,7 @@ def test_check_host_tools_non_avocado_host_mode_omits_extra_hosttools(monkeypatc
 _FIXTURE = Path(__file__).resolve().parent.parent / "examples" / "bbsetup-oe-nodistro-wrynose"
 
 
-def _bbsetup_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfig:
+def _bbsetup_cfg(workspace: Path) -> BuildConfig:
     """Build a bbsetup BuildConfig rooted at ``workspace`` (the setup dir)."""
     return BuildConfig(
         workspace=workspace,
@@ -228,8 +225,6 @@ def _bbsetup_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfig:
         manifest="config-upstream.json",
         repo_url="https://example.invalid/none.git",
         repo_branch="wrynose",
-        kas_container_image="jetm/kas-build-env:latest",
-        host_mode=host_mode,
     )
 
 
@@ -266,10 +261,10 @@ def test_check_bbsetup_config_sources_fails_on_empty_sources(tmp_path: Path) -> 
     assert result.severity == Severity.BLOCK
 
 
-def test_run_all_bbsetup_host_mode_keeps_bbsetup_checks(tmp_path: Path) -> None:
-    """Host-mode keeps the bbsetup pre-flight checks in the assembled list."""
+def test_run_all_bbsetup_keeps_bbsetup_checks(tmp_path: Path) -> None:
+    """run_all keeps the bbsetup pre-flight checks in the assembled list."""
     _write_bbsetup_workspace(tmp_path, sources={"bitbake": {"git-remote": {"uri": "x"}}})
-    cfg = _bbsetup_cfg(tmp_path, host_mode=True)
+    cfg = _bbsetup_cfg(tmp_path)
     names = {r.name for r in run_all(cfg)}
     assert "bbsetup-init" in names
 
@@ -290,7 +285,6 @@ def _psi_cfg(**kwargs) -> BuildConfig:
         manifest="imx-6.6.52-2.2.2.xml",
         repo_url="https://example.invalid/none.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
         **kwargs,
     )
 
@@ -375,7 +369,6 @@ def _scope_cfg(**kwargs) -> BuildConfig:
         manifest="imx-6.6.52-2.2.2.xml",
         repo_url="https://example.invalid/none.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
         **kwargs,
     )
 
@@ -489,7 +482,6 @@ def _make_ti_cfg(tmp_path: Path) -> BuildConfig:
         manifest="processor-sdk-scarthgap-chromium-11.00.09.04-config_var01.txt",
         repo_url="https://example.invalid/none.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
     )
 
 
@@ -968,10 +960,9 @@ def test_check_git_global_config_git_missing(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def _kas_yaml_cfg(yaml_path: Path) -> BuildConfig:
-    """Host-mode BuildConfig whose ``kas_yaml`` resolves to ``yaml_path``."""
+    """BuildConfig whose ``kas_yaml`` resolves to ``yaml_path``."""
     return BuildConfig(
         workspace=yaml_path.parent,
-        host_mode=True,
         bsp_family="generic",
         machine="qemux86-64",
         distro="poky",
@@ -979,7 +970,6 @@ def _kas_yaml_cfg(yaml_path: Path) -> BuildConfig:
         manifest="kas.yml",
         repo_url="https://example.invalid/none.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=yaml_path,
     )
 
@@ -1240,7 +1230,6 @@ def _fs_cfg(workspace: Path, **overrides: Any) -> BuildConfig:
         "manifest": "kas.yml",
         "repo_url": "https://example.invalid/none.git",
         "repo_branch": "scarthgap",
-        "kas_container_image": "jetm/kas-build-env:latest",
     }
     base.update(overrides)
     return BuildConfig(**base)
@@ -1598,7 +1587,6 @@ def _ccache_cfg(workspace: Path) -> BuildConfig:
         manifest="kas.yml",
         repo_url="https://example.invalid/none.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
         ccache=True,
     )
 
@@ -1777,7 +1765,6 @@ def _hashserv_cfg(workspace: Path, *, use_hashequiv: bool = True) -> BuildConfig
         manifest="imx-6.6.52-2.2.2.xml",
         repo_url="https://example.invalid/repo.git",
         repo_branch="imx-6.6.52-2.2.2",
-        kas_container_image="jetm/kas-build-env:5.2-f40",
         use_hashequiv=use_hashequiv,
     )
 
@@ -2055,7 +2042,6 @@ def _override_cfg(tmp_path: Path) -> BuildConfig:
         manifest="imx-6.6.52-2.2.2.xml",
         repo_url="https://example.invalid/none.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
     )
 
 
@@ -2531,7 +2517,7 @@ def test_nfs_delegations_warn_when_tree_is_delegated(tmp_path: Path, monkeypatch
 
 
 def test_nfs_delegations_skips_when_locks_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No /proc/locks (non-Linux, restricted container) skips instead of failing."""
+    """No /proc/locks (non-Linux, restricted environment) skips instead of failing."""
     from bakar.diagnostics import check_nfs_delegations
 
     cfg = dataclasses.replace(_cfg(), workspace=tmp_path)
