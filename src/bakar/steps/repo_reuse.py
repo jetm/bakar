@@ -587,10 +587,9 @@ def _kas_path(path: Path, workspace: Path) -> str:
     """Return ``path`` as the build's kas should name it.
 
     kas resolves a relative repo path against ``KAS_WORK_DIR``, which is the
-    workspace on the host and ``/work`` inside kas-container, so a relative
-    path names the same clone in both modes while a host-absolute one does
-    not exist in the container. A repository outside the workspace has no
-    such form and stays absolute.
+    workspace, so a relative path names the clone independent of where the
+    workspace is mounted. A repository outside the workspace has no such
+    form and stays absolute.
     """
     # normpath first so a ``..`` component cannot pass the lexical check while
     # pointing outside; resolve second so a symlinked workspace still matches.

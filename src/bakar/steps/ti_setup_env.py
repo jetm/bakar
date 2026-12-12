@@ -53,7 +53,7 @@ def run(cfg: BuildConfig, log: RunLogger) -> None:
     text = local_conf.read_text(encoding="utf-8")
     text = _set_or_replace(text, "MACHINE", cfg.machine, _MACHINE_RE)
     text = _set_or_replace(text, "DISTRO", cfg.distro, _DISTRO_RE)
-    # Strip any DL_DIR line; the kas tuning block sets it inside the container.
+    # Strip any DL_DIR line; the kas tuning block sets it.
     text = "\n".join(line for line in text.splitlines() if not _DL_DIR_RE.match(line)) + (
         "\n" if text.endswith("\n") else ""
     )

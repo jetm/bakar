@@ -78,9 +78,8 @@ def _strip_dl_dir(local_conf: Path) -> None:
     """Remove any ``DL_DIR`` assignment lines from ``local.conf`` in place.
 
     oe-layertool seeds ``local.conf`` with a ``DL_DIR`` line pointed at
-    its own cache; the kas tuning block is authoritative and the
-    in-container ``DL_DIR`` resolves via env passthrough, not via
-    ``local.conf``. No-op when the file is absent or contains no
+    its own cache; the kas tuning block is authoritative and
+    ``DL_DIR`` resolves via env passthrough, not via ``local.conf``. No-op when the file is absent or contains no
     matching line.
     """
     if not local_conf.is_file():
