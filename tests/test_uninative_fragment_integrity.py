@@ -27,7 +27,7 @@ from bakar.diagnostics import BuildtoolsToolchain, Severity, Status
 _VERSION = "2.44+r5+g7cba77790f32"
 
 
-def _cfg(*, host_mode: bool = True, uninative: bool = True) -> BuildConfig:
+def _cfg(*, uninative: bool = True) -> BuildConfig:
     """Return a minimal BuildConfig for the uninative integrity checks."""
     return BuildConfig(
         workspace=Path("/tmp"),
@@ -38,8 +38,6 @@ def _cfg(*, host_mode: bool = True, uninative: bool = True) -> BuildConfig:
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
-        host_mode=host_mode,
         uninative=uninative,
     )
 
@@ -207,7 +205,7 @@ def test_parser_treats_an_empty_value_as_missing(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.unit
-def test_gate_applies_on_an_arch_host_in_host_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_gate_applies_on_an_arch_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """None from the gate means the checks run."""
     _patch_host(monkeypatch, tmp_path, fragment=_fragment_text())
 

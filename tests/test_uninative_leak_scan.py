@@ -268,7 +268,7 @@ def _neutralise_cache_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SSTATE_DIR", raising=False)
 
 
-def _cfg(workspace: Path, *, host_mode: bool = True, uninative: bool = True) -> BuildConfig:
+def _cfg(workspace: Path, *, uninative: bool = True) -> BuildConfig:
     """Return a minimal BuildConfig rooted at ``workspace``."""
     return BuildConfig(
         workspace=workspace,
@@ -279,8 +279,6 @@ def _cfg(workspace: Path, *, host_mode: bool = True, uninative: bool = True) -> 
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
-        host_mode=host_mode,
         uninative=uninative,
     )
 
