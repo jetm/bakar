@@ -1,7 +1,8 @@
 """Guard that the removed kas-container surface stays removed.
 
 Scans executable string constants and identifiers in every ``src/bakar``
-module (docstrings and comments are out of scope), every command help
+module, a plain-text scan of every python, yaml and bbclass file (comments and
+docstrings included) in the package and of every test file, every command help
 screen, and the removed global flags.
 """
 
@@ -101,3 +102,118 @@ def test_removed_global_flags_exit_2(flag: str, runner: CliRunner) -> None:
 
     assert result.exit_code == 2
     assert "No such option" in result.output
+
+
+SRC_SUFFIXES = frozenset({".py", ".yaml", ".yml", ".bbclass"})
+TESTS = SRC.parent.parent / "tests"
+REPO = SRC.parent.parent
+
+SOURCE_TOKENS = (
+    "kas-container",
+    "container_image",
+    "container_mode",
+    "host_mode",
+    "DEFAULT_CONTAINER_IMAGE",
+    "BAKAR_CONTAINER",
+    "BAKAR_HOST_MODE",
+    "--container",
+    "docker_installed",
+    "podman",
+    "detect_runtime",
+)
+TEST_TOKENS = ("host_mode", "container_mode", "kas_container_image", "DEFAULT_CONTAINER_IMAGE")
+
+# Files that handle the removal (migration, warn lists, env filter) and so must
+# still name a removed token. Each entry lists the tokens that file may keep.
+SOURCE_ALLOWLIST: dict[str, frozenset[str]] = {
+    "src/bakar/user_config.py": frozenset({"kas-container", "container_image", "host_mode"}),
+    "src/bakar/vendor_config.py": frozenset({"kas-container", "container_image"}),
+    "src/bakar/preset_config.py": frozenset({"kas-container", "container_image"}),
+    "src/bakar/detach_records.py": frozenset({"kas-container"}),
+}
+
+# Tests that assert a removal and so must still name a removed identifier.
+TEST_ALLOWLIST: dict[str, frozenset[str]] = {
+    "tests/test_removed_container_surface.py": frozenset(TEST_TOKENS),
+    "tests/test_config_removed_fields.py": frozenset({"host_mode", "container_mode", "kas_container_image"}),
+    "tests/test_global_container_flag.py": frozenset({"host_mode", "container_mode"}),
+    "tests/test_user_config_migration.py": frozenset({"host_mode", "kas_container_image"}),
+    "tests/test_settings_store.py": frozenset({"host_mode", "kas_container_image"}),
+    "tests/test_vendor_config.py": frozenset({"kas_container_image"}),
+    "tests/test_env_precedence.py": frozenset({"kas_container_image"}),
+    "tests/test_show.py": frozenset({"kas_container_image"}),
+    "tests/test_e2e_cli.py": frozenset({"kas_container_image"}),
+    "tests/test_kas_build_paths_event.py": frozenset({"host_mode"}),
+}
+
+
+def _source_files() -> list[Path]:
+    return sorted(p for p in SRC.rglob("*") if p.is_file() and p.suffix in SRC_SUFFIXES)
+
+
+def _test_files() -> list[Path]:
+    return sorted(TESTS.rglob("*.py"))
+
+
+def _tokens_in(path: Path, tokens: tuple[str, ...]) -> dict[str, int]:
+    """Map each token the file names to the first line naming it."""
+    found: dict[str, int] = {}
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for tok in tokens:
+            if tok in line:
+                found.setdefault(tok, lineno)
+    return found
+
+
+def _text_hits(files: list[Path], tokens: tuple[str, ...], allowlist: dict[str, frozenset[str]]) -> list[str]:
+    hits: list[str] = []
+    for path in files:
+        rel = path.relative_to(REPO).as_posix()
+        allowed = allowlist.get(rel, frozenset())
+        hits.extend(f"{rel}:{line} {tok}" for tok, line in _tokens_in(path, tokens).items() if tok not in allowed)
+    return hits
+
+
+def test_scan_covers_python_yaml_and_bbclass_sources() -> None:
+    suffixes = {p.suffix for p in _source_files()}
+    assert ".py" in suffixes
+    assert suffixes & {".yaml", ".yml"}
+    assert ".bbclass" in suffixes
+
+
+def test_source_text_names_no_removed_token_outside_allowlist() -> None:
+    hits = _text_hits(_source_files(), SOURCE_TOKENS, SOURCE_ALLOWLIST)
+    assert not hits, "removed container names in package source:\n" + "\n".join(hits)
+
+
+def test_test_text_names_no_removed_identifier_outside_allowlist() -> None:
+    hits = _text_hits(_test_files(), TEST_TOKENS, TEST_ALLOWLIST)
+    assert not hits, "removed field identifiers in tests:\n" + "\n".join(hits)
+
+
+@pytest.mark.parametrize(
+    ("allowlist", "tokens"),
+    [(SOURCE_ALLOWLIST, SOURCE_TOKENS), (TEST_ALLOWLIST, TEST_TOKENS)],
+    ids=["source", "tests"],
+)
+def test_every_allowlisted_file_still_names_its_tokens(
+    allowlist: dict[str, frozenset[str]], tokens: tuple[str, ...]
+) -> None:
+    stale: list[str] = []
+    for rel, allowed in sorted(allowlist.items()):
+        path = REPO / rel
+        if not path.is_file():
+            stale.append(f"{rel}: file is gone")
+            continue
+        named = _tokens_in(path, tokens)
+        stale.extend(f"{rel}: no longer names {tok}" for tok in sorted(allowed) if tok not in named)
+    assert not stale, "stale allowlist entries:\n" + "\n".join(stale)
+
+
+def test_stale_allowlist_entry_is_detected(tmp_path: Path) -> None:
+    clean = tmp_path / "clean.py"
+    clean.write_text("x = 1\n", encoding="utf-8")
+    assert _tokens_in(clean, SOURCE_TOKENS) == {}
+    dirty = tmp_path / "dirty.py"
+    dirty.write_text("# kas-container\n", encoding="utf-8")
+    assert _tokens_in(dirty, SOURCE_TOKENS) == {"kas-container": 1}
