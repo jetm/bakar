@@ -243,8 +243,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
     sys.stdout directly - the Progress instance owns the terminal.
 
     PTY plumbing: openpty() gives us a (master, slave) fd pair. We pass
-    slave as the child's stdout/stderr so kas-container's `[ -t 1 ]`
-    check sees a TTY and adds `-t -i` to `docker run`, which in turn
+    slave as the child's stdout/stderr so the build sees a TTY, which
     makes bitbake's knotty UI interactive. knotty uses CR (no newline)
     to redraw its status line in place, so we read chunks and split on
     \\r, \\n, or \\r\\n manually instead of line-iterating.
@@ -286,12 +285,10 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
             proc = subprocess.Popen(  # pragma: no cover
                 cmd,
                 cwd=cfg.bsp_root,
-                # stdin must be a TTY too: kas-container sees stdout as a
-                # TTY (via slave_fd) and passes -t -i to docker, which
-                # then requires stdin to also be a TTY or it refuses with
-                # "cannot attach stdin to a TTY-enabled container
-                # because stdin is not a terminal". Sharing the same pty
-                # slave across stdin/stdout/stderr satisfies that check.
+                # stdin must be a TTY too: the build sees stdout as a TTY
+                # (via slave_fd) and a TTY-aware child expects stdin to be
+                # one as well. Sharing the same pty slave across
+                # stdin/stdout/stderr satisfies that.
                 # We never write to master_fd, so the child's stdin reads
                 # block indefinitely - which is fine for a batch build.
                 stdin=slave_fd,
@@ -677,7 +674,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                     live.transient = True
                 else:
                     # Failed without a recorded task failure (parse abort,
-                    # container error): keep a collapsed closing status.
+                    # setup error): keep a collapsed closing status.
                     ui.finish_failed()
     finally:
         # In the finally so an aborted or crashed run still closes its record;

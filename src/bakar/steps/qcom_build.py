@@ -91,7 +91,7 @@ def run(
     # base64-pickled event log where _build_progress reads it, and the stream
     # lands in kas.log (bakar's conventional build-log name that
     # _recent_kas_errors, `bakar log`, and `bakar triage` all read). qcom is a
-    # host/no-container build, so bitbake writes the host path directly.
+    # host build, so bitbake writes the host path directly.
     env = qcom_env(cfg)
     env["BB_DEFAULT_EVENTLOG"] = str(log.run_dir / "bitbake_eventlog.json")
     # Self-scope the build in a transient systemd user scope like the kas path
