@@ -5,7 +5,7 @@ cwd) so ``bakar monitor -w <ws>`` run from anywhere resolves the right family.
 ``_bsp_from_cwd`` keeps its cwd-based signal but now also recognizes qcom. The
 monitor-level test drives the CLI end to end against a synthetic qcom workspace
 and asserts the run under ``<ws>/qcom/build-<distro>/runs`` is found - probes and
-the event-log reader are patched so no real sccache/docker/bitbake runs.
+the event-log reader are patched so no real sccache/bitbake runs.
 """
 
 from __future__ import annotations

@@ -3,7 +3,7 @@
 Patches ``bakar.commands.doctor.run_all`` with a fixed list of
 ``CheckResult`` objects to exercise the rendering and exit-code paths
 of the doctor command without invoking real diagnostic checks (which
-need docker, kas, /proc/pressure, etc.).
+need kas, /proc/pressure, etc.).
 
 Companion to ``tests/test_cli_doctor.py``, which covers the pure
 ``_psi_recommendation`` helper and the PSI-unavailable early exit.

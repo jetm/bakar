@@ -2,7 +2,7 @@
 
 The narrowing overlay joins the kas overlays last, ``verify_narrowing`` runs
 before bitbake, and a refusal returns without ever reaching ``run_shell_live``.
-The container is never started: ``run_shell_live`` and ``verify_narrowing`` are
+No build ever starts: ``run_shell_live`` and ``verify_narrowing`` are
 stubbed.
 """
 
