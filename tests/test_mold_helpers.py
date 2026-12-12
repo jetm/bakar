@@ -26,7 +26,6 @@ def _mold_cfg(*, mold: bool = False) -> BuildConfig:
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         mold=mold,
     )
 

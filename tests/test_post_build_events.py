@@ -32,7 +32,6 @@ MACHINE = "avocado-qemux86-64"
 @pytest.fixture
 def cfg(tmp_path: Path) -> SimpleNamespace:
     return SimpleNamespace(
-        host_mode=True,
         resolved_tmpdir=tmp_path / "tmp",
         machine=MACHINE,
         workspace=tmp_path / "ws",
@@ -191,7 +190,6 @@ def test_failing_cve_report_build_does_not_read_as_a_failed_build(monkeypatch, t
         manifest="imx-6.12.49-2.2.0.xml",
         repo_url="https://example.invalid/none.git",
         repo_branch="walnascar",
-        kas_container_image="jetm/kas-build-env:latest",
     )
     cfg.bsp_root.mkdir(parents=True, exist_ok=True)
     kas_yaml = cfg.bsp_root / "build.yml"
