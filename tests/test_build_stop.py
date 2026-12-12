@@ -619,7 +619,7 @@ def test_escalate_host_does_not_signal_a_stale_recycled_bitbake_server_pid(
 # --- mode-aware stop_build branching ---------------------------------------
 
 
-def test_stop_build_host_mode_signals_pgid(
+def test_stop_build_host_record_signals_pgid(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -677,7 +677,7 @@ def test_stop_build_legacy_run_targets_nothing(
     assert not (run_dir / "build.meta.json").exists()
 
 
-def test_container_mode_record_reads_as_unknown_and_stop_does_not_raise(
+def test_removed_mode_record_reads_as_unknown_and_stop_does_not_raise(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

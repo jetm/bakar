@@ -33,13 +33,10 @@ def _cfg(
     sccache_dist: bool = False,
     ccache: bool = True,
     sccache_scheduler_url: str | None = None,
-    host_mode: bool = True,
 ) -> BuildConfig:
     cfg = make_build_config(
         workspace=workspace,
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
-        host_mode=host_mode,
         nproc=nproc,
         parallel_make=parallel_make,
         bb_number_threads=bb_number_threads,
@@ -47,9 +44,8 @@ def _cfg(
         ccache=ccache,
         sccache_scheduler_url=sccache_scheduler_url,
     )
-    # Host-mode _build_env now requires the bundled bitbake bin on the launch PATH.
-    if host_mode:
-        cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
+    # _build_env requires the bundled bitbake bin on the launch PATH.
+    cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
     return cfg
 
 

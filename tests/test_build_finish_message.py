@@ -1,15 +1,10 @@
 """Tests that the build-failure hint names the executable the build actually ran.
 
-``_finish_build`` renders the failure line every build path shares. Host is the
-structural default (``resolve()`` keeps ``host_mode`` on unless ``--container``,
-``BAKAR_CONTAINER``, or a configured container opts in), so a hardcoded
-``kas-container`` in that line tells a host-mode user their build ran in a
-container it never touched - and sends them debugging the wrong layer.
+``_finish_build`` renders the failure line every build path shares. The build
+always runs ``kas`` directly, so a hardcoded ``kas-container`` in that line
+sends the user debugging a layer that never ran.
 
-Every other call site picks the name with ``"kas" if cfg.host_mode else
-"kas-container"`` (``steps/kas_build.py``, ``commands/show.py``,
-``commands/diff.py``, ``commands/lock.py``); these tests hold the failure hint
-to the same rule.
+These tests hold the failure hint to that rule.
 """
 
 from __future__ import annotations
@@ -29,13 +24,12 @@ import bakar.commands.build as build
 pytestmark = pytest.mark.unit
 
 
-def _failure_output(*, host_mode: bool, monkeypatch) -> str:
+def _failure_output(*, monkeypatch) -> str:
     """Drive ``_finish_build`` down the rc != 0 path and return what it printed."""
     buf = StringIO()
     monkeypatch.setattr(build_common, "console", Console(file=buf, width=200, no_color=True))
 
     cfg = MagicMock()
-    cfg.host_mode = host_mode
     log = MagicMock()
     log.run_id = "20260805-125352"
 
@@ -46,9 +40,9 @@ def _failure_output(*, host_mode: bool, monkeypatch) -> str:
     return buf.getvalue()
 
 
-def test_host_mode_failure_names_kas(monkeypatch) -> None:
-    """A host-mode build must attribute the failure to ``kas``, not ``kas-container``."""
-    out = _failure_output(host_mode=True, monkeypatch=monkeypatch)
+def test_failure_names_kas(monkeypatch) -> None:
+    """A failed build must attribute the failure to ``kas``, not ``kas-container``."""
+    out = _failure_output(monkeypatch=monkeypatch)
 
     assert "kas build failed (exit 2)." in out
     assert "kas-container" not in out
@@ -56,7 +50,7 @@ def test_host_mode_failure_names_kas(monkeypatch) -> None:
 
 def test_failure_keeps_the_triage_hint(monkeypatch) -> None:
     """The run-id triage hint survives the executable-name fix."""
-    out = _failure_output(host_mode=True, monkeypatch=monkeypatch)
+    out = _failure_output(monkeypatch=monkeypatch)
 
     assert "bakar triage 20260805-125352" in out
 
@@ -68,7 +62,6 @@ def test_failure_line_keeps_the_triage_id_on_one_line_at_80_columns(monkeypatch)
     buf = StringIO()
     monkeypatch.setattr(build_common, "console", Console(width=80, file=buf, force_terminal=False))
     cfg = MagicMock()
-    cfg.host_mode = True
     log = MagicMock()
     log.run_id = "20261019-150000-42424"
     assert len(log.run_id) == 21
@@ -88,7 +81,6 @@ def _finish(*, rc: int, monkeypatch) -> tuple[str, str]:
     monkeypatch.setattr(hints, "console", Console(file=hint_buf, width=200, no_color=True))
 
     cfg = MagicMock()
-    cfg.host_mode = True
     log = MagicMock()
     log.run_id = "20260805-125352"
     log.start_monotonic = time.monotonic()
