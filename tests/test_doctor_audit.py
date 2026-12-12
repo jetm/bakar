@@ -26,7 +26,6 @@ def _cfg(**over: Any) -> BuildConfig:
         "manifest": "x.xml",
         "repo_url": "https://example.com",
         "repo_branch": "main",
-        "kas_container_image": "img:latest",
     }
     base.update(over)
     return BuildConfig(**base)
@@ -52,7 +51,7 @@ def test_sccache_gated_proceeds_when_enabled(monkeypatch: pytest.MonkeyPatch) ->
     short-circuit to the disabled SKIP.
     """
     monkeypatch.setattr("bakar.diagnostics.shutil.which", lambda _n: None)
-    result = check_sccache_dist(_cfg(sccache_dist=True, host_mode=True))
+    result = check_sccache_dist(_cfg(sccache_dist=True))
     assert result.status == Status.FAIL
     assert result.severity == Severity.BLOCK
 
