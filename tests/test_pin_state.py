@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import TYPE_CHECKING
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -19,10 +19,6 @@ from bakar import pin_state
 from bakar.gitutil import run_git
 from bakar.pin_state import _git_head, commit_distance, parse_kas_lockfile, read_pins
 from tests._fakes import Completed as _Completed
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
 
 pytestmark = pytest.mark.unit
 
@@ -85,6 +81,70 @@ def test_parse_kas_lockfile_skips_repos_without_commit(tmp_path: Path) -> None:
     lock.write_text(json.dumps({"repos": {"poky": {"commit": _SHA_A}, "no-commit": {"url": "x"}}}))
 
     assert parse_kas_lockfile(lock) == {"poky": _SHA_A}
+
+
+def test_parse_kas_lockfile_reads_the_yaml_kas_writes(tmp_path: Path) -> None:
+    lock = tmp_path / "my-project.lock.yml"
+    lock.write_text(
+        "header:\n  version: 14\noverrides:\n  repos:\n"
+        f"    poky:\n      commit: {_SHA_A}\n    meta-foo:\n      commit: {_SHA_B}\n"
+    )
+
+    assert parse_kas_lockfile(lock) == {"poky": _SHA_A, "meta-foo": _SHA_B}
+
+
+def test_parse_kas_lockfile_reads_json_with_overrides_repos(tmp_path: Path) -> None:
+    lock = tmp_path / "x.lock.json"
+    lock.write_text(json.dumps({"overrides": {"repos": {"poky": {"commit": _SHA_A}}}}))
+
+    assert parse_kas_lockfile(lock) == {"poky": _SHA_A}
+
+
+def test_parse_kas_lockfile_rejects_a_plain_kas_yaml(tmp_path: Path) -> None:
+    plain = tmp_path / "my-project.yml"
+    plain.write_text("header:\n  version: 14\nrepos:\n  poky:\n    url: https://example.com/poky\n    branch: main\n")
+
+    with pytest.raises(ValueError, match=r"overrides\.repos"):
+        parse_kas_lockfile(plain)
+
+
+def test_parse_kas_lockfile_invalid_yaml_raises(tmp_path: Path) -> None:
+    lock = tmp_path / "bad.lock.yml"
+    lock.write_text("overrides: [\n")
+
+    with pytest.raises(ValueError, match="invalid YAML") as excinfo:
+        parse_kas_lockfile(lock)
+    assert "\n" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("kas_yaml", "expected"),
+    [
+        ("my-project.yml", "my-project.lock.yml"),
+        ("machine.yaml", "machine.lock.yaml"),
+        ("x.json", "x.lock.json"),
+        ("x", "x.lock"),
+        ("some/dir/my-project.yml", "my-project.lock.yml"),
+    ],
+)
+def test_kas_lockfile_name_inserts_lock_before_the_suffix(kas_yaml: str, expected: str) -> None:
+    assert pin_state.kas_lockfile_name(Path(kas_yaml)) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("a.lock.yml", True),
+        ("a.lock.yaml", True),
+        ("a.lock.json", True),
+        ("kas.lock", False),
+        ("a.yml", False),
+        (".lock.yml", False),
+        ("dir/a.lock.yml", False),
+    ],
+)
+def test_is_kas_lockfile_name_accepts_only_lockfile_names(name: str, expected: bool) -> None:
+    assert pin_state.is_kas_lockfile_name(name) is expected
 
 
 # ---------------------------------------------------------------------------

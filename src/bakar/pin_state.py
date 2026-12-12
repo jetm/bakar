@@ -4,8 +4,8 @@ Pins are expressed differently per family:
 
 - **NXP/TI**: a SHA-pinned ``repo``/``oe-layertool`` manifest XML. Pins are
   read via :func:`bakar.workspace.parse_manifest_pins`.
-- **BYO/bbsetup**: a kas lockfile (``kas lock --format json`` output) whose
-  ``repos.<name>.commit`` fields carry the pinned SHA. When no lockfile is
+- **BYO/bbsetup**: the kas lockfile ``kas lock`` writes (YAML, or JSON) whose
+  ``overrides.repos.<name>.commit`` fields carry the pinned SHA. When no lockfile is
   present, the pin falls back to each cloned source's current git ``HEAD``.
 
 This module keeps the family branch in one tested place so ``drift`` and
@@ -17,7 +17,10 @@ the best-effort ``git rev-list --count`` logic already in
 from __future__ import annotations
 
 import json
+from pathlib import PurePath
 from typing import TYPE_CHECKING
+
+import yaml
 
 from bakar.gitutil import run_git
 from bakar.manifest_diff import _rev_list_count
@@ -34,32 +37,35 @@ _MANIFEST_FAMILIES = frozenset({"nxp", "ti"})
 # ``layers.discover_source_repos``.
 _SOURCE_ROOTS = ("sources", "layers")
 
+# Older name for a kas lockfile, still read as a fallback.
+LEGACY_LOCKFILE_NAME = "kas.lock"
 
-def parse_kas_lockfile(path: Path) -> dict[str, str]:
-    """Return ``{<repo name>: <commit sha>}`` from a kas lockfile JSON.
+_LOCKFILE_SUFFIXES = (".lock.yml", ".lock.yaml", ".lock.json")
 
-    The lockfile shape is ``{"repos": {<name>: {"commit": <sha>}}}`` (the
-    output of ``kas lock --format json``). Repos without a ``commit`` field
-    are skipped.
 
-    Raises:
-        ValueError: when the file cannot be read, is not valid JSON, or lacks
-            a top-level ``repos`` key.
+def kas_lockfile_name(kas_yaml: Path) -> str:
+    """Return the lockfile name ``kas lock`` writes for ``kas_yaml``.
+
+    kas inserts ``.lock`` before the suffix and drops the directories, so
+    ``my-project.yml`` gives ``my-project.lock.yml``.
     """
-    try:
-        raw = json.loads(path.read_text())
-    except OSError as exc:
-        raise ValueError(f"cannot read kas lockfile {path}: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"invalid JSON in kas lockfile {path}: {exc}") from exc
+    return kas_yaml.stem + ".lock" + kas_yaml.suffix
 
-    if not isinstance(raw, dict) or "repos" not in raw:
-        raise ValueError(
-            f"kas lockfile {path} has no top-level 'repos' key; expected {{'repos': {{<name>: {{'commit': <sha>}}}}}}"
-        )
 
+def is_kas_lockfile_name(name: str) -> bool:
+    """Return True for a bare file name of the form ``<name>.lock.yml|yaml|json``."""
+    if "/" in name:
+        return False
+    return any(name.endswith(suffix) and len(name) > len(suffix) for suffix in _LOCKFILE_SUFFIXES)
+
+
+def _first_line(exc: Exception) -> str:
+    lines = str(exc).splitlines()
+    return lines[0] if lines else type(exc).__name__
+
+
+def _pins_from_repos(repos: object) -> dict[str, str]:
     pins: dict[str, str] = {}
-    repos = raw["repos"]
     if isinstance(repos, dict):
         for name, entry in repos.items():
             if isinstance(entry, dict):
@@ -67,6 +73,65 @@ def parse_kas_lockfile(path: Path) -> dict[str, str]:
                 if isinstance(commit, str) and commit:
                     pins[name] = commit
     return pins
+
+
+def parse_kas_lockfile_text(text: str, *, name: str) -> dict[str, str]:
+    """Return ``{<repo name>: <commit sha>}`` from kas lockfile text.
+
+    ``name`` is the file's path as a string, or its name inside a git tree:
+    its suffix picks the format and it appears in error messages. A ``.yml``
+    or ``.yaml`` name is read as YAML with the pins under ``overrides.repos``
+    (what ``kas lock`` writes). Any other name is read as JSON, then as YAML,
+    and may carry pins under ``overrides.repos`` or the older top-level
+    ``repos`` key; ``overrides.repos`` wins for a repository named in both.
+    Repos without a ``commit`` field are skipped.
+
+    Raises:
+        ValueError: when the text is not valid JSON/YAML or holds no mapping
+            of repositories in a supported place.
+    """
+    yaml_only = PurePath(name).suffix in (".yml", ".yaml")
+    if yaml_only:
+        try:
+            raw = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise ValueError(f"invalid YAML in kas lockfile {name}: {_first_line(exc)}") from exc
+    else:
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError as json_exc:
+            try:
+                raw = yaml.safe_load(text)
+            except yaml.YAMLError as exc:
+                raise ValueError(f"invalid JSON in kas lockfile {name}: {_first_line(json_exc)}") from exc
+
+    overrides = raw.get("overrides") if isinstance(raw, dict) else None
+    override_repos = overrides.get("repos") if isinstance(overrides, dict) else None
+    legacy_repos = None if yaml_only or not isinstance(raw, dict) else raw.get("repos")
+    if not isinstance(override_repos, dict) and not isinstance(legacy_repos, dict):
+        expected = "'overrides.repos'" if yaml_only else "'overrides.repos' or a top-level 'repos'"
+        raise ValueError(  # noqa: TRY004 - callers catch ValueError for every bad lockfile
+            f"kas lockfile {name} has no {expected} mapping; "
+            "expected {'overrides': {'repos': {<name>: {'commit': <sha>}}}}"
+        )
+
+    return {**_pins_from_repos(legacy_repos), **_pins_from_repos(override_repos)}
+
+
+def parse_kas_lockfile(path: Path) -> dict[str, str]:
+    """Return ``{<repo name>: <commit sha>}`` from a kas lockfile.
+
+    The file is the YAML ``kas lock`` writes (pins under ``overrides.repos``)
+    or JSON; see :func:`parse_kas_lockfile_text` for the accepted shapes.
+
+    Raises:
+        ValueError: when the file cannot be read or holds no pins mapping.
+    """
+    try:
+        text = path.read_text()
+    except OSError as exc:
+        raise ValueError(f"cannot read kas lockfile {path}: {exc}") from exc
+    return parse_kas_lockfile_text(text, name=str(path))
 
 
 def _git_head(checkout: Path) -> str | None:
@@ -147,7 +212,7 @@ def read_pins(
     Args:
         family: one of ``nxp``, ``ti``, ``bbsetup``, ``generic``.
         manifest: manifest XML path (NXP/TI).
-        lockfile: kas lockfile JSON path (BYO/bbsetup).
+        lockfile: kas lockfile path, YAML or JSON (BYO/bbsetup).
         workspace: workspace root for the git-HEAD fallback (BYO/bbsetup).
 
     Raises:
