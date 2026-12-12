@@ -49,7 +49,6 @@ class Cfg:
     bsp_root = Path("/ws")
     workspace = Path("/ws")
     kas_work_dir = Path("/ws")
-    host_mode = True
 
 
 def _call(runner, recipes=("a", "b")):
@@ -134,7 +133,7 @@ def test_failure_to_start_maps_all_none():
     assert _call(FakeRunner(raises=OSError("no kas"))) == {"a": None, "b": None}
 
 
-def test_host_mode_path_starting_with_work_is_left_alone(tmp_path):
+def test_path_starting_with_work_is_left_alone(tmp_path):
     class C(Cfg):
         workspace = tmp_path
         bsp_root = tmp_path / "build-qemu"

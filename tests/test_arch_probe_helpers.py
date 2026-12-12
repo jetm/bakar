@@ -7,8 +7,8 @@ probes then find those host headers, link against host ``/usr/lib``, and
 produce a binary the uninative loader cannot start - nothing stages the
 library into ``recipe-sysroot-native``, so RUNPATH never covers it.
 
-Covers the three-way gate in ``_arch_probe_extra_overlays`` (uninative on,
-host mode, Arch-family host) plus the overlay's presence in
+Covers the two-way gate in ``_arch_probe_extra_overlays`` (uninative on,
+Arch-family host) plus the overlay's presence in
 ``_tuning_extra_overlays``. Every test patches the os-release path, so the
 result does not depend on the distro running the suite.
 
@@ -29,7 +29,7 @@ from bakar.config import BuildConfig
 OVERLAY = "bakar-tuning-arch-probes.yml"
 
 
-def _cfg(*, host_mode: bool = True, uninative: bool = True) -> BuildConfig:
+def _cfg(*, uninative: bool = True) -> BuildConfig:
     """Return a minimal BuildConfig for the arch-probe overlay helper tests."""
     return BuildConfig(
         workspace=Path("/tmp"),
@@ -40,8 +40,6 @@ def _cfg(*, host_mode: bool = True, uninative: bool = True) -> BuildConfig:
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
-        host_mode=host_mode,
         uninative=uninative,
     )
 
@@ -56,13 +54,13 @@ def _patch_os_release(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, contents:
 
 
 @pytest.mark.unit
-def test_arch_probe_overlay_selected_on_arch_host_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Host mode on an Arch-family host yields the overlay."""
+def test_arch_probe_overlay_selected_on_arch_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """An Arch-family host yields the overlay."""
     from bakar.commands._overlays import _arch_probe_extra_overlays
 
     _patch_os_release(monkeypatch, tmp_path, "ID=cachyos\nID_LIKE=arch\n")
 
-    result = _arch_probe_extra_overlays(_cfg(host_mode=True))
+    result = _arch_probe_extra_overlays(_cfg())
 
     assert len(result) == 1
     assert result[0].name == OVERLAY
@@ -76,7 +74,7 @@ def test_arch_probe_overlay_skipped_on_non_arch_host(monkeypatch: pytest.MonkeyP
 
     _patch_os_release(monkeypatch, tmp_path, "ID=ubuntu\nID_LIKE=debian\n")
 
-    assert _arch_probe_extra_overlays(_cfg(host_mode=True)) == []
+    assert _arch_probe_extra_overlays(_cfg()) == []
 
 
 @pytest.mark.unit
@@ -90,7 +88,7 @@ def test_arch_probe_overlay_skipped_when_uninative_off(monkeypatch: pytest.Monke
 
     _patch_os_release(monkeypatch, tmp_path, "ID=cachyos\nID_LIKE=arch\n")
 
-    assert _arch_probe_extra_overlays(_cfg(host_mode=True, uninative=False)) == []
+    assert _arch_probe_extra_overlays(_cfg(uninative=False)) == []
 
 
 @pytest.mark.unit
@@ -100,7 +98,7 @@ def test_arch_probe_overlay_in_tuning_stack(monkeypatch: pytest.MonkeyPatch, tmp
 
     _patch_os_release(monkeypatch, tmp_path, "ID=arch\n")
 
-    names = [p.name for p in _tuning_extra_overlays(_cfg(host_mode=True))]
+    names = [p.name for p in _tuning_extra_overlays(_cfg())]
 
     assert OVERLAY in names
 
@@ -114,7 +112,7 @@ def test_arch_probe_overlay_absent_from_tuning_stack_on_non_arch(
 
     _patch_os_release(monkeypatch, tmp_path, "ID=debian\n")
 
-    names = [p.name for p in _tuning_extra_overlays(_cfg(host_mode=True))]
+    names = [p.name for p in _tuning_extra_overlays(_cfg())]
 
     assert OVERLAY not in names
 

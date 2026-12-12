@@ -1044,7 +1044,7 @@ def _core_off_pin(rec: Recorder) -> None:
     rec.probe_rows = {0: _frozen(PIN_A), 1: f"1\t{OTHER}\t1\t1\t0\t-\t-"}
 
 
-def test_precheck_pairs_core_in_host_mode(rec: Recorder, checkout: Path) -> None:
+def test_precheck_pairs_core(rec: Recorder, checkout: Path) -> None:
     _core_off_pin(rec)
     assert _dispatch(checkout, "kas/machine/m.yml", ARGV, pinned_repos=CORE_PINNED) == 0
     assert "push" in rec.names()
