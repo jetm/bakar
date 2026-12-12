@@ -160,12 +160,11 @@ def _host_wide_candidates() -> tuple[list[run_discovery.RunCandidate], list[run_
     host-mode (``read_launch_record(...).mode == "host"``) and live
     (:func:`run_discovery.is_candidate_live`) are combined into one
     ``candidates`` list. The mode filter is required, not optional: a single
-    topdir's ``runs/`` can hold both a host-mode and a live container-mode
-    run, and ``enumerate_workspace_runs`` does not itself filter by mode.
-    Checked in that order - mode before liveness - because a container-mode
-    candidate's liveness check queries the container runtime as a subprocess
-    (bounded by its own timeout); checking mode first means that query is
-    never made for a candidate the mode filter would discard anyway.
+    topdir's ``runs/`` can hold runs launched by an older bakar with a
+    different recorded mode, and ``enumerate_workspace_runs`` does not itself
+    filter by mode. Checked in that order - mode before liveness - so a
+    candidate the mode filter would discard anyway never pays for a liveness
+    check.
     """
     discovered = proc_tree._discover_host_cookers()
     candidates: list[run_discovery.RunCandidate] = []
@@ -390,11 +389,8 @@ def stop(
     if run_id is not None:
         scan = run_discovery.enumerate_workspace_runs(ws, user_config=_state._USER_CONFIG)
         skipped = scan.skipped
-        # live_workspace_runs now verifies container-mode liveness against the
-        # runtime itself (not just "a launch record with a label exists"), so a
-        # single membership check in _stop_matched_run answers both host- and
-        # container-mode targets correctly - no separate runtime query needed
-        # at this call site.
+        # A single membership check against the live runs in
+        # _stop_matched_run answers whether the target is running.
         live_run_dirs = {c.run_dir for c in run_discovery.live_workspace_runs(ws, user_config=_state._USER_CONFIG)}
         stopped = _stop_matched_run(
             run_id,

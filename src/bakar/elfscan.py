@@ -66,7 +66,7 @@ def _version_tuple(value: str) -> tuple[int, ...] | None:
     Integer-tuple comparison rather than string comparison because string order
     ranks ``2.9`` above ``2.44``, which is the exact comparison the glibc
     invariant makes. Deliberately no ``packaging`` dependency for a single
-    two-component comparison, matching the Docker version check's precedent.
+    two-component comparison.
     """
     parts = value.strip().split(".")
     if not all(part.isdigit() for part in parts):
