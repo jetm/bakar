@@ -46,7 +46,6 @@ def _qcom_cfg(workspace: Path) -> BuildConfig:
         manifest=DEFAULT_QCOM_MANIFEST,
         repo_url=DEFAULT_QCOM_REPO_URL,
         repo_branch=DEFAULT_QCOM_REPO_BRANCH,
-        kas_container_image="jetm/kas-build-env:latest",
         # Scope off by default in these tests so wrap_build_command is a no-op
         # (no systemd-run probe, argv stays ``["bash", "-c", ...]``); the scoped
         # path is covered by test_qcom_build_wraps_in_systemd_scope.

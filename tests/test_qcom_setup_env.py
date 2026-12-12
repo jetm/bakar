@@ -49,7 +49,6 @@ def _qcom_cfg(workspace: Path) -> BuildConfig:
         manifest=DEFAULT_QCOM_MANIFEST,
         repo_url=DEFAULT_QCOM_REPO_URL,
         repo_branch=DEFAULT_QCOM_REPO_BRANCH,
-        kas_container_image="jetm/kas-build-env:latest",
     )
 
 
