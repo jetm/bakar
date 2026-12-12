@@ -73,7 +73,7 @@ def test_resolve_env_manifest_used_when_no_explicit_arg(
     assert cfg.manifest == env_manifest
 
 
-def _meta_avocado_cfg(stem: str, *, host_mode: bool = True) -> BuildConfig:
+def _meta_avocado_cfg(stem: str) -> BuildConfig:
     """A meta-avocado generic BuildConfig whose bsp_root is ``build-<stem>``.
 
     meta-avocado classifies as the ``generic`` family with machine degenerating
@@ -90,8 +90,6 @@ def _meta_avocado_cfg(stem: str, *, host_mode: bool = True) -> BuildConfig:
         manifest="",
         repo_url="",
         repo_branch="scarthgap",
-        kas_container_image="",
-        host_mode=host_mode,
         kas_yaml_override=workspace / "meta-avocado" / "kas" / "machine" / f"{stem}.yml",
     )
 
@@ -134,7 +132,6 @@ def test_resolved_tmpdir_qcom_uses_tmp_glibc_leaf() -> None:
         manifest="",
         repo_url="",
         repo_branch="scarthgap",
-        kas_container_image="",
     )
     assert qcom.resolved_tmpdir == qcom.bsp_root / qcom.build_dir_name / "tmp-glibc"
     assert qcom.resolved_tmpdir.name == "tmp-glibc"
@@ -154,8 +151,6 @@ def test_resolved_tmpdir_distinct_across_nxp_workspaces() -> None:
             manifest="",
             repo_url="",
             repo_branch="scarthgap",
-            kas_container_image="",
-            host_mode=True,
         )
 
     a = _nxp("/work-a")
@@ -183,8 +178,6 @@ def test_resolved_tmpdir_distinct_across_qcom_distros() -> None:
             manifest="",
             repo_url="",
             repo_branch="scarthgap",
-            kas_container_image="",
-            host_mode=True,
         )
 
     a = _qcom("qcom-wayland")

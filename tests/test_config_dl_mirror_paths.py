@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -41,7 +40,7 @@ def test_absent_key_resolves_to_none(tmp_path: Path, user_config_file: Path) -> 
     assert cfg.use_hub_mount is False
 
 
-def test_use_hub_mount_true_in_host_mode_with_key(tmp_path: Path, user_config_file: Path) -> None:
+def test_use_hub_mount_true_with_key(tmp_path: Path, user_config_file: Path) -> None:
     user_config_file.write_text(f'[build]\ndl_mirror_paths = "{PATHS}"\n')
-    cfg = replace(_resolve(tmp_path, user_config_file), host_mode=True)
+    cfg = _resolve(tmp_path, user_config_file)
     assert cfg.use_hub_mount is True

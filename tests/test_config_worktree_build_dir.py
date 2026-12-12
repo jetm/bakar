@@ -114,7 +114,6 @@ def test_two_worktrees_get_distinct_roots_and_tmpdirs(
     cfg1 = _resolve(layout.ws, layout.kas_yaml)
     cfg2 = _resolve(layout.ws, second / "kas" / "machine" / "m.yml")
 
-    assert cfg1.host_mode and cfg2.host_mode
     assert cfg1.bsp_root == layout.ws / "build-m-wt1"
     assert cfg2.bsp_root == layout.ws / "build-m-wt2"
     # Distinct only because the build directories differ.
