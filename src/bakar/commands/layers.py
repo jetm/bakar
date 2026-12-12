@@ -196,7 +196,7 @@ def layers_inspect(
         }
         layer_records.append(record)
 
-    # Run bitbake-layers show-layers inside the container for authoritative data
+    # Run bitbake-layers show-layers on the host for authoritative data
     # A failed capture still shows the local report, then ends with its status.
     capture_rc = 0
     # inspect is not a build: an ephemeral run dir (capture file included) keeps it
@@ -217,7 +217,7 @@ def layers_inspect(
             _echo_failed_capture("bitbake-layers show-layers", rc, capture_path)
             capture_rc = rc
 
-    # distro_codename is intentionally "" here: inspect runs without a container
+    # distro_codename is intentionally "" here: inspect runs without a bitbake
     # call so DISTRO_CODENAME is not available. _check_compat_mismatch returns []
     # on an empty codename (graceful skip). Wire the real codename when inspect
     # gains access to bitbake-getvar output.
@@ -332,7 +332,7 @@ def layers_status(
         kas_ctx = KasBuildContext(
             cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning(extras, cfg)
         )
-        # bitbake -e dumps every variable at once, so one container invocation
+        # bitbake -e dumps every variable at once, so one bitbake invocation
         # replaces the eight per-var bitbake-getvar calls (getvar takes exactly
         # one positional). Same values: getvar is a subset of the -e dump.
         capture_path = Path(runs_tmp) / "layers_status_env.txt"
@@ -449,7 +449,7 @@ def _merge_show_layers(text: str, records: list[dict]) -> None:
         meta                  /work/sources/poky/meta                   5
         ...
 
-    Matches by layer name and fills in ``priority`` (container-authoritative)
+    Matches by layer name and fills in ``priority`` (bitbake-authoritative)
     and ``provides`` (from the path column, if available).
     """
 
@@ -471,10 +471,10 @@ def _merge_show_layers(text: str, records: list[dict]) -> None:
         except ValueError:
             continue
         if layer_name in name_map:
-            # Container-authoritative priority wins over local layer.conf parse
+            # Bitbake-authoritative priority wins over local layer.conf parse
             name_map[layer_name]["priority"] = priority
         else:
-            # Layer from container not in our local list - add it
+            # Layer from bitbake not in our local list - add it
             path_str = parts[1] if len(parts) >= 2 else ""
             new_record = {
                 "name": layer_name,

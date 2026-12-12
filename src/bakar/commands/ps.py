@@ -50,7 +50,7 @@ def _elapsed_seconds(run_dir: Path | None, now: float) -> float:
 
     Wraps :func:`bakar.commands._helpers._run_started_epoch`, which returns
     ``None`` when the run-dir name does not parse (or ``run_dir`` is
-    unavailable, e.g. a container row whose mount could not be resolved).
+    unavailable, e.g. a row whose run directory could not be resolved).
     The conversion of that absent value to the literal ``0`` happens HERE,
     in this command's own row-building code, not inside the shared helper.
     """

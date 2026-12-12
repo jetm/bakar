@@ -105,7 +105,7 @@ def show(
     overlay_source = _overlay_for(stack.bsp)
     extra_overlays = _combine_overlays_with_tuning(stack.extras, cfg)
 
-    # Collect local data - none of these make container calls.
+    # Collect local data - none of these invoke bitbake.
     layer_hashes = collect_layer_hashes(cfg)
     source_repos = discover_source_repos(cfg)
 
