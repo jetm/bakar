@@ -1,6 +1,6 @@
 """bakar diffsigs subcommand - why did this task rebuild?
 
-Runs ``bitbake -S printdiff <recipe>`` inside kas-container to generate
+Runs ``bitbake -S printdiff <recipe>`` through kas to generate
 sigdata, then ``bitbake-diffsigs -t <recipe> <task>`` to render the
 per-variable old-vs-new differences. Requires a prior build so the
 reference sigdata files exist.
@@ -43,7 +43,7 @@ _BASEHASH_RE = re.compile(r"basehash changed from")
 
 
 def _strip_kas_preamble(lines: list[str]) -> list[str]:
-    """Drop kas-container startup log lines (timestamp + level prefix)."""
+    """Drop kas startup log lines (timestamp + level prefix)."""
     return [line for line in lines if not _KAS_LOG_RE.match(line)]
 
 
