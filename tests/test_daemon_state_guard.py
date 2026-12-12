@@ -197,7 +197,6 @@ def test_daemon_state_refusal_none_when_central_endpoints_set(tmp_path: Path, mo
     cfg = make_build_config(
         workspace=tmp_path,
         use_hashequiv=True,
-        host_mode=True,
         bb_hashserve="192.168.8.174:8686",
         prserv_host="192.168.8.174:8585",
     )
@@ -212,7 +211,6 @@ def test_daemon_state_refusal_hashserv_reason_when_unset(tmp_path: Path, monkeyp
     cfg = make_build_config(
         workspace=tmp_path,
         use_hashequiv=True,
-        host_mode=True,
         bb_hashserve=None,
         prserv_host="192.168.8.174:8585",
     )
@@ -230,7 +228,6 @@ def test_daemon_state_refusal_prserv_reason_when_unset(tmp_path: Path, monkeypat
     cfg = make_build_config(
         workspace=tmp_path,
         use_hashequiv=True,
-        host_mode=True,
         bb_hashserve="192.168.8.174:8686",
         prserv_host=None,
     )
@@ -251,7 +248,6 @@ def test_daemon_state_refusal_fallback_to_bsp_root_still_guards(
     cfg = make_build_config(
         workspace=tmp_path,
         use_hashequiv=True,
-        host_mode=True,
         bb_hashserve=None,
         prserv_host="192.168.8.174:8585",
         sstate_dir=None,

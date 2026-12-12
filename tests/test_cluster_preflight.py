@@ -57,7 +57,6 @@ def _cfg(**over: Any) -> BuildConfig:
         "manifest": "x.xml",
         "repo_url": "https://example.com",
         "repo_branch": "main",
-        "kas_container_image": "img:latest",
     }
     base.update(over)
     return BuildConfig(**base)
