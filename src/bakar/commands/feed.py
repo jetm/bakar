@@ -58,7 +58,7 @@ from bakar.diagnostics import Status, markup_safe
 from bakar.fmt import fmt_bytes_iec
 
 feed_app = typer.Typer(
-    help="Manage the local package feed (doctor/sync/refresh/mirror/import/index/serve/stop/status/gc).",
+    help="Manage the local package feed (doctor/sync/refresh/mirror/import/compose/index/serve/stop/status/gc).",
     no_args_is_help=True,
 )
 
@@ -132,7 +132,13 @@ RecipeOption = Annotated[
 ]
 ProjectOption = Annotated[
     Path | None,
-    typer.Option("--project", help="avocado project directory the printed repository stanzas are relative to"),
+    typer.Option(
+        "--project",
+        help=(
+            "avocado project directory the printed repository stanzas are relative to; "
+            "required, and the directory must exist"
+        ),
+    ),
 ]
 ServeOption = Annotated[bool, typer.Option("--serve", help="Serve the delta over HTTP after publishing")]
 AdvertiseOption = Annotated[

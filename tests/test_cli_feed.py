@@ -1247,3 +1247,16 @@ def test_refresh_without_from_still_calls_run_refresh(cli: CliRunner, cfg, tmp_p
     assert result.exit_code == 0, result.output
     local.assert_called_once()
     remote.assert_not_called()
+
+
+def test_feed_group_help_names_every_visible_subcommand() -> None:
+    group = typer.main.get_command(app).commands["feed"]  # ty: ignore[missing-attribute]
+    missing = [name for name, cmd in group.commands.items() if not cmd.hidden and name not in group.help]
+    assert missing == []
+
+
+def test_feed_refresh_project_help_says_it_is_required() -> None:
+    group = typer.main.get_command(app).commands["feed"]  # ty: ignore[missing-attribute]
+    refresh = group.commands["refresh"]
+    project = next(p for p in refresh.params if "--project" in p.opts)
+    assert "required" in project.help
