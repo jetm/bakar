@@ -22,7 +22,7 @@ pytestmark = pytest.mark.unit
 
 
 def test_kas_dump_spawns_plain_kas(tmp_path: Path) -> None:
-    cfg = make_build_config(workspace=tmp_path, host_mode=True, ccache=True)
+    cfg = make_build_config(workspace=tmp_path, ccache=True)
     wrapper = cfg.bsp_root / "wrapper.yml"
     wrapper.parent.mkdir(parents=True, exist_ok=True)
     wrapper.write_text("header:\n  version: 16\n", encoding="utf-8")
