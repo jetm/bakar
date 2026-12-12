@@ -1,12 +1,9 @@
-"""Tests for the ``bakar build --host`` flag and KAS_CONTAINER_IMAGE auto-detection.
+"""Tests for ``bakar build`` resolution and KAS_CONTAINER_IMAGE being ignored.
 
-Covers CLI parsing only: invoking ``bakar build <yaml> --host`` must
-flip ``BuildConfig.host_mode`` to ``True``. Host is the structural default:
-``resolve()`` keeps ``host_mode`` on unless ``--container``, ``BAKAR_CONTAINER``,
-or a configured container selects the kas-container path. ``KAS_CONTAINER_IMAGE``
-alone does not switch to the container.
+Covers CLI parsing only: invoking ``bakar build <yaml>`` resolves exactly one
+config, and ``KAS_CONTAINER_IMAGE`` in the environment has no effect on it.
 
-The actual kas/kas-container invocation is short-circuited via
+The actual kas invocation is short-circuited via
 ``--dry-run`` so these tests stay at the argument-parsing layer, mirroring
 the pattern in ``tests/test_cli_build_yaml.py``. An autouse fixture stubs the
 doctor ``run_all`` to an empty pass list so it never blocks.
@@ -41,14 +38,11 @@ def _stub_doctor_checks():
 
 @pytest.fixture(autouse=True)
 def _isolate_user_config(tmp_path_factory, monkeypatch):
-    """Isolate host-mode resolution from the developer's real environment.
+    """Isolate resolution from the developer's real environment.
 
-    ``resolve()`` reads ``~/.config/bakar/config.toml`` (via ``Path.home()``) and
-    the ``BAKAR_HOST_MODE`` env var. A developer who sets ``host_mode = true`` for
-    real host builds would otherwise leak it into these CLI-parsing assertions,
-    which test resolution from the ``--host`` flag and ``KAS_CONTAINER_IMAGE``
-    only. Point HOME at an empty dir and clear the env toggle so the real config
-    cannot influence the resolved ``host_mode``.
+    ``resolve()`` reads ``~/.config/bakar/config.toml`` (via ``Path.home()``).
+    Point HOME at an empty dir so the real config cannot influence the
+    resolved config.
     """
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
 
@@ -79,8 +73,8 @@ def _reset_vendors() -> None:
     cli_module._VENDORS = None
 
 
-def test_build_host_flag_sets_host_mode(tmp_path: Path) -> None:
-    """``bakar build <yaml> --host`` must produce ``host_mode=True``."""
+def test_build_dry_run_resolves_one_config(tmp_path: Path) -> None:
+    """``bakar build <yaml> --dry-run`` resolves exactly one config."""
     kas_yaml = _make_generic_yaml(tmp_path)
     captured: list[BuildConfig] = []
     runner = CliRunner()
@@ -96,46 +90,25 @@ def test_build_host_flag_sets_host_mode(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert len(captured) == 1
-    assert captured[0].host_mode is True
 
 
-def test_build_image_set_without_container_flag_stays_host(tmp_path: Path, monkeypatch) -> None:
-    """With ``KAS_CONTAINER_IMAGE`` set but no ``--container``, the build stays on host."""
-    monkeypatch.setenv("KAS_CONTAINER_IMAGE", "test/kas-image:latest")
+def test_build_ignores_kas_image_env(tmp_path: Path, monkeypatch) -> None:
+    """``KAS_CONTAINER_IMAGE`` in the environment leaves the resolved config unchanged."""
     kas_yaml = _make_generic_yaml(tmp_path)
-    captured: list[BuildConfig] = []
+    resolved: dict[str, list[BuildConfig]] = {"unset": [], "set": []}
     runner = CliRunner()
 
-    with (
-        patch("bakar.commands._app.load_vendors", return_value=[]),
-        patch("bakar.config.resolve", side_effect=_capturing_resolve(captured)),
-    ):
-        result = runner.invoke(
-            app,
-            ["build", str(kas_yaml), "--dry-run"],
-        )
+    for label in ("unset", "set"):
+        if label == "set":
+            monkeypatch.setenv("KAS_CONTAINER_IMAGE", "test/kas-image:latest")
+        else:
+            monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
+        with (
+            patch("bakar.commands._app.load_vendors", return_value=[]),
+            patch("bakar.config.resolve", side_effect=_capturing_resolve(resolved[label])),
+        ):
+            result = runner.invoke(app, ["build", str(kas_yaml), "--dry-run"])
+        assert result.exit_code == 0, result.output
+        assert len(resolved[label]) == 1
 
-    assert result.exit_code == 0, result.output
-    assert len(captured) == 1
-    assert captured[0].host_mode is True
-
-
-def test_build_no_host_flag_without_container_image_auto_enables_host(tmp_path: Path, monkeypatch) -> None:
-    """Without ``--host`` and without ``KAS_CONTAINER_IMAGE``, host_mode auto-enables."""
-    monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
-    kas_yaml = _make_generic_yaml(tmp_path)
-    captured: list[BuildConfig] = []
-    runner = CliRunner()
-
-    with (
-        patch("bakar.commands._app.load_vendors", return_value=[]),
-        patch("bakar.config.resolve", side_effect=_capturing_resolve(captured)),
-    ):
-        result = runner.invoke(
-            app,
-            ["build", str(kas_yaml), "--dry-run"],
-        )
-
-    assert result.exit_code == 0, result.output
-    assert len(captured) == 1
-    assert captured[0].host_mode is True
+    assert resolved["set"][0] == resolved["unset"][0]

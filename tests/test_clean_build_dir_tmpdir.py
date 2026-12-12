@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def _cfg(workspace: Path, *, host_mode: bool) -> BuildConfig:
+def _cfg(workspace: Path) -> BuildConfig:
     return BuildConfig(
         workspace=workspace,
         bsp_family="nxp",
@@ -34,8 +34,6 @@ def _cfg(workspace: Path, *, host_mode: bool) -> BuildConfig:
         manifest="",
         repo_url="",
         repo_branch="scarthgap",
-        kas_container_image="",
-        host_mode=host_mode,
     )
 
 
@@ -45,7 +43,7 @@ def test_clean_build_dir_removes_the_build_dir_and_its_in_tree_tmp(tmp_path: Pat
     workspace = tmp_path / "ws"
     sibling = workspace / "nxp" / "keep-me"
     sibling.mkdir(parents=True)
-    cfg = _cfg(workspace, host_mode=True)
+    cfg = _cfg(workspace)
 
     build_dir = cfg.bsp_root / cfg.build_dir_name
     tmpdir = cfg.resolved_tmpdir
@@ -62,7 +60,7 @@ def test_clean_build_dir_removes_the_build_dir_and_its_in_tree_tmp(tmp_path: Pat
 @pytest.mark.unit
 def test_clean_build_dir_residue_exits_1_without_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A partial removal names the surviving path, never says "removed", and exits 1."""
-    cfg = _cfg(tmp_path / "ws", host_mode=True)
+    cfg = _cfg(tmp_path / "ws")
     build_dir = cfg.bsp_root / cfg.build_dir_name
     (build_dir / "tmp").mkdir(parents=True)
     stuck = build_dir / "tmp" / "stuck"
@@ -128,7 +126,7 @@ def test_remove_tree_or_exit_still_exits_one_on_a_leftover(tmp_path: Path, monke
 @pytest.mark.unit
 def test_clean_build_dir_absent_directory_does_not_fail(tmp_path: Path) -> None:
     """Nothing to remove is a no-op, not an error."""
-    cfg = _cfg(tmp_path / "ws", host_mode=True)
+    cfg = _cfg(tmp_path / "ws")
     _clean_build_dir(cfg)
 
 
@@ -148,7 +146,7 @@ def test_residue_report_neutralizes_filenames(
     """Build-tree filenames reach Rich markup and the terminal only after neutralize()."""
     from bakar.commands import console
 
-    cfg = _cfg(tmp_path / "ws", host_mode=True)
+    cfg = _cfg(tmp_path / "ws")
     build_dir = cfg.bsp_root / cfg.build_dir_name
     (build_dir / "tmp").mkdir(parents=True)
     stuck = build_dir / "tmp" / name
@@ -169,7 +167,7 @@ def test_residue_report_neutralizes_filenames(
 
 
 def _live_cfg(tmp_path: Path) -> tuple[BuildConfig, Path]:
-    cfg = _cfg(tmp_path / "ws", host_mode=True)
+    cfg = _cfg(tmp_path / "ws")
     build_dir = cfg.bsp_root / cfg.build_dir_name
     (build_dir / "tmp").mkdir(parents=True)
     return cfg, build_dir
@@ -493,7 +491,7 @@ def test_second_removal_gets_its_own_trash_when_the_first_leaves_residue(
 
 
 def _tree_cfg(tmp_path: Path) -> tuple[BuildConfig, Path, Path]:
-    cfg = _cfg(tmp_path / "ws", host_mode=True)
+    cfg = _cfg(tmp_path / "ws")
     build_dir = cfg.bsp_root / cfg.build_dir_name
     (build_dir / "conf").mkdir(parents=True)
     tmpdir = cfg.resolved_tmpdir

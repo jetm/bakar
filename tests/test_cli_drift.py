@@ -466,7 +466,7 @@ def _frozen_bitbake_and_dirty_core(ws: Path) -> dict:
     }
 
 
-def test_drift_meta_avocado_pairs_core_with_bitbake_only_in_host_mode(runner: CliRunner, tmp_path: Path) -> None:
+def test_drift_meta_avocado_pairs_core_with_bitbake(runner: CliRunner, tmp_path: Path) -> None:
     """A host build pairs a dirty openembedded-core with bitbake, so core is not reported as drifted."""
     ws = tmp_path / "ws"
     repos = _frozen_bitbake_and_dirty_core(ws)
