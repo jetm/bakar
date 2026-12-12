@@ -60,20 +60,18 @@ def probe_dirs(dirs: Sequence[Path]) -> list[DirStatus]:
     return [_PROBE_MEMO[d] for d in dirs]
 
 
-def _statuses(value: str | None, *, host_mode: bool = True) -> list[DirStatus]:
-    if not host_mode:
-        return []
+def _statuses(value: str | None) -> list[DirStatus]:
     dirs = parse_dirs(value)
     if not dirs:
         return []
     return probe_dirs(dirs)
 
 
-def ready_dirs(value: str | None, *, host_mode: bool = True) -> list[Path]:
-    """Ready directories in configured order; ``[]`` without probing outside host mode."""
-    return [s.path for s in _statuses(value, host_mode=host_mode) if s.state == "ready"]
+def ready_dirs(value: str | None) -> list[Path]:
+    """Ready directories in configured order."""
+    return [s.path for s in _statuses(value) if s.state == "ready"]
 
 
-def dropped_dirs(value: str | None, *, host_mode: bool = True) -> list[DirStatus]:
-    """Not-ready directories in configured order; ``[]`` without probing outside host mode."""
-    return [s for s in _statuses(value, host_mode=host_mode) if s.state != "ready"]
+def dropped_dirs(value: str | None) -> list[DirStatus]:
+    """Not-ready directories in configured order."""
+    return [s for s in _statuses(value) if s.state != "ready"]
