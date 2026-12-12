@@ -18,6 +18,7 @@ from bakar.cli import app
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from click.testing import Result
     from typer.testing import CliRunner
 
 pytestmark = pytest.mark.unit
@@ -441,3 +442,138 @@ def test_changelog_exits_0_on_success(runner: CliRunner, tmp_path: Path) -> None
         result = runner.invoke(app, ["changelog", str(from_xml), str(to_xml), "-w", str(tmp_path)])
 
     assert result.exit_code == 0, result.output
+
+
+# ---------------------------------------------------------------------------
+# Lockfiles written by `kas lock` (YAML, pins under overrides.repos)
+# ---------------------------------------------------------------------------
+
+
+def _kas_yaml_lock(repos: dict[str, str]) -> str:
+    body = "".join(f"    {name}:\n      commit: {sha}\n" for name, sha in repos.items())
+    return f"header:\n  version: 14\noverrides:\n  repos:\n{body}"
+
+
+def _invoke_changelog(runner: CliRunner, tmp_path: Path, from_arg: Path, to_arg: Path) -> Result:
+    with (
+        patch("bakar.commands.changelog._dispatch_bsp", return_value=("bbsetup", None)),
+        patch("bakar.commands.changelog._resolve_workspace", return_value=tmp_path),
+        patch("bakar.commands.changelog.resolve") as mock_resolve,
+    ):
+        mock_resolve.return_value.bsp_root = tmp_path
+        return runner.invoke(app, ["changelog", str(from_arg), str(to_arg), "-w", str(tmp_path)])
+
+
+def test_changelog_reads_the_yaml_lockfile_kas_writes(runner: CliRunner, tmp_path: Path) -> None:
+    old = tmp_path / "old.lock.yml"
+    new = tmp_path / "new.lock.yml"
+    old.write_text(_kas_yaml_lock({"poky": _SHA_A}))
+    new.write_text(_kas_yaml_lock({"poky": _SHA_B}))
+
+    result = _invoke_changelog(runner, tmp_path, old, new)
+
+    assert result.exit_code == 0, result.output
+    assert "Modified" in result.output
+    assert "poky" in result.output
+
+
+def test_changelog_reads_a_json_lockfile_with_overrides_repos(runner: CliRunner, tmp_path: Path) -> None:
+    old = tmp_path / "old.lock.json"
+    new = tmp_path / "new.lock.json"
+    old.write_text(json.dumps({"overrides": {"repos": {"poky": {"commit": _SHA_A}}}}))
+    new.write_text(json.dumps({"overrides": {"repos": {"poky": {"commit": _SHA_B}}}}))
+
+    result = _invoke_changelog(runner, tmp_path, old, new)
+
+    assert result.exit_code == 0, result.output
+    assert "Modified" in result.output
+    assert "poky" in result.output
+
+
+def test_changelog_rejects_a_plain_kas_yaml_file(runner: CliRunner, tmp_path: Path) -> None:
+    plain = tmp_path / "my-project.yml"
+    plain.write_text(
+        "header:\n  version: 14\nrepos:\n  poky:\n    url: https://example.invalid/poky\n    branch: main\n"
+    )
+    other = tmp_path / "new.lock.yml"
+    other.write_text(_kas_yaml_lock({"poky": _SHA_B}))
+
+    result = _invoke_changelog(runner, tmp_path, plain, other)
+
+    assert result.exit_code == 2
+    assert "my-project.yml" in result.output
+    assert "overrides.repos" in result.output
+
+
+def test_is_kas_lockfile_detects_the_yaml_form(tmp_path: Path) -> None:
+    from bakar.commands.changelog import _is_kas_lockfile
+
+    lock = tmp_path / "x.lock.yml"
+    lock.write_text(_kas_yaml_lock({"poky": _SHA_A}))
+    xml = tmp_path / "m.xml"
+    _write_manifest(xml, [("sources/poky", _SHA_A)])
+
+    assert _is_kas_lockfile(lock) is True
+    assert _is_kas_lockfile(xml) is False
+
+
+# ---------------------------------------------------------------------------
+# Git ref reader: lockfile names are listed from the tree at the ref
+# ---------------------------------------------------------------------------
+
+
+def _commit_files(repo: Path, files: dict[str, str]) -> None:
+    for name, content in files.items():
+        (repo / name).write_text(content)
+    subprocess.run(["git", "-C", str(repo), "add", *files], capture_output=True, check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "lock"], capture_output=True, check=True)
+
+
+def test_git_ref_reader_finds_a_lockfile_named_after_a_yaml(tmp_path: Path) -> None:
+    from bakar.commands.changelog import _read_pins_from_git_ref
+
+    _make_git_repo(tmp_path)
+    _commit_files(tmp_path, {"my-project.lock.yml": _kas_yaml_lock({"poky": _SHA_A})})
+
+    pins, is_manifest = _read_pins_from_git_ref("HEAD", tmp_path)
+
+    assert pins == {"poky": _SHA_A}
+    assert is_manifest is False
+
+
+def test_git_ref_reader_prefers_kas_lock_then_sorted_names(tmp_path: Path) -> None:
+    from bakar.commands.changelog import _read_pins_from_git_ref
+
+    _make_git_repo(tmp_path)
+    _commit_files(
+        tmp_path,
+        {
+            "b.lock.yml": _kas_yaml_lock({"poky": _SHA_B}),
+            "a.lock.yml": _kas_yaml_lock({"poky": _SHA_C}),
+            "kas.lock": json.dumps({"repos": {"poky": {"commit": _SHA_A}}}),
+        },
+    )
+    pins, _ = _read_pins_from_git_ref("HEAD", tmp_path)
+    assert pins == {"poky": _SHA_A}
+
+    subprocess.run(["git", "-C", str(tmp_path), "rm", "-q", "kas.lock"], capture_output=True, check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "drop"], capture_output=True, check=True)
+    pins, _ = _read_pins_from_git_ref("HEAD", tmp_path)
+    assert pins == {"poky": _SHA_C}
+
+
+def test_git_ref_reader_skips_an_unparsable_lockfile(tmp_path: Path) -> None:
+    from bakar.commands.changelog import _read_pins_from_git_ref
+
+    _make_git_repo(tmp_path)
+    _commit_files(
+        tmp_path,
+        {
+            "a.lock.yml": "overrides: [\n",
+            "b.lock.yml": _kas_yaml_lock({"poky": _SHA_B}),
+        },
+    )
+
+    pins, _ = _read_pins_from_git_ref("HEAD", tmp_path)
+
+    assert pins == {"poky": _SHA_B}

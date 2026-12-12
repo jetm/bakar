@@ -5,8 +5,8 @@ sections. Each positional argument is auto-detected as:
 
 - A ``.xml`` file path -> manifest XML (NXP/TI pin map via
   :func:`bakar.workspace.parse_manifest_pins`).
-- A JSON file containing a ``repos`` top-level key -> kas lockfile (BYO/bbsetup
-  pin map via :func:`bakar.pin_state.parse_kas_lockfile`).
+- A kas lockfile, the YAML or JSON file ``kas lock`` writes -> BYO/bbsetup pin
+  map via :func:`bakar.pin_state.parse_kas_lockfile`.
 - Anything else -> git ref (the ref's tree is read for a manifest XML or kas
   lockfile via ``git show <ref>:<path>``).
 
@@ -21,7 +21,6 @@ lookup is the last component. This mirrors the reconciliation in
 
 from __future__ import annotations
 
-import json
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -48,14 +47,14 @@ def _is_manifest_xml(path: Path) -> bool:
 
 
 def _is_kas_lockfile(path: Path) -> bool:
-    """Return True when *path* is a JSON file containing a top-level ``repos`` key."""
+    """Return True when *path* is a file whose content parses as a kas lockfile."""
     if not path.is_file():
         return False
     try:
-        raw = json.loads(path.read_text())
-        return isinstance(raw, dict) and "repos" in raw
-    except OSError, json.JSONDecodeError, ValueError:
+        pin_state.parse_kas_lockfile(path)
+    except ValueError:
         return False
+    return True
 
 
 # Pin-key normalization now lives in pin_state so drift and changelog share one
@@ -83,7 +82,10 @@ def _read_pins_from_file(path: Path) -> tuple[dict[str, str], bool]:
             raise typer.Exit(code=2) from None
 
     console.print(f"[red]Cannot determine pin format for:[/] {path}")
-    console.print("Expected a .xml manifest or a JSON file with a top-level 'repos' key.")
+    console.print(
+        "Expected a .xml manifest or a kas lockfile (the YAML or JSON file kas lock writes, "
+        "with a commit per repository under overrides.repos, or JSON with a top-level repos key)."
+    )
     raise typer.Exit(code=2)
 
 
@@ -95,8 +97,9 @@ def _read_pins_from_git_ref(ref: str, bsp_root: Path) -> tuple[dict[str, str], b
 
     Strategy:
     1. Try ``git show <ref>:.repo/manifests/<last-manifest-xml>`` for NXP/TI.
-    2. Try ``git show <ref>:kas.lock`` for BYO/bbsetup.
-    3. Try ``git ls-tree <ref> --name-only`` to find a ``.xml`` or ``kas.lock``.
+    2. For BYO/bbsetup, list the top-level names at the ref and read the kas
+       lockfiles (``kas.lock`` first, then ``<name>.lock.yml|yaml|json`` in
+       sorted order); the first that parses wins.
     """
     # For NXP/TI, .repo/manifests is its own git repo (not tracked by bsp_root).
     # Run git commands inside .repo/manifests to list and read manifest XMLs.
@@ -118,8 +121,25 @@ def _read_pins_from_git_ref(ref: str, bsp_root: Path) -> tuple[dict[str, str], b
         except OSError:
             pass
 
-    # BYO/bbsetup: kas.lock at the bsp_root
-    candidates.append((bsp_root, "kas.lock", False))
+    # BYO/bbsetup: the lockfile kas lock writes, or a legacy kas.lock, at the bsp_root.
+    try:
+        ws_ls = subprocess.run(
+            ["git", "-C", str(bsp_root), "ls-tree", "--name-only", ref, "--"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        ws_ls = None
+    if ws_ls is not None and ws_ls.returncode == 0:
+        names = {
+            n
+            for n in ws_ls.stdout.splitlines()
+            if n == pin_state.LEGACY_LOCKFILE_NAME or pin_state.is_kas_lockfile_name(n)
+        }
+        ordered = sorted(names, key=lambda n: (n != pin_state.LEGACY_LOCKFILE_NAME, n))
+        # "./" keeps the path relative to bsp_root when it is a repository subdirectory.
+        candidates.extend((bsp_root, f"./{n}", False) for n in ordered)
 
     for git_cwd, git_path, is_manifest in candidates:
         try:
@@ -147,20 +167,9 @@ def _read_pins_from_git_ref(ref: str, bsp_root: Path) -> tuple[dict[str, str], b
             if pins:
                 return pins, True
         else:
-            # kas lockfile JSON
             try:
-                raw = json.loads(content)
-                if isinstance(raw, dict) and "repos" in raw:
-                    pins_out: dict[str, str] = {}
-                    repos = raw["repos"]
-                    if isinstance(repos, dict):
-                        for name, entry in repos.items():
-                            if isinstance(entry, dict):
-                                commit = entry.get("commit")
-                                if isinstance(commit, str) and commit:
-                                    pins_out[name] = commit
-                    return pins_out, False
-            except json.JSONDecodeError, ValueError:
+                return pin_state.parse_kas_lockfile_text(content, name=git_path), False
+            except ValueError:
                 continue
 
     console.print(f"[red]Cannot read pins from git ref:[/] {ref!r}")
@@ -173,7 +182,7 @@ def _resolve_pins(arg: str, bsp_root: Path) -> tuple[dict[str, str], bool]:
 
     Dispatches on:
     - ``.xml`` extension -> manifest file
-    - JSON file with ``repos`` key -> kas lockfile
+    - kas lockfile (the YAML or JSON file ``kas lock`` writes) -> pin map
     - otherwise -> git ref
     """
     path = Path(arg)
@@ -221,11 +230,13 @@ def _git_log_oneline(checkout: Path, from_sha: str, to_sha: str, *, max_lines: i
 def changelog(
     from_state: Annotated[
         str,
-        typer.Argument(help="From-state: manifest XML path, kas lockfile path, or git ref."),
+        typer.Argument(
+            help="From-state: manifest XML path, kas lockfile path (YAML or JSON from kas lock), or git ref."
+        ),
     ],
     to_state: Annotated[
         str,
-        typer.Argument(help="To-state: manifest XML path, kas lockfile path, or git ref."),
+        typer.Argument(help="To-state: manifest XML path, kas lockfile path (YAML or JSON from kas lock), or git ref."),
     ],
     workspace: WorkspaceOption = None,
     manifest: Annotated[
@@ -242,7 +253,7 @@ def changelog(
     Each positional argument is auto-detected:
 
     - A ``.xml`` file -> manifest XML pin map (NXP/TI).
-    - A JSON file with a ``repos`` key -> kas lockfile pin map (BYO/bbsetup).
+    - A kas lockfile, the YAML or JSON file ``kas lock`` writes -> pin map (BYO/bbsetup).
     - Anything else -> a git ref (read manifest or lockfile content from that ref).
 
     Outputs Added (only in ``<to>``), Removed (only in ``<from>``), and
