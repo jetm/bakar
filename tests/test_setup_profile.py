@@ -1,7 +1,7 @@
 """Tests for the read-only host profiler in ``bakar.setup.profile``.
 
 Covers the distro->package-manager mapping (including unknown distros),
-docker-installed detection, and that :func:`HostProfile.detect` performs no
+os-release parsing, and that :func:`HostProfile.detect` performs no
 mutating operation - asserted by monkeypatching ``subprocess.run`` and
 proving it is never called during detection.
 """
