@@ -163,3 +163,13 @@ def test_byo_nonzero_return_propagates(runner: _CliRunner, tmp_path: Path, monke
     result = runner.invoke(app, ["lock", str(yaml_path), "--workspace", str(tmp_path)])
 
     assert result.exit_code != 0, result.output
+
+
+def test_lock_help_names_the_lockfile_kas_writes() -> None:
+    """The lock help names the ``<stem>.lock<suffix>`` file kas writes, not a fixed name."""
+    import typer.main
+
+    help_text = " ".join((typer.main.get_command(app).commands["lock"].help or "").split())  # ty: ignore[missing-attribute]
+
+    assert ".lock.yml" in help_text
+    assert "kas-project.lock.yml" not in help_text

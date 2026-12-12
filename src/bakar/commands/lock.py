@@ -52,7 +52,9 @@ def lock(
 
     NXP manifest workspaces wrap ``repo manifest -r`` to write a SHA-pinned
     manifest XML (to ``--output`` when given, else ``<bsp_root>/pinned-manifest.xml``).
-    BYO and bbsetup/TI workspaces wrap ``kas lock`` to produce a ``kas-project.lock.yml`` lockfile.
+    BYO and bbsetup/TI workspaces wrap ``kas lock``, which writes its lockfile next to the
+    kas YAML under that YAML's name with ``.lock`` before the suffix
+    (``my-project.yml`` gives ``my-project.lock.yml``).
     """
     family, bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
     ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)
