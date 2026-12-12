@@ -11,7 +11,7 @@ Interface contract for downstream action modules: an action owns the
 recommended target value(s) it applies as constants (never config reads);
 ``is_satisfied(profile)`` compares the live value carried on the
 :class:`HostProfile` against that recommended target; an action that needs a
-resolved-config value (e.g. the container image) receives it as a constructor
+resolved-config value (e.g. a buildtools install path) receives it as a constructor
 argument from the plan builder, never by calling ``resolve()`` itself.
 """
 
