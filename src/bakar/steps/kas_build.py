@@ -371,7 +371,7 @@ def _write_reuse_overlay(
             extra_files=[cfg.bsp_root / rel for rel in overlay_rels],
             wrap_parent=cfg.bsp_root,
         )
-        states = repo_reuse.classify(merged.get("repos") or {}, cfg.workspace, pair_core_with_bitbake=cfg.host_mode)
+        states = repo_reuse.classify(merged.get("repos") or {}, cfg.workspace, pair_core_with_bitbake=True)
     except ReleaseRoutingError as exc:
         raise RuntimeError(str(exc)) from exc
 
@@ -450,7 +450,7 @@ def _classify_layer(
         raise RuntimeError(str(exc)) from exc
     repos = {name: entry for name, entry in (merged.get("repos") or {}).items() if name != "meta-avocado"}
     repos["meta-avocado"] = {**layer.dependency, "path": "meta-avocado"}
-    states = repo_reuse.classify(repos, cfg.workspace, pair_core_with_bitbake=cfg.host_mode)
+    states = repo_reuse.classify(repos, cfg.workspace, pair_core_with_bitbake=True)
     dependency_path = cfg.workspace / "meta-avocado"
     for st in states:
         if st.name == "meta-avocado" and st.state == "side" and st.side_path is not None:
@@ -553,7 +553,7 @@ def _strip_branch_from_dump(dump_path: Path) -> None:
     """Remove ``branch:`` from repos that have a pinned ``commit:``.
 
     When both are present, kas validates that ``origin/<branch>`` contains
-    the commit after a remote fetch inside the container. If the remote was
+    the commit after a remote fetch. If the remote was
     rebased the hash is no longer reachable from the branch, failing the
     build even though the commit is locally present. Keeping only ``commit:``
     avoids that validation without changing the checkout target.
@@ -587,7 +587,7 @@ def _run_kas_dump(
     so ``path: meta-avocado`` and sibling repos resolve against ``sources/``.
 
     The dump output is a self-contained YAML: no ``header.includes``, all
-    repos pinned by commit, overlay content merged in. The container never
+    repos pinned by commit, overlay content merged in. The build never
     needs to do include resolution or access overlay files directly.
 
     For a meta-avocado checkout outside the workspace, the caller passes the
@@ -1041,7 +1041,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
 
     ``overlay_source`` is the absolute path to the static
     overlay; this function copies it into ``<bsp_root>/.bakar/overlays/``
-    so it is reachable from inside the container.
+    so it is reachable from the build workspace.
 
     ``extra_overlays`` are additional kas YAML overlays to layer on top
     (colon-syntax: ``bakar build main.yml:extra.yml``). Each is materialized
@@ -1172,9 +1172,9 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
     cmd = build_scope.wrap_build_command(cmd, cfg, log, unit_suffix="build")
 
     log.info(f"exec: {' '.join(cmd)}")
-    # Baselines are scoped per (workspace, machine, mode): a different
+    # Baselines are scoped per (workspace, machine): a different
     # project's builds must not train the stuck-task thresholds this one reads.
-    timings_path = task_timings.timings_path_for(cfg.bsp_root, cfg.machine, host_mode=cfg.host_mode)
+    timings_path = task_timings.timings_path_for(cfg.bsp_root, cfg.machine)
     # ``ui`` is created before the try so the finally block can always read
     # its warn/error counts even if _run_pty_with_ui raises before returning.
     ui = BuildUIState(
@@ -1356,7 +1356,7 @@ def run_shell_live(ctx: KasBuildContext, command: str) -> int:
     ``listtasks``). Runs ``kas`` on the host; returns the child's exit code.
     """
     cfg, log, kas_yaml, overlay_source = ctx.cfg, ctx.log, ctx.kas_yaml, ctx.overlay_source
-    log.step_start("kas_shell_live", command=command, host_mode=cfg.host_mode)
+    log.step_start("kas_shell_live", command=command)
 
     refusal = cache_mount_refusal(cfg)
     if refusal is not None:
@@ -1385,7 +1385,7 @@ def run_shell_live(ctx: KasBuildContext, command: str) -> int:
 
     ui = BuildUIState(
         start_monotonic=log.start_monotonic,
-        timings_path=task_timings.timings_path_for(cfg.bsp_root, cfg.machine, host_mode=cfg.host_mode),
+        timings_path=task_timings.timings_path_for(cfg.bsp_root, cfg.machine),
         show_baseline_drift=cfg.show_baseline_drift,
     )
     stop_event = threading.Event()
@@ -1604,14 +1604,14 @@ def _provision_buildtools(cfg: BuildConfig, passthrough: dict[str, str]) -> None
                 passthrough["SSL_CERT_FILE"] = str(ca_bundle)
 
 
-def _apply_host_mode_env(
+def _apply_host_env(
     cfg: BuildConfig,
     python_executable: Path | None,
     passthrough: dict[str, str],
     *,
     provision_buildtools: bool = True,
 ) -> None:
-    """Inject host-mode Python interpreter settings into the env dict (mutates in place).
+    """Inject host Python interpreter settings into the env dict (mutates in place).
 
     ``provision_buildtools`` gates the buildtools-extended staging side effect
     (and its loud failure when absent) so dry-run/script-gen env rendering never
@@ -1731,7 +1731,7 @@ def _build_env(
             passthrough["BAKAR_DL_MIRROR_URL"] = cfg.dl_mirror_url
     # Ready downloads directories read in place. The name is not in the prefix
     # tuple above, so a caller's value never survives.
-    ready = hub_mount.ready_dirs(cfg.dl_mirror_paths, host_mode=True)
+    ready = hub_mount.ready_dirs(cfg.dl_mirror_paths)
     if ready:
         passthrough["BAKAR_DL_MIRROR_PATHS"] = " ".join(str(p) for p in ready)
     # sccache-dist scheduler: exported only when distributed-compile is enabled,
@@ -1760,8 +1760,8 @@ def _build_env(
     # is None, derive it from every perf input bakar can observe (local cpus,
     # host RAM, the active launcher, and the live cluster cpu count under
     # sccache-dist) via the shared _derive_parallelism_plan helper - the same
-    # path materialize_overlay uses for the container literal, so host and
-    # container modes derive identically. ``ensure_hashserv`` doubles as the
+    # path materialize_overlay uses for its literal, so both
+    # derive identically. ``ensure_hashserv`` doubles as the
     # cluster-probe side-effect guard so dry-run/script-gen never reach the
     # network. parallel_make sizes compile -j to the cluster; bb_number_threads
     # sizes recipe concurrency to local RAM.
@@ -1832,7 +1832,7 @@ def _build_env(
     if cfg.is_meta_avocado:
         passthrough["KAS_BUILD_DIR"] = str(cfg.bsp_root / "build")
 
-    _apply_host_mode_env(cfg, python_executable, passthrough, provision_buildtools=ensure_hashserv)
+    _apply_host_env(cfg, python_executable, passthrough, provision_buildtools=ensure_hashserv)
     # When the caller supplies an event-log path, point
     # bitbake at it via BB_DEFAULT_EVENTLOG (cooker.py honors this var literally
     # via setupEventLog, no datetime substitution). Omit the key when None so
@@ -1850,7 +1850,7 @@ def _find_oe_eventlog(cfg: BuildConfig, log: RunLogger) -> Path | None:
         BB_DEFAULT_EVENTLOG ?= "${LOG_DIR}/eventlog/${DATETIME}.json"
     The tuning overlays declare ``BB_DEFAULT_EVENTLOG: null`` in their kas
     ``env:`` section, which makes kas whitelist the var in
-    BB_ENV_PASSTHROUGH_ADDITIONS so the ``docker -e`` injection reaches
+    BB_ENV_PASSTHROUGH_ADDITIONS so the environment injection reaches
     bitbake's data store and the log lands at the run-dir path the live
     tailer follows. When that chain is broken (a build without the bakar
     overlay, or an older generated YAML), bitbake falls back to the ?=
@@ -2049,7 +2049,7 @@ def run_shell(
     session must not hold a marker for its unbounded lifetime.
     """
     cfg, log, kas_yaml, overlay_source = ctx.cfg, ctx.log, ctx.kas_yaml, ctx.overlay_source
-    log.step_start("kas_shell", command=command, host_mode=cfg.host_mode)
+    log.step_start("kas_shell", command=command)
     try:
         if take_lock_marker:
             cache_refusal = cache_mount_refusal(cfg)
@@ -2153,7 +2153,7 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
         return 1
 
     if emit:
-        log.step_start(step, command=command, stdout_path=str(stdout_path), host_mode=cfg.host_mode)
+        log.step_start(step, command=command, stdout_path=str(stdout_path))
 
     refusal = cache_mount_refusal(cfg)
     if refusal is not None:
@@ -2295,7 +2295,7 @@ def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
     cfg, log, kas_yaml, overlay_source = ctx.cfg, ctx.log, ctx.kas_yaml, ctx.overlay_source
     subcommand, extra_args, step = invocation.subcommand, invocation.extra_args, invocation.step
     capture_to, timeout = invocation.capture_to, invocation.timeout
-    log.step_start(step, subcommand=subcommand, host_mode=cfg.host_mode)
+    log.step_start(step, subcommand=subcommand)
     kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
     exe = "kas"
     cmd = [exe, subcommand, kas_arg, *extra_args]

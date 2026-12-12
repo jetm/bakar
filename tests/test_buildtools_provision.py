@@ -33,9 +33,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 
-def _make_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfig:
+def _make_cfg(workspace: Path) -> BuildConfig:
     """Minimal BuildConfig mirroring tests.test_run_build_host._make_cfg."""
-    return make_build_config(workspace=workspace, host_mode=host_mode)
+    return make_build_config(workspace=workspace)
 
 
 @pytest.fixture(autouse=True)
@@ -153,7 +153,7 @@ def test_detect_absent_when_neither_env_nor_config_set() -> None:
 
 def test_provision_missing_toolchain_fails_loudly(tmp_path: Path) -> None:
     """Host build + absent toolchain -> raise naming it, never fall back to system gcc."""
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
 
     with pytest.raises(kas_build.BuildtoolsMissingError) as exc:
@@ -175,7 +175,7 @@ def test_provision_already_sourced_does_not_raise(tmp_path: Path, monkeypatch: p
     gcc.write_text("#!/bin/sh\n")
     monkeypatch.setenv("OECORE_NATIVE_SYSROOT", str(sysroot))
 
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
     # Already sourced -> no env script to re-source, no raise.
     kas_build._provision_buildtools(cfg, passthrough)
@@ -196,7 +196,7 @@ def test_provision_sources_env_script(tmp_path: Path, monkeypatch: pytest.Monkey
     )
     monkeypatch.setenv(diagnostics.BUILDTOOLS_DIR_ENV, str(tmp_path))
 
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
     kas_build._provision_buildtools(cfg, passthrough)
 
@@ -207,12 +207,12 @@ def test_provision_sources_env_script(tmp_path: Path, monkeypatch: pytest.Monkey
     assert passthrough["CC"] == "gcc -pinned"
 
 
-def test_apply_host_mode_env_provisions_before_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """_apply_host_mode_env runs provisioning; absent toolchain -> loud failure."""
-    cfg = _make_cfg(tmp_path, host_mode=True)
+def test_apply_host_env_provisions_before_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """_apply_host_env runs provisioning; absent toolchain -> loud failure."""
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
     with pytest.raises(kas_build.BuildtoolsMissingError):
-        kas_build._apply_host_mode_env(cfg, None, passthrough)
+        kas_build._apply_host_env(cfg, None, passthrough)
 
 
 # ---------------------------------------------------------------------------
@@ -243,7 +243,7 @@ def test_provision_sets_bb_python3_to_sdk_python(tmp_path: Path, monkeypatch: py
     """env-script path: BB_PYTHON3 points at the SDK's python3 under the sysroot."""
     sysroot = _sdk_env_script(tmp_path)
     monkeypatch.setenv(diagnostics.BUILDTOOLS_DIR_ENV, str(tmp_path))
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
     kas_build._provision_buildtools(cfg, passthrough)
     assert passthrough["BB_PYTHON3"] == str(sysroot / "usr" / "bin" / "python3")
@@ -256,43 +256,43 @@ def test_provision_sets_bb_python3_already_sourced(tmp_path: Path, monkeypatch: 
     gcc.parent.mkdir(parents=True)
     gcc.write_text("#!/bin/sh\n")
     monkeypatch.setenv("OECORE_NATIVE_SYSROOT", str(sysroot))
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
     kas_build._provision_buildtools(cfg, passthrough)
     assert passthrough["BB_PYTHON3"] == str(sysroot / "usr" / "bin" / "python3")
 
 
-def test_apply_host_mode_uses_sdk_python_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_apply_host_uses_sdk_python_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Default host build runs under the SDK python, not bakar's interpreter."""
     sysroot = _sdk_env_script(tmp_path)
     monkeypatch.setenv(diagnostics.BUILDTOOLS_DIR_ENV, str(tmp_path))
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     cfg.bitbake_bin_path.mkdir(parents=True)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    kas_build._apply_host_mode_env(cfg, None, passthrough)
+    kas_build._apply_host_env(cfg, None, passthrough)
     assert passthrough["BB_PYTHON3"] == str(sysroot / "usr" / "bin" / "python3")
     assert passthrough["BB_PYTHON3"] != sys.executable
 
 
-def test_apply_host_mode_explicit_python_overrides_sdk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_apply_host_explicit_python_overrides_sdk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit python_executable (stress-parse) still wins over the SDK python."""
     _sdk_env_script(tmp_path)
     monkeypatch.setenv(diagnostics.BUILDTOOLS_DIR_ENV, str(tmp_path))
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     cfg.bitbake_bin_path.mkdir(parents=True)
     custom = tmp_path / "custom" / "python3"
     custom.parent.mkdir(parents=True)
     custom.write_text("#!/bin/sh\n")
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    kas_build._apply_host_mode_env(cfg, custom, passthrough)
+    kas_build._apply_host_env(cfg, custom, passthrough)
     assert passthrough["BB_PYTHON3"] == str(custom.resolve())
 
 
-def test_apply_host_mode_dry_run_falls_back_to_sys_executable(tmp_path: Path) -> None:
+def test_apply_host_dry_run_falls_back_to_sys_executable(tmp_path: Path) -> None:
     """Dry-run/script-gen (no provisioning) falls back to bakar's interpreter."""
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    kas_build._apply_host_mode_env(cfg, None, passthrough, provision_buildtools=False)
+    kas_build._apply_host_env(cfg, None, passthrough, provision_buildtools=False)
     assert passthrough["BB_PYTHON3"] == sys.executable
 
 
@@ -444,7 +444,7 @@ def test_provision_resolves_release_scoped_install(tmp_path: Path, monkeypatch: 
         lambda: UserConfig(buildtools_dirs={release_key: str(install_dir)}),
     )
 
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
     kas_build._provision_buildtools(cfg, passthrough)
 
@@ -477,7 +477,7 @@ def test_provision_points_ssl_cert_file_at_the_sdk_bundle(tmp_path: Path, monkey
     sysroot = _sdk_env_script(tmp_path)
     bundle = _with_ca_bundle(sysroot)
     monkeypatch.setenv(diagnostics.BUILDTOOLS_DIR_ENV, str(tmp_path))
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
 
     kas_build._provision_buildtools(cfg, passthrough)
@@ -493,7 +493,7 @@ def test_provision_points_ssl_cert_file_already_sourced(tmp_path: Path, monkeypa
     gcc.write_text("#!/bin/sh\n")
     bundle = _with_ca_bundle(sysroot)
     monkeypatch.setenv("OECORE_NATIVE_SYSROOT", str(sysroot))
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
 
     kas_build._provision_buildtools(cfg, passthrough)
@@ -508,7 +508,7 @@ def test_provision_leaves_ssl_cert_file_unset_when_no_bundle(tmp_path: Path, mon
     """
     _sdk_env_script(tmp_path)
     monkeypatch.setenv(diagnostics.BUILDTOOLS_DIR_ENV, str(tmp_path))
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
 
     kas_build._provision_buildtools(cfg, passthrough)
@@ -523,7 +523,7 @@ def test_provision_does_not_override_an_explicit_ssl_cert_file(tmp_path: Path, m
     sysroot = _sdk_env_script(tmp_path)
     _with_ca_bundle(sysroot)
     monkeypatch.setenv(diagnostics.BUILDTOOLS_DIR_ENV, str(tmp_path))
-    cfg = _make_cfg(tmp_path, host_mode=True)
+    cfg = _make_cfg(tmp_path)
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin", "SSL_CERT_FILE": "/etc/corp/ca.pem"}
 
     kas_build._provision_buildtools(cfg, passthrough)

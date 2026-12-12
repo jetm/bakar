@@ -7,7 +7,7 @@ PATH (the bitbake-launch environment). Two consequences under test:
 * :attr:`bakar.config.BuildConfig.bitbake_bin_path` derives the bundled
   bitbake ``bin`` directory per BSP family - it MUST be on the launch PATH or
   the kas->bitbake launch fails.
-* :func:`bakar.steps.kas_build._apply_host_mode_env` prepends that directory
+* :func:`bakar.steps.kas_build._apply_host_env` prepends that directory
   ahead of the buildtools toolbin and the inherited PATH so the pinned
   buildtools gcc wins over the rolling ``/usr/bin/gcc`` while the launch can
   still find bitbake. By default it does not prepend bakar's venv: BB_PYTHON3
@@ -37,20 +37,17 @@ def _make_cfg(
     workspace: Path,
     *,
     bsp_family: str = "nxp",
-    host_mode: bool = False,
     kas_yaml_override: Path | None = None,
 ) -> BuildConfig:
     return make_build_config(
         workspace=workspace,
         bsp_family=bsp_family,
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
-        host_mode=host_mode,
         kas_yaml_override=kas_yaml_override,
     )
 
 
-def _meta_avocado_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfig:
+def _meta_avocado_cfg(workspace: Path) -> BuildConfig:
     """A generic cfg whose YAML lives inside a meta-avocado tree."""
     kas_dir = workspace / "sources" / "meta-avocado" / "kas" / "machine"
     kas_dir.mkdir(parents=True, exist_ok=True)
@@ -59,7 +56,6 @@ def _meta_avocado_cfg(workspace: Path, *, host_mode: bool = False) -> BuildConfi
     return _make_cfg(
         workspace,
         bsp_family="generic",
-        host_mode=host_mode,
         kas_yaml_override=kas_yaml,
     )
 
@@ -85,7 +81,7 @@ def test_bitbake_bin_path_ti_is_sources_bitbake_bin(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# _apply_host_mode_env - launch PATH composition
+# _apply_host_env - launch PATH composition
 # ---------------------------------------------------------------------------
 
 
@@ -108,15 +104,15 @@ def _install_fake_toolchain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     return toolbin
 
 
-def test_host_mode_path_orders_bitbake_then_buildtools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_host_path_orders_bitbake_then_buildtools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Default host build: bitbake bin first, then the buildtools toolbin ahead of
     /usr/bin, and BB_PYTHON3 is the SDK python (bakar's venv is not prepended)."""
     toolbin = _install_fake_toolchain(tmp_path, monkeypatch)
-    cfg = _meta_avocado_cfg(tmp_path, host_mode=True)
+    cfg = _meta_avocado_cfg(tmp_path)
     cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
 
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    kas_build._apply_host_mode_env(cfg, None, passthrough)
+    kas_build._apply_host_env(cfg, None, passthrough)
 
     parts = passthrough["PATH"].split(":")
     bb_bin = str(cfg.bitbake_bin_path)
@@ -129,24 +125,24 @@ def test_host_mode_path_orders_bitbake_then_buildtools(tmp_path: Path, monkeypat
     assert passthrough["BB_PYTHON3"] == str(toolbin / "python3")
 
 
-def test_host_mode_missing_bitbake_bin_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_host_missing_bitbake_bin_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A wrong derivation (no bin dir on disk) must fail loud, not produce a broken launch."""
     _install_fake_toolchain(tmp_path, monkeypatch)
-    cfg = _meta_avocado_cfg(tmp_path, host_mode=True)
+    cfg = _meta_avocado_cfg(tmp_path)
     # Deliberately do NOT create cfg.bitbake_bin_path.
 
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
     with pytest.raises(kas_build.BitbakeBinMissingError):
-        kas_build._apply_host_mode_env(cfg, None, passthrough)
+        kas_build._apply_host_env(cfg, None, passthrough)
 
 
-def test_host_mode_no_existence_check_when_provision_disabled(tmp_path: Path) -> None:
+def test_host_no_existence_check_when_provision_disabled(tmp_path: Path) -> None:
     """Script-gen/dry-run rendering (provision_buildtools=False) must not raise on a
     missing bitbake bin or a missing toolchain."""
-    cfg = _meta_avocado_cfg(tmp_path, host_mode=True)
+    cfg = _meta_avocado_cfg(tmp_path)
     # No bitbake_bin_path on disk, no toolchain installed.
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    kas_build._apply_host_mode_env(cfg, None, passthrough, provision_buildtools=False)
+    kas_build._apply_host_env(cfg, None, passthrough, provision_buildtools=False)
     # bitbake bin is still prepended (only the existence check is gated); no raise.
     parts = passthrough["PATH"].split(":")
     assert str(cfg.bitbake_bin_path) in parts
