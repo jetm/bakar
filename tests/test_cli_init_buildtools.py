@@ -13,7 +13,7 @@ import pytest
 import questionary
 
 from bakar import buildtools
-from bakar.commands import _init_checklist, _init_requirements
+from bakar.commands import _init_checklist
 from bakar.commands import init as init_module
 from bakar.commands import sync as sync_module
 from bakar.setup import plan as setup_plan
@@ -50,7 +50,6 @@ def _setup(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     *,
-    host_mode: bool,
     sync_answer: bool,
     toolchain: bool = False,
 ) -> SimpleNamespace:
@@ -68,9 +67,6 @@ def _setup(
     monkeypatch.setattr(questionary, "path", lambda *_a, **_k: _Q(str(ws)))
     monkeypatch.setattr(init_module.sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(_init_checklist, "run_feature_step", lambda _ws: None)
-    monkeypatch.setattr(
-        _init_requirements, "proposed_config", lambda *_a, **_k: (SimpleNamespace(host_mode=host_mode), [])
-    )
     monkeypatch.setattr(sync_module, "sync", lambda *, workspace: rec.synced.append(workspace))
     monkeypatch.setattr(HostProfile, "detect", classmethod(lambda cls: object()))
     monkeypatch.setattr(
@@ -91,8 +87,8 @@ def _setup(
     return rec
 
 
-def test_accepted_sync_host_mode_applies_only_host_preflight(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rec = _setup(monkeypatch, tmp_path, host_mode=True, sync_answer=True)
+def test_accepted_sync_applies_only_host_preflight(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rec = _setup(monkeypatch, tmp_path, sync_answer=True)
     init_module._init_interactive(False, None)
     assert rec.synced
     assert rec.applied == [["host-preflight", "host-preflight"]]
@@ -102,16 +98,14 @@ def test_accepted_sync_host_mode_applies_only_host_preflight(monkeypatch: pytest
 
 
 def test_declined_buildtools_confirmation_applies_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rec = _setup(monkeypatch, tmp_path, host_mode=True, sync_answer=True)
+    rec = _setup(monkeypatch, tmp_path, sync_answer=True)
     monkeypatch.setattr(questionary, "confirm", lambda m, **_k: _Q(m == SYNC))
     init_module._init_interactive(False, None)
     assert rec.applied == []
 
 
-def test_declined_sync_host_mode_without_toolchain_prints_setup_line(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    rec = _setup(monkeypatch, tmp_path, host_mode=True, sync_answer=False)
+def test_declined_sync_without_toolchain_prints_setup_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rec = _setup(monkeypatch, tmp_path, sync_answer=False)
     init_module._init_interactive(False, None)
     out = " ".join(" ".join(rec.out).split())
     assert "bakar sync --workspace" in out
@@ -120,9 +114,7 @@ def test_declined_sync_host_mode_without_toolchain_prints_setup_line(
     assert rec.applied == []
 
 
-def test_declined_sync_host_mode_with_toolchain_prints_no_setup_line(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    rec = _setup(monkeypatch, tmp_path, host_mode=True, sync_answer=False, toolchain=True)
+def test_declined_sync_with_toolchain_prints_no_setup_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rec = _setup(monkeypatch, tmp_path, sync_answer=False, toolchain=True)
     init_module._init_interactive(False, None)
     assert "bakar setup" not in " ".join(rec.out)

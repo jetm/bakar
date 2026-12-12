@@ -188,18 +188,11 @@ def _init_interactive_steps(no_sync: bool, workspace: Path | None) -> None:
     _hint_buildtools(path)
 
 
-def _workspace_host_mode(path: Path) -> bool:
-    from bakar.commands._init_requirements import proposed_config
-
-    cfg, _ = proposed_config(path, {}, ())
-    return bool(cfg.host_mode)
-
-
 def _hint_buildtools(path: Path) -> None:
-    """Point at ``bakar setup`` when a host-mode workspace has no buildtools yet."""
+    """Point at ``bakar setup`` when the host has no buildtools yet."""
     from bakar import buildtools
 
-    if _workspace_host_mode(path) and not buildtools.detect_buildtools().present:
+    if not buildtools.detect_buildtools().present:
         console.print(
             "To install the buildtools toolchain, run [bold]bakar setup[/] from the workspace after `bakar sync`."
         )
@@ -211,9 +204,6 @@ def _install_buildtools_after_sync(path: Path) -> None:
     Only the ``host-preflight`` actions are kept: the rest of the host plan was
     already reviewed and applied by the feature step.
     """
-    if not _workspace_host_mode(path):
-        return
-
     from bakar.commands import _app as _state
     from bakar.setup import plan as setup_plan
     from bakar.setup import runner
