@@ -10,7 +10,6 @@ Every kas and git call is mocked.
 from __future__ import annotations
 
 import subprocess
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -39,7 +38,6 @@ def _cfg(workspace: Path, kas_yaml: Path) -> BuildConfig:
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=kas_yaml,
     )
     cfg.bsp_root.mkdir(parents=True, exist_ok=True)
@@ -149,13 +147,13 @@ def test_reuse_policy_merges_reuse_overlay_last(
     assert read.call_args.kwargs["extra_files"] == [cfg.bsp_root / ".bakar" / "overlays" / overlay.name]
     # Beside the build's own wrapper, so the overlays' includes resolve alike.
     assert read.call_args.kwargs["wrap_parent"] == cfg.bsp_root
-    classify.assert_called_once_with(merged["repos"], cfg.workspace, pair_core_with_bitbake=cfg.host_mode)
+    classify.assert_called_once_with(merged["repos"], cfg.workspace, pair_core_with_bitbake=True)
     argv = run.call_args.args[0]
     assert argv[:2] == ["kas", "dump"]
     assert "--skip" not in argv
     assert argv[-1].split(":")[-1] == "avocado-reuse.yml"
     overlay_data = yaml.safe_load((cfg.bsp_root / "avocado-reuse.yml").read_text(encoding="utf-8"))
-    # Workspace-relative, so kas-container finds them under /work as well.
+    # Workspace-relative, so kas finds them under the workspace as well.
     assert overlay_data["repos"]["poky"] == {"path": "poky", "url": None}
     assert overlay_data["repos"]["meta-foo"] == {"path": f".bakar/pins/meta-foo/{PIN[:12]}"}
     assert overlay_data["repos"]["meta-bar"] == {"path": "bar-side", "url": None}
@@ -636,10 +634,9 @@ def _build_pair(cfg: BuildConfig, kas_yaml: Path, overlay: Path) -> None:
         _build_kas_arg(cfg, kas_yaml, overlay)
 
 
-def test_host_mode_core_side_pairs_and_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_core_side_pairs_and_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BAKAR_REPO_POLICY", "reuse")
     cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
-    cfg = replace(cfg, host_mode=True)
     (tmp_path / "bitbake").mkdir()
 
     _build_pair(cfg, kas_yaml, overlay)
@@ -660,7 +657,6 @@ def test_host_mode_core_side_pairs_and_links(tmp_path: Path, monkeypatch: pytest
 def test_link_os_error_is_a_one_line_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: OSError) -> None:
     monkeypatch.setenv("BAKAR_REPO_POLICY", "reuse")
     cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
-    cfg = replace(cfg, host_mode=True)
     (tmp_path / "bitbake").mkdir()
     link = tmp_path / ".bakar" / "pins" / "openembedded-core" / "bitbake"
     error.filename = str(link)
@@ -747,7 +743,6 @@ def test_refusal_with_only_bundled_tuning_overlays_still_suggests_sync(
 def test_foreign_link_refuses_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BAKAR_REPO_POLICY", "reuse")
     cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
-    cfg = replace(cfg, host_mode=True)
     (tmp_path / "bitbake").mkdir()
     foreign = tmp_path / "elsewhere"
     foreign.mkdir()

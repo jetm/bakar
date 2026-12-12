@@ -60,7 +60,6 @@ def _make_tuning_cfg(
         manifest="imx-6.6.52-2.2.2.xml",
         repo_url="https://example.invalid/repo.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
         pressure_max_cpu=pressure_max_cpu,
         pressure_max_io=pressure_max_io,
         pressure_max_memory=pressure_max_memory,
@@ -170,7 +169,6 @@ def _hashequiv_cfg(
         manifest="imx-6.6.52-2.2.2.xml",
         repo_url="https://example.invalid/repo.git",
         repo_branch="imx-6.6.52-2.2.2",
-        kas_container_image="jetm/kas-build-env:5.2-f40",
         use_hashequiv=use_hashequiv,
         ccache=True,
     )
@@ -188,8 +186,8 @@ def test_build_env_omits_bb_hashserve_when_use_hashequiv_false(tmp_path: Path, m
     assert "BB_HASHSERVE" not in env
 
 
-def test_build_env_host_mode_keeps_localhost_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Host mode: ensure_running's localhost URL is set verbatim."""
+def test_build_env_keeps_localhost_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ensure_running's localhost URL is set verbatim."""
     monkeypatch.delenv("BB_HASHSERVE", raising=False)
     monkeypatch.setattr(
         "bakar.steps.kas_build.hashserv.ensure_running",
@@ -299,7 +297,7 @@ def test_build_env_empty_string_prserv_host_is_central_not_unconfigured(
 
 
 def test_build_env_forwards_sdkmachine_when_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A host SDKMACHINE is forwarded into the kas-container env so SDK-target
+    """A host SDKMACHINE is forwarded into the kas env so SDK-target
     builds (`bakar build --target avocado-complete`) pick the SDK arch."""
     monkeypatch.setenv("SDKMACHINE", "x86_64")
     env = _build_env(_make_cfg(tmp_path))
@@ -307,14 +305,14 @@ def test_build_env_forwards_sdkmachine_when_set(tmp_path: Path, monkeypatch: pyt
 
 
 def test_build_env_omits_sdkmachine_when_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """SDKMACHINE absent from the host env is not synthesized into the container env."""
+    """SDKMACHINE absent from the host env is not synthesized into the kas env."""
     monkeypatch.delenv("SDKMACHINE", raising=False)
     env = _build_env(_make_cfg(tmp_path))
     assert "SDKMACHINE" not in env
 
 
-def test_host_mode_omits_kas_container_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """In host mode, KAS_CONTAINER_IMAGE is not injected (kas runs directly, no container)."""
+def test_omits_kas_image_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KAS_CONTAINER_IMAGE is not injected (kas runs directly)."""
     monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
     cfg = _make_cfg(tmp_path)
 

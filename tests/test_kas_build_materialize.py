@@ -29,7 +29,6 @@ def _cfg(
     kas_yaml: Path | None = None,
     mold: bool = False,
     mold_mode: str = "list",
-    host_mode: bool = True,
 ) -> BuildConfig:
     return BuildConfig(
         workspace=root,
@@ -40,9 +39,7 @@ def _cfg(
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         kas_yaml_override=kas_yaml if kas_yaml is not None else root / "my.yml",
-        host_mode=host_mode,
         mold=mold,
         # Parametrized str passed where a Literal is declared.
         mold_mode=mold_mode,  # ty: ignore[invalid-argument-type]
@@ -109,8 +106,8 @@ def test_build_kas_arg_gates_mold_layer_on_cfg_mold(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_inject_literal_mold_host_path(tmp_path: Path) -> None:
-    """In host mode the exported literal is the absolute host path under KAS_WORK_DIR."""
-    cfg = _cfg(tmp_path, mold=True, host_mode=True)
+    """The exported literal is the absolute host path under KAS_WORK_DIR."""
+    cfg = _cfg(tmp_path, mold=True)
     text = 'local_conf_header:\n  zz-bakar-60-mold: |\n    INHERIT += "mold"\n'
 
     injected = _inject_literal_mold(cfg, text)
