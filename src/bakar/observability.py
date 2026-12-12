@@ -6,7 +6,7 @@ containing:
     events.jsonl    one JSON object per step_start/step_ok/step_fail/step_skip (machine-readable)
     console.log     the same content in human-readable lines
     env.txt         snapshot of BAKAR_*, KAS_*, NPROC, DL_DIR, SSTATE_DIR at start
-    kas.log         stdout+stderr from kas-container build
+    kas.log         stdout+stderr from the kas build
 
 This layout lets `bakar triage` post-mortem a failure without re-running
 the build: it grep's events.jsonl for the failing step and surfaces the
@@ -113,9 +113,9 @@ class RunLogger:
     # The timestamp alone has 1-second resolution and no per-process component,
     # so two builds starting in the same wall-clock second on one host (two pool
     # slots, a fan-out preset) would generate the identical run_id - and since
-    # this value also becomes the container label every escalation path
-    # resolves containers by, a collision lets one build's timeout stop a
-    # DIFFERENT build's live container. The pid suffix is unique per host for
+    # this value also becomes the label every escalation path resolves a
+    # build's processes by, a collision lets one build's timeout stop a
+    # DIFFERENT live build. The pid suffix is unique per host for
     # the lifetime of both processes, which is exactly the window a collision
     # would need. Consumers that parse the leading timestamp back out (there is
     # no reader of the suffix) must slice the first 15 chars rather than

@@ -18,9 +18,8 @@ header:
 
 repos:
   # bakar materializes this layer next to the overlay under .bakar/; the relative
-  # path resolves against KAS_WORK_DIR (= bsp_root) in container mode and the
-  # build CWD (= bsp_root) in host mode, same pattern as meta-bakar-sccache and
-  # meta-bakar-host. No url/commit: kas treats it as an unmanaged local layer.
+  # path resolves against the build CWD (= bsp_root), same pattern as
+  # meta-bakar-sccache and meta-bakar-host. No url/commit: kas treats it as an unmanaged local layer.
   meta-bakar-cache-classify:
     path: .bakar/meta-bakar-cache-classify
     layers:
