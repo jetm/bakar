@@ -28,7 +28,6 @@ def _cfg(
     *,
     dl_mirror_paths: str | None = "/mnt/a /mnt/b",
     dl_mirror_url: str | None = None,
-    host_mode: bool = True,
 ) -> BuildConfig:
     return BuildConfig(
         workspace=tmp_path,
@@ -39,10 +38,8 @@ def _cfg(
         manifest="x.xml",
         repo_url="https://example.com",
         repo_branch="main",
-        kas_container_image="img:latest",
         dl_mirror_paths=dl_mirror_paths,
         dl_mirror_url=dl_mirror_url,
-        host_mode=host_mode,
     )
 
 

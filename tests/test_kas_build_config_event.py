@@ -24,7 +24,6 @@ def _cfg(tmp_path: Path, **over: Any) -> Any:
     base: dict[str, Any] = {
         "bsp_family": "nxp",
         "machine": "imx93-var-som",
-        "host_mode": True,
         "kas_work_dir": tmp_path / "work",
     }
     base.update(over)
@@ -32,7 +31,7 @@ def _cfg(tmp_path: Path, **over: Any) -> Any:
 
 
 @pytest.mark.unit
-def test_host_mode_records_machine_mode_and_null_mount(tmp_path: Path) -> None:
+def test_host_records_machine_mode_and_null_mount(tmp_path: Path) -> None:
     with RunLogger(tmp_path / "runs") as log:
         _record_build_config(_cfg(tmp_path), log)
         run_dir = log.run_dir

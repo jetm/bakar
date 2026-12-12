@@ -93,7 +93,6 @@ def _make_nxp_cfg(workspace: Path) -> BuildConfig:
         manifest="imx-6.6.52-2.2.2.xml",
         repo_url="https://example.invalid/repo.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
     )
     cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
     return cfg
@@ -122,7 +121,6 @@ def _make_meta_avocado_cfg(workspace: Path) -> tuple[BuildConfig, Path]:
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=kas_yaml,
     )
     cfg.bsp_root.mkdir(parents=True, exist_ok=True)
@@ -222,7 +220,6 @@ def test_write_meta_avocado_wrapper_names_the_repo_the_yaml_lives_in(tmp_path: P
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=entry,
     )
     cfg.bsp_root.mkdir(parents=True, exist_ok=True)
@@ -266,7 +263,6 @@ def test_write_meta_avocado_wrapper_worktree_pins_absolute_path(meta_avocado_wor
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=layout.kas_yaml,
     )
     assert cfg.bsp_root == layout.ws / "build-m-wt1"
@@ -1262,7 +1258,7 @@ def _stub_capture_launch(monkeypatch: pytest.MonkeyPatch, proc: _FakeCaptureProc
     # real subprocesses via bakar.mounts, which would otherwise pick up the
     # fake Popen patched below onto the shared subprocess module.
     monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
-    # _build_env pre-starts the host-mode prserv/hashserv daemons, which probe
+    # _build_env pre-starts the prserv/hashserv daemons, which probe
     # real subprocesses and would pick up the fake Popen patched below.
     monkeypatch.setattr("bakar.steps.kas_build.prserv.ensure_running", lambda *_a, **_kw: None)
     monkeypatch.setattr("bakar.steps.kas_build.hashserv.ensure_running", lambda *_a, **_kw: None)
@@ -2092,8 +2088,8 @@ _CCACHE_OVERLAY = (
 )
 
 
-def test_inject_literal_ccache_host_mode_rewrites_dir(tmp_path: Path) -> None:
-    """Host mode rewrites CCACHE_DIR to the effective host path; leaves the rest."""
+def test_inject_literal_ccache_rewrites_dir(tmp_path: Path) -> None:
+    """Rewrites CCACHE_DIR to the effective host path; leaves the rest."""
     cfg = _make_nxp_cfg(tmp_path)
 
     result = _inject_literal_ccache(cfg, _CCACHE_OVERLAY)
@@ -2133,8 +2129,8 @@ def test_inject_literal_ccache_preserves_indentation(tmp_path: Path) -> None:
     assert f'    CCACHE_DIR = "{cfg.effective_ccache_dir}"\n' in result
 
 
-def test_materialize_ccache_overlay_host_mode_rewrites_dir(tmp_path: Path) -> None:
-    """materialize_overlay rewrites the ccache dir in host mode and creates it."""
+def test_materialize_ccache_overlay_rewrites_dir(tmp_path: Path) -> None:
+    """materialize_overlay rewrites the ccache dir and creates it."""
     cfg = _make_nxp_cfg(tmp_path)
     src = tmp_path / "bakar-tuning-ccache.yml"
     src.write_text(_CCACHE_OVERLAY, encoding="utf-8")
