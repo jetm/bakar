@@ -28,7 +28,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import tomllib
 import urllib.parse
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -87,10 +86,10 @@ from bakar.mounts import (
     is_path_on_nfs,  # noqa: F401
 )
 
-# Only ``_parse_cluster_capacity`` and ``_query_cluster_capacity`` have readers
-# left in this module. No production module reaches the rest through
-# ``bakar.diagnostics``: ``cache_render``, ``commands/monitor``,
-# ``commands/cluster_info``, ``steps/kas_pty`` and ``steps/kas_overlay`` import
+# Only ``_parse_cluster_capacity`` has a reader left in this module. No
+# production module reaches the rest through ``bakar.diagnostics``:
+# ``cache_render``, ``commands/monitor``, ``commands/cluster_info``,
+# ``steps/kas_pty`` and ``steps/kas_overlay`` import
 # them from ``bakar.probes``, and tests/test_import_edges.py fails on any
 # production module that imports a re-exported name from here. They stay only
 # because tests still call or import them on this path (test_sccache_dist,
@@ -107,7 +106,6 @@ from bakar.probes import (
     CcacheReport,  # noqa: F401
     ClusterReport,  # noqa: F401
     _parse_cluster_capacity,
-    _query_cluster_capacity,
     probe_build_daemon,  # noqa: F401
     probe_ccache,  # noqa: F401
     probe_cluster,  # noqa: F401
@@ -1159,7 +1157,7 @@ def _buildtools_gcc(toolchain: BuildtoolsToolchain) -> Path | None:
 
 
 def check_host_preflight(cfg: BuildConfig) -> CheckResult:
-    """Host-mode preflight: buildtools-extended present AND uninative loader runs.
+    """Host preflight: buildtools-extended present AND uninative loader runs.
 
     Host builds run bitbake against the pinned ``buildtools-extended`` toolchain
     whose ``-native`` binaries carry uninative's shipped dynamic loader. This
@@ -1167,12 +1165,8 @@ def check_host_preflight(cfg: BuildConfig) -> CheckResult:
     never falls back to the system gcc) or when its loader cannot execute on
     the host kernel (the uninative independence the host path depends on).
 
-    Container builds do not exercise the host toolchain, so the check skips
-    when ``cfg.host_mode`` is False.
     """
     name = "host-preflight"
-    if not cfg.host_mode:
-        return _skip(name, Severity.INFO, "container build; host toolchain not exercised")
 
     release_key = resolve_oe_core_release_key(cfg.workspace)
     toolchain = detect_buildtools(release_key=release_key)
@@ -1357,13 +1351,11 @@ def _uninative_gate(cfg: BuildConfig) -> str | None:
     condition included, the check whose whole purpose is to report a missing
     fragment would skip itself precisely when the fragment is missing.
 
-    Gating on ``cfg.host_mode`` alone the way :func:`check_host_preflight` does
-    would instead fire on every Debian host that never enables the feature.
+    Gating on the uninative setting alone would instead fire on every Debian
+    host that never installs the Arch-only package.
     """
     if not cfg.uninative:
         return "[build] uninative is off; no host uninative tarball is wired in"
-    if not cfg.host_mode:
-        return "container build; the fragment's file:// mirror does not exist inside the image"
     if not _host_is_arch_like():
         return "host is not Arch-family; the providing package targets Arch only"
     return None
@@ -2341,15 +2333,13 @@ def check_git_global_config(cfg: BuildConfig) -> CheckResult:
 def check_kas_yaml_syntax(cfg: BuildConfig) -> CheckResult:
     """Validate the generated kas YAML parses cleanly via ``kas dump``.
 
-    A malformed kas YAML otherwise fails mid-build with an opaque kas-container
-    traceback after the image has already been pulled. This BLOCK check runs
-    ``kas dump <file>`` before any expensive step and surfaces the parser's
-    error verbatim.
+    A malformed kas YAML otherwise fails mid-build with an opaque kas
+    traceback. This BLOCK check runs ``kas dump <file>`` before any expensive
+    step and surfaces the parser's error verbatim.
 
     Skipped when the YAML has not been generated yet (manifest-flow runs
-    create it on the fly) or when no host ``kas`` binary is on PATH and the
-    workspace runs in container mode (``check_host_tools`` enforces the
-    ``kas`` requirement in host mode separately).
+    create it on the fly) or when no ``kas`` binary is on PATH
+    (``check_host_tools`` enforces the ``kas`` requirement separately).
     """
     name = "kas-yaml-syntax"
     kas_yaml = cfg.kas_yaml
@@ -2641,8 +2631,6 @@ def check_dl_mirror_paths_ready(cfg: BuildConfig) -> CheckResult:
     name = "dl-mirror-paths-ready"
     if not cfg.dl_mirror_paths:
         return _skip(name, Severity.INFO, "no dl_mirror_paths configured")
-    if not cfg.host_mode:
-        return _skip(name, Severity.INFO, "container build: the mirror directories are not used")
     from bakar.steps import hub_mount
 
     statuses = hub_mount.probe_dirs(hub_mount.parse_dirs(cfg.dl_mirror_paths))
@@ -2673,8 +2661,6 @@ def check_dl_mirror_links(cfg: BuildConfig) -> CheckResult:
     dl_dir = os.environ.get("DL_DIR") or cfg.dl_dir
     if not dl_dir:
         return _skip(name, Severity.INFO, "no downloads directory configured")
-    if not cfg.host_mode:
-        return _skip(name, Severity.INFO, "container build: the mirror directories are not used")
     from bakar.steps import dl_link, hub_mount
 
     statuses = hub_mount.probe_dirs(hub_mount.parse_dirs(cfg.dl_mirror_paths))
@@ -3025,8 +3011,8 @@ def _ccache_max_size_is_default(env: dict[str, str]) -> bool:
 def check_ccache_health(cfg: BuildConfig) -> CheckResult:
     """Verify the workspace ccache is not at its eviction threshold.
 
-    ccache is a host-side directory bind-mounted into the container at
-    build time. A near-full cache evicts entries on every store, defeating
+    ccache is a host-side directory the build reuses across runs. A
+    near-full cache evicts entries on every store, defeating
     the speedup it exists to provide. This WARN check parses
     ``ccache --print-stats`` (ccache 4.0+) and fails when the cache is
     >=90% full so the user can grow ``max_size`` or clear the cache before
@@ -3138,47 +3124,6 @@ def check_ccache_health(cfg: BuildConfig) -> CheckResult:
     )
 
 
-def _container_sccache_scheduler_check(name: str) -> CheckResult:
-    """Warn when the sccache config names a localhost scheduler in container mode.
-
-    The in-container client reads its scheduler URL from ``~/.config/sccache/config``;
-    localhost there resolves to the container itself, so distribution silently
-    fails over to local compiles. Return WARN when the config names a loopback
-    scheduler, INFO-SKIP when the config is absent/unparseable or names a routable
-    address (nothing else is host-side checkable for the container path).
-    """
-    skip_msg = "sccache-dist preflight runs in host mode only"
-    conf = Path.home() / ".config" / "sccache" / "config"
-    if not conf.is_file():
-        return _skip(name, Severity.INFO, skip_msg)
-    try:
-        sched = (tomllib.loads(conf.read_text()).get("dist") or {}).get("scheduler_url", "")
-    except OSError, tomllib.TOMLDecodeError:
-        return _skip(name, Severity.INFO, skip_msg)
-    hostname = urllib.parse.urlparse(sched).hostname if sched else None
-    if hostname in ("localhost", "127.0.0.1", "::1"):
-        return _fail(
-            name,
-            Severity.WARN,
-            f"sccache config scheduler_url `{sched}` is localhost; the in-container client cannot reach it",
-            fix_hint=(
-                "Set [dist] scheduler_url to the host LAN address (e.g. http://<host-ip>:10600) "
-                "in ~/.config/sccache/config so container builds can reach the scheduler."
-            ),
-        )
-    # The config names a routable scheduler. We cannot verify the in-container
-    # client's path from here, but the scheduler's capacity is global, so report
-    # it: the user sees the build power on offer before committing to the build.
-    capacity = _query_cluster_capacity()
-    if capacity:
-        return _skip(
-            name,
-            Severity.INFO,
-            f"distributed compile cluster: {capacity} (in-container client reachability not host-checkable)",
-        )
-    return _skip(name, Severity.INFO, skip_msg)
-
-
 def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
     """Verify the sccache client + scheduler are usable when distributed compile is on.
 
@@ -3203,15 +3148,6 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
     name = "sccache-dist"
     if not cfg.use_sccache_dist:
         return _skip(name, Severity.INFO, "distributed compile not configured ([build] sccache_dist = false)")
-
-    # The reachability probe below is host-side; it cannot speak for the
-    # in-container client, which reaches the scheduler in its own network
-    # namespace. Scope that probe to host mode. The one container precondition
-    # checkable here is the config's scheduler address: localhost resolves to the
-    # container itself, so a localhost scheduler_url silently forces every compile
-    # local. Read the config and warn when it names one; otherwise skip.
-    if not cfg.host_mode:
-        return _container_sccache_scheduler_check(name)
 
     if shutil.which("sccache") is None:
         return _fail(
@@ -3356,8 +3292,7 @@ def check_daemon_state(cfg: BuildConfig) -> CheckResult:
     """Refuse a per-workspace hashserv/prserv daemon whose state sits on NFS.
 
     SKIP when neither per-workspace daemon is actually in use: hashserv is off
-    or points at a central endpoint, AND prserv is off (container mode) or
-    points at a central endpoint - a node fully on the central tier never
+    or points at a central endpoint, AND prserv points at a central endpoint - a node fully on the central tier never
     touches its own state directory for either service. Delegates the
     network-filesystem predicate to :func:`bakar.hashserv.daemon_state_refusal`
     rather than re-deriving it, so this check and the launch-gate refusal
@@ -3367,7 +3302,7 @@ def check_daemon_state(cfg: BuildConfig) -> CheckResult:
 
     name = "daemon-state"
     hashserv_in_use = cfg.bb_hashserve is None and cfg.use_hashequiv
-    prserv_in_use = cfg.prserv_host is None and cfg.host_mode
+    prserv_in_use = cfg.prserv_host is None
     if not hashserv_in_use and not prserv_in_use:
         return _skip(name, Severity.BLOCK, "no per-workspace hashserv/prserv daemon in use")
 
