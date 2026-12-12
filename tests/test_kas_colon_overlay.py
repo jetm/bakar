@@ -245,7 +245,6 @@ def test_build_kas_arg_byo_extra_overlays_appended(tmp_path: Path) -> None:
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="kas-build-env:latest",
     )
     bsp_root = cfg.bsp_root
     bsp_root.mkdir(parents=True, exist_ok=True)
@@ -283,7 +282,6 @@ def test_build_kas_arg_byo_no_extras_unchanged(tmp_path: Path) -> None:
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="kas-build-env:latest",
     )
     bsp_root = cfg.bsp_root
     bsp_root.mkdir(parents=True, exist_ok=True)
@@ -325,7 +323,6 @@ def test_build_kas_arg_meta_avocado_threads_extras_to_kas_dump(tmp_path: Path) -
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=kas_yaml,
     )
     cfg.bsp_root.mkdir(parents=True, exist_ok=True)
@@ -439,7 +436,7 @@ def test_bitbake_colon_arg_extra_overlay_in_ctx(
 
     assert result.exit_code == 0, result.output
     assert len(calls) == 1
-    # host_mode defaults on (host isolation overlay appended), cache-classify is
+    # the host isolation overlay is always appended, cache-classify is
     # unconditional, and ccache now defaults off - filter the always-on base
     # stack to assert the user colon-overlay forwarding in isolation.
     base_stack = {"bakar-tuning-host.yml", "bakar-tuning-cache-classify.yml"}
@@ -472,7 +469,7 @@ def test_bitbake_single_yaml_no_extras(
         )
 
     assert result.exit_code == 0, result.output
-    # host_mode defaults on (host isolation overlay appended), cache-classify is
+    # the host isolation overlay is always appended, cache-classify is
     # unconditional, and ccache now defaults off - assert no USER extra overlays
     # beyond that always-on base stack.
     base_stack = {"bakar-tuning-host.yml", "bakar-tuning-cache-classify.yml"}
@@ -521,7 +518,6 @@ def test_run_build_byo_extra_overlays_in_dry_run(tmp_path: Path) -> None:
         manifest="",
         repo_url="",
         repo_branch="",
-        kas_container_image="kas-build-env:latest",
     )
     bsp_root = cfg.bsp_root
     bsp_root.mkdir(parents=True, exist_ok=True)
