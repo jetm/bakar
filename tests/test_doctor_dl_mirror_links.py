@@ -25,7 +25,6 @@ def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _cfg(dl_dir: Path | None, mirrors: list[Path] | None, **kw: Any):
     paths = " ".join(str(m) for m in mirrors) if mirrors else None
-    kw.setdefault("host_mode", True)
     return make_build_config(
         workspace=Path("/nonexistent-ws"),
         dl_dir=str(dl_dir) if dl_dir else None,

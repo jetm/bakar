@@ -25,7 +25,6 @@ _MACHINE = "header:\n  version: 16\nmachine: qemux86-64\n"
 def _cfg(workspace: Path, kas_yaml: Path) -> BuildConfig:
     return BuildConfig(
         workspace=workspace,
-        host_mode=False,
         bsp_family="generic",
         machine="qemux86-64",
         distro="poky",
@@ -33,7 +32,6 @@ def _cfg(workspace: Path, kas_yaml: Path) -> BuildConfig:
         manifest="kas.yml",
         repo_url="https://example.invalid/none.git",
         repo_branch="scarthgap",
-        kas_container_image="jetm/kas-build-env:latest",
         kas_yaml_override=kas_yaml,
     )
 
