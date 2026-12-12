@@ -11,7 +11,7 @@ releases, this step swaps that directory for a symlink to a
 Mechanics:
 
 * The clone lives at ``<bsp_root>/upstream-bitbake/`` so it sits inside
-  the kas-container bind mount (KAS_WORK_DIR=workspace/<bsp>).
+  the KAS_WORK_DIR tree (workspace/<bsp>).
   ``--shared`` reuses the source repo's object store, so commits made
   in the source appear here after a ``git fetch``.
 * The symlink replaces the BSP-bundled bitbake dir with a relative link
@@ -19,8 +19,7 @@ Mechanics:
   ``../../upstream-bitbake`` (sources/poky/bitbake is two levels deep);
   TI resolves to ``../upstream-bitbake`` (sources/bitbake is one level
   deep). ``os.path.relpath`` computes the correct depth automatically.
-  Either way the link resolves to ``/work/upstream-bitbake`` inside the
-  container.
+  Either way the link resolves to ``upstream-bitbake`` under the BSP root.
 * The original BSP-bundled tree is removed - ``repo sync --force-sync``
   (NXP) or ``oe-layertool-setup.sh -r`` (TI) is the canonical path back
   if you ever need it.
@@ -190,7 +189,7 @@ def _ensure_clone(
     Uses ``--shared`` so the clone references the source repo's object
     store via ``objects/info/alternates``. That keeps disk usage low and
     means new commits in the source show up after ``git fetch``. The
-    alternates path is outside the kas-container mount; bitbake at
+    alternates path is outside the BSP root; bitbake at
     runtime does no git ops, so this is fine.
     """
     if not source_repo.is_dir():

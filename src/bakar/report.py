@@ -284,7 +284,7 @@ def _read_sccache_stats(stats_path: Path) -> dict:
     """Return the persisted ``sccache-stats.json`` doc, or ``{}`` when absent.
 
     The file is the serialized ``daemon_doc`` dict written at build end. It is
-    absent for container builds and runs predating this feature; a missing file
+    absent for runs predating this feature; a missing file
     or a malformed/non-object payload yields ``{}`` without raising.
     """
     try:

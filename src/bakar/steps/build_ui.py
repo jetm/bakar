@@ -1,4 +1,4 @@
-"""Rich Live UI state for the kas-container build progress display.
+"""Rich Live UI state for the kas build progress display.
 
 Parses bitbake knotty's **non-interactive fallback** output lines and renders a
 phase-aware Rich Live display:
@@ -89,7 +89,7 @@ _EVT_RUNQUEUE_TASK_COMPLETED = "bb.runqueue.runQueueTaskCompleted"
 _EVT_RUNQUEUE_TASK_FAILED_RQ = "bb.runqueue.runQueueTaskFailed"
 _EVT_RUNQUEUE_TASK_SKIPPED = "bb.runqueue.runQueueTaskSkipped"
 
-# Knotty fallback line formats (non-interactive mode inside the kas container).
+# Knotty fallback line formats (non-interactive mode under kas).
 LOADING_CACHE = re.compile(r"Loading cache:\s+(\d+)%")
 PARSE_PROGRESS = re.compile(r"Parsing recipes:\s+(\d+)%")
 RUNNING_TASK = re.compile(r"Running (setscene )?task (\d+) of (\d+)")  # g1=setscene?, g2=N, g3=M
