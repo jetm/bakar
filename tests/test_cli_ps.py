@@ -84,8 +84,8 @@ def test_ps_runs_outside_any_workspace(runner: _CliRunner, tmp_path: Path, monke
     assert "no bakar builds running" in result.output
 
 
-def test_ps_renders_host_mode_row(runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A host-mode candidate renders its run id, mode, family, and machine.
+def test_ps_renders_host_row(runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host candidate renders its run id, mode, family, and machine.
 
     Family/machine come the same way group 9's correlation already resolves
     them: ``candidate.root.family`` and ``candidate.cfg.machine``.
@@ -181,7 +181,7 @@ def test_ps_end_to_end_fixture_scenarios(
     assert result_json.exit_code == 0, result_json.output
     assert json.loads(result_json.output) == []
 
-    # --- 1 build (host mode) ------------------------------------------
+    # --- 1 build (host build) ------------------------------------------
     monkeypatch.setattr(ps_cmd.run_discovery, "correlate_host_discoveries", real_correlate_host_discoveries)
     # Only `_discover_host_cookers` is mocked here (the real /proc walk) -
     # `correlate_host_discoveries` itself runs for real, exercising the same
@@ -216,7 +216,7 @@ def test_ps_end_to_end_fixture_scenarios(
     assert payload[0]["family"] == "nxp"
     assert payload[0]["machine"] == "imx8mp-var-dart"
 
-    # --- 2 builds, host mode ------------------------------------------
+    # --- 2 host builds ------------------------------------------
     host_run_dir_a = tmp_path / "mix-a" / "nxp" / "build" / "runs" / "20260701-100000-aaa"
     host_run_dir_a.mkdir(parents=True)
     host_root_a = RunRoot(

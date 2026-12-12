@@ -437,7 +437,6 @@ def test_unreachable_cluster_does_not_crash_json(
 
 def _host_cfg_stub(
     *,
-    host_mode: bool,
     bind_host: str | None,
     bb_hashserve: str | None = None,
     prserv_host: str | None = None,
@@ -447,7 +446,6 @@ def _host_cfg_stub(
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        host_mode=host_mode,
         cluster_bind_host=bind_host,
         hashserv_state_key=Path("/sstate"),
         prserv_state_key=Path("/sstate"),
@@ -468,9 +466,7 @@ def test_daemon_status_central_tier_takes_precedence(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(monitor_module.prserv, "is_running", _must_not_probe)
 
     status = monitor_module._daemon_status(
-        _host_cfg_stub(
-            host_mode=True, bind_host="10.42.0.1", bb_hashserve="10.42.0.1:8686", prserv_host="10.42.0.1:8585"
-        )
+        _host_cfg_stub(bind_host="10.42.0.1", bb_hashserve="10.42.0.1:8686", prserv_host="10.42.0.1:8585")
     )
 
     assert status == {
@@ -485,23 +481,21 @@ def test_daemon_status_central_tier_reports_down_when_unreachable(monkeypatch: p
     monkeypatch.setattr(monitor_module.prserv, "central_listening", lambda _h, _p, **_k: False)
 
     status = monitor_module._daemon_status(
-        _host_cfg_stub(
-            host_mode=True, bind_host="10.42.0.1", bb_hashserve="10.42.0.1:8686", prserv_host="10.42.0.1:8585"
-        )
+        _host_cfg_stub(bind_host="10.42.0.1", bb_hashserve="10.42.0.1:8686", prserv_host="10.42.0.1:8585")
     )
 
     assert status["hashserv"] == {"url": "10.42.0.1:8686", "running": False}
     assert status["prserv"] == {"host": "10.42.0.1:8585", "running": False}
 
 
-def test_daemon_status_host_mode_returns_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
-    """In host mode, ``_daemon_status`` reports both daemon addresses + liveness."""
+def test_daemon_status_returns_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``_daemon_status`` reports both daemon addresses + liveness."""
     monkeypatch.setattr(monitor_module.hashserv, "_workspace_port", lambda _k: 60701)
     monkeypatch.setattr(monitor_module.prserv, "_workspace_port", lambda _k: 57423)
     monkeypatch.setattr(monitor_module.hashserv, "is_running", lambda _k: True)
     monkeypatch.setattr(monitor_module.prserv, "is_running", lambda _k, bind_host="localhost": True)
 
-    status = monitor_module._daemon_status(_host_cfg_stub(host_mode=True, bind_host="10.42.0.1"))
+    status = monitor_module._daemon_status(_host_cfg_stub(bind_host="10.42.0.1"))
 
     assert status == {
         "hashserv": {"url": "ws://10.42.0.1:60701", "running": True},
@@ -516,7 +510,7 @@ def test_daemon_status_defaults_bind_host_to_localhost(monkeypatch: pytest.Monke
     monkeypatch.setattr(monitor_module.hashserv, "is_running", lambda _k: False)
     monkeypatch.setattr(monitor_module.prserv, "is_running", lambda _k, bind_host="localhost": False)
 
-    status = monitor_module._daemon_status(_host_cfg_stub(host_mode=True, bind_host=None))
+    status = monitor_module._daemon_status(_host_cfg_stub(bind_host=None))
 
     assert status["hashserv"]["url"] == "ws://localhost:60701"
     assert status["prserv"]["host"] == "localhost:57423"

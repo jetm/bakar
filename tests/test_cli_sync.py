@@ -625,13 +625,13 @@ def _frozen_bitbake_and_dirty_core(ws: Path) -> dict:
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_sync_kas_pairs_core_with_bitbake_only_in_host_mode(
+def test_sync_kas_pairs_core_with_bitbake_on_a_host_build(
     runner: CliRunner,
     meta_avocado_worktree_layout,
     monkeypatch: pytest.MonkeyPatch,
     dry_run: bool,
 ) -> None:
-    """A host build pairs a dirty openembedded-core with bitbake, so the re-check and the dry run do too."""
+    """A build pairs a dirty openembedded-core with bitbake, so the re-check and the dry run do too."""
     from bakar.steps import kas_pins
 
     lay = meta_avocado_worktree_layout
