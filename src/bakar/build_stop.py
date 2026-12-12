@@ -401,7 +401,7 @@ def is_build_running(run_dir: Path) -> tuple[bool, int | None, bool]:
     - ``live`` is True iff ``os.killpg(pgid, 0)`` confirms the group exists.
     - ``cmdline_ok`` is True iff ``/proc/<pgid>/cmdline`` is readable and any
       null-separated field contains ``kas``. The match is a substring test, so a
-      still-running pre-upgrade ``kas-container`` build also matches; keep it a
+      still-running build launched by an older bakar also matches; keep it a
       substring test. It is False when the process is dead or the procfs entry
       is unreadable.
     """

@@ -1,7 +1,7 @@
 """Wrap the kas/bitbake build in a transient systemd user scope.
 
 ``bakar build`` (and the live ``bakar bitbake`` path) historically ran
-kas/kas-container as a plain child of the interactive shell. Two problems
+kas as a plain child of the interactive shell. Two problems
 follow from that:
 
 * **Session teardown kills the build.** Closing the terminal, an SSH
@@ -26,7 +26,7 @@ the build itself does:
   can still see and stop it after the shell is gone).
 * ``--scope`` runs the command in the foreground, inheriting the caller's
   controlling TTY, full environment, and CWD, so the PTY-driven live UI,
-  ``kas``/``docker``, ``sccache``, and every ``BAKAR_*``/``KAS_*`` env var
+  ``kas``, ``sccache``, and every ``BAKAR_*``/``KAS_*`` env var
   keep working exactly as before.
 * The scope's own cgroup carries safe resource controls (see below).
 
@@ -77,15 +77,8 @@ unknown per-build, and lowering parallelism would confound diagnosis. This
 module only bounds the blast radius (containment) and the lifetime
 (survival); it does not throttle the build's own concurrency.
 
-Host mode vs container mode - the cgroup boundary is real and worth stating
-plainly. In host mode (bakar's structural default) kas runs bitbake directly
-as descendants of the scope, so ``MemoryMax`` genuinely caps the build. In
-container mode the heavy work runs inside a ``docker``/``podman`` container
-whose processes live in the *runtime's* cgroup, not this scope - so the scope
-still delivers session-survival and journal visibility, but the memory
-ceiling only bounds the lightweight ``kas-container``/``docker`` client, not
-the container itself. A hard container memory cap would need ``docker run
---memory`` and is out of scope here.
+Cgroup boundary: kas runs bitbake directly as descendants of the scope, so
+``MemoryMax`` genuinely caps the build.
 
 Scope of the hardening, explicitly: by default this delivers session-survival
 plus CPU/IO responsiveness and a positive OOM score; memory *containment*
@@ -493,9 +486,8 @@ def wrap_build_command(
     The wrapper preserves the launch contract ``bakar stop`` relies on:
     ``systemd-run --scope`` exec-chains into the command, so the ``Popen``
     PID stays the build's process-group leader (host-mode ``killpg`` still
-    reaches it) and the command's argv keeps a ``kas``/``kas-container`` token
-    for the ``/proc/<pgid>/cmdline`` identity check; container-mode stop is
-    label-based and unaffected.
+    reaches it) and the command's argv keeps a ``kas`` token
+    for the ``/proc/<pgid>/cmdline`` identity check.
     """
     if not cfg.scope:
         return cmd
