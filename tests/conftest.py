@@ -172,7 +172,6 @@ _BUILD_CONFIG_DEFAULTS: dict[str, Any] = {
     "manifest": "imx-6.6.52-2.2.2.xml",
     "repo_url": "https://example.invalid/repo.git",
     "repo_branch": "imx-6.6.52-2.2.2",
-    "kas_container_image": "jetm/kas-build-env:5.2-f40",
 }
 
 
