@@ -432,7 +432,7 @@ class BuildConfig:
     manifest: str
     repo_url: str
     repo_branch: str
-    kas_container_image: str
+    kas_container_image: str = DEFAULT_CONTAINER_IMAGE
     # Always True: kas runs directly on the host; the kas-container path is gone.
     host_mode: bool = True
     kas_yaml_override: Path | None = field(default=None)
