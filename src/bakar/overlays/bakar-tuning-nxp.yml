@@ -21,7 +21,7 @@ header:
 env:
   PYTHONMALLOC: malloc
   # Passthrough-only (null = no default): bakar injects the per-run event-log
-  # path via `docker -e`, but bitbake reads BB_DEFAULT_EVENTLOG from its
+  # path through the launch environment, but bitbake reads BB_DEFAULT_EVENTLOG from its
   # datastore (cooker.py), and clean_environment scrubs env vars not in
   # BB_ENV_PASSTHROUGH_ADDITIONS. Declaring it here makes kas whitelist it,
   # so the live build UI's event tailer finds the log at the run-dir path.
@@ -35,7 +35,7 @@ env:
   # [build] parallel_make / bb_number_threads so the thread lines below can
   # decouple compile -j from recipe concurrency. clean_environment scrubs vars
   # absent from BB_ENV_PASSTHROUGH_ADDITIONS, so they must be whitelisted here
-  # to survive into the container. Unset -> the os.environ.get falls back to NPROC.
+  # to survive into the build. Unset -> the os.environ.get falls back to NPROC.
   BAKAR_PARALLEL_MAKE: null
   BAKAR_BB_NUMBER_THREADS: null
   # Passthrough-only (null = no default): bakar supplies the host-mode launch

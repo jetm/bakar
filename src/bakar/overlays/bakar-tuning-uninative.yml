@@ -22,10 +22,9 @@
 # fail loudly rather than quietly fall back to the Yocto Project tarball and
 # produce differently-signed sstate.
 #
-# Container mode is excluded deliberately, not by oversight. The fragment
-# carries absolute host paths (UNINATIVE_URL is a file:// URL under /usr/share),
-# and kas-container builds run in an image where that path does not exist, so
-# requiring it there would fail at parse time.
+# The fragment carries absolute host paths (UNINATIVE_URL is a file:// URL
+# under /usr/share), so it is only valid on a host where that package path
+# exists; requiring it elsewhere would fail at parse time.
 #
 # Adds no layer, so there is no repos entry - only a local_conf_header.
 
