@@ -387,3 +387,36 @@ def test_json_warn_fail_exits_zero(nxp_workspace: Path) -> None:
     assert result.exit_code == 0
     data = json.loads(result.output)
     assert data["findings"][0]["fix_hint"] is None
+
+
+# ---------------------------------------------------------------------------
+# --post-build forwarding
+# ---------------------------------------------------------------------------
+
+_PASS = [
+    CheckResult(name="host-tools", severity=Severity.BLOCK, status=Status.PASS, message="ok"),
+]
+
+
+@pytest.mark.parametrize(("flags", "expected"), [((), False), (("--post-build",), True)])
+def test_post_build_forwarded_to_run_all(nxp_workspace: Path, flags: tuple[str, ...], expected: bool) -> None:
+    """--post-build reaches run_all as post_build=True; absent it is False."""
+    with patch("bakar.commands.doctor.run_all", return_value=_PASS) as mock_run_all:
+        result = _invoke_doctor(nxp_workspace, *flags)
+
+    assert result.exit_code == 0, result.output
+    assert mock_run_all.call_args.kwargs["post_build"] is expected
+
+
+@pytest.mark.parametrize(("flags", "expected"), [((), False), (("--post-build",), True)])
+def test_bbsetup_branch_forwards_post_build(tmp_path: Path, flags: tuple[str, ...], expected: bool) -> None:
+    """The bbsetup branch calls run_all with no board spec and the same post_build value."""
+    with (
+        patch("bakar.commands.doctor._bbsetup_workspace", return_value=tmp_path),
+        patch("bakar.commands.doctor.run_all", return_value=_PASS) as mock_run_all,
+    ):
+        result = runner.invoke(app, ["doctor", "--workspace", str(tmp_path), *flags])
+
+    assert result.exit_code == 0, result.output
+    assert mock_run_all.call_args.args[1] is None
+    assert mock_run_all.call_args.kwargs["post_build"] is expected
