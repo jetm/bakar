@@ -326,3 +326,67 @@ def test_invalid_vendors_and_presets_error_keep_brackets(
     captured = capsys.readouterr()
     assert rc == 2, captured.err
     assert message in " ".join((captured.err + captured.out).split())
+
+
+def _flat(captured: pytest.CaptureFixture[str]) -> str:
+    out = captured.readouterr()
+    return " ".join((out.err + out.out).split())
+
+
+def test_usage_error_keeps_bracketed_option_text(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A usage error naming ``--bad[/x]`` must not raise MarkupError."""
+    monkeypatch.setattr(sys, "argv", ["bakar", "status", "--bad[/x]"])
+    rc = main()
+    assert rc == 2
+    assert "--bad[/x]" in _flat(capsys)
+
+
+@pytest.mark.parametrize("command", ["build", "shell"])
+def test_missing_kas_yaml_with_brackets_prints_path_without_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path,
+    command: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["bakar", command, "no[/x].yml"])
+    rc = main()
+    assert rc == 2
+    assert "no[/x].yml" in _flat(capsys)
+
+
+def test_unparseable_kas_yaml_message_escapes_path(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path,
+) -> None:
+    import typer
+
+    from bakar.commands._workspace import _dispatch_from_yaml
+
+    path = tmp_path / "we[red]ird.yml"
+    path.write_text("")
+    monkeypatch.setenv("COLUMNS", "500")
+    with pytest.raises(typer.Exit):
+        _dispatch_from_yaml(path)
+    flat = _flat(capsys)
+    assert "we[red]ird.yml" in flat
+    assert "Could not parse" in flat
+
+
+def test_error_message_with_brackets_prints_verbatim(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from bakar import cli
+
+    def boom(*_a: Any, **_k: Any) -> int:
+        raise cli.BuildtoolsMissingError("missing [build] and [/x] tool")
+
+    monkeypatch.setattr(cli, "app", boom)
+    rc = main()
+    assert rc == 1
+    assert "missing [build] and [/x] tool" in _flat(capsys)

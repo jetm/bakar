@@ -95,11 +95,11 @@ def main() -> int:
             console.print(ctx.get_usage())
             console.print(f"Try '{ctx.command_path} --help' for help.")
         # soft_wrap: a refusal reason is one line however narrow the terminal (or the width Rich assumes without one).
-        console.print(f"Error: {_on_refusal_or(exc)}", soft_wrap=True)
+        console.print(f"Error: {_on_refusal_or(exc)}", soft_wrap=True, markup=False)
         return exc.exit_code if exc.exit_code is not None else 2
     except _click_exc.ClickException as exc:
         # Non-usage Click errors (e.g. FileError, BadOptionUsage, custom ClickException).
-        console.print(f"Error: {exc.format_message()}")
+        console.print(f"Error: {exc.format_message()}", markup=False)
         return exc.exit_code if exc.exit_code is not None else 1
     except typer.Abort:
         # SIGINT during a prompt; Click convention is exit 1 with no traceback.
@@ -123,7 +123,7 @@ def main() -> int:
         # exception message already names the problem and the fix, so surface
         # it cleanly - a read-only `bakar getvar`/`dump` on a workspace whose
         # daemon state sits on NFS must not dump a raw traceback either.
-        console.print(f"Error: {exc}")
+        console.print(f"Error: {exc}", markup=False)
         return 1
     except RepoSyncError as exc:
         # step_fail("repo_sync") is already recorded by the repo step.

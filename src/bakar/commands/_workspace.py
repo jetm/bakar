@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, TypeGuard, overload
 
 import typer
+from rich.markup import escape
 
 from bakar.bsp_detect import (
     detect_bsp_from_yaml,
@@ -292,9 +293,12 @@ def _routed_release_workspace(kas_yaml: Path, *, strict: bool = True) -> Path | 
         if not strict:
             # A read-only command must still reach its runs while kas is
             # missing or the kas file is mid-edit.
-            console.print(f"[dim]Cannot route {kas_yaml} to a release workspace ({exc}); {_unrouted_note(kas_yaml)}[/]")
+            console.print(
+                f"[dim]Cannot route {escape(str(kas_yaml))} to a release workspace ({escape(str(exc))}); "
+                f"{escape(_unrouted_note(kas_yaml))}[/]"
+            )
             return None
-        console.print(f"[red]Cannot route {kas_yaml} to a release workspace:[/] {exc}")
+        console.print(f"[red]Cannot route {escape(str(kas_yaml))} to a release workspace:[/] {escape(str(exc))}")
         raise typer.Exit(code=2) from exc
     if routed is None:
         return None
@@ -330,7 +334,7 @@ def _user_config_or_exit() -> UserConfig:
     try:
         return load_user_config()
     except ValueError as exc:
-        console.print(f"[red]Invalid bakar config:[/] {exc}")
+        console.print(f"[red]Invalid bakar config:[/] {escape(str(exc))}")
         raise typer.Exit(code=2) from exc
 
 
@@ -466,12 +470,12 @@ def _dispatch_from_yaml(yaml_path: Path) -> tuple[Literal["nxp", "ti", "generic"
     from bakar.commands import console
 
     if not yaml_path.is_file():
-        console.print(f"[red]kas YAML not found:[/red] {yaml_path}")
+        console.print(f"[red]kas YAML not found:[/red] {escape(str(yaml_path))}")
         raise typer.Exit(code=2)
     family = detect_bsp_from_yaml(yaml_path)
     if family == "unknown":
         console.print(
-            f"[red]Could not parse {yaml_path} as a kas build.[/red] "
+            f"[red]Could not parse {escape(str(yaml_path))} as a kas build.[/red] "
             "The YAML must declare at least a machine: value, a repos: block, "
             "or a header.includes list. See kas's documentation for the schema.",
             markup=True,
@@ -504,7 +508,7 @@ def split_kas_yaml_arg(raw: str | Path | None) -> tuple[Path | None, list[Path]]
     for part in parts:
         p = Path(part).resolve()
         if not p.is_file():
-            console.print(f"[red]kas YAML not found:[/red] {p}")
+            console.print(f"[red]kas YAML not found:[/red] {escape(str(p))}")
             raise typer.Exit(code=2)
         resolved.append(p)
     return resolved[0], resolved[1:]
