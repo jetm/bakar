@@ -488,3 +488,45 @@ def test_read_lock_pid_rejects_pid_beyond_pid_max(tmp_path: Path) -> None:
 def test_pid_and_pgid_alive_treat_overflow_as_dead() -> None:
     assert proc_tree._pid_alive(99999999999) is False
     assert proc_tree._pgid_alive(99999999999) is False
+
+
+class TestPidAlive:
+    """Public ``pid_alive`` rejects values that would make ``os.kill`` signal a group or everyone."""
+
+    @pytest.fixture
+    def kill_calls(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int]]:
+        calls: list[tuple[int, int]] = []
+
+        def _fail(pid: int, sig: int) -> None:
+            calls.append((pid, sig))
+            pytest.fail(f"os.kill reached for rejected pid {pid!r}")
+
+        monkeypatch.setattr(proc_tree.os, "kill", _fail)
+        return calls
+
+    def test_own_pid_alive(self) -> None:
+        assert proc_tree.pid_alive(os.getpid()) is True
+
+    def test_reaped_child_not_alive(self) -> None:
+        child = subprocess.Popen(["true"])
+        child.wait(timeout=30)
+        assert proc_tree.pid_alive(child.pid) is False
+
+    @pytest.mark.parametrize("bad", [1099511627776, 0, -1, True, False, "12", None, 1.0])
+    def test_rejected_values_send_no_signal(self, bad: object, kill_calls: list[tuple[int, int]]) -> None:
+        assert proc_tree.pid_alive(bad) is False
+        assert kill_calls == []
+
+    def test_above_monkeypatched_pid_max_rejected(
+        self, monkeypatch: pytest.MonkeyPatch, kill_calls: list[tuple[int, int]]
+    ) -> None:
+        monkeypatch.setattr(proc_tree, "_pid_max", lambda: 100)
+        assert proc_tree.pid_alive(101) is False
+        assert kill_calls == []
+
+    def test_permission_error_reads_alive(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def _deny(pid: int, sig: int) -> None:
+            raise PermissionError
+
+        monkeypatch.setattr(proc_tree.os, "kill", _deny)
+        assert proc_tree.pid_alive(4242) is True

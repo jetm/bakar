@@ -81,6 +81,23 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def pid_alive(pid: object) -> bool:
+    """Return True while ``pid`` names a live process; send no signal for a bad value.
+
+    Signal 0 to pid ``-1`` or ``0`` succeeds (every process, or this group) and
+    ``True`` is pid 1, so only a plain int in ``1.._pid_max()`` is probed.
+    """
+    if type(pid) is not int or not 0 < pid <= _pid_max():
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError, OverflowError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def _bitbake_server_alive(run_dir: Path) -> bool:
     """True while bitbake-server's own detached PID (from bitbake.lock) is alive
     AND still identifiably this build's, not a PID the kernel has since
