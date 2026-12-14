@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Annotated, cast
 
 import typer
+from rich.markup import escape
 
 from bakar import feed as feed_mod
 from bakar import (
@@ -207,7 +208,7 @@ def _report_preflight(results: list) -> bool:
     failures = [r for r in results if r.status is Status.FAIL]
 
     for result in failures:
-        console.print(f"[{result.severity}] {result.name}: {markup_safe(result.message)}")
+        console.print(f"{escape(f'[{result.severity}]')} {escape(result.name)}: {markup_safe(result.message)}")
         if result.fix_hint:
             console.print(f"    -> {markup_safe(result.fix_hint)}")
 
@@ -258,7 +259,7 @@ def doctor(
 
     for result in results:
         mark = "ok  " if result.status is Status.PASS else "FAIL"
-        console.print(f"{mark} {result.name}: {markup_safe(result.message)}")
+        console.print(f"{mark} {escape(result.name)}: {markup_safe(result.message)}")
         if result.fix_hint:
             console.print(f"     -> {markup_safe(result.fix_hint)}")
 
@@ -311,7 +312,7 @@ def sync(
         # what the user needs is which script failed, not a traceback. The
         # message is shared with `bakar build --feed` so the two paths cannot
         # drift into describing the same failure differently.
-        console.print(f"feed sync failed: {feed_ops.describe_failure(exc)}")
+        console.print(f"feed sync failed: {escape(feed_ops.describe_failure(exc))}")
         raise typer.Exit(code=1) from exc
 
     console.print(f"snapshot: {result['snapshot']}")
@@ -519,7 +520,8 @@ def refresh(
         # feed root, so that wording would be wrong; the swap has not happened.
         script = Path(exc.cmd[0]).name if exc.cmd else "a feed script"
         console.print(
-            f"feed refresh failed: {markup_safe(script)} exited {exc.returncode}. The previous delta is still in place."
+            f"feed refresh failed: {markup_safe(script)} exited {escape(str(exc.returncode))}. "
+            "The previous delta is still in place."
         )
         raise typer.Exit(code=1) from exc
     except OSError as exc:
@@ -601,7 +603,7 @@ def mirror(
         with _locked(feed_root):
             result = feed_mirror.mirror(request)
     except (feed_mirror.MirrorError, OSError) as exc:
-        console.print(f"feed mirror failed: {exc}")
+        console.print(f"feed mirror failed: {escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 
     console.print(f"feed: {result.feed_root}")

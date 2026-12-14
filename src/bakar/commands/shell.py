@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -132,11 +133,11 @@ def run(
             rc = step_run.run_qemu(cfg, log, swtpm=swtpm, kas_yaml=main_yaml)
             log.exit_status = rc
         except FileNotFoundError as exc:
-            console.print(f"[red]{exc}[/]")
+            console.print(f"[red]{escape(str(exc))}[/]")
             log.step_fail("run_qemu", reason=str(exc), error=str(exc))
             raise typer.Exit(code=2) from None
         except RuntimeError as exc:
-            console.print(f"[red]{exc}[/]")
+            console.print(f"[red]{escape(str(exc))}[/]")
             log.step_fail("run_qemu", reason=str(exc), error=str(exc))
             raise typer.Exit(code=1) from None
     raise typer.Exit(code=rc)

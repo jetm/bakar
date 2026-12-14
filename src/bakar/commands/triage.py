@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 from bakar import detach_records
 from bakar.bsp_detect import is_meta_avocado_yaml, layer_repo_of
@@ -92,24 +93,24 @@ def _print_structured_failures(failures: list[dict], workspace: Path, translate_
     for failure in failures:
         recipe = failure.get("recipe") or "?"
         task = failure.get("task") or "?"
-        console.print(f"[red]✗[/] recipe [bold]{recipe}[/] task [bold]{task}[/] failed")
+        console.print(f"[red]✗[/] recipe [bold]{escape(str(recipe))}[/] task [bold]{escape(str(task))}[/] failed")
 
         log = read_failure_log(failure.get("logfile"), workspace, translate_root=translate_root)
         if log.state == "outside":
-            console.print(f"[dim]logfile outside workspace, not read: {log.path}[/]")
+            console.print(f"[dim]logfile outside workspace, not read: {escape(str(log.path))}[/]")
         elif log.state == "unreadable":
-            console.print(f"[dim]logfile (unreadable on host): {log.path}[/]")
+            console.print(f"[dim]logfile (unreadable on host): {escape(str(log.path))}[/]")
         elif log.state == "read":
             assert log.path is not None
-            console.print(f"[bold]task log:[/] {log.path}")
-            console.print(f"[dim]{log.path.name} (tail):[/]")
+            console.print(f"[bold]task log:[/] {escape(str(log.path))}")
+            console.print(f"[dim]{escape(log.path.name)} (tail):[/]")
             for line in log.tail:
                 sys.stderr.write(f"  {line.rstrip()}\n")
             sys.stderr.flush()
             if log.suggestions:
                 console.print("[cyan]suggestions:[/]")
                 for s in log.suggestions:
-                    console.print(f"  - {s}")
+                    console.print(f"  - {escape(s)}")
 
 
 def _resolve_triage_dirs(
@@ -144,7 +145,7 @@ def _resolve_triage_dirs(
                 else None
             )
         except ReleaseRoutingError as exc:
-            console.print(f"[red]{exc}[/]")
+            console.print(f"[red]{escape(str(exc))}[/]")
             raise typer.Exit(code=2) from exc
         if build_dir is not None:
             build_root = _resolve_workspace(None, kas_yaml=resolved, family="generic", strict_routing=False) / build_dir
@@ -388,7 +389,7 @@ def triage(
 
     run_dir, _label = found
     if not output_json:
-        console.print(f"[bold]::[/] triage {run_dir.name}")
+        console.print(f"[bold]::[/] triage {escape(run_dir.name)}")
 
     # Structured-failure-first: when the normalized artifact is present, name
     # the failing recipe/task and print the recorded logfile excerpt instead
@@ -431,8 +432,10 @@ def triage(
     if report.failing_step == STOPPED_STEP:
         console.print("[yellow]■[/] run was stopped by bakar stop - cancelled on purpose, not a failure to diagnose")
     elif report.failing_step:
-        reason = markup_safe(report.fail_reason or "no reason recorded")
-        console.print(f"[red]✗[/] step [bold]{report.failing_step}[/] failed: {reason}")
+        console.print(
+            f"[red]✗[/] step [bold]{escape(report.failing_step)}[/] failed: "
+            f"{markup_safe(report.fail_reason or 'no reason recorded')}"
+        )
     elif report.excluded_post_build_failure:
         # The build itself succeeded - this step_fail is correctly excluded
         # from failure attribution - but "no step_fail events found" would be
@@ -447,9 +450,9 @@ def triage(
             sys.stderr.write(f"  {line.rstrip()}\n")
         sys.stderr.flush()
     if report.recipe_log:
-        console.print(f"[bold]bitbake recipe log:[/] {report.recipe_log}")
+        console.print(f"[bold]bitbake recipe log:[/] {escape(str(report.recipe_log))}")
         if report.recipe_log_tail:
-            console.print(f"[dim]{report.recipe_log.name} (tail):[/]")
+            console.print(f"[dim]{escape(report.recipe_log.name)} (tail):[/]")
             for line in report.recipe_log_tail:
                 sys.stderr.write(f"  {line.rstrip()}\n")
             sys.stderr.flush()
