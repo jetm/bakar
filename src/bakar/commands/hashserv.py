@@ -90,7 +90,7 @@ def status(
     ] = None,
     workspace: WorkspaceOption = None,
 ) -> None:
-    """Print the current daemon state (URL + PID, or ``not running``)."""
+    """Print the current daemon state (URL + PID, or `not running`)."""
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
     if not hashserv.is_running(cfg.hashserv_state_key):
         typer.echo("not running")

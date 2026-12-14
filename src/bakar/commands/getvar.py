@@ -135,28 +135,28 @@ def getvar(
 ) -> None:
     """Resolve a BitBake variable through kas.
 
-    Without ``--recipe``, runs ``bitbake-getvar <VAR>`` (global context).
-    With ``--recipe``, scopes to that recipe's parse context.
+    Without `--recipe`, runs `bitbake-getvar <VAR>` (global context).
+    With `--recipe`, scopes to that recipe's parse context.
 
-    ``--unexpanded`` prints the value before ``${...}`` substitution by
-    passing the ``-u`` flag to ``bitbake-getvar``.
+    `--unexpanded` prints the value before `${...}` substitution by
+    passing the `-u` flag to `bitbake-getvar`.
 
-    Flag-valued variables are queried either with ``--flag FLAG`` or with
-    the inline spelling ``VAR[FLAG]``; both normalise to the same
-    ``bitbake-getvar -f FLAG VAR`` call. Supplying both at once exits 2.
-    Note that bakar's ``-f`` remains ``--manifest``; ``--flag`` is
+    Flag-valued variables are queried either with `--flag FLAG` or with
+    the inline spelling `VAR[FLAG]`; both normalise to the same
+    `bitbake-getvar -f FLAG VAR` call. Supplying both at once exits 2.
+    Note that bakar's `-f` remains `--manifest`; `--flag` is
     long-only.
 
-    ``--history`` uses ``bitbake -e`` to capture the full include-chain
-    history and shows the ordered list of ``file:line`` source locations
-    where the variable was set or appended. Prints ``no history recorded``
+    `--history` uses `bitbake -e` to capture the full include-chain
+    history and shows the ordered list of `file:line` source locations
+    where the variable was set or appended. Prints `no history recorded`
     and exits 0 when no history comments are present.
 
     Exits non-zero when the underlying bitbake call fails. Empty output
     from a failing bitbake call is surfaced as an error rather than printed
     as success.
 
-    ``--on HOST`` runs the same query on HOST, in the release workspace the
+    `--on HOST` runs the same query on HOST, in the release workspace the
     meta-avocado kas file maps to, and exits with the host command's status.
     """
     if on is not None:

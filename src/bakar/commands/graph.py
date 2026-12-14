@@ -164,13 +164,13 @@ def graph(
 ) -> None:
     """Analyze a recipe's BitBake dependency graph.
 
-    Runs ``bitbake -g <recipe>`` through kas, retrieves the emitted
-    ``task-depends.dot`` and ``pn-buildlist`` from ``${TOPDIR}``, and reports
+    Runs `bitbake -g <recipe>` through kas, retrieves the emitted
+    `task-depends.dot` and `pn-buildlist` from `${TOPDIR}`, and reports
     package count, blast radius, longest build chain, cycles, and critical
-    recipes. ``--format dot`` prints the raw dot; ``--format json`` emits a
-    machine-readable document including ``blast_radius``.
+    recipes. `--format dot` prints the raw dot; `--format json` emits a
+    machine-readable document including `blast_radius`.
 
-    Exits non-zero when ``bitbake -g`` fails, surfacing the bitbake error
+    Exits non-zero when `bitbake -g` fails, surfacing the bitbake error
     rather than printing empty graph data as success.
     """
     if on is not None:
