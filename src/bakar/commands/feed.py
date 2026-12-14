@@ -930,7 +930,11 @@ def stop(
 ) -> None:
     """Stop the feed's static server."""
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
-    if feed_serve.stop_serving(feed_serve.serving_root(feed_mod.resolve_feed_root(cfg))):
+    feed_root = feed_mod.resolve_feed_root(cfg)
+    # Both roots, not one: a plain `feed serve` and a `refresh --serve` can run side by side.
+    stopped_feed = feed_serve.stop_serving(feed_root)
+    stopped_delta = feed_serve.stop_serving(feed_serve.delta_root_of(feed_root))
+    if stopped_feed or stopped_delta:
         console.print("stopped")
     else:
         console.print("not running")

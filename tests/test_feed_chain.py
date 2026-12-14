@@ -158,3 +158,20 @@ def test_status_reports_feed_root_server_over_delta(chain: Chain) -> None:
         assert _refuses(chain.port)
     finally:
         feed_serve.stop_serving(chain.world.feed_root)
+
+
+def test_stop_stops_both_servers_when_feed_and_delta_are_live(chain: Chain) -> None:
+    """A plain `feed serve` and a served refresh can run together; stop ends both."""
+    other = _free_port()
+    chain.world.feed_root.mkdir(parents=True, exist_ok=True)
+    delta = feed_serve.delta_root_of(chain.world.feed_root)
+    delta.mkdir(parents=True, exist_ok=True)
+    assert feed_serve.start_serving(chain.world.feed_root, port=chain.port) is not None
+    assert feed_serve.start_serving(delta, port=other) is not None
+    try:
+        assert "stopped" in chain.invoke("stop").output
+        assert _refuses(chain.port)
+        assert _refuses(other)
+    finally:
+        feed_serve.stop_serving(chain.world.feed_root)
+        feed_serve.stop_serving(delta)
