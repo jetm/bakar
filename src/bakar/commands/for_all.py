@@ -95,7 +95,13 @@ def for_all(
         # shell=True is intentional: the user owns the command (parity with
         # `kas for-all-repos`), so pipes, globs, and `&&` work as in a shell.
         try:
-            result = subprocess.run(command, shell=True, cwd=path, env=env, check=False)
+            result = subprocess.run(
+                command,
+                shell=True,  # nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true
+                cwd=path,
+                env=env,
+                check=False,
+            )
         except OSError as exc:
             # A repo dir removed between discovery and exec (or a missing shell)
             # counts as that repo failing - keep visiting the rest, per the
