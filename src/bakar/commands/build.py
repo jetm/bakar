@@ -150,7 +150,7 @@ def _dispatch_user_config() -> UserConfig | None:
     try:
         return load_user_config()
     except ValueError as exc:
-        console.print(f"[red]Invalid bakar config:[/] {exc}")
+        console.print(f"[red]Invalid bakar config:[/] {escape(str(exc))}")
         return None
 
 
@@ -180,8 +180,8 @@ def _refuse_release_workspace_mirror(ws_root: Path, host: str) -> bool:
         else "it holds a meta-avocado repository whose clone on the host the mirror would overwrite"
     )
     console.print(
-        f"[red]cannot mirror {ws_root} to {host}[/]: {reason}. Run `bakar build <path to a kas file inside a "
-        f"meta-avocado checkout> --on {host}` instead.",
+        f"[red]cannot mirror {ws_root} to {escape(host)}[/]: {escape(reason)}. "
+        f"Run `bakar build <path to a kas file inside a meta-avocado checkout> --on {escape(host)}` instead.",
     )
     return True
 
@@ -227,7 +227,7 @@ def _dispatch_meta_avocado(
     if not (user_config.workspaces_template or user_config.workspaces_releases):
         # Refused before the release probe: with nothing configured no release
         # can map, so the kas dump would only delay the same answer.
-        console.print(f"[red]{_NO_ROUTING_MSG}[/]: it names the release workspace on {host}.")
+        console.print(f"[red]{_NO_ROUTING_MSG}[/]: it names the release workspace on {escape(host)}.")
         return 2
     checkout = meta_avocado_checkout(main_yaml)
     if checkout is None:
@@ -237,12 +237,12 @@ def _dispatch_meta_avocado(
         release, repos = kas_pins.probe_pins(main_yaml, checkout)
         routed = map_release(release, user_config.workspaces_template, user_config.workspaces_releases)
     except ReleaseRoutingError as exc:
-        console.print(f"[red]Cannot route {main_yaml} to a release workspace:[/] {exc}")
+        console.print(f"[red]Cannot route {main_yaml} to a release workspace:[/] {escape(str(exc))}")
         return 2
     if routed is None:
         console.print(
             f"[red]{_NO_ROUTING_MSG}[/] (or a \\[workspaces.releases] entry for {release!r}): "
-            f"it names the release workspace on {host}."
+            f"it names the release workspace on {escape(host)}."
         )
         return 2
     # Without --on the same command builds in -w, so silently building in the
@@ -252,7 +252,8 @@ def _dispatch_meta_avocado(
     if workspace is not None and not _same_path(workspace, routed):
         console.print(
             f"[red]-w {workspace} does not match the release workspace {routed}[/] that the {release!r} "
-            f"build is routed to on {host}: --on builds in the workspace the release maps to on {host}. "
+            f"build is routed to on {escape(host)}: "
+            f"--on builds in the workspace the release maps to on {escape(host)}. "
             f"Drop -w (or point it at {routed} if that path exists locally)."
         )
         return 2
@@ -296,7 +297,7 @@ def _layer_of_on_entry(main_yaml: Path):
     try:
         return layer_repo_of(main_yaml)
     except ReleaseRoutingError as exc:
-        console.print(f"[red]Cannot dispatch {main_yaml}:[/] {exc}")
+        console.print(f"[red]Cannot dispatch {main_yaml}:[/] {escape(str(exc))}")
         raise typer.Exit(code=2) from exc
 
 
@@ -388,24 +389,25 @@ def _dispatch_layer(
     if user_config is None:
         return 2
     if not (user_config.workspaces_template or user_config.workspaces_releases):
-        console.print(f"[red]{_NO_ROUTING_MSG}[/]: it names the release workspace on {host}.")
+        console.print(f"[red]{_NO_ROUTING_MSG}[/]: it names the release workspace on {escape(host)}.")
         return 2
     try:
         release = release_key_from_dependency(layer.dependency)
         routed = map_release(release, user_config.workspaces_template, user_config.workspaces_releases)
     except ReleaseRoutingError as exc:
-        console.print(f"[red]Cannot route {main_yaml} to a release workspace:[/] {exc}")
+        console.print(f"[red]Cannot route {main_yaml} to a release workspace:[/] {escape(str(exc))}")
         return 2
     if routed is None:
         console.print(
             f"[red]{_NO_ROUTING_MSG}[/] "
-            f"(or a \\[workspaces.releases] entry for {release!r}): it names the release workspace on {host}."
+            f"(or a \\[workspaces.releases] entry for {release!r}): it names the release workspace on {escape(host)}."
         )
         return 2
     if workspace is not None and not _same_path(workspace, routed):
         console.print(
             f"[red]-w {workspace} does not match the release workspace {routed}[/] that the {release!r} "
-            f"build is routed to on {host}: --on builds in the workspace the release maps to on {host}. "
+            f"build is routed to on {escape(host)}: "
+            f"--on builds in the workspace the release maps to on {escape(host)}. "
             f"Drop -w (or point it at {routed} if that path exists locally)."
         )
         return 2
@@ -753,7 +755,8 @@ def build(
         for i in range(len(specs)):
             release_id = compose_preset_output_path(active_preset, i)
             console.print(
-                f"\n[bold]::[/] bakar build [{active_preset.family}] release {i + 1}/{len(specs)}: {release_id}"
+                f"\n[bold]::[/] bakar build \\[{escape(active_preset.family)}] "
+                f"release {i + 1}/{len(specs)}: {release_id}"
             )
             t0 = time.monotonic()
             rc = _run_single_preset_release(
@@ -888,7 +891,7 @@ def build(
     effective_show_layers = show_layers or (_state._USER_CONFIG is not None and _state._USER_CONFIG.show_hashes)
 
     label = f"BYO {kas_yaml}" if byo_form else f"{cfg.machine} / {cfg.distro} / {cfg.image}"
-    console.print(f"[bold]::[/] bakar build [{family}] {label}")
+    console.print(f"[bold]::[/] bakar build \\[{escape(family)}] {escape(label)}")
 
     if dry_run_script is not None:
         try:
@@ -903,7 +906,7 @@ def build(
                 ),
             )
         except ValueError as exc:
-            console.print(f"[red]Cannot generate dry-run script:[/] {exc}")
+            console.print(f"[red]Cannot generate dry-run script:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
         if dry_run_script == "-":
             sys.stdout.write(script)

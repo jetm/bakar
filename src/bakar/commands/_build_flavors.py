@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.bsp_detect import machine_from_yaml
@@ -121,7 +122,7 @@ def _run_bbsetup_build(
             setup_dir, target=bb_target, machine_override=ctx.machine, distro_override=ctx.distro
         )
     except ValueError as exc:
-        console.print(f"[red]bitbake-setup config error:[/] {exc}")
+        console.print(f"[red]bitbake-setup config error:[/] {escape(str(exc))}")
         raise typer.Exit(code=2) from exc
     if translated["machine"] is None:
         console.print(
@@ -130,7 +131,7 @@ def _run_bbsetup_build(
         )
         raise typer.Exit(code=2)
 
-    console.print(f"[bold]::[/] bakar build [bbsetup] {setup_dir}")
+    console.print(f"[bold]::[/] bakar build \\[bbsetup] {escape(str(setup_dir))}")
 
     if ctx.clean:
         # This branch removes the TMPDIR itself and never reaches
@@ -160,7 +161,7 @@ def _run_bbsetup_build(
         try:
             script = step_kas.generate_dry_run_script(cfg, bbsetup_args)
         except ValueError as exc:
-            console.print(f"[red]Cannot generate dry-run script:[/] {exc}")
+            console.print(f"[red]Cannot generate dry-run script:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
         if ctx.dry_run_script == "-":
             sys.stdout.write(script)
@@ -471,7 +472,7 @@ def _run_single_preset_release(
     try:
         with _open_run_logger(cfg) as log:
             log.info(
-                f"build mode={'byo' if byo_form else 'manifest'} bsp={family}"
+                f"build mode={'byo' if byo_form else 'manifest'} bsp={escape(family)}"
                 f" yaml={cfg.kas_yaml} overlay={overlay_source}"
                 f" release_index={spec_index}",
             )
@@ -482,7 +483,7 @@ def _run_single_preset_release(
     except typer.Exit as exc:
         return exc.exit_code if exc.exit_code is not None else 1
     except Exception as exc:  # noqa: BLE001 - last-resort CLI handler; unexpected errors must not crash silently
-        console.print(f"[red]release {spec_index} failed with unexpected error:[/] {exc}")
+        console.print(f"[red]release {spec_index} failed with unexpected error:[/] {escape(str(exc))}")
         return 1
     else:
         return 0
