@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -78,7 +79,7 @@ def _render_diffsigs(text: str) -> None:
     # 1. Root cause with count when multiple
     if causes:
         label = "Root cause" if len(causes) == 1 else f"Root causes ({len(causes)})"
-        console.print(f"[bold yellow]{label}:[/]", highlight=False)
+        console.print(f"[bold yellow]{escape(label)}:[/]", highlight=False)
         for c in causes:
             console.print(f"  {c}", highlight=False)
         if basehash_changed and (added or removed):
@@ -257,6 +258,6 @@ def diffsigs(
         diff_text = diffsigs_out.read_text(errors="replace") if diffsigs_out.exists() else ""
         console.print(f"[bold]diffsigs:[/] {recipe} {task}\n")
         if raw:
-            console.print(diff_text, highlight=False)
+            console.print(diff_text, markup=False, highlight=False)
         else:
             _render_diffsigs(diff_text)

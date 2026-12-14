@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 import pytest
 
-import bakar.commands.diffsigs  # noqa: F401 - registers the command on app
+import bakar.commands.diffsigs
 from bakar.cli import app
 from bakar.commands.diffsigs import _extract_dep_diff, _render_diffsigs, _strip_kas_preamble
 from tests._fakes import make_fake_run_shell_capture as _make_fake_capture
@@ -351,3 +351,49 @@ def test_diffsigs_rendered_diff_is_on_stderr_not_stdout(runner: _CliRunner, nxp_
     assert result.exit_code == 0, result.output
     assert "Variable do_compile changed" in result.stderr
     assert result.stdout == ""
+
+
+_KAS_LINE = "2026-01-02 03:04:05 - INFO - kas started"
+_CHAIN_LINE = "Hash for task dependency busybox:do_compile changed from 'aa' to 'bb'"
+
+
+def _invoke_with_output(runner: _CliRunner, nxp_workspace: Path, text: str, *extra: str):
+    fake = _make_fake_capture([("", 0), (text, 0)], [])
+    with patch("bakar.commands.diffsigs.run_shell_capture", fake):
+        return runner.invoke(
+            app,
+            ["diffsigs", _RECIPE, _TASK, "--manifest", _MANIFEST, "--workspace", str(nxp_workspace), *extra],
+        )
+
+
+@pytest.mark.unit
+def test_diffsigs_without_raw_strips_kas_line(runner: _CliRunner, nxp_workspace: Path) -> None:
+    result = _invoke_with_output(runner, nxp_workspace, f"{_KAS_LINE}\n{_CHAIN_LINE}\n")
+
+    assert result.exit_code == 0, result.output
+    assert "kas started" not in result.stderr
+    assert "busybox:do_compile" in result.stderr
+
+
+@pytest.mark.unit
+def test_diffsigs_raw_shows_kas_line_verbatim(runner: _CliRunner, nxp_workspace: Path) -> None:
+    result = _invoke_with_output(runner, nxp_workspace, f"{_KAS_LINE}\n{_CHAIN_LINE}\n", "--raw")
+
+    assert result.exit_code == 0, result.output
+    assert _KAS_LINE in result.stderr
+    assert _CHAIN_LINE in result.stderr
+
+
+@pytest.mark.unit
+def test_diffsigs_raw_with_markup_token_exits_zero(runner: _CliRunner, nxp_workspace: Path) -> None:
+    result = _invoke_with_output(runner, nxp_workspace, "stray [/x] token in bitbake text\n", "--raw")
+
+    assert result.exit_code == 0, result.output
+    assert "[/x]" in result.stderr
+
+
+@pytest.mark.unit
+def test_diffsigs_has_no_unescaped_console_sink() -> None:
+    from tests._console_sinks import find_sites
+
+    assert find_sites(bakar.commands.diffsigs.__file__) == []
