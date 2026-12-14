@@ -26,7 +26,7 @@ import pytest
 
 import bakar.mounts as mounts_module
 from bakar import central_service
-from bakar.hashserv import _find_binary, _workspace_port, is_running
+from bakar.hashserv import _find_binary, _workspace_port, ensure_running, is_running
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -218,6 +218,32 @@ def test_is_running_pid_alive_correct_cmdline(
     monkeypatch.setattr(Path, "read_bytes", _fake_read_bytes)
 
     assert is_running(tmp_path) is True
+
+
+@pytest.mark.parametrize("pid", [1099511627776, 0, -1])
+def test_is_running_invalid_pid_is_false(tmp_path: Path, pid: int) -> None:
+    """An out-of-range, zero or negative PID file reads as not running, without raising."""
+    _write_pid_file(tmp_path, pid)
+
+    assert is_running(tmp_path) is False
+
+
+@pytest.mark.parametrize("pid", [1099511627776, 0, -1])
+def test_invalid_pid_signals_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pid: int) -> None:
+    """No signal is sent for a PID that names no single process (0 and -1 reach whole groups)."""
+    _write_pid_file(tmp_path, pid)
+    sent: list[int] = []
+    monkeypatch.setattr(os, "kill", lambda p, _sig: sent.append(p))
+
+    assert is_running(tmp_path) is False
+    assert sent == []
+
+
+def test_ensure_running_oversized_pid_does_not_raise(tmp_path: Path) -> None:
+    """An oversized PID file must not abort ensure_running (it used to raise OverflowError)."""
+    _write_pid_file(tmp_path, 1099511627776)
+
+    assert ensure_running(tmp_path, binary_root=tmp_path) is None
 
 
 class _FakeProc:

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bakar import central_service, daemon_log, mounts
+from bakar.proc_tree import pid_alive
 
 if TYPE_CHECKING:
     from bakar.config import BuildConfig
@@ -193,14 +194,8 @@ def _pid_alive(pid: int) -> bool:
     read bytes and look for the binary name as a substring rather than
     splitting on NUL.
     """
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+    if not pid_alive(pid):
         return False
-    except OSError:
-        # EPERM means the process exists but is owned by someone else -
-        # treat that as "alive" and let the cmdline check below decide.
-        pass
     cmdline_path = Path(f"/proc/{pid}/cmdline")
     try:
         cmdline_bytes = cmdline_path.read_bytes()
