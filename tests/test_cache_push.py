@@ -646,3 +646,32 @@ def test_isolated_pair_failure_names_the_pair(tmp_path: Path, caplog: pytest.Log
     with caplog.at_level("WARNING", logger=cp.logger.name):
         cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=run)
     assert any("f1" in w and "bad file" in w for w in _warnings(caplog))
+
+
+def test_push_argv_puts_double_dash_before_operands_and_leaves_transport_alone(tmp_path: Path) -> None:
+    for argv in (
+        cp.build_push_argv(tmp_path, "me@hub:/dl", Path("/k/id"), tmp_path / "l"),
+        cp.build_reconcile_argv(tmp_path, "me@hub:/dl", Path("/k/id"), tmp_path / "l"),
+    ):
+        assert argv[-3:] == ["--", f"{tmp_path}/", "me@hub:/dl/"]
+        assert "--" not in argv[argv.index("-e") + 1].split()
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["-oProxyCommand=x:/dl", "me@-oProxyCommand=x:/dl", "-a@hub:/dl", "a b:/dl", "rsync://-oProxyCommand=x/mod"],
+)
+def test_option_shaped_target_is_refused_before_any_argv_is_built(tmp_path: Path, target: str) -> None:
+    with pytest.raises(ValueError, match="invalid"):
+        cp.build_push_argv(tmp_path, target, Path("/k/id"), tmp_path / "l")
+    with pytest.raises(ValueError, match="invalid"):
+        cp.build_reconcile_argv(tmp_path, target, Path("/k/id"), tmp_path / "l")
+
+
+def test_option_shaped_target_is_an_unmet_prerequisite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = tmp_path / "key"
+    key.write_text("k")
+    monkeypatch.setattr(cp.shutil, "which", lambda _n: "/usr/bin/inotifywait")
+    problem = cp.check_prerequisites(tmp_path / "dl", "-oProxyCommand=x:/dl", key)
+    assert problem is not None and "must not begin with" in problem
+    assert cp.check_prerequisites(tmp_path / "dl", "me@hub:/dl", key) is None

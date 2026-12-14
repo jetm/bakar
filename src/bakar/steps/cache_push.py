@@ -26,6 +26,7 @@ from queue import Empty, SimpleQueue
 from typing import TYPE_CHECKING, Any
 
 from bakar import probes
+from bakar.ssh_host import require_ssh_host
 from bakar.steps.cache_queue import is_unsafe_name
 from bakar.steps.remote_dispatch import RSYNC_IO_TIMEOUT_SECONDS, SSH_BOUND_OPTS
 
@@ -110,6 +111,20 @@ def push_ssh_argv(key: Path) -> list[str]:
     ]
 
 
+def _require_target_host(target: str) -> None:
+    """Refuse a push target whose host part ssh or rsync would read as an option.
+
+    The target form is ``[user@]host:/path``; both the text before the first colon and the host
+    after any ``user@`` are checked. An ``rsync://`` URL is refused: it speaks the daemon protocol
+    and bypasses ssh, so the host checks would not apply.
+    """
+    if target.lower().startswith("rsync://"):
+        raise ValueError(f"invalid push target {target!r}: rsync:// URLs are not supported, use [user@]host:/path")
+    head = target.split(":", 1)[0]
+    require_ssh_host(head, what="push target host")
+    require_ssh_host(head.rsplit("@", 1)[-1], what="push target host")
+
+
 def _rsync_base(dl_dir: Path, target: str, key: Path, list_file: Path) -> list[str]:
     return [
         "rsync",
@@ -124,14 +139,16 @@ def _rsync_base(dl_dir: Path, target: str, key: Path, list_file: Path) -> list[s
 
 
 def _endpoints(dl_dir: Path, target: str) -> list[str]:
-    return [f"{str(dl_dir).rstrip('/')}/", f"{target.rstrip('/')}/"]
+    return ["--", f"{str(dl_dir).rstrip('/')}/", f"{target.rstrip('/')}/"]
 
 
 def build_push_argv(dl_dir: Path, target: str, key: Path, list_file: Path) -> list[str]:
+    _require_target_host(target)
     return [*_rsync_base(dl_dir, target, key, list_file), *_endpoints(dl_dir, target)]
 
 
 def build_reconcile_argv(dl_dir: Path, target: str, key: Path, list_file: Path) -> list[str]:
+    _require_target_host(target)
     return [
         *_rsync_base(dl_dir, target, key, list_file),
         "--dry-run",
@@ -355,6 +372,10 @@ def check_prerequisites(dl_dir: Path | None, target: str | None, key: Path) -> s
     """Return a message for the first missing prerequisite, else None."""
     if not target:
         return "cache_push_target is not set"
+    try:
+        _require_target_host(target)
+    except ValueError as exc:
+        return str(exc)
     if dl_dir is None:
         return "the downloads directory (dl_dir) is not set"
     if shutil.which("inotifywait") is None:
