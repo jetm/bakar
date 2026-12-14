@@ -8,10 +8,10 @@ server start, the HTTP fetch and the stop are real.
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
 import time
-import urllib.request
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -85,8 +85,12 @@ class Chain:
         return self.invoke(*argv, "--release", RELEASE, "--channel", CHANNEL, "--serve", "--port", str(self.port))
 
     def fetch(self, rel: str) -> bytes:
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/{rel}", timeout=5) as resp:
-            return resp.read()
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request("GET", f"/{rel}")
+            return conn.getresponse().read()
+        finally:
+            conn.close()
 
 
 @pytest.fixture
