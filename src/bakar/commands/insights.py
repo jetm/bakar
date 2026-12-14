@@ -460,12 +460,12 @@ def insights(
     """Render per-recipe/per-task analytics for a completed run.
 
     Reads the resolved run's normalized event artifact (and, for
-    ``--pressure``/``--disk``, its persisted PSI/disk-sample sibling files)
-    and prints the requested sections. With no ``--sstate``/``--timing``/
-    ``--pressure``/``--disk``/``--natives`` flag, the four default sections render. Selects the
+    `--pressure`/`--disk`, its persisted PSI/disk-sample sibling files)
+    and prints the requested sections. With no `--sstate`/`--timing`/
+    `--pressure`/`--disk`/`--natives` flag, the four default sections render. Selects the
     latest run under the workspace's search roots unless an explicit run ID
     is given, and always names the run it reported on. Outside any workspace a
-    run ID resolves through the detach registry; ``--on HOST`` runs the same
+    run ID resolves through the detach registry; `--on HOST` runs the same
     report on that host for a registered run.
     """
     if on is not None:

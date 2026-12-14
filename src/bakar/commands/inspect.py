@@ -359,7 +359,7 @@ def inspect(
     1. bitbake-layers show-recipes <recipe>  (Identity: layer, version)
     2. bitbake -e <recipe>  (Identity FILE, Sources, Paths, Inherits, Packages, Dependencies)
 
-    With ``--recursive/-r`` a third call (``bitbake -g <recipe>``) adds the
+    With `--recursive/-r` a third call (`bitbake -g <recipe>`) adds the
     transitive forward dependency listing.
 
     Exits non-zero when the recipe is unknown, surfacing the bitbake error

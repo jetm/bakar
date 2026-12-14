@@ -283,15 +283,15 @@ def init(
 ) -> None:
     """Scaffold a new bakar workspace and choose its features.
 
-    Without ``--family``, ``--feature`` or ``--disable``: interactive wizard
+    Without `--family`, `--feature` or `--disable`: interactive wizard
     using questionary prompts. Requires a TTY on stdin.
 
-    With ``--family`` alone: non-interactive scaffold - no TTY required, no
+    With `--family` alone: non-interactive scaffold - no TTY required, no
     user config written, no host change. Settings come from the provided
     flags, falling back to BSP model defaults for nxp/ti. Sync is never run.
 
-    With ``--feature`` or ``--disable``: non-interactive feature step. The
-    workspace is scaffolded first when ``--family`` is given and it is not yet
+    With `--feature` or `--disable`: non-interactive feature step. The
+    workspace is scaffolded first when `--family` is given and it is not yet
     initialized; otherwise it must already be initialized.
     """
     features = list(feature or [])
