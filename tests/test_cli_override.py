@@ -195,6 +195,49 @@ def test_apply_runtime_error_exits_nonzero(
     assert mock_apply.call_count == 1
 
 
+def test_apply_runtime_error_is_recorded_on_the_failing_step(
+    runner: CliRunner,
+    fake_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The failed ``bitbake_override`` step carries the message, so status and triage show it."""
+    import json
+
+    import bakar.commands.status as status_cmd
+
+    monkeypatch.chdir(fake_workspace)
+    monkeypatch.delenv("BAKAR_BITBAKE_OVERRIDE", raising=False)
+
+    with patch(
+        "bakar.commands.override.step_override.apply",
+        side_effect=RuntimeError("override source repo missing"),
+    ):
+        result = runner.invoke(
+            app,
+            ["bitbake-override", "--apply", "--manifest", "imx-6.6.52-2.2.2.xml"],
+        )
+
+    assert result.exit_code == 2, result.output
+    assert "bitbake-override failed: override source repo missing" in result.output
+
+    event_files = sorted(fake_workspace.rglob("events.jsonl"))
+    assert len(event_files) == 1, event_files
+    records = [json.loads(line) for line in event_files[0].read_text(encoding="utf-8").splitlines() if line]
+    fails = [r for r in records if r.get("event") == "step_fail"]
+    assert fails, records
+    assert fails[-1]["step"] == "bitbake_override"
+    assert fails[-1]["reason"] == "override source repo missing"
+    assert fails[-1]["error"] == "override source repo missing"
+
+    monkeypatch.setattr(status_cmd, "_unit_active", lambda _u: False)
+    monkeypatch.setattr(status_cmd, "is_build_running", lambda _rd: (False, None, False))
+    monkeypatch.setattr(status_cmd, "_frontend_alive", lambda _rd: False)
+    rec = status_cmd.compute_status(event_files[0].parent.name, workspace=fake_workspace)
+    assert rec is not None
+    assert rec.failure is not None
+    assert rec.failure["error"] == "override source repo missing"
+
+
 def test_branch_and_repo_flags_pass_through(
     runner: CliRunner,
     fake_workspace: Path,

@@ -93,6 +93,7 @@ def bitbake_override_cmd(
                 result = step_override.apply(cfg, log, branch=branch, repo_path=repo)
             except RuntimeError as exc:
                 console.print(f"[red]bitbake-override failed[/]: {exc}")
+                log.step_fail("bitbake_override", str(exc), error=str(exc))
                 raise typer.Exit(code=2) from exc
         _print_override_status(result)
         return
