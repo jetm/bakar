@@ -12,6 +12,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+from rich.markup import escape
+
 from bakar.buildtools import detect_buildtools
 
 if TYPE_CHECKING:
@@ -63,5 +65,5 @@ def qcom_buildtools_prefix(log: RunLogger | None = None, *, step: str = "setup_e
     if toolchain.present and toolchain.env_script is not None:
         return f". {toolchain.env_script} && "
     if not toolchain.present and log is not None:
-        log.info(f"{step}: no buildtools-extended toolchain sourced ({toolchain.detail})")
+        log.info(f"{step}: no buildtools-extended toolchain sourced ({escape(toolchain.detail)})")
     return ""

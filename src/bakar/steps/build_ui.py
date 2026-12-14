@@ -464,11 +464,13 @@ class BuildUIState:
                 parsed_count = getattr(event, "parsed", None) or 0
                 if cached + parsed_count > 0:
                     if parsed_count == 0:
-                        cache_note = "  [all from cache]"
+                        cache_note = "  \\[all from cache]"
                     elif cached == 0:
-                        cache_note = f"  [{parsed_count} fresh, cache empty]"
+                        cache_note = f"  \\[{parsed_count} fresh, cache empty]"
                     else:
-                        cache_note = f"  [{int(cached / (cached + parsed_count) * 100)}% cached, {parsed_count} fresh]"
+                        cache_note = (
+                            f"  \\[{int(cached / (cached + parsed_count) * 100)}% cached, {parsed_count} fresh]"
+                        )
                 else:
                     cache_note = ""
                 self._pending_log = f"[green]✓[/] parsing recipes complete{took}{cache_note}"
