@@ -65,6 +65,7 @@ from bakar.buildtools import BUILDTOOLS_DIR_ENV, detect_buildtools, resolve_oe_c
 from bakar.config import GENERATED_BUILD_YAML, BuildConfig, _overlay_dir, layer_reuse_applies
 from bakar.fmt import neutralize
 from bakar.kas import KasGenOptions, write_yaml
+from bakar.kas_read import KasYamlError, read_kas_yaml
 from bakar.observability import RunLogger, run_id_epoch
 from bakar.output_mode import OutputMode
 from bakar.psi import PSI_DIMS, apply_autocalibration, read_psi_avg10
@@ -534,8 +535,8 @@ def _entry_without_bakar_sections(entry: Path) -> Path:
     if entry.name != GENERATED_BUILD_YAML:
         return entry
     try:
-        data = yaml.safe_load(entry.read_text(encoding="utf-8"))
-    except yaml.YAMLError:
+        data = read_kas_yaml(entry)
+    except KasYamlError:
         return entry
     if not isinstance(data, dict):
         return entry

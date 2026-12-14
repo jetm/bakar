@@ -35,7 +35,7 @@ import yaml
 
 from bakar import build_stop, proc_tree
 from bakar.bsp_model import get_model
-from bakar.config import BuildConfig
+from bakar.config import GENERATED_BUILD_YAML, BuildConfig
 from bakar.native_ledger import CaptureResult
 from bakar.observability import RunLogger
 from bakar.steps.kas_build import (
@@ -47,6 +47,7 @@ from bakar.steps.kas_build import (
     _autocalibrate_psi,
     _build_env,
     _build_fail_reason,
+    _entry_without_bakar_sections,
     _find_oe_eventlog,
     _finish_step,
     _inject_literal_ccache,
@@ -411,6 +412,44 @@ def test_strip_branch_from_dump_handles_missing_repos_block(tmp_path: Path) -> N
 
     # Content unchanged after the early-return path.
     assert yaml.safe_load(dump.read_text(encoding="utf-8")) == {"header": {"version": 16}}
+
+
+# ---------------------------------------------------------------------------
+# _entry_without_bakar_sections
+# ---------------------------------------------------------------------------
+
+
+def test_entry_without_bakar_sections_filters_owned_layers(tmp_path: Path) -> None:
+    """A valid generated entry is rewritten without ``meta-bakar-*`` repos."""
+    entry = tmp_path / GENERATED_BUILD_YAML
+    entry.write_text(
+        "header:\n  version: 16\nrepos:\n  meta-bakar-x:\n    url: u\n  meta-keep:\n    url: v\n",
+        encoding="utf-8",
+    )
+
+    result = _entry_without_bakar_sections(entry)
+
+    assert result != entry
+    parsed = yaml.safe_load(result.read_text(encoding="utf-8"))
+    assert "meta-keep" in parsed["repos"]
+    assert "meta-bakar-x" not in parsed["repos"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"header:\n  date: 2026-02-30\n",
+        b"header: \xff\xfe\n",
+        b"[" * 100000 + b"]" * 100000,
+    ],
+    ids=["impossible-date", "invalid-utf8", "deep-nesting"],
+)
+def test_entry_without_bakar_sections_returns_unparseable_entry(tmp_path: Path, payload: bytes) -> None:
+    """An entry safe_load rejects with a non-YAMLError is returned unchanged, not raised."""
+    entry = tmp_path / GENERATED_BUILD_YAML
+    entry.write_bytes(payload)
+
+    assert _entry_without_bakar_sections(entry) == entry
 
 
 # ---------------------------------------------------------------------------
