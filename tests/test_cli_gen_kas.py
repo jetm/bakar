@@ -17,7 +17,7 @@ Two branches are covered:
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -182,3 +182,79 @@ def test_main_dispatch_dry_run_preview_goes_to_stderr_not_stdout(runner: _CliRun
     assert lines[0].startswith("output: ") and lines[0].endswith("kas-nxp.yml"), (
         f"expected an unwrapped 'output: ...kas-nxp.yml' line, got: {lines[0]!r}"
     )
+
+
+def test_main_dispatch_forwards_machine_distro_image_and_output(
+    runner: _CliRunner, nxp_workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``-m``, ``-d``, ``-i`` and ``-o`` reach the options object given to write_yaml."""
+    main_calls: list[object] = []
+    monkeypatch.setattr(gen_kas_module, "write_yaml", main_calls.append)
+    out = tmp_path / "custom" / "my-build.yml"
+
+    result = runner.invoke(
+        app,
+        [
+            "gen-kas",
+            "--workspace",
+            str(nxp_workspace),
+            "--manifest",
+            "imx-6.12.49-2.2.0.xml",
+            "-m",
+            "imx93-var-som",
+            "-d",
+            "fsl-imx-xwayland",
+            "-i",
+            "my-custom-image",
+            "-o",
+            str(out),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert len(main_calls) == 1, f"expected one write_yaml call, got {main_calls!r}"
+    opts = cast("Any", main_calls[0])
+    assert opts.machine == "imx93-var-som"
+    assert opts.distro == "fsl-imx-xwayland"
+    assert opts.target == "my-custom-image"
+    assert opts.output == out.resolve()
+
+
+def test_bbsetup_forwards_machine_distro_image_and_drops_output(
+    runner: _CliRunner, bbsetup_workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On the bbsetup branch ``-m/-d/-i`` are forwarded and ``-o`` is dropped."""
+    expected = bbsetup_workspace / "kas-bbsetup.yml"
+    bbsetup_calls: list[tuple[tuple, dict]] = []
+
+    def fake_bbsetup(*args: object, **kwargs: object) -> Path:
+        bbsetup_calls.append((args, kwargs))
+        return expected
+
+    monkeypatch.setattr(gen_kas_module, "write_bbsetup_yaml", fake_bbsetup)
+    out = tmp_path / "elsewhere" / "ignored.yml"
+
+    result = runner.invoke(
+        app,
+        [
+            "gen-kas",
+            "--workspace",
+            str(bbsetup_workspace),
+            "-m",
+            "qemux86-64",
+            "-d",
+            "nodistro",
+            "-i",
+            "core-image-base",
+            "-o",
+            str(out),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert len(bbsetup_calls) == 1, f"expected one bbsetup write, got {bbsetup_calls!r}"
+    args, kwargs = bbsetup_calls[0]
+    assert args == (bbsetup_workspace.resolve(),)
+    assert kwargs == {"target": "core-image-base", "machine_override": "qemux86-64", "distro_override": "nodistro"}
+    assert "ignored.yml" not in result.output
+    assert not out.exists()
