@@ -382,8 +382,10 @@ def pull_files(  # noqa: PLR0913 - the spec fixes this signature
     publishing. On any failure ``staging`` is removed before the error propagates.
     """
     try:
-        if host.startswith("-"):
-            raise PullRefused(f"invalid host {host!r}: must not begin with '-' (it would parse as an ssh/rsync option)")
+        try:
+            require_ssh_host(host)
+        except ValueError as exc:
+            raise PullRefused(str(exc)) from exc
         validate_description(desc)
         check_free_space(staging, desc, disk_usage=disk_usage)
         _copy(host, desc, staging, runner or _run_rsync)

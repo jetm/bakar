@@ -89,6 +89,18 @@ def test_hyphen_host_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     mock.assert_not_called()
 
 
+@pytest.mark.parametrize("cmd", ["status", "wait"])
+def test_whitespace_host_refused_without_a_traceback(monkeypatch: pytest.MonkeyPatch, cmd: str) -> None:
+    mock = MagicMock()
+    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(rd, "preflight_remote", mock)
+    result = runner.invoke(app, [cmd, "run1", "--on", "a b"])
+    assert result.exit_code == 2
+    assert not isinstance(result.exception, ValueError)
+    assert "must not contain whitespace" in result.output
+    mock.assert_not_called()
+
+
 def test_workspace_with_on_is_refused_before_ssh(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     mock = MagicMock()
     monkeypatch.setattr(rd, "_ssh_bash_capture", mock)

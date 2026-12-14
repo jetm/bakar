@@ -964,3 +964,11 @@ def test_remove_staging_removes_a_tree_holding_a_read_only_directory(tmp_path: P
 
 def test_remove_staging_of_a_missing_directory_returns_none(tmp_path: Path) -> None:
     assert remove_staging(tmp_path / "absent") is None
+
+
+def test_a_host_that_is_not_a_safe_ssh_destination_is_a_pull_refusal(host: _Host, tmp_path: Path) -> None:
+    staging = _new_staging(tmp_path)
+    desc = host.desc()
+    with pytest.raises(PullRefused, match="whitespace"):
+        pull_files("a b", desc, staging, describe_again=lambda: desc, runner=lambda argv, timeout: (0, ""))
+    assert not staging.exists()

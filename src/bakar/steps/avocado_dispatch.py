@@ -206,7 +206,7 @@ def _check_remote_capability(host: str, capability_key: str) -> bool:
     if result.returncode == 0:
         return True
     if result.returncode == 255:
-        console.print(f"[red]could not probe the bakar on {host}[/] (ssh exit 255).")
+        console.print(f"[red]could not probe the bakar on {escape(host)}[/] (ssh exit 255).")
         if result.stderr.strip():
             console.print(result.stderr.strip(), markup=False)
         return False
@@ -610,7 +610,7 @@ def _deliver(
                 repo_reuse.render_refusal(states, repair=_sync_repair(kas_yaml, host)), markup=False, soft_wrap=True
             )
             return 1
-        console.print(f"dry run: nothing was pushed or created on {host}")
+        console.print(f"dry run: nothing was pushed or created on {escape(host)}")
         return 0
 
     if target.ensure_repo_script is not None:
@@ -767,14 +767,15 @@ def _query_preflight(host: str) -> bool:
     """
     if host.startswith("-"):
         console.print(
-            f"[red]invalid host {host!r}[/]: must not begin with '-' (it would parse as an ssh/rsync option)."
+            f"[red]invalid host {escape(repr(host))}[/]: "
+            "must not begin with '-' (it would parse as an ssh/rsync option)."
         )
         return False
     ok, remote = rd.preflight_remote(host)
     if not ok:
         first = remote.strip().splitlines()[0] if remote and remote.strip() else ""
         console.print(
-            f"[red]remote preflight failed for {host}[/]: "
+            f"[red]remote preflight failed for {escape(host)}[/]: "
             + (escape(first) if first else "check connectivity, ssh key auth, and that a matching bakar is installed"),
             soft_wrap=True,
         )

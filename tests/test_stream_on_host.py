@@ -114,7 +114,7 @@ def no_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_argv_is_bash_s_over_batch_ssh(popen: type[FakePopen], no_preflight: None) -> None:
     status_mod.stream_on_host("pc3", "log", ["--which", "kas"], transport_exit=2)
     (proc,) = popen.instances
-    assert proc.argv == ["ssh", *rd.SSH_BOUND_OPTS, "-o", "BatchMode=yes", "pc3", "bash", "-s"]
+    assert proc.argv == ["ssh", *rd.SSH_BOUND_OPTS, "-o", "BatchMode=yes", "--", "pc3", "bash", "-s"]
     assert proc.kwargs["stdin"] is subprocess.PIPE
     assert proc.kwargs["stdout"] is subprocess.PIPE
     assert proc.kwargs["stderr"] is None

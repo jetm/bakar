@@ -906,3 +906,30 @@ def test_a_malformed_typed_release_is_refused_as_malformed_with_the_untouched_su
     assert "is not a single directory name" in msg
     assert "nothing was built" not in msg
     assert msg.endswith(TAIL)
+
+
+@pytest.mark.parametrize("bad", ["-oProxyCommand=x", "a b"])
+def test_ssh_describe_refuses_an_unsafe_host_instead_of_raising_value_error(bad: str) -> None:
+    with pytest.raises(RefreshFailedError, match="invalid host"):
+        remote_mod._ssh_describe(bad, "RUN", ["htop"])
+
+
+@pytest.mark.parametrize("bad", ["-oProxyCommand=x", "a b"])
+def test_an_unsafe_host_is_refused_by_the_real_preflight_before_describe(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    monkeypatch.setattr(remote_mod, "preflight_or_report", remote_mod.remote_dispatch.preflight_or_report)
+
+    def no_describe(*_a: object, **_k: object) -> BuildDescription:
+        raise AssertionError("describe ran for an unsafe host")
+
+    with pytest.raises(RefreshFailedError, match="refused by the preflight"):
+        run_refresh_remote(
+            world.req,
+            host=bad,
+            run_id=RUN,
+            allow_pin_mismatch=False,
+            assume_yes=False,
+            describe=no_describe,
+            puller=host.puller,
+        )

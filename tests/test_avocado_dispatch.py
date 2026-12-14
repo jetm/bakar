@@ -1674,3 +1674,42 @@ def test_plan_is_unchanged_when_nothing_is_held_back(
     err = capsys.readouterr().err
     assert "not delivered" not in err
     assert "held back" not in err
+
+
+def test_query_preflight_refuses_whitespace_host_without_traceback_or_ssh(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def boom(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("a subprocess was started for an unsafe host")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    monkeypatch.setattr(subprocess, "Popen", boom)
+    assert ad._query_preflight("a b") is False
+    out = " ".join(capsys.readouterr().err.split())
+    assert "remote preflight failed" in out
+    assert "whitespace" in out
+    assert "Traceback" not in out
+
+
+def test_query_preflight_prints_a_bracketed_dash_host_literally(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def boom(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("a subprocess was started for an unsafe host")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    monkeypatch.setattr(subprocess, "Popen", boom)
+    assert ad._query_preflight("-[/x]") is False
+    out = " ".join(capsys.readouterr().err.split())
+    assert "-[/x]" in out
+    assert "must not begin with" in out
+
+
+def test_capability_probe_failure_with_a_bracketed_host_does_not_raise(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        remote_dispatch, "_ssh_bash_capture", lambda host, cmd, **kw: subprocess.CompletedProcess(["ssh"], 255, "", "")
+    )
+    assert ad._check_remote_capability("h[/x]", "some.key") is False
+    assert "h[/x]" in capsys.readouterr().err

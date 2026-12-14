@@ -29,6 +29,7 @@ from bakar.commands.triage import _read_structured_failures, _resolve_triage_dir
 from bakar.observability import frontend_alive as _frontend_alive
 from bakar.observability import frontend_pid as _frontend_pid  # noqa: F401 - tests reach it as status._frontend_pid
 from bakar.observability import iter_run_events, last_run_event
+from bakar.ssh_host import require_ssh_host
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -366,11 +367,10 @@ def _preflight(host: str, *, transport_exit: int) -> int | None:
     """
     from bakar.steps import remote_dispatch as rd
 
-    if host.startswith("-"):
-        print(
-            f"bakar: invalid host {host!r}: must not begin with '-' (it would parse as an ssh option)",
-            file=sys.stderr,
-        )
+    try:
+        require_ssh_host(host)
+    except ValueError as exc:
+        print(f"bakar: {exc}", file=sys.stderr)
         return EXIT_REFUSED
     proc = rd._ssh_bash_capture(host, _PROBE_SCRIPT)
     if proc.returncode == SSH_TRANSPORT_FAILURE:

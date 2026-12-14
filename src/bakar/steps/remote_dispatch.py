@@ -50,6 +50,7 @@ from bakar.detach import escape_for_systemd_run
 from bakar.observability import RUN_ID_TS_FORMAT
 from bakar.output_mode import silence_stdout as _silence_stdout
 from bakar.output_mode import stdout_reader_gone
+from bakar.ssh_host import require_ssh_host
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -144,11 +145,16 @@ DELIVERY_SCRIPT_TIMEOUT_SECONDS = 600
 
 
 def _ssh_argv(host: str, *remote: str, batch_mode: bool = True) -> list[str]:
-    """Build an ``ssh`` argv carrying :data:`SSH_BOUND_OPTS` (and BatchMode when asked)."""
+    """Build an ``ssh`` argv carrying :data:`SSH_BOUND_OPTS` (and BatchMode when asked).
+
+    Raises ``ValueError`` for a host that is not a safe destination, and ends the
+    options with ``--`` so the host can never parse as one.
+    """
+    require_ssh_host(host, what="host")
     argv = ["ssh", *SSH_BOUND_OPTS]
     if batch_mode:
         argv += ["-o", "BatchMode=yes"]
-    return [*argv, host, *remote]
+    return [*argv, "--", host, *remote]
 
 
 def _unreachable(host: str, exc: subprocess.TimeoutExpired) -> str:
@@ -168,12 +174,13 @@ def build_rsync_argv(ws_root: Path, host: str) -> list[str]:
     remove-source option is ever emitted. A file removed locally lingers on the
     remote until someone removes it by hand.
     """
+    require_ssh_host(host, what="host")
     argv = ["rsync", "-a", f"--timeout={RSYNC_IO_TIMEOUT_SECONDS}"]
     # A user's RSYNC_RSH is honoured: passing -e would override it.
     if not os.environ.get("RSYNC_RSH"):
         argv += ["-e", shlex.join(["ssh", *SSH_BOUND_OPTS])]
     argv += [f"--exclude={pat}" for pat in RSYNC_EXCLUDES]
-    argv += [f"{ws_root}/", f"{host}:{ws_root}/"]
+    argv += ["--", f"{ws_root}/", f"{host}:{ws_root}/"]
     return argv
 
 
@@ -567,7 +574,7 @@ def assert_safe_workspace(ws_root: Path) -> None:
         raise ValueError(f"workspace root is the home directory: {ws_root}")
 
 
-_RUN_ID_RE = re.compile(r"bakar triage (\S+)")
+_RUN_ID_RE = re.compile(r"bakar triage (\d{8}-\d{6}-\d+)\b")
 # Whole-name match: a leftover such as ``<id>.bak`` sorts after the real id of
 # the same second and would otherwise be surfaced as the run.
 _RUN_DIR_NAME_RE = re.compile(r"\d{8}-\d{6}-\d+")
@@ -674,8 +681,12 @@ def preflight_remote(host: str) -> tuple[bool, str | None]:
     then passed every time.
     """
     try:
+        argv = _ssh_argv(host, "bash", "-s")
+    except ValueError as exc:
+        return False, str(exc)
+    try:
         result = subprocess.run(
-            _ssh_argv(host, "bash", "-s"),
+            argv,
             input="command -v bakar >/dev/null 2>&1 || exit 127\nbakar --version 2>&1\n",
             capture_output=True,
             text=True,
@@ -846,7 +857,7 @@ class DispatchPlan:
 
 def print_dispatch_plan(host: str, plan: DispatchPlan) -> None:
     """Print ``plan`` for ``host``. There is no prompt: nothing in it destroys data."""
-    console.print(f"[bold]dispatch plan[/] -> {host}")
+    console.print(f"[bold]dispatch plan[/] -> {escape(host)}")
     if plan.workspace is not None:
         console.print(f"  workspace: {plan.workspace}", markup=False)
     for write in plan.writes:
@@ -918,7 +929,10 @@ def check_remote_workspace(host: str, workspace: str, release: str) -> None:
     Raises :class:`DispatchError` on the first failed check, so a caller stops
     before any remote write. ``--yes`` has no bearing on any of this.
     """
-    result = _ssh_bash_capture(host, build_workspace_check_script(workspace))
+    try:
+        result = _ssh_bash_capture(host, build_workspace_check_script(workspace))
+    except ValueError as exc:
+        raise DispatchError(str(exc)) from exc
     if result.returncode != 0:
         detail = result.stderr.strip()
         raise DispatchError(
@@ -1060,7 +1074,7 @@ def _follow_remote_log(host: str, unit: str, log: str) -> tuple[int, list[str], 
         proc.stdin.write(build_follow_script(unit, log))
         proc.stdin.close()
     except BrokenPipeError:
-        console.print(f"[red]connection to {host} lost[/] before the log follower was delivered.")
+        console.print(f"[red]connection to {escape(host)} lost[/] before the log follower was delivered.")
         return _FOLLOW_LOST_RC, [], False
     captured: deque[str] = deque(maxlen=200)
     rc: int | None = None
@@ -1150,7 +1164,7 @@ def _stream_remote_build(host: str, script: str, *, follow: bool = True) -> tupl
         # ssh exited between preflight and the write (host rebooted, agent
         # expired): report cleanly instead of a raw traceback. finished=True -
         # the build never started, so 255 IS the answer here, not a placeholder.
-        console.print(f"[red]connection to {host} lost[/] before the build script was delivered.")
+        console.print(f"[red]connection to {escape(host)} lost[/] before the build script was delivered.")
         return 255, [], True
     # Bounded: only the tail is needed (the `bakar triage <id>` hint rides near
     # the end on failure), so cap memory on a long/verbose Yocto build stream.
@@ -1196,27 +1210,27 @@ def _stream_remote_build(host: str, script: str, *, follow: bool = True) -> tupl
         # The markers are echoed before systemd-run runs, so they arrive even
         # when the unit fails to start. Following a log that will never be
         # written would hang until the user gives up.
-        console.print(f"[red]the remote build did not start on {host}[/] (launch exit {rc}).")
+        console.print(f"[red]the remote build did not start on {escape(host)}[/] (launch exit {rc}).")
         return rc, [*launch, *captured], True
 
     if not follow:
-        console.print(f"remote build detached as [bold]{escape(unit)}[/] on {host}")
+        console.print(f"remote build detached as [bold]{escape(unit)}[/] on {escape(host)}")
     else:
-        console.print(f"remote build detached as [bold]{escape(unit)}[/] on {host}; following {log}")
+        console.print(f"remote build detached as [bold]{escape(unit)}[/] on {escape(host)}; following {escape(log)}")
     if _first_match(_DISPATCH_WARN_RE, launch) == "linger-disabled":
         console.print(
-            f"[yellow]{host} has no linger enabled[/] - its user manager, and this build with it, "
+            f"[yellow]{escape(host)} has no linger enabled[/] - its user manager, and this build with it, "
             f"may be stopped when your last ssh session there closes.\n"
-            f"fix it once:  ssh {host} loginctl enable-linger"
+            f"fix it once:  ssh {escape(host)} loginctl enable-linger"
         )
     if not follow:
         return rc, launch, True
     follow_rc, follow_lines, finished = _follow_remote_log(host, unit, log)
     if not finished:
         console.print(
-            f"[yellow]lost the log stream from {host}[/] - the build keeps running under {unit}.\n"
-            f"re-attach:  ssh {host} tail -F {log}\n"
-            f"stop it:    bakar stop --on {host}"
+            f"[yellow]lost the log stream from {escape(host)}[/] - the build keeps running under {escape(unit)}.\n"
+            f"re-attach:  ssh {escape(host)} tail -F {escape(log)}\n"
+            f"stop it:    bakar stop --on {escape(host)}"
         )
     return follow_rc, [*launch, *follow_lines], finished
 
@@ -1304,7 +1318,7 @@ def _surface_run_id(host: str, ws_root: Path, captured: list[str], rc: int) -> N
         for line in captured:
             match = _RUN_ID_RE.search(line)
             if match:
-                run_id = match.group(1).strip("`")
+                run_id = match.group(1)
         if run_id is not None and not _RUN_DIR_NAME_RE.fullmatch(run_id):
             run_id = None
     # Discovery is the fallback: on success the stream carries no run-id, and on
@@ -1352,19 +1366,19 @@ def check_versions(remote_version: str | None, *, assume_yes: bool) -> bool:
 def preflight_or_report(host: str, *, assume_yes: bool) -> bool:
     """Run the host checks every dispatch shares, printing the reason when one refuses.
 
-    The hyphen guard comes first and runs no subprocess: a host beginning with
+    The host check comes first and runs no subprocess: a host beginning with
     ``-`` would parse as an ssh or rsync option. Then :func:`preflight_remote`
     and :func:`check_versions`, the latter overridable by ``assume_yes``.
     """
-    if host.startswith("-"):
-        console.print(
-            f"[red]invalid host {host!r}[/]: must not begin with '-' (it would parse as an ssh/rsync option)."
-        )
+    try:
+        require_ssh_host(host, what="host")
+    except ValueError as exc:
+        console.print(str(exc), markup=False)
         return False
     ok, detail = preflight_remote(host)
     if not ok:
         console.print(
-            f"[red]remote preflight failed for {host}[/] - check connectivity, ssh key auth, "
+            f"[red]remote preflight failed for {escape(host)}[/] - check connectivity, ssh key auth, "
             f"and that a matching bakar is installed on the remote."
         )
         if detail:
@@ -1440,11 +1454,11 @@ def _report_detached(
         record = _poll_detached_status(host, unit)
     except KeyboardInterrupt:
         console.print(
-            f"[yellow]Ctrl-C does not stop the remote build[/] - it keeps running as {escape(unit)} on {host}.",
+            f"[yellow]Ctrl-C does not stop the remote build[/] - it keeps running as {escape(unit)} on {escape(host)}.",
             highlight=False,
         )
-        console.print(f"check it:   bakar status {unit} --on {host}", highlight=False)
-        console.print(f"stop it:    bakar stop --on {host}", highlight=False)
+        console.print(f"check it:   bakar status {unit} --on {escape(host)}", highlight=False)
+        console.print(f"stop it:    bakar stop --on {escape(host)}", highlight=False)
         return 130
     state = record.get("state") or "starting"
     run_id = record.get("run_id") or None
@@ -1499,27 +1513,28 @@ def run_remote_build(
             # it means the unit was requested, not that it is running.
             console.print(
                 "[yellow]Ctrl-C does not stop the remote build[/] - a unit was requested and, if it started, "
-                f"it keeps running on the host. `bakar ps` / `bakar stop` on {host} show whether it is."
+                f"it keeps running on the host. `bakar ps` / `bakar stop` on {escape(host)} show whether it is."
             )
-            console.print(f"stop it:    bakar stop --on {host}  (or: ssh {host} bakar stop)")
-            console.print(f"triage it:  ssh {host} bakar triage <run-id>")
+            console.print(f"stop it:    bakar stop --on {escape(host)}  (or: ssh {escape(host)} bakar stop)")
+            console.print(f"triage it:  ssh {escape(host)} bakar triage <run-id>")
         else:
             console.print(
                 "[yellow]interrupted before the remote build detached[/] - the dispatch session was closed and the "
                 "build was not started under a unit. If unsure whether anything is still running, check with "
-                f"`bakar ps` / `bakar stop` on {host}."
+                f"`bakar ps` / `bakar stop` on {escape(host)}."
             )
         return 130
     if detach:
         if any(_DISPATCH_NO_UNIT_RE.search(line) for line in captured):
             console.print(
-                f"[red]{host} cannot create a user unit[/]; run without --detach or enable the user manager there.",
+                f"[red]{escape(host)} cannot create a user unit[/]; "
+                "run without --detach or enable the user manager there.",
                 highlight=False,
             )
             return _NO_UNIT_REFUSED_EXIT
         if not _stream_state.unit_seen:
             console.print(
-                f"[yellow]{host} could not detach the build[/] (no usable systemd user unit there); "
+                f"[yellow]{escape(host)} could not detach the build[/] (no usable systemd user unit there); "
                 f"it ran in the foreground and has already finished with exit {rc}."
             )
             return rc
@@ -1647,7 +1662,7 @@ def _running_dispatch_units(host: str) -> list[str] | None:
     cmd = "systemctl --user list-units --all --plain --no-legend 'bakar-dispatch-*.service'"
     result = _ssh_bash_capture(host, cmd)
     if result.returncode != 0:
-        console.print(f"[red]could not query {host}[/] for detached builds.")
+        console.print(f"[red]could not query {escape(host)}[/] for detached builds.")
         if result.stderr.strip():
             console.print(result.stderr.strip(), markup=False)
         return None
@@ -1666,7 +1681,7 @@ def _running_dispatch_units(host: str) -> list[str] | None:
         active = fields[fields.index(name) + 2 :][:1]
         # `activating` counts: a unit that is still starting is a build about to
         # run, and skipping it reports "nothing to stop" for a live dispatch.
-        if active and active[0] in {"active", "activating"}:
+        if active and active[0] in {"active", "activating"} and _DISPATCH_UNIT_NAME_RE.fullmatch(name):
             units.append(name)
     return units
 
@@ -1772,27 +1787,30 @@ def stop_remote_dispatch(host: str, *, force: bool, grace_seconds: float, stop_a
     Returns False when nothing was running, so the caller exits nonzero the same
     way a local ``bakar stop`` with no build does.
     """
-    if host.startswith("-"):
-        console.print(f"[red]invalid host {host!r}[/]: must not begin with '-' (it would parse as an ssh option).")
+    try:
+        require_ssh_host(host, what="host")
+    except ValueError as exc:
+        console.print(str(exc), markup=False)
         return False
 
     units = _running_dispatch_units(host)
     if units is None:
         return False
     if not units:
-        console.print(f"no detached bakar build is running on {host}.")
+        console.print(f"no detached bakar build is running on {escape(host)}.")
         return False
     if len(units) > 1 and not stop_all:
-        console.print(f"[yellow]{len(units)} detached bakar builds are running on {host}[/]:")
+        console.print(f"[yellow]{len(units)} detached bakar builds are running on {escape(host)}[/]:")
         for name in units:
             console.print(f"  {name}")
         console.print(
             "refusing to stop more than one - on a shared builder the others are "
-            f"someone else's in-flight build.\nstop them all:  bakar stop --on {host} --all"
+            f"someone else's in-flight build.\nstop them all:  bakar stop --on {escape(host)} --all"
         )
         return False
 
-    console.print(f"stopping {len(units)} detached build(s) on {host}: {', '.join(units)}")
+    joined = ", ".join(units)
+    console.print(f"stopping {len(units)} detached build(s) on {escape(host)}: {escape(joined)}")
     script = build_stop_units_script(units, force=force, grace_seconds=grace_seconds)
     # Over `bash -s` stdin, NOT `ssh <host> <script>`. The remote login shell is
     # fish, so an argument form is run as `fish -c '<script>'`: `waited=0` is
@@ -1807,6 +1825,6 @@ def stop_remote_dispatch(host: str, *, force: bool, grace_seconds: float, stop_a
         check=False,
     )
     if result.returncode != 0:
-        console.print(f"[red]stop failed on {host}[/] (exit {result.returncode}).")
+        console.print(f"[red]stop failed on {escape(host)}[/] (exit {result.returncode}).")
         return False
     return True

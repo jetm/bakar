@@ -184,7 +184,11 @@ def run_bash(script: str, *, host: str | None, timeout: float) -> tuple[int, str
     """
     if host is None:
         return _run_local_bash(script, timeout=timeout)
-    result = remote_dispatch._ssh_bash_capture(host, script, timeout=timeout)
+    try:
+        result = remote_dispatch._ssh_bash_capture(host, script, timeout=timeout)
+    except ValueError as exc:
+        # An unsafe host never reached ssh; read it as a failed transport.
+        return 255, "", str(exc), False
     if isinstance(result, remote_dispatch.CaptureTimedOut):
         # Its stderr ends in a "could not reach" text, which is wrong for a script that ran.
         return 255, result.stdout or "", result.child_stderr, True

@@ -327,6 +327,18 @@ def test_probe_host_nonzero_exit_is_incomplete(monkeypatch: pytest.MonkeyPatch, 
         probe_host("builder", [PinnedRepo("r", "u", "abcd", tmp_path / "r", None)])
 
 
+def test_run_bash_unsafe_host_is_a_failed_transport_without_starting_ssh(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _no_ssh(*_a: object, **_k: object) -> None:
+        raise AssertionError("ssh must not start for an unsafe host")
+
+    monkeypatch.setattr(subprocess, "run", _no_ssh)
+    rc, out, err, timed_out = pin_probe.run_bash("true", host="a b", timeout=5)
+    assert (rc, out, timed_out) == (255, "", False)
+    assert "must not contain whitespace" in err
+    with pytest.raises(PinProbeIncomplete, match="must not contain whitespace"):
+        probe_host("a b", [])
+
+
 def _snapshot(repo: Path) -> dict:
     git_dir = repo / ".git"
     listing = sorted(str(p.relative_to(git_dir)) for p in git_dir.rglob("*"))

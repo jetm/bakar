@@ -189,7 +189,10 @@ def _ssh_describe(host: str, run_id: str, recipes: Sequence[str], release: str |
         argv += ["--recipe", recipe]
     if release:
         argv += ["--release", release]
-    result = remote_dispatch._ssh_bash_capture(host, shlex.join(argv) + "\n", timeout=DESCRIBE_TIMEOUT_SECONDS)
+    try:
+        result = remote_dispatch._ssh_bash_capture(host, shlex.join(argv) + "\n", timeout=DESCRIBE_TIMEOUT_SECONDS)
+    except ValueError as exc:
+        raise _refuse(str(exc)) from exc
     if isinstance(result, CaptureTimedOut):
         raise _refuse(f"describing run {run_id} on {host} timed out after {result.timeout:g}s")
     stderr = result.stderr or ""

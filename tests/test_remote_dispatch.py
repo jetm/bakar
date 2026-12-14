@@ -683,7 +683,7 @@ def test_preflight_true_when_bakar_present(fake_sp: FakeSubprocess) -> None:
     assert ok is True
     assert detail == "bakar 1.2.3"
     # Probe runs over the non-login bash the build itself uses, with BatchMode.
-    assert _run_call_argvs(fake_sp)[0] == [*_SSH, *_BATCH, HOST, "bash", "-s"]
+    assert _run_call_argvs(fake_sp)[0] == [*_SSH, *_BATCH, "--", HOST, "bash", "-s"]
 
 
 def test_preflight_false_when_unreachable_surfaces_stderr(fake_sp: FakeSubprocess) -> None:
@@ -772,7 +772,7 @@ def test_dispatch_script_strips_on_and_sets_sccache_off(fake_sp: FakeSubprocess)
     assert fake_sp.last_proc is not None
     script = fake_sp.last_proc.stdin.buffer
     # ssh bash -s stdin, never bash -lc.
-    assert ("Popen", [*_SSH, HOST, "bash", "-s"]) in fake_sp.calls
+    assert ("Popen", [*_SSH, "--", HOST, "bash", "-s"]) in fake_sp.calls
     assert "bash -lc" not in script
     # --on stripped, sccache forced off.
     assert "--on" not in script
@@ -1684,7 +1684,7 @@ def test_stop_script_is_delivered_over_bash_stdin_not_as_an_ssh_argument(fake_sp
     assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
     ssh_calls = [argv for argv in _run_call_argvs(fake_sp) if argv[0] == "ssh"]
     delivery = ssh_calls[-1]
-    assert delivery == [*_SSH, *_BATCH, HOST, "bash", "-s"]
+    assert delivery == [*_SSH, *_BATCH, "--", HOST, "bash", "-s"]
     # And the script itself went to stdin, not into argv.
     assert "systemctl --user" in _last_remote_stdin(fake_sp)
 
@@ -1894,6 +1894,8 @@ def test_every_ssh_invocation_delivers_its_payload_via_bash_s() -> None:
 _SEGMENT = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789._-", min_size=1, max_size=12).filter(
     lambda s: s not in {".", ".."}
 )
+# A host the ssh destination guard accepts: it must not begin with a hyphen.
+_HOST_SEGMENT = _SEGMENT.filter(lambda s: not s.startswith("-"))
 
 
 def _is_delete_option(token: str) -> bool:
@@ -1901,14 +1903,14 @@ def _is_delete_option(token: str) -> bool:
     return token in {"--del", "--delete", "--remove-source-files"} or token.startswith("--delete-")
 
 
-@given(segments=st.lists(_SEGMENT, min_size=1, max_size=4), host=_SEGMENT)
+@given(segments=st.lists(_SEGMENT, min_size=1, max_size=4), host=_HOST_SEGMENT)
 def test_rsync_argv_never_emits_a_delete_or_remove_option(segments: list[str], host: str) -> None:
     argv = build_rsync_argv(Path("/", *segments), host)
     assert not [tok for tok in argv if _is_delete_option(tok)]
 
 
 @settings(max_examples=25, deadline=None)
-@given(segments=st.lists(_SEGMENT, min_size=2, max_size=4), host=_SEGMENT, assume_yes=st.booleans())
+@given(segments=st.lists(_SEGMENT, min_size=2, max_size=4), host=_HOST_SEGMENT, assume_yes=st.booleans())
 def test_every_dispatch_plan_has_no_deletes(segments: list[str], host: str, assume_yes: bool) -> None:
     built: list[rd.DispatchPlan] = []
 
@@ -2109,10 +2111,10 @@ def test_every_ssh_argv_carries_keepalive_and_connect_bounds(fake_sp: FakeSubpro
     # Options first, then the host, then the remote command - nothing in between.
     # Order of the four call paths: batched capture, unbatched capture, preflight, popen.
     assert argvs == [
-        [*_SSH, *batch, HOST, "bash", "-s"],
-        [*_SSH, HOST, "bash", "-s"],
-        [*_SSH, *batch, HOST, "bash", "-s"],
-        [*_SSH, HOST, "bash", "-s"],
+        [*_SSH, *batch, "--", HOST, "bash", "-s"],
+        [*_SSH, "--", HOST, "bash", "-s"],
+        [*_SSH, *batch, "--", HOST, "bash", "-s"],
+        [*_SSH, "--", HOST, "bash", "-s"],
     ]
 
 
@@ -2747,3 +2749,172 @@ def test_generated_unit_and_log_still_print(fake_sp: FakeSubprocess, capsys: pyt
     rd._stream_remote_build(HOST, "script")
     out = capsys.readouterr()
     assert unit in out.out + out.err
+
+
+# --- ssh destination guard and `--` separator --------------------------------
+
+_BAD_SSH_HOSTS = ["-oProxyCommand=evil", "a b", "a\tb", "a\nb", ""]
+
+
+@pytest.mark.parametrize("host", _BAD_SSH_HOSTS)
+def test_ssh_argv_refuses_an_unsafe_host(host: str) -> None:
+    with pytest.raises(ValueError, match="invalid host"):
+        rd._ssh_argv(host, "bash", "-s")
+
+
+@pytest.mark.parametrize("host", _BAD_SSH_HOSTS)
+def test_rsync_argv_refuses_an_unsafe_host(host: str) -> None:
+    with pytest.raises(ValueError, match="invalid host"):
+        build_rsync_argv(WS, host)
+
+
+@pytest.mark.parametrize("batch_mode", [True, False])
+def test_ssh_argv_puts_double_dash_directly_before_the_host(batch_mode: bool) -> None:
+    argv = rd._ssh_argv(HOST, "bash", "-s", batch_mode=batch_mode)
+    assert argv[argv.index(HOST) - 1] == "--"
+    assert argv[-3:] == [HOST, "bash", "-s"]
+
+
+def test_rsync_argv_puts_double_dash_before_the_operands() -> None:
+    argv = build_rsync_argv(WS, HOST)
+    assert argv[-3] == "--"
+    assert argv.count("--") == 1
+
+
+def test_rsync_ssh_command_string_has_no_double_dash(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RSYNC_RSH", raising=False)
+    argv = build_rsync_argv(WS, HOST)
+    assert "--" not in shlex.split(argv[argv.index("-e") + 1])
+
+
+@pytest.mark.parametrize("host", _BAD_SSH_HOSTS[:4])
+def test_unsafe_host_spawns_nothing_through_ssh_bash_capture(fake_sp: FakeSubprocess, host: str) -> None:
+    with pytest.raises(ValueError, match="invalid host"):
+        rd._ssh_bash_capture(host, "true")
+    assert fake_sp.calls == []
+
+
+def test_preflight_or_report_refuses_a_whitespace_host_without_a_traceback(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert rd.preflight_or_report("a b", assume_yes=True) is False
+    assert fake_sp.calls == []
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert "whitespace" in text
+    assert "Traceback" not in text
+    assert len([ln for ln in text.splitlines() if ln.strip()]) == 1
+
+
+def test_preflight_or_report_prints_a_bracketed_host_literally(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert rd.preflight_or_report("a [/x]b ", assume_yes=True) is False
+    assert "[/x]" in capsys.readouterr().err
+
+
+def _no_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_a: object, **_k: object) -> None:
+        raise AssertionError("a subprocess was started for an unsafe host")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    monkeypatch.setattr(subprocess, "Popen", boom)
+
+
+@pytest.mark.parametrize("host", ["a b", "pc3\x07", "pc3\n"])
+def test_preflight_remote_refuses_unsafe_host_without_ssh(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    _no_subprocess(monkeypatch)
+    ok, detail = rd.preflight_remote(host)
+    assert ok is False
+    assert detail is not None
+    assert "invalid host" in detail
+    assert "\n" not in detail
+
+
+@pytest.mark.parametrize("host", ["a b", "pc3\x07", "pc3\n"])
+def test_check_remote_workspace_refuses_unsafe_host_as_dispatch_error(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    _no_subprocess(monkeypatch)
+    with pytest.raises(rd.DispatchError, match="invalid host") as excinfo:
+        rd.check_remote_workspace(host, "/ws", "scarthgap")
+    assert "\n" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("host", ["a b", "a\tb", "pc3\n"])
+def test_stop_remote_dispatch_refuses_a_whitespace_host_without_a_traceback(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], host: str
+) -> None:
+    assert rd.stop_remote_dispatch(host, force=False, grace_seconds=30) is False
+    assert fake_sp.calls == []
+    assert "invalid host" in capsys.readouterr().err
+
+
+def test_stop_remote_dispatch_prints_a_bracketed_hyphen_host_literally(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert rd.stop_remote_dispatch("-[/x]", force=False, grace_seconds=30) is False
+    assert "[/x]" in capsys.readouterr().err
+
+
+def test_preflight_or_report_prints_a_bracketed_hyphen_host_literally(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert rd.preflight_or_report("-[/x]", assume_yes=True) is False
+    assert "[/x]" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("tail", [".", ",", ")", "`.", ";"])
+def test_streamed_run_id_followed_by_punctuation_is_still_surfaced(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tail: str
+) -> None:
+    _lookup_returning(monkeypatch, 0, stdout="")
+    rd._surface_run_id(HOST, WS, [f"see bakar triage 20260716-120000-4242{tail} thanks\n"], 2)
+    _cap = capsys.readouterr()
+    assert "remote run-id: 20260716-120000-4242" in _cap.out + _cap.err
+
+
+# --- remote-supplied and host values are never read as Rich markup -----------
+
+
+@pytest.mark.parametrize("bad", ["evil[/x].service", "a;b.service", "$(id).service"])
+def test_stop_remote_dispatch_drops_a_malformed_unit_name(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], bad: str
+) -> None:
+    good = "bakar-dispatch-20260716-120000-aabbcc.service"
+    fake_sp.systemctl_stdout = f"{bad} loaded active running\n{good} loaded active running\n"
+    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
+    out = capsys.readouterr()
+    assert bad not in out.out + out.err
+    assert bad not in _last_remote_stdin(fake_sp)
+    assert good in _last_remote_stdin(fake_sp)
+
+
+def test_stop_remote_dispatch_with_only_a_malformed_unit_stops_nothing(fake_sp: FakeSubprocess) -> None:
+    fake_sp.systemctl_stdout = "evil[/x].service loaded active running\n"
+    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
+    assert not any("bash" in argv for argv in _run_call_argvs(fake_sp)[1:])
+
+
+@pytest.mark.parametrize(
+    "stdout", ["", _TWO_UNITS, "bakar-dispatch-20260716-120000-aabbcc.service loaded active running\n"]
+)
+def test_stop_remote_dispatch_with_a_bracketed_host_does_not_raise(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], stdout: str
+) -> None:
+    fake_sp.systemctl_stdout = stdout
+    rd.stop_remote_dispatch("h[/x]", force=False, grace_seconds=30)
+    assert "h[/x]" in capsys.readouterr().err
+
+
+def test_stop_remote_dispatch_query_failure_with_a_bracketed_host_does_not_raise(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_sp.systemctl_rc = 255
+    assert rd.stop_remote_dispatch("h[/x]", force=False, grace_seconds=30) is False
+    assert "h[/x]" in capsys.readouterr().err
+
+
+def test_dispatch_plan_with_a_bracketed_host_does_not_raise(capsys: pytest.CaptureFixture[str]) -> None:
+    rd.print_dispatch_plan("h[/x]", rd.DispatchPlan(writes=[]))
+    assert "h[/x]" in capsys.readouterr().err

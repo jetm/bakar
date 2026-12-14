@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -246,3 +246,30 @@ def test_drift_on_nine_field_probe_output_keeps_the_question_mark(
 
     assert "?" in text.split("Status", 1)[1]
     assert "absent" not in text
+
+
+def test_drift_on_whitespace_host_is_a_one_line_refusal_without_ssh(
+    runner: CliRunner, meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bakar.user_config import UserConfig
+
+    lay = meta_avocado_worktree_layout
+    _patch_pins(monkeypatch, "0" * 40)
+    cfg = UserConfig(workspaces_releases={"wrynose": str(lay.ws)})
+    monkeypatch.setattr("bakar.commands._app.load_user_config", lambda *a, **k: cfg)
+
+    real_run = subprocess.run
+
+    def guarded(argv: Any, *a: Any, **k: Any) -> Any:
+        if argv and argv[0] == "ssh":
+            raise AssertionError("ssh was started for an unsafe host")
+        return real_run(argv, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", guarded)
+
+    result = runner.invoke(app, ["drift", str(lay.kas_yaml), "--on", "a b"])
+
+    assert result.exit_code == 2, result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "whitespace" in _norm(result.output)
+    assert "Traceback" not in result.output

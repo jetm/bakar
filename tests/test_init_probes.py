@@ -289,3 +289,15 @@ def test_psi_kernel_probe_follows_the_proc_pressure_read(monkeypatch: pytest.Mon
 def test_psi_requirement_is_the_probe_not_the_skipping_check() -> None:
     psi = features.feature_by_id("psi")
     assert [(r.kind, r.target) for r in psi.requirements] == [("probe", "psi-kernel")]
+
+
+def test_remote_release_workspace_control_char_host_is_refused_without_ssh(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    monkeypatch.setattr(subprocess, "run", _forbid)
+    monkeypatch.setattr(subprocess, "Popen", _forbid)
+    met, reason = PROBES["remote-release-workspace"](
+        CFG, {"workspaces.template": "/w/{release}"}, {"host": "pc3\x07", "release": "scarthgap"}
+    )
+    assert met is False
+    assert "control characters" in reason
