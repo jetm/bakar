@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar import pin_state
@@ -142,7 +143,7 @@ def drift(
         try:
             raw_pins = pin_state.read_pins(family, manifest=cfg.manifest_path)
         except ValueError as exc:
-            console.print(f"[red]Cannot read pins:[/] {exc}")
+            console.print(f"[red]Cannot read pins:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
     else:
         lockfile = _locate_lockfile(cfg.bsp_root, cfg.kas_yaml)
@@ -153,7 +154,7 @@ def drift(
                 workspace=cfg.bsp_root,
             )
         except ValueError as exc:
-            console.print(f"[red]Cannot read pins:[/] {exc}")
+            console.print(f"[red]Cannot read pins:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
 
     pin_lookup = pin_state._normalize_pin_keys(raw_pins, is_manifest=family in _MANIFEST_FAMILIES)
@@ -206,7 +207,7 @@ def _meta_avocado_rows(kas_yaml: Path, checkout: Path, ws: Path, show_all: bool)
     try:
         merged = kas_pins.read_merged_config(kas_yaml, checkout=checkout)
     except ReleaseRoutingError as exc:
-        console.print(f"[red]{exc}[/]")
+        console.print(f"[red]{escape(str(exc))}[/]")
         raise typer.Exit(code=2) from None
     entries = repo_reuse.pinned_entries(merged.get("repos") or {}, ws)
     facts = repo_reuse.gather_local_facts(entries)

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -84,7 +85,7 @@ def for_all(
 
     failed = False
     for name, path in repos:
-        console.print(f"[bold cyan]=== {name} ({path}) ===[/]")
+        console.print(f"[bold cyan]=== {escape(name)} ({escape(str(path))}) ===[/]")
         env = {
             **os.environ,
             "BAKAR_REPO_NAME": name,
@@ -99,7 +100,7 @@ def for_all(
             # A repo dir removed between discovery and exec (or a missing shell)
             # counts as that repo failing - keep visiting the rest, per the
             # documented "visits every repo even when one invocation fails".
-            console.print(f"[red]failed to run in {name}: {exc}[/]")
+            console.print(f"[red]failed to run in {escape(name)}: {escape(str(exc))}[/]")
             failed = True
             continue
         if result.returncode != 0:

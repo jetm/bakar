@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar import pin_state
@@ -78,7 +79,7 @@ def _read_pins_from_file(path: Path) -> tuple[dict[str, str], bool]:
         try:
             return pin_state.parse_kas_lockfile(path), False
         except ValueError as exc:
-            console.print(f"[red]Cannot read kas lockfile:[/] {exc}")
+            console.print(f"[red]Cannot read kas lockfile:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
 
     console.print(f"[red]Cannot determine pin format for:[/] {path}")
@@ -334,13 +335,13 @@ def _render_text(
         console.print("Added:")
         for name in added:
             sha = to_pins[name]
-            console.print(f"  + {name} ({sha[:8]})")
+            console.print(f"  + {escape(name)} ({sha[:8]})")
 
     if removed:
         console.print("Removed:")
         for name in removed:
             sha = from_pins[name]
-            console.print(f"  - {name} ({sha[:8]})")
+            console.print(f"  - {escape(name)} ({sha[:8]})")
 
     if modified:
         console.print("Modified:")
@@ -350,11 +351,11 @@ def _render_text(
             checkout = find_checkout(name)
             count = pin_state.commit_distance(checkout, old_sha, new_sha) if checkout else None
             count_str = f" ({count} commit{'s' if count != 1 else ''})" if count is not None else ""
-            console.print(f"  ~ {name}: {old_sha[:8]}..{new_sha[:8]}{count_str}")
+            console.print(f"  ~ {escape(name)}: {old_sha[:8]}..{new_sha[:8]}{count_str}")
             if checkout:
                 lines = _git_log_oneline(checkout, old_sha, new_sha)
                 for line in lines:
-                    console.print(f"      {line}")
+                    console.print(f"      {escape(line)}")
 
     if not added and not removed and not modified:
         console.print("No changes between the two states.")
@@ -379,7 +380,7 @@ def _render_markdown(
         console.print("")
         for name in added:
             sha = to_pins[name]
-            console.print(f"- **{name}** ({sha[:8]})")
+            console.print(f"- **{escape(name)}** ({sha[:8]})")
         console.print("")
 
     if removed:
@@ -387,7 +388,7 @@ def _render_markdown(
         console.print("")
         for name in removed:
             sha = from_pins[name]
-            console.print(f"- **{name}** ({sha[:8]})")
+            console.print(f"- **{escape(name)}** ({sha[:8]})")
         console.print("")
 
     if modified:
@@ -399,13 +400,13 @@ def _render_markdown(
             checkout = find_checkout(name)
             count = pin_state.commit_distance(checkout, old_sha, new_sha) if checkout else None
             count_str = f" ({count} commit{'s' if count != 1 else ''})" if count is not None else ""
-            console.print(f"- **{name}**: `{old_sha[:8]}..{new_sha[:8]}`{count_str}")
+            console.print(f"- **{escape(name)}**: `{old_sha[:8]}..{new_sha[:8]}`{count_str}")
             if checkout:
                 lines = _git_log_oneline(checkout, old_sha, new_sha)
                 if lines:
                     console.print("")
                     for line in lines:
-                        console.print(f"  - `{line}`")
+                        console.print(f"  - `{escape(line)}`")
         console.print("")
 
     if not added and not removed and not modified:
