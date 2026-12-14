@@ -875,3 +875,15 @@ def test_undecodable_message_does_not_change_the_raised_exception(tmp_path: Path
         raise RuntimeError("bad path /x/\udcff")
     events = [json.loads(ln) for ln in log.events_path.read_text().splitlines() if ln]
     assert events[-1]["event"] == "run_error"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("reason", ["path [/x] missing", "bad [red] tag", "open [bracket"])
+def test_step_fail_and_skip_record_a_reason_that_looks_like_markup(tmp_path: Path, reason: str) -> None:
+    import json
+
+    with RunLogger(tmp_path / "runs") as log:
+        log.step_fail("probe", reason, error=reason)
+        log.step_skip("probe2", reason)
+    events = [json.loads(ln) for ln in log.events_path.read_text().splitlines() if ln]
+    assert [e["reason"] for e in events if e["event"] in ("step_fail", "step_skip")] == [reason, reason]

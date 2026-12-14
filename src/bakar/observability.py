@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
 from rich.logging import RichHandler
+from rich.markup import escape
 
 from bakar import detach_records, eventlog
 
@@ -311,12 +312,12 @@ class RunLogger:
         self._emit("step_ok", step=step, **fields)
 
     def step_skip(self, step: str, reason: str, **fields: Any) -> None:
-        self._logger.info(f"[yellow]↷[/] {step} ({reason})")
+        self._logger.info(f"[yellow]↷[/] {escape(step)} ({escape(reason)})")
         self._emit("step_skip", step=step, reason=reason, **fields)
 
     def step_fail(self, step: str, reason: str, **fields: Any) -> None:
         self._console_header(step)
-        self._logger.error(f"[red]✗[/] {step}: {reason}")
+        self._logger.error(f"[red]✗[/] {escape(step)}: {escape(reason)}")
         self._emit("step_fail", step=step, reason=reason, **fields)
 
     def build_paths(self, tmpdir: Path | None, sstate_dir: Path | None) -> None:
