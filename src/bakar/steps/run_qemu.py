@@ -78,5 +78,8 @@ def run_qemu(cfg: BuildConfig, log: RunLogger, *, swtpm: bool, kas_yaml: Path) -
     finally:
         if saved_attrs is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved_attrs)
-    log.step_ok("run_qemu", exit_code=rc)
+    if rc != 0:
+        log.step_fail("run_qemu", f"qemu exited with code {rc}", exit_code=rc)
+    else:
+        log.step_ok("run_qemu", exit_code=rc)
     return rc

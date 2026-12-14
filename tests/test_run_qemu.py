@@ -207,6 +207,51 @@ def test_run_qemu_passes_tpm_only_where_the_runner_supports_it(
     mock_popen.assert_called_once_with(["bash", str(script), *expected_tail], cwd=cfg.bsp_root)
 
 
+def _qemu_ready(tmp_path: Path) -> tuple[BuildConfig, Path]:
+    sources = tmp_path / "sources"
+    kas_yaml = _make_kas_yaml(sources)
+    cfg = _meta_avocado_cfg(sources)
+    script_dir = sources / "meta-avocado" / "meta-avocado-qemu" / "scripts"
+    script_dir.mkdir(parents=True)
+    (script_dir / "run-qemu").write_text("#!/bin/bash\n")
+    (cfg.bsp_root / "build").mkdir(parents=True)
+    return cfg, kas_yaml
+
+
+def test_run_qemu_nonzero_exit_logs_step_fail_not_step_ok(tmp_path: Path) -> None:
+    from bakar.steps.run_qemu import run_qemu
+
+    cfg, kas_yaml = _qemu_ready(tmp_path)
+    log = MagicMock()
+    mock_proc = MagicMock()
+    mock_proc.wait.return_value = 5
+    with patch("subprocess.Popen", return_value=mock_proc):
+        rc = run_qemu(cfg, log, swtpm=False, kas_yaml=kas_yaml)
+
+    assert rc == 5
+    log.step_ok.assert_not_called()
+    log.step_fail.assert_called_once()
+    args, kwargs = log.step_fail.call_args
+    assert args[0] == "run_qemu"
+    assert "5" in args[1]
+    assert kwargs["exit_code"] == 5
+
+
+def test_run_qemu_zero_exit_logs_step_ok_not_step_fail(tmp_path: Path) -> None:
+    from bakar.steps.run_qemu import run_qemu
+
+    cfg, kas_yaml = _qemu_ready(tmp_path)
+    log = MagicMock()
+    mock_proc = MagicMock()
+    mock_proc.wait.return_value = 0
+    with patch("subprocess.Popen", return_value=mock_proc):
+        rc = run_qemu(cfg, log, swtpm=False, kas_yaml=kas_yaml)
+
+    assert rc == 0
+    log.step_fail.assert_not_called()
+    log.step_ok.assert_called_once_with("run_qemu", exit_code=0)
+
+
 # ---------------------------------------------------------------------------
 # CLI integration: bakar run
 # ---------------------------------------------------------------------------
