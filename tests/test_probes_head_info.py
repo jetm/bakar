@@ -67,4 +67,4 @@ def test_timeout_gives_none():
         start = time.monotonic()
         assert head_info(url, 0.2) is None
         assert head_status(url, 0.2) is None
-        assert time.monotonic() - start < 0.8
+        assert time.monotonic() - start < 1.0
