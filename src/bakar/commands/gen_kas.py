@@ -44,15 +44,15 @@ def gen_kas(
 
     Output is the manifest -> repos topology only. The BSP tuning
     block and the meta-varis-overrides repo entry live in the static
-    overlay at ``overlays/bakar-tuning-<bsp>.yml`` and are layered in
-    by ``bakar build`` at run time.
+    overlay at `overlays/bakar-tuning-<bsp>.yml` and are layered in
+    by `bakar build` at run time.
 
-    Default output path is ``<bsp_root>/kas-<bsp>.yml``; use
-    ``-o my-build.yml`` to write somewhere else.
+    Default output path is `<bsp_root>/kas-<bsp>.yml`; use
+    `-o my-build.yml` to write somewhere else.
 
-    For a bitbake-setup workspace (``-w <setup-dir>``) the kas YAML is
-    translated from ``config/config-upstream.json`` and written to
-    ``<setup-dir>/kas-bbsetup.yml``.
+    For a bitbake-setup workspace (`-w <setup-dir>`) the kas YAML is
+    translated from `config/config-upstream.json` and written to
+    `<setup-dir>/kas-bbsetup.yml`.
     """
     setup_dir = _bbsetup_workspace(workspace) if manifest is None else None
     if setup_dir is not None:

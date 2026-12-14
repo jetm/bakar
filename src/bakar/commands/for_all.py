@@ -63,7 +63,7 @@ def for_all(
 
     Visits every repo even when one invocation fails; exits non-zero if any
     invocation exited non-zero, zero only when all succeeded. Each invocation
-    sees ``BAKAR_REPO_NAME``, ``BAKAR_REPO_PATH``, and ``BAKAR_REPO_COMMIT``
+    sees `BAKAR_REPO_NAME`, `BAKAR_REPO_PATH`, and `BAKAR_REPO_COMMIT`
     in its environment.
     """
     family, _bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)

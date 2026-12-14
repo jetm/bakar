@@ -860,7 +860,7 @@ def index(
     release: InferredReleaseOption = None,
     channel: InferredChannelOption = None,
 ) -> None:
-    """Write ``targets.json`` from what the channel has actually rendered."""
+    """Write `targets.json` from what the channel has actually rendered."""
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
     if kas_yaml is not None:
         release, channel = _default_release_channel(cfg, release, channel)
