@@ -253,16 +253,16 @@ def changelog(
 
     Each positional argument is auto-detected:
 
-    - A ``.xml`` file -> manifest XML pin map (NXP/TI).
-    - A kas lockfile, the YAML or JSON file ``kas lock`` writes -> pin map (BYO/bbsetup).
+    - A `.xml` file -> manifest XML pin map (NXP/TI).
+    - A kas lockfile, the YAML or JSON file `kas lock` writes -> pin map (BYO/bbsetup).
     - Anything else -> a git ref (read manifest or lockfile content from that ref).
 
-    Outputs Added (only in ``<to>``), Removed (only in ``<from>``), and
+    Outputs Added (only in `<to>`), Removed (only in `<from>`), and
     Modified (SHA changed) sections. Unchanged layers are omitted. For
-    Modified layers, lists the commit count and a ``git log --oneline`` excerpt
+    Modified layers, lists the commit count and a `git log --oneline` excerpt
     from the checked-out source directory.
 
-    Markdown output (``--format md``) starts with a heading naming the
+    Markdown output (`--format md`) starts with a heading naming the
     from/to states.
     """
     if fmt not in ("text", "md"):

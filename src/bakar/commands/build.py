@@ -490,19 +490,19 @@ def build(
 
     Two forms:
 
-    * **BYO**: ``bakar build my.yml`` - skip sync/setup-env/gen-kas,
+    * BYO: `bakar build my.yml` - skip sync/setup-env/gen-kas,
       apply the static tuning overlay, run kas. The YAML is
       classified as NXP, TI, or generic (a kas YAML that does not
       target an NXP/TI SoM). Generic mode picks
-      ``bakar-tuning-generic.yml`` and skips the bitbake-override step
+      `bakar-tuning-generic.yml` and skips the bitbake-override step
       since that swaps the vendor-bundled bitbake.
-    * **Manifest-driven**: ``bakar build -f imx-6.12.49-2.2.0.xml -m imx95-var-dart`` -
+    * Manifest-driven: `bakar build -f imx-6.12.49-2.2.0.xml -m imx95-var-dart` -
       run sync, setup-env, gen-kas (topology-only), then apply overlay
       and build. Same flag surface as before, just with the optimization
       stack moved to the overlay file.
 
     The two forms are mutually exclusive: passing both a positional
-    YAML and ``--manifest`` exits non-zero.
+    YAML and `--manifest` exits non-zero.
     """
     # --sccache-dist / --sccache-scheduler are global callback options; read them
     # into the local names the body threads through. The other global options

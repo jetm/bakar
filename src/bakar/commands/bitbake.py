@@ -479,7 +479,7 @@ def bitbake(
         ),
     ] = None,
 ) -> None:
-    """Run ``bitbake <target>`` through kas, logged to the run dir.
+    """Run `bitbake <target>` through kas, logged to the run dir.
 
     \b
     Default: bitbake <target>
@@ -542,10 +542,10 @@ def clean_recipe(
     ] = None,
     workspace: WorkspaceOption = None,
 ) -> None:
-    """Run ``bitbake -c cleansstate <recipe>`` through kas.
+    """Run `bitbake -c cleansstate <recipe>` through kas.
 
     Convenience alias for the most common cleanup task; shares the same
-    task-execution path as ``bakar bitbake``, logged to the run dir, and
+    task-execution path as `bakar bitbake`, logged to the run dir, and
     exits with bitbake's own exit code.
     """
     _run_task(
@@ -590,12 +590,12 @@ def rebuild(
         typer.Option("--detach", help="Run in a transient systemd unit and print a JSON handle."),
     ] = False,
 ) -> None:
-    """Rebuild a recipe from scratch: ``bitbake -c cleansstate <recipe> && bitbake <recipe>``.
+    """Rebuild a recipe from scratch: `bitbake -c cleansstate <recipe> && bitbake <recipe>`.
 
     Wipes the recipe's sstate and work directory, then rebuilds it, in one
     kas invocation logged to the run dir. Use when a recipe's cached
-    output is stale or corrupt and a plain ``bakar bitbake`` would pull the bad
-    sstate. The ``&&`` chain short-circuits: a failed cleansstate skips the
+    output is stale or corrupt and a plain `bakar bitbake` would pull the bad
+    sstate. The `&&` chain short-circuits: a failed cleansstate skips the
     build. Exits with bitbake's own exit code.
     """
     clean = _build_command(recipe, "cleansstate", keep_going=False)
