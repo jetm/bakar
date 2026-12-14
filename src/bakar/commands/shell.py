@@ -106,7 +106,7 @@ def run(
     """Boot an avocado-os image in QEMU from the build directory.
 
     Requires a completed build with stone provisioning. Run
-    ``bakar build kas/machine/qemux86-64.yml:kas/target/qemu-provision.yml``
+    `bakar build kas/machine/qemux86-64.yml:kas/target/qemu-provision.yml`
     first to produce the bootable disk image.
 
     Only supported for meta-avocado builds (avocado-qemux86-64, avocado-qemuarm64).

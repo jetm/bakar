@@ -266,15 +266,15 @@ def stop(
 ) -> None:
     """Gracefully stop the running build for this workspace's BSP.
 
-    Pass a positional kas YAML for BYO builds (``bakar stop my.yml``), or the
+    Pass a positional kas YAML for BYO builds (`bakar stop my.yml`), or the
     same colon-joined spec that started the build
-    (``bakar stop machine.yml:feature.yml``).
+    (`bakar stop machine.yml:feature.yml`).
 
-    Runs live under ``<bsp_root>/<build_dir_name>/runs/``, and ``bsp_root``
+    Runs live under `<bsp_root>/<build_dir_name>/runs/`, and `bsp_root`
     depends on the family the head YAML resolves to - for a meta-avocado build
-    that is ``workspace/build-<yaml-stem>``, NOT the YAML's own parent, since
-    those YAMLs live inside the ``meta-avocado/`` source tree. Passing the
-    generated ``build-<machine>/avocado-bakar.yml`` instead of the source YAML
+    that is `workspace/build-<yaml-stem>`, NOT the YAML's own parent, since
+    those YAMLs live inside the `meta-avocado/` source tree. Passing the
+    generated `build-<machine>/avocado-bakar.yml` instead of the source YAML
     resolves a different family and therefore a different (empty) runs dir.
     """
     # A remote build runs under a transient unit on the other host and outlives

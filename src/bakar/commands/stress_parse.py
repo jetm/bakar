@@ -120,20 +120,20 @@ def stress_parse(
 ) -> None:
     """Stress-test the bitbake parser fork-race fix with N parse-only iterations.
 
-    Loops ``bitbake -p <target>`` directly on the host with host kas and
+    Loops `bitbake -p <target>` directly on the host with host kas and
     scans each iteration's output
     for the canonical fork-race signatures. Writes per-iteration logs
-    and a ``summary.json`` under
-    ``<bsp>/build/runs/<run-id>/stress-parse/``. Exits non-zero if any
+    and a `summary.json` under
+    `<bsp>/build/runs/<run-id>/stress-parse/`. Exits non-zero if any
     iteration tripped a signature.
 
-    Two forms, mirroring ``bakar build``: manifest-driven (``--manifest``)
+    Two forms, mirroring `bakar build`: manifest-driven (`--manifest`)
     for NXP/TI workspaces, or BYO (a positional kas YAML) for generic
-    workspaces with no manifest to dispatch from - e.g. ``bakar
-    stress-parse meta-avocado/kas/machine/qemux86-64.yml``. The two forms
+    workspaces with no manifest to dispatch from - e.g. `bakar
+    stress-parse meta-avocado/kas/machine/qemux86-64.yml`. The two forms
     are mutually exclusive: passing both exits non-zero.
 
-    Assumes the workspace is already synced (run ``bakar build`` once
+    Assumes the workspace is already synced (run `bakar build` once
     first); applies the bitbake override (skipped in BYO generic mode)
     and regenerates the kas YAML (skipped in BYO mode - the user's YAML
     is already the source) before looping. Skips the doctor pre-flight -
