@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -365,7 +366,7 @@ def layers_status(
 
 def _echo_failed_capture(command: str, rc: int, capture_path: Path) -> None:
     """Say why a capture failed; its file is removed with the ephemeral run directory."""
-    console.print(f"[red]{command} failed (exit {rc}).[/]")
+    console.print(f"[red]{escape(command)} failed (exit {rc}).[/]")
     text = capture_path.read_text(errors="replace") if capture_path.is_file() else ""
     if text.strip():
         # The error sits at the end; a failed `bitbake -e` can have dumped the whole environment first.

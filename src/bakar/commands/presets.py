@@ -30,7 +30,7 @@ def list_presets() -> None:
 
     width = max(len(p.name) for p in presets)
     for preset in presets:
-        console.print(f"{preset.name:<{width}}  {preset.family}")
+        console.print(f"{escape(f'{preset.name:<{width}}')}  {escape(preset.family)}")
 
 
 @presets_app.command("show")
@@ -42,8 +42,8 @@ def show_preset(name: str = typer.Argument(..., help="Preset name to show.")) ->
         console.print(f"Preset '[bold]{escape(name)}[/bold]' not found.")
         raise typer.Exit(1)
 
-    console.print(f"[bold]Name:[/bold]    {match.name}")
-    console.print(f"[bold]Family:[/bold]  {match.family}")
+    console.print(f"[bold]Name:[/bold]    {escape(match.name)}")
+    console.print(f"[bold]Family:[/bold]  {escape(match.family)}")
     if match.machine:
         console.print(f"[bold]Machine:[/bold] {match.machine}")
     if match.distro:

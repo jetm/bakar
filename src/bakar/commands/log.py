@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated, BinaryIO
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar import detach_records
@@ -247,15 +248,15 @@ def _follow_run_dir(run_dir: Path, which: str, lines: int = _DEFAULT_LINES, foll
             fallback = run_dir / _LOG_FILES["console"]
             if fallback.is_file():
                 console.print(
-                    f"[yellow]note:[/] {log_name} not present yet (build hasn't reached "
-                    f"kas_build); falling back to {fallback.name}"
+                    f"[yellow]note:[/] {escape(log_name)} not present yet (build hasn't reached "
+                    f"kas_build); falling back to {escape(fallback.name)}"
                 )
                 target = fallback
             else:
-                console.print(f"[red]no kas.log or console.log in[/] {run_dir}")
+                console.print(f"[red]no kas.log or console.log in[/] {escape(str(run_dir))}")
                 raise typer.Exit(code=1)
         else:
-            console.print(f"[red]log file not found[/]: {target}")
+            console.print(f"[red]log file not found[/]: {escape(str(target))}")
             raise typer.Exit(code=1)
 
     if not follow:
@@ -272,7 +273,7 @@ def _follow_run_dir(run_dir: Path, which: str, lines: int = _DEFAULT_LINES, foll
             print(f"bakar log: read limit reached, showing the last {len(tail)} lines", file=sys.stderr)
         return
 
-    console.print(f"[dim]following[/] {target}")
+    console.print(f"[dim]following[/] {escape(str(target))}")
     try:
         _tail_follow(target, history_lines=lines)
     except KeyboardInterrupt:
