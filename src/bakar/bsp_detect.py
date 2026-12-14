@@ -41,9 +41,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
-
 from bakar.gitutil import git_stdout
+from bakar.kas_read import KasYamlError, read_kas_yaml
 from bakar.release_workspace import ReleaseRoutingError
 
 # Repo-name substrings that identify each BSP. Order matters within a
@@ -117,9 +116,8 @@ def detect_bsp_from_yaml(yaml_path: Path, _depth: int = 0) -> Literal["nxp", "ti
     if yaml_path is None or not yaml_path.is_file():
         return "unknown"
     try:
-        with yaml_path.open("r", encoding="utf-8") as fh:
-            data = yaml.safe_load(fh)
-    except OSError, yaml.YAMLError, UnicodeDecodeError:
+        data = read_kas_yaml(yaml_path)
+    except KasYamlError:
         return "unknown"
     if not isinstance(data, dict):
         return "unknown"
@@ -174,9 +172,8 @@ def machine_from_yaml(yaml_path: Path, _depth: int = 0) -> str | None:
     if yaml_path is None or not yaml_path.is_file():
         return None
     try:
-        with yaml_path.open("r", encoding="utf-8") as fh:
-            data = yaml.safe_load(fh)
-    except OSError, yaml.YAMLError:
+        data = read_kas_yaml(yaml_path)
+    except KasYamlError:
         return None
     if not isinstance(data, dict):
         return None
@@ -584,8 +581,8 @@ def _read_kas_repos(kas_yaml: Path, checkout: Path, depth: int = 0) -> dict[str,
     read as YAML; an include that does not exist is skipped.
     """
     try:
-        data = yaml.safe_load(kas_yaml.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        data = read_kas_yaml(kas_yaml)
+    except KasYamlError as exc:
         raise ReleaseRoutingError(f"{kas_yaml} could not be read as a kas file: {exc}") from exc
     if not isinstance(data, dict):
         return {}

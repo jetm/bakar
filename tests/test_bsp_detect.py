@@ -891,3 +891,48 @@ def test_workspace_generated_yaml_skips_vetoed_meta_avocado_sibling(tmp_path: Pa
     p = build / "foo.yml"
     p.write_text("machine: qemuarm64\n")
     assert detect_kas_workspace(p) == build.resolve()
+
+
+# ---------------------------------------------------------------------------
+# Unparseable kas YAML surfaces as "unknown" / None / ReleaseRoutingError
+# ---------------------------------------------------------------------------
+
+
+def _bad_kas_yaml(tmp_path: Path, kind: str) -> Path:
+    """Return a path whose kas YAML read fails in the way ``kind`` names."""
+    path = tmp_path / "bad.yml"
+    if kind == "date":
+        path.write_text("date: 2026-02-30\n", encoding="utf-8")
+    elif kind == "bigint":
+        path.write_text("n: " + "9" * 5000 + "\n", encoding="utf-8")
+    elif kind == "deep":
+        path.write_text("{a: " * 5000, encoding="utf-8")
+    elif kind == "utf8":
+        path.write_bytes(b"machine: \xff\xfe\n")
+    else:
+        path.mkdir()
+    return path
+
+
+UNPARSEABLE_KINDS = ["date", "bigint", "deep", "utf8", "directory"]
+
+
+@pytest.mark.parametrize("kind", UNPARSEABLE_KINDS)
+def test_detect_bsp_from_yaml_unparseable_is_unknown(tmp_path: Path, kind: str) -> None:
+    assert detect_bsp_from_yaml(_bad_kas_yaml(tmp_path, kind)) == "unknown"
+
+
+@pytest.mark.parametrize("kind", UNPARSEABLE_KINDS)
+def test_machine_from_yaml_unparseable_is_none(tmp_path: Path, kind: str) -> None:
+    assert machine_from_yaml(_bad_kas_yaml(tmp_path, kind)) is None
+
+
+@pytest.mark.parametrize("kind", ["date", "bigint", "deep", "utf8"])
+def test_read_kas_repos_unparseable_raises_routing_error_naming_path(tmp_path: Path, kind: str) -> None:
+    from bakar.bsp_detect import _read_kas_repos
+    from bakar.release_workspace import ReleaseRoutingError
+
+    path = _bad_kas_yaml(tmp_path, kind)
+    with pytest.raises(ReleaseRoutingError) as exc:
+        _read_kas_repos(path, tmp_path)
+    assert str(path) in str(exc.value)

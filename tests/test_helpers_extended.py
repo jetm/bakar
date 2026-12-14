@@ -488,3 +488,40 @@ def test_failed_capture_tail_keeps_the_last_lines_and_says_it_cut() -> None:
     assert out[1] == "line 30"
     assert out[-1] == "line 79"
     assert len(out) == 51
+
+
+def _bad_kas_file(tmp_path: Path, kind: str) -> Path:
+    path = tmp_path / "bad.yml"
+    if kind == "date":
+        path.write_text("date: 2026-02-30\n", encoding="utf-8")
+    elif kind == "bigint":
+        path.write_text("n: " + "9" * 5000 + "\n", encoding="utf-8")
+    elif kind == "deep":
+        path.write_text("{a: " * 5000, encoding="utf-8")
+    else:
+        path.write_bytes(b"machine: \xff\xfe\n")
+    return path
+
+
+@pytest.mark.parametrize("kind", ["date", "bigint", "deep", "utf8"])
+def test_dispatch_from_yaml_unreadable_kas_yaml_exits_2(tmp_path: Path, kind: str) -> None:
+    with pytest.raises(typer.Exit) as exc:
+        _dispatch_from_yaml(_bad_kas_file(tmp_path, kind))
+
+    assert exc.value.exit_code == 2
+
+
+@pytest.mark.parametrize("kind", ["date", "bigint", "deep", "utf8"])
+def test_build_dry_run_unreadable_kas_yaml_exits_2_without_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    from typer.testing import CliRunner
+
+    from bakar.cli import app
+
+    monkeypatch.setenv("COLUMNS", "500")
+    result = CliRunner().invoke(app, ["--plain", "build", "--dry-run", str(_bad_kas_file(tmp_path, kind))])
+
+    assert result.exit_code == 2, result.output
+    assert "Traceback" not in result.output, result.output
+    assert len(result.output.strip().splitlines()) == 1, result.output
