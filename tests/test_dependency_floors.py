@@ -27,3 +27,43 @@ def test_locked_pyyaml_is_at_least_6_0_4() -> None:
     locked = [p["version"] for p in packages if p["name"] == "pyyaml"]
     assert len(locked) == 1, locked
     assert _version(locked[0]) >= PYYAML_FLOOR
+
+
+def _click_pin() -> str:
+    deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
+    pins = [d.replace(" ", "") for d in deps if d.lower().startswith("click")]
+    assert len(pins) == 1, pins
+    return pins[0]
+
+
+def test_click_is_declared_with_upper_bound_below_8_5() -> None:
+    pin = _click_pin()
+    assert ",<8.5" in pin, pin
+    assert pin.startswith("click>="), pin
+
+
+def test_locked_click_is_below_8_5() -> None:
+    packages = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    locked = [p["version"] for p in packages if p["name"] == "click"]
+    assert len(locked) == 1, locked
+    assert _version(locked[0]) < (8, 5, 0)
+
+
+def test_typer_argument_keeps_help() -> None:
+    from typer.core import TyperArgument
+
+    assert TyperArgument(param_decls=["x"], help="h").help == "h"
+
+
+def test_getvar_help_shows_var_argument_description(monkeypatch) -> None:
+    import re
+
+    from typer.testing import CliRunner
+
+    from bakar.cli import app
+
+    monkeypatch.setenv("COLUMNS", "500")
+    result = CliRunner().invoke(app, ["getvar", "--help"])
+    assert result.exit_code == 0, result.output
+    flat = re.sub(r"\s+", " ", result.output)
+    assert "BitBake variable name to resolve" in flat, flat

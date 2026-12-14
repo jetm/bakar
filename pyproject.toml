@@ -17,6 +17,11 @@ classifiers = [
   "Topic :: System :: Operating System Kernels :: Linux",
 ]
 dependencies = [
+  # typer 0.25.1 sets an Argument's help and then calls click's constructor
+  # without it; click 8.5 resets the field, so every argument description
+  # vanishes from --help. status also imports click directly. The bound lifts
+  # together with the typer<0.26 pin (typer 0.26+ fixes it natively).
+  "click>=8.2.1,<8.5",
   "defusedxml>=0.7.1",
   "networkx>=3.0",
   "pydot>=2.0",
