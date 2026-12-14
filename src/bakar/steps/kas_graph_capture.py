@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
+from rich.markup import escape
 
 from bakar.steps.kas_lock import _lock_holder_has_activity
 
@@ -200,7 +201,8 @@ def _resolve_capture_target(ctx: KasBuildContext, log: RunLogger) -> str | None:
         if not target:
             return None
         if len(target) > 1:
-            log.info(f"dependency graph: configuration builds {len(target)} targets; graphing {target[0]}")
+            count = len(target)
+            log.info(f"dependency graph: configuration builds {count} targets; graphing {escape(target[0])}")
         target = target[0]
     return target if isinstance(target, str) and target else None
 
@@ -300,7 +302,7 @@ def _capture_dependency_graph(ctx: KasBuildContext, log: RunLogger) -> dict[str,
         # what lets a graph left behind by a previous build read as this run's.
         marker = {"target": target, "captured_at": time.time(), "artifacts": captured}
         (log.run_dir / GRAPH_MARKER_NAME).write_text(json.dumps(marker, indent=2))
-        log.info(f"dependency graph: captured for {target}")
+        log.info(f"dependency graph: captured for {escape(target)}")
     except KeyboardInterrupt:
         # Listed FIRST and separately because KeyboardInterrupt derives from
         # BaseException, not Exception, so the clause below would never catch
