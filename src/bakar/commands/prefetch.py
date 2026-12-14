@@ -52,9 +52,9 @@ def prefetch(
 ) -> None:
     """Pre-fetch all recipe sources into DL_DIR without running the build.
 
-    Runs ``bitbake --runall=fetch <image>`` inside the kas environment so
-    every recipe's source downloads populate ``DL_DIR`` ahead of an
-    offline build. Runs through plain ``kas``, consistent with the build
+    Runs `bitbake --runall=fetch <image>` inside the kas environment so
+    every recipe's source downloads populate `DL_DIR` ahead of an
+    offline build. Runs through plain `kas`, consistent with the build
     pipeline.
     """
     setup_dir = _bbsetup_workspace(workspace) if kas_yaml is None and manifest is None else None

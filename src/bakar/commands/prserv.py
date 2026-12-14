@@ -82,7 +82,7 @@ def status(
     ] = None,
     workspace: WorkspaceOption = None,
 ) -> None:
-    """Print the current daemon state (PRSERV_HOST, or ``not running``)."""
+    """Print the current daemon state (PRSERV_HOST, or `not running`)."""
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
     host = _bind_host(cfg)
     if prserv.is_running(cfg.prserv_state_key, bind_host=host):

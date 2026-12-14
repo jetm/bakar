@@ -147,15 +147,15 @@ def ps(
 
     Directory-independent: performs no workspace resolution and runs
     correctly from anywhere, including outside any bakar workspace. Combines
-    host-mode builds (``host``, discovered by scanning ``/proc`` for bitbake
-    cookers) and ``unit`` rows: a detached or dispatched build whose
+    host-mode builds (`host`, discovered by scanning `/proc` for bitbake
+    cookers) and `unit` rows: a detached or dispatched build whose
     unit is active but has not started bitbake yet, with unknown family and
     machine. A foreground local build still in doctor or sync is not listed.
     One row per listed build - run id, mode, family, and machine. With
-    ``--json`` each row is emitted as an object with exactly five fields
-    (``run_id``, ``mode``, ``family``, ``machine``, ``elapsed_seconds`` as a
-    JSON integer); an empty result emits ``[]``. ``--on HOST`` runs ``bakar
-    ps`` on that host over ssh and mirrors its output and exit status.
+    `--json` each row is emitted as an object with exactly five fields
+    (`run_id`, `mode`, `family`, `machine`, `elapsed_seconds` as a
+    JSON integer); an empty result emits `[]`. `--on HOST` runs `bakar
+    ps` on that host over ssh and mirrors its output and exit status.
     """
     if on is not None:
         from bakar.commands.status import REMOTE_STATUS_TIMEOUT, run_on_host
