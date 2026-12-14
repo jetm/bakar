@@ -1019,6 +1019,12 @@ def test_lock_pid_liveness_treats_a_cmdline_read_race_as_live(
     assert kas_lock.local_build_holder(cfg) == pid
 
 
+@pytest.mark.parametrize("pid", [0, -1, 1099511627776])
+def test_lock_pid_liveness_rejects_unprobeable_pids(pid: int) -> None:
+    """Signal 0 to pid 0 or -1 succeeds with no /proc entry; none may read as a live bitbake."""
+    assert kas_lock._lock_pid_is_live_bitbake(pid) is False
+
+
 def test_marker_names_host_non_utf8_marker_is_not_a_match(tmp_path: Path) -> None:
     from bakar.steps.kas_lock import _marker_names_host
 

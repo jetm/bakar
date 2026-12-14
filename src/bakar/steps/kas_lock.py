@@ -37,19 +37,16 @@ if TYPE_CHECKING:
 def _lock_pid_is_live_bitbake(pid: int) -> bool:
     """True when ``pid`` is a live process that looks like bitbake.
 
-    Mirrors today's node-local liveness probe: a dead PID (``ProcessLookupError``)
-    or a live PID whose ``/proc/<pid>/cmdline`` does not mention ``bitbake``
-    (PID reuse) is NOT a live bitbake process. A live PID this node cannot
-    read ``cmdline`` for (``PermissionError``, or the ``/proc`` entry raced
-    away) is conservatively treated as a live bitbake process - the lock is
-    left alone rather than risk deleting a real build's lock.
+    Liveness comes from :func:`proc_tree.pid_alive`, which also refuses a pid
+    that is not a plain positive int in range. A dead PID, or a live PID whose
+    ``/proc/<pid>/cmdline`` does not mention ``bitbake`` (PID reuse), is NOT a
+    live bitbake process. A live PID this node cannot read ``cmdline`` for
+    (``PermissionError``, or the ``/proc`` entry raced away) is conservatively
+    treated as a live bitbake process - the lock is left alone rather than
+    risk deleting a real build's lock.
     """
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError, OverflowError:
+    if not proc_tree.pid_alive(pid):
         return False
-    except PermissionError:
-        return True
     cmdline_path = Path(f"/proc/{pid}/cmdline")
     if cmdline_path.exists():
         try:
