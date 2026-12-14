@@ -73,6 +73,10 @@ def _primary_packages(repo_dir: Path) -> set[tuple[str, str]]:
     }
 
 
+# devtool-debt: these tests skip when createrepo_c, dnf5 or the private RPM sets are absent.
+# Ceiling: none of the six tests runs in an environment without the private sets,
+# so the real import path is unchecked there.
+# Upgrade trigger: a fixture-built RPM set that needs no private data lands.
 @pytest.fixture(scope="module")
 def imported(tmp_path_factory: pytest.TempPathFactory) -> _Imported:
     if shutil.which("createrepo_c") is None:
