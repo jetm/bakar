@@ -42,6 +42,7 @@ from bakar.sccache_cluster import (
     _resolve_secondaries,
     _sccache_client_cache_dirs,
 )
+from bakar.ssh_host import require_ssh_host
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -556,11 +557,18 @@ def _run_full_reset(
         if not secondaries:
             _log("no secondary build servers detected; reset PC1 only.")
             return 0
+        refused = 0
         for node in secondaries:
+            try:
+                require_ssh_host(node, what="secondary node")
+            except ValueError as exc:
+                _log(neutralize(str(exc)))
+                refused += 1
+                continue
             _log(f"resetting {node}: local build dir + sccache-dist server ...")
-            subprocess.run(["ssh", "-t", node, _remote_reset_cmd(build_dirs, reset_cmd)], check=False)
+            subprocess.run(["ssh", "-t", "--", node, _remote_reset_cmd(build_dirs, reset_cmd)], check=False)
             _log(f"{node} reset complete")
-        return 0
+        return refused
 
     actions: list[tuple[str, Callable[[], int]]] = [
         ("stop hashserv/prserv daemons (if running)", _stop_daemons),

@@ -1039,3 +1039,32 @@ def test_empty_dir_in_place_escape_in_root_name_stays_out_of_description(
 
     assert _empty_dir_in_place(root) == []
     assert descriptions == ["Emptying evil]0;x/"], descriptions
+
+
+def test_full_reset_refuses_option_shaped_secondary_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An option-shaped SECONDARY_NODES entry starts no ssh, prints the refusal and exits 1."""
+    _sstate, calls = _full_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("SECONDARY_NODES", "-oProxyCommand=x")
+    build = tmp_path / "build-one"
+    build.mkdir()
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
+
+    assert result.exit_code == 1, result.output
+    assert not any(c[:1] == ["ssh"] for c in calls), calls
+    assert "mustnotbeginwith" in _flat(result.output)
+
+
+def test_full_reset_secondary_ssh_argv_has_double_dash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A valid secondary node is passed after ``--`` so ssh cannot read it as an option."""
+    _sstate, calls = _full_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("SECONDARY_NODES", "10.42.0.2")
+    build = tmp_path / "build-one"
+    build.mkdir()
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
+
+    assert result.exit_code == 0, result.output
+    ssh_calls = [c for c in calls if c[:1] == ["ssh"]]
+    assert len(ssh_calls) == 1, calls
+    assert ssh_calls[0][:4] == ["ssh", "-t", "--", "10.42.0.2"], ssh_calls[0]
