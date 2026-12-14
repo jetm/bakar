@@ -215,6 +215,7 @@ def test_full_dry_run_missing_sstate_dir_exits_2(monkeypatch: pytest.MonkeyPatch
 
     assert result.exit_code == 2, result.output
     assert "SSTATE_DIR not set" in result.output, result.output
+    assert "under [build] in" in result.output, result.output
 
 
 def test_full_yes_empties_sstate_resets_server_and_ssh_secondaries(

@@ -32,6 +32,7 @@ from bakar.commands._helpers import (
     _sweep_dead_trash,
 )
 from bakar.config import shared_ccache_dir
+from bakar.diagnostics import markup_safe
 from bakar.fmt import neutralize
 from bakar.fsremove import _with_residue, parallel_apply
 from bakar.mounts import _mount_entry_in
@@ -65,7 +66,7 @@ def _resolve_ccache_dir(override: Path | None) -> Path | None:
     """Return the effective ccache dir: CLI override > config shared/explicit > workspace.
 
     Mirrors :attr:`bakar.config.BuildConfig.effective_ccache_dir`: an explicit
-    ``[build] ccache_dir`` or ``ccache_shared`` selects a shared location;
+    ``build.ccache_dir`` or ``build.ccache_shared`` selects a shared location;
     otherwise the per-workspace ``<workspace>/ccache`` is used, found by walking
     up from CWD. Returns None when none of these resolve (not in a workspace and
     no shared cache configured), signalling the caller to skip ccache.
@@ -268,7 +269,7 @@ _BITBAKE_PROC_TOKENS = (b"bitbake", b"bitbake-worker", b"bitbake-server")
 
 def _log(msg: str) -> None:
     """Print one cold-reset progress line, mirroring the script's ``log`` output."""
-    console.print(f"cold-reset: {msg}", highlight=False)
+    console.print(f"cold-reset: {markup_safe(msg)}", highlight=False)
 
 
 def _bitbake_build_running() -> tuple[bool, str | None]:
@@ -453,8 +454,9 @@ def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
         protected.extend(b.resolve() for b in ws.glob("build-*") if b.is_dir())
     reason = _refused_wipe_target(target, protected)
     if reason is not None:
+        shown_link, shown_target, shown_why = neutralize(c), neutralize(target), neutralize(reason)
         console.print(
-            f"[red]refusing to empty[/] {neutralize(c)} -> {neutralize(target)}: the target is {neutralize(reason)}",
+            f"[red]refusing to empty[/] {shown_link} -> {shown_target}: the target is {shown_why}",
             highlight=False,
         )
         return 1
@@ -462,7 +464,8 @@ def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
     for path, err in leftover:
         _print_leftover(target, path, err)
     if not leftover:
-        console.print(f"[green]emptied[/] {neutralize(target)} (via symlink {neutralize(c)})", highlight=False)
+        shown_target, shown_link = neutralize(target), neutralize(c)
+        console.print(f"[green]emptied[/] {shown_target} (via symlink {shown_link})", highlight=False)
     return len(leftover)
 
 
@@ -490,7 +493,7 @@ def _run_full_reset(
     if sstate is None:
         console.print(
             "[red]SSTATE_DIR not set.[/] Export it as an env var or add "
-            "'sstate_dir = \"/path\"' under [build] in ~/.config/bakar/config.toml"
+            "'sstate_dir = \"/path\"' under \\[build] in ~/.config/bakar/config.toml"
         )
         raise typer.Exit(code=2)
     build_dirs = _resolve_build_dirs(build_dir_override)
@@ -644,7 +647,8 @@ def _run_full_reset(
         try:
             leftovers += thunk()
         except OSError as exc:
-            console.print(f"[red]cold-reset step failed[/] ({neutralize(desc)}): {neutralize(exc)}", highlight=False)
+            shown_step, shown_exc = neutralize(desc), neutralize(exc)
+            console.print(f"[red]cold-reset step failed[/] ({shown_step}): {shown_exc}", highlight=False)
             leftovers += 1
 
     _verify_distribution()
@@ -727,7 +731,7 @@ def clean_cache(
 
     SSTATE_DIR is resolved from --sstate-dir, then the SSTATE_DIR env var, then
     ~/.config/bakar/config.toml. The ccache directory is resolved from
-    --ccache-dir, then [build] ccache_shared / ccache_dir, then the current
+    --ccache-dir, then build.ccache_shared / build.ccache_dir, then the current
     workspace's per-workspace cache.
 
     --full instead runs a total cold-reset of the sccache-dist cluster and
@@ -786,7 +790,7 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
         if sstate_effective is None:
             console.print(
                 "[red]SSTATE_DIR not set.[/] Export it as an env var or add "
-                "'sstate_dir = \"/path\"' under [build] in ~/.config/bakar/config.toml"
+                "'sstate_dir = \"/path\"' under \\[build] in ~/.config/bakar/config.toml"
             )
         elif not sstate_effective.is_dir():
             console.print(f"[red]SSTATE_DIR does not exist:[/] {sstate_effective}")
@@ -826,7 +830,7 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
         if ccache_effective is None:
             console.print(
                 "[yellow]ccache:[/] no cache directory (not in a workspace and no "
-                "[build] ccache_shared / ccache_dir set); skipping. Pass --ccache-dir to target one."
+                "\\[build] ccache_shared / ccache_dir set); skipping. Pass --ccache-dir to target one."
             )
         elif not ccache_effective.is_dir():
             console.print(f"[yellow]ccache:[/] {ccache_effective} absent; skipping.")

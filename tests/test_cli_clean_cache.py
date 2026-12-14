@@ -213,6 +213,18 @@ def test_no_sstate_dir_set_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
     assert result.exit_code == 2, result.output
     assert "SSTATE_DIR not set" in result.output, result.output
+    assert "under [build] in" in result.output, result.output
+
+
+def test_no_ccache_dir_message_keeps_build_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No workspace and no configured ccache dir: the message names the ``[build]`` table."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", UserConfig)
+    monkeypatch.setattr("bakar.commands.clean_cache.shutil.which", lambda _n: "/usr/bin/ccache")
+
+    result = runner.invoke(app, ["clean-cache", "--no-sstate"])
+
+    assert "[build] ccache_shared / ccache_dir" in " ".join(result.output.split()), result.output
 
 
 def test_sstate_dir_missing_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
