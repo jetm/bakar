@@ -34,7 +34,7 @@ def start(
         Path | None,
         typer.Argument(
             exists=False,
-            help="Optional kas YAML; routes through _dispatch_from_yaml when supplied",
+            help="Optional kas YAML; selects the build whose daemon settings apply",
         ),
     ] = None,
     workspace: WorkspaceOption = None,
@@ -66,7 +66,7 @@ def stop(
         Path | None,
         typer.Argument(
             exists=False,
-            help="Optional kas YAML; routes through _dispatch_from_yaml when supplied",
+            help="Optional kas YAML; selects the build whose daemon settings apply",
         ),
     ] = None,
     workspace: WorkspaceOption = None,
@@ -85,7 +85,7 @@ def status(
         Path | None,
         typer.Argument(
             exists=False,
-            help="Optional kas YAML; routes through _dispatch_from_yaml when supplied",
+            help="Optional kas YAML; selects the build whose daemon settings apply",
         ),
     ] = None,
     workspace: WorkspaceOption = None,

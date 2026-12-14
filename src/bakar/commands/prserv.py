@@ -37,7 +37,7 @@ def _bind_host(cfg: BuildConfig) -> str:
 def start(
     kas_yaml: Annotated[
         Path | None,
-        typer.Argument(exists=False, help="Optional kas YAML; routes through _dispatch_from_yaml"),
+        typer.Argument(exists=False, help="Optional kas YAML; selects the build whose daemon settings apply"),
     ] = None,
     workspace: WorkspaceOption = None,
 ) -> None:
@@ -62,7 +62,7 @@ def start(
 def stop(
     kas_yaml: Annotated[
         Path | None,
-        typer.Argument(exists=False, help="Optional kas YAML; routes through _dispatch_from_yaml"),
+        typer.Argument(exists=False, help="Optional kas YAML; selects the build whose daemon settings apply"),
     ] = None,
     workspace: WorkspaceOption = None,
 ) -> None:
@@ -78,7 +78,7 @@ def stop(
 def status(
     kas_yaml: Annotated[
         Path | None,
-        typer.Argument(exists=False, help="Optional kas YAML; routes through _dispatch_from_yaml"),
+        typer.Argument(exists=False, help="Optional kas YAML; selects the build whose daemon settings apply"),
     ] = None,
     workspace: WorkspaceOption = None,
 ) -> None:

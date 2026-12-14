@@ -69,7 +69,7 @@ KasYamlArgument = Annotated[
 
 OptionalKasYaml = Annotated[
     Path | None,
-    typer.Argument(exists=False, help="Optional kas YAML; routes through _dispatch_from_yaml"),
+    typer.Argument(exists=False, help="Optional kas YAML; selects the build whose feed settings apply"),
 ]
 
 ReleaseOption = Annotated[str, typer.Option("--release", help="Feed release directory")]
