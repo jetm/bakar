@@ -133,8 +133,10 @@ def run(
             log.exit_status = rc
         except FileNotFoundError as exc:
             console.print(f"[red]{exc}[/]")
+            log.step_fail("run_qemu", reason=str(exc), error=str(exc))
             raise typer.Exit(code=2) from None
         except RuntimeError as exc:
             console.print(f"[red]{exc}[/]")
+            log.step_fail("run_qemu", reason=str(exc), error=str(exc))
             raise typer.Exit(code=1) from None
     raise typer.Exit(code=rc)

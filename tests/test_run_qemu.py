@@ -298,3 +298,63 @@ def test_cli_run_missing_script_exits_2(tmp_path: Path) -> None:
 
     assert result.exit_code == 2
     assert "Run script not found" in result.output
+
+
+def _last_step_fail(runs_dir: Path) -> dict:
+    import json
+
+    events = [
+        json.loads(line)
+        for run in sorted(runs_dir.iterdir())
+        for line in (run / "events.jsonl").read_text().splitlines()
+    ]
+    fails = [e for e in events if e.get("event") == "step_fail"]
+    assert fails, events
+    return fails[-1]
+
+
+def test_cli_run_missing_script_records_step_fail(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    import bakar.commands._app as cli_module
+    from bakar.cli import app
+
+    cli_module._VENDORS = None
+    sources = tmp_path / "sources"
+    kas_yaml = _make_kas_yaml(sources)
+    cfg = _meta_avocado_cfg(sources)
+    (cfg.bsp_root / "build").mkdir(parents=True)
+
+    with patch("bakar.commands._app.load_vendors", return_value=[]):
+        result = CliRunner().invoke(app, ["run", str(kas_yaml)])
+
+    assert result.exit_code == 2
+    fail = _last_step_fail(cfg.runs_dir)
+    assert fail["step"] == "run_qemu"
+    assert "Run script not found" in fail["reason"]
+    assert "Run script not found" in fail["error"]
+
+
+def test_cli_run_runtime_error_records_step_fail(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    import bakar.commands._app as cli_module
+    from bakar.cli import app
+
+    cli_module._VENDORS = None
+    sources = tmp_path / "sources"
+    kas_yaml = _make_kas_yaml(sources)
+    cfg = _meta_avocado_cfg(sources)
+    (cfg.bsp_root / "build").mkdir(parents=True)
+
+    with (
+        patch("bakar.commands._app.load_vendors", return_value=[]),
+        patch("bakar.steps.run_qemu.run_qemu", side_effect=RuntimeError("qemu exploded")),
+    ):
+        result = CliRunner().invoke(app, ["run", str(kas_yaml)])
+
+    assert result.exit_code == 1
+    assert "qemu exploded" in result.output
+    fail = _last_step_fail(cfg.runs_dir)
+    assert fail["step"] == "run_qemu"
+    assert fail["error"] == "qemu exploded"
