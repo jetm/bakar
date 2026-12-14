@@ -8,6 +8,7 @@ from typing import Annotated
 
 import questionary
 import typer
+from rich.markup import escape
 
 from bakar.bsp_model import get_model
 from bakar.commands._app import app, console
@@ -63,7 +64,7 @@ def _family_settings(
 ) -> dict[str, str]:
     """Validate ``family`` and build its workspace settings from flags and BSP defaults."""
     if family not in _FAMILIES:
-        console.print(f"[red]unknown family:[/] {family!r} - must be one of {_FAMILIES}")
+        console.print(f"[red]unknown family:[/] {escape(repr(family))} - must be one of {_FAMILIES}")
         raise typer.Exit(1)
 
     settings: dict[str, str] = {}
@@ -96,7 +97,7 @@ def _init_non_interactive(
     try:
         _scaffold_workspace(path, family, settings)
     except FileExistsError as exc:
-        console.print(f"[red]workspace already initialized:[/] {exc} already exists")
+        console.print(f"[red]workspace already initialized:[/] {escape(str(exc))} already exists")
         raise typer.Exit(1) from exc
 
     console.print(f"[green]workspace scaffolded[/] at {path}")
@@ -156,7 +157,7 @@ def _init_interactive_steps(no_sync: bool, workspace: Path | None) -> None:
         try:
             _scaffold_workspace(path, family_str, settings)
         except FileExistsError as exc:
-            console.print(f"[red]workspace already initialized:[/] {exc} already exists")
+            console.print(f"[red]workspace already initialized:[/] {escape(str(exc))} already exists")
             raise typer.Exit(1) from exc
         scaffolded = True
         console.print(f"[green]workspace scaffolded[/] at {path}")

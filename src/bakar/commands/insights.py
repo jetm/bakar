@@ -271,7 +271,7 @@ def _load_json_list(path: Path) -> list[dict]:
 def _render_sstate(report) -> None:
     console.print("[bold]sstate:[/]")
     if report.message is not None:
-        console.print(f"  {report.message}")
+        console.print(f"  {escape(report.message)}")
         return
     for stat in report.recipes:
         # stat.recipe comes from the on-disk event log, not a trusted
@@ -289,7 +289,7 @@ def _render_timing(report) -> None:
     # sees the timings before the regime has already begun the comparison the
     # regime line exists to prevent.
     console.print("[bold]regime:[/]")
-    console.print(f"  {report.regime.note}")
+    console.print(f"  {escape(report.regime.note)}")
     console.print("[bold]timing:[/]")
     if not report.top_slowest:
         console.print("  no timing data found for run")
@@ -395,11 +395,11 @@ def _render_natives(report: NativesReport) -> None:
 def _render_disk(report) -> None:
     console.print("[bold]disk:[/]")
     if report.message is not None:
-        console.print(f"  {report.message}")
+        console.print(f"  {escape(report.message)}")
     elif report.growth_bytes is not None:
         console.print(f"  growth: {report.growth_bytes} bytes")
     if report.warning is not None:
-        console.print(f"  [yellow]{report.warning}[/]")
+        console.print(f"  [yellow]{escape(report.warning)}[/]")
     for event in report.full_events:
         # event["message"]/["path"] is free-form bitbake error text (e.g. a
         # bracketed path) - escape it so Rich never parses it as markup

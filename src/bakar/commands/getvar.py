@@ -229,7 +229,7 @@ def _getvar_impl(ctx: _GetvarCtx) -> None:
     try:
         lock_outcome = clear_stale_bitbake_locks(cfg)
     except LockHeldByPeerError as exc:
-        console.print(f"[red]{peer_lock_reason(exc)}[/]")
+        console.print(f"[red]{escape(peer_lock_reason(exc))}[/]")
         raise typer.Exit(1) from exc
     if lock_outcome.refusal is not None:
         console.print(f"[red]{_lock_refusal_message(lock_outcome.refusal)}[/]")
