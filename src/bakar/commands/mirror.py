@@ -92,10 +92,10 @@ def mirror(
         ),
     ] = None,
 ) -> None:
-    """Seed a BitBake premirror ``git2_*.tar.gz`` tarball from a git URL.
+    """Seed a BitBake premirror `git2_*.tar.gz` tarball from a git URL.
 
     Clones the repository bare-and-mirrored into a temporary directory, reads
-    the last committer date, and packs a byte-stable tarball owned by ``oe:0``.
+    the last committer date, and packs a byte-stable tarball owned by `oe:0`.
     Runs entirely on the host; kas is not involved.
     """
     for tool in ("git", "tar"):

@@ -59,12 +59,12 @@ def bitbake_override_cmd(
     """Swap the BSP-bundled bitbake for a symlink to a local upstream checkout.
 
     Default action with no flags is --status. Use --apply to swap, --revert
-    to remove the symlink (next ``bakar build`` re-syncs to restore the BSP
-    bitbake). The override is auto-applied as part of ``bakar build``.
+    to remove the symlink (next `bakar build` re-syncs to restore the BSP
+    bitbake). The override is auto-applied as part of `bakar build`.
 
     The path swapped depends on the dispatched BSP family: NXP swaps
-    ``nxp/sources/poky/bitbake``; TI swaps ``ti/sources/bitbake``. Pass
-    ``--manifest`` (or set ``BAKAR_MANIFEST``) to target TI; without it
+    `nxp/sources/poky/bitbake`; TI swaps `ti/sources/bitbake`. Pass
+    `--manifest` (or set `BAKAR_MANIFEST`) to target TI; without it
     the command defaults to the NXP family.
     """
     selected = sum(1 for f in (apply_flag, revert_flag, status_flag) if f)

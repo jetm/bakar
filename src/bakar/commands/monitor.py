@@ -574,10 +574,10 @@ def monitor(
 ) -> None:
     """Aggregate cluster load, build-daemon stats, and bitbake progress for a run.
 
-    Default output is a refreshing Rich view on stderr. ``--json`` emits one
-    snapshot doc to stdout and exits; ``--json --watch`` streams NDJSON, one
-    compact object per ``--interval`` to stdout. Pass a positional kas YAML for
-    BYO builds; runs are resolved next to the YAML. ``--run`` selects a specific
+    Default output is a refreshing Rich view on stderr. `--json` emits one
+    snapshot doc to stdout and exits; `--json --watch` streams NDJSON, one
+    compact object per `--interval` to stdout. Pass a positional kas YAML for
+    BYO builds; runs are resolved next to the YAML. `--run` selects a specific
     run (default: latest).
     """
     mode = resolve_output_mode(global_output_mode_override(), isatty=sys.stderr.isatty(), ci_env=os.environ.get("CI"))
