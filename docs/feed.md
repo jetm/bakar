@@ -836,6 +836,11 @@ When nothing comes up on the requested address it exits `1` and points at
 
 `bakar feed stop` stops that server, printing `stopped` or `not running`.
 
+The server that `bakar feed refresh --serve` starts runs over the delta root,
+not the feed root. `bakar feed stop` and `bakar feed status` look at the delta
+root too, so they find that server without extra options.
+`stop` and `status` therefore cover a served `refresh --serve` as well as `serve`.
+
 The `127.0.0.1` default is deliberate: the feed is not exposed to the network
 unless you pass `--bind` explicitly.
 

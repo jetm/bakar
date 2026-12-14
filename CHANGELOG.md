@@ -26,10 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An unparseable kas YAML now exits 2 with a one-line error instead of a traceback
 - A pid that is not a positive integer (`-1`, `0` or a boolean) in a feed serve state file, a hashserv pid check or a kas lock no longer counts as a live process or receives a signal. `bakar feed stop` no longer signals every process you own when the serve state holds `-1`
 - The feed `latest` pointer, the feed targets index and the feed serve state are written through a temp file and a rename, so an interrupted write cannot leave a truncated file
+- Bracketed words such as `[build]` or `[/tmp/x]` in banners, messages, log lines, spinner hints and exception text are now shown as written instead of being swallowed by Rich or crashing with a markup error, across the command and step output
+- `bakar diffsigs --raw` no longer crashes when the bitbake output holds bracketed text
+- `bakar feed stop` and `bakar feed status` now find the server that `bakar feed refresh --serve` started, by also looking at the delta root
+- `bakar run --help` now says the software TPM option applies to `qemux86-64`
 - `bakar status` now catches `typer.Exit`, and the settings documentation states that a settings write drops the comments in the config file
 
 ### Changed
 
+- `--help` screens now show the description of each positional argument and print plain text instead of leftover reStructuredText markup (double backticks, roles), and help text uses dotted config key names and no internal names
+- Added tests that guard help screens against swallowed brackets and RST markup, scan the code for unescaped console output, cover option forwarding for `--on`, `gen-kas`, `setup`, `init`, `doctor --post-build`, `sstate-seed --source` and the feed verbs, and remove timing flakes from the lock, mount, probe and cache push tests
 - Declared `click>=8.2.1,<8.5`, because click 8.5 with the pinned typer 0.25 drops every argument description from `--help`
 - Raised the PyYAML floor to 6.0.4: a deeply nested merge-key document that takes about 1.1 s to load on 6.0.3 loads in about 1 ms on 6.0.4
 
