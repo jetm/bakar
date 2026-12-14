@@ -43,6 +43,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from bakar import feed_sbom
+from bakar.atomic_write import atomic_write_text
 from bakar.bsp_detect import detect_kas_workspace, meta_avocado_worktree
 from bakar.config import FEED_STAGE_SUFFIX
 from bakar.feed_filter import map_writers_hint
@@ -369,7 +370,7 @@ def write_latest_pointer(
         target = channel_root / _TARGET_DIR / machine
         target.mkdir(parents=True, exist_ok=True)
         pointer = target / _LATEST_POINTER
-        pointer.write_text(body)
+        atomic_write_text(pointer, body)
         written.append(pointer)
     return written
 
