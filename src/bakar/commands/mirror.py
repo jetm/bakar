@@ -25,6 +25,7 @@ from typing import Annotated
 from urllib.parse import urlparse
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -118,7 +119,7 @@ def mirror(
             check=False,
         )
         if clone.returncode != 0:
-            console.print(f"[red]git clone failed[/]\n{clone.stderr.strip()}")
+            console.print(f"[red]git clone failed[/]\n{escape(clone.stderr.strip())}")
             raise typer.Exit(code=clone.returncode)
 
         committed = subprocess.run(
@@ -128,7 +129,7 @@ def mirror(
             check=False,
         )
         if committed.returncode != 0:
-            console.print(f"[red]reading committer date failed[/]\n{committed.stderr.strip()}")
+            console.print(f"[red]reading committer date failed[/]\n{escape(committed.stderr.strip())}")
             raise typer.Exit(code=committed.returncode)
         mtime = committed.stdout.strip()
 
@@ -151,7 +152,7 @@ def mirror(
             check=False,
         )
         if tar.returncode != 0:
-            console.print(f"[red]tar failed[/]\n{tar.stderr.strip()}")
+            console.print(f"[red]tar failed[/]\n{escape(tar.stderr.strip())}")
             raise typer.Exit(code=tar.returncode)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

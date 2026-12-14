@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from rich.console import Group
+from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
@@ -452,7 +453,7 @@ def _monitor_error(msg: str, mode: OutputMode) -> None:
     if mode is OutputMode.PLAIN:
         typer.echo(msg, err=True)
     else:
-        console.print(f"[red]{msg}[/]")
+        console.print(f"[red]{escape(msg)}[/]")
 
 
 def _render_daemons_plain(daemons: dict[str, Any]) -> str | None:

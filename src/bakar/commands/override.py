@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -84,7 +85,7 @@ def bitbake_override_cmd(
         with RunLogger(runs_dir=cfg.runs_dir) as log:
             step_override.revert(cfg, log)
         st = step_override.status(cfg)
-        console.print(f"[yellow]reverted[/]: {st.detail}")
+        console.print(f"[yellow]reverted[/]: {escape(st.detail)}")
         return
 
     if apply_flag:
@@ -92,7 +93,7 @@ def bitbake_override_cmd(
             try:
                 result = step_override.apply(cfg, log, branch=branch, repo_path=repo)
             except RuntimeError as exc:
-                console.print(f"[red]bitbake-override failed[/]: {exc}")
+                console.print(f"[red]bitbake-override failed[/]: {escape(str(exc))}")
                 log.step_fail("bitbake_override", str(exc), error=str(exc))
                 raise typer.Exit(code=2) from exc
         _print_override_status(result)
