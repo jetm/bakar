@@ -109,6 +109,14 @@ paths = [
   # (stdlib imports only), so it belongs here and not in lock_authority, which
   # build_stop.py stays in.
   "src/bakar/proc_tree.py",
+  # ssh destination check shared by the remote-dispatch call sites; imports
+  # nothing from bakar.
+  "src/bakar/ssh_host.py",
+  # kas YAML reader that reports an unparseable file as an error; imports
+  # nothing from bakar.
+  "src/bakar/kas_read.py",
+  # Atomic text writer (temp file then rename); imports nothing from bakar.
+  "src/bakar/atomic_write.py",
 ]
 
 [[modules]]
