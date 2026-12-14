@@ -92,7 +92,7 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], 
         return refuse(f"Cannot route {escape(str(main_yaml))} to a release workspace: {escape(str(exc))}")
     if routed is None:
         return refuse(
-            f"{_NO_ROUTING_MSG} (or a \\[workspaces.releases] entry for {release!r}): "
+            f"{_NO_ROUTING_MSG} (or a \\[workspaces.releases] entry for {escape(repr(release))}): "
             f"it names the release workspace on {escape(host)}."
         )
     worktree_root = user_config.dispatch_worktree_root

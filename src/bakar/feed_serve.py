@@ -84,9 +84,11 @@ def delta_root_of(feed_root: Path) -> Path:
 def serving_root(feed_root: Path) -> Path:
     """Return the root a live server is recorded under, preferring the feed root.
 
-    ``refresh --serve`` records its state under the delta root, so ``stop`` and
-    ``status`` fall back to it when the feed root has no live server. With
-    neither serving the feed root is returned, so today's messages are kept.
+    ``refresh --serve`` records its state under the delta root, so ``status``
+    falls back to it when the feed root has no live server. With neither serving
+    the feed root is returned, so today's messages are kept. ``stop`` does not use
+    this: it stops the server under each root, because a plain ``feed serve`` and
+    a served refresh can run side by side.
     """
     delta = delta_root_of(feed_root)
     if not is_serving(feed_root) and is_serving(delta):

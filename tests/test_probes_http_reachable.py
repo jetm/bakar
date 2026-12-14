@@ -58,8 +58,9 @@ def test_silent_listener_times_out_within_twice_timeout():
 
 def test_timeout_is_a_total_deadline_not_per_operation():
     # Server accepts, reads the request after ~0.8x the timeout, then stalls.
-    # Per-operation timeouts would allow ~2x; a total deadline stays near 1x.
-    timeout = 0.3
+    # Per-operation timeouts would allow ~2x (about 1.2s here); a total deadline
+    # stays near 1x (0.6s), so the 1.0s bound tells them apart with margin.
+    timeout = 0.6
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         s.listen(1)

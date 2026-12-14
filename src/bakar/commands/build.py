@@ -180,7 +180,7 @@ def _refuse_release_workspace_mirror(ws_root: Path, host: str) -> bool:
         else "it holds a meta-avocado repository whose clone on the host the mirror would overwrite"
     )
     console.print(
-        f"[red]cannot mirror {ws_root} to {escape(host)}[/]: {escape(reason)}. "
+        f"[red]cannot mirror {escape(str(ws_root))} to {escape(host)}[/]: {escape(reason)}. "
         f"Run `bakar build <path to a kas file inside a meta-avocado checkout> --on {escape(host)}` instead.",
     )
     return True
@@ -237,11 +237,11 @@ def _dispatch_meta_avocado(
         release, repos = kas_pins.probe_pins(main_yaml, checkout)
         routed = map_release(release, user_config.workspaces_template, user_config.workspaces_releases)
     except ReleaseRoutingError as exc:
-        console.print(f"[red]Cannot route {main_yaml} to a release workspace:[/] {escape(str(exc))}")
+        console.print(f"[red]Cannot route {escape(str(main_yaml))} to a release workspace:[/] {escape(str(exc))}")
         return 2
     if routed is None:
         console.print(
-            f"[red]{_NO_ROUTING_MSG}[/] (or a \\[workspaces.releases] entry for {release!r}): "
+            f"[red]{_NO_ROUTING_MSG}[/] (or a \\[workspaces.releases] entry for {escape(repr(release))}): "
             f"it names the release workspace on {escape(host)}."
         )
         return 2
@@ -251,10 +251,11 @@ def _dispatch_meta_avocado(
     # routed workspace may exist only on the host.
     if workspace is not None and not _same_path(workspace, routed):
         console.print(
-            f"[red]-w {workspace} does not match the release workspace {routed}[/] that the {release!r} "
+            f"[red]-w {escape(str(workspace))} does not match the release workspace {escape(str(routed))}[/] "
+            f"that the {escape(repr(release))} "
             f"build is routed to on {escape(host)}: "
             f"--on builds in the workspace the release maps to on {escape(host)}. "
-            f"Drop -w (or point it at {routed} if that path exists locally)."
+            f"Drop -w (or point it at {escape(str(routed))} if that path exists locally)."
         )
         return 2
     workspace_source = (
@@ -395,7 +396,7 @@ def _dispatch_layer(
         release = release_key_from_dependency(layer.dependency)
         routed = map_release(release, user_config.workspaces_template, user_config.workspaces_releases)
     except ReleaseRoutingError as exc:
-        console.print(f"[red]Cannot route {main_yaml} to a release workspace:[/] {escape(str(exc))}")
+        console.print(f"[red]Cannot route {escape(str(main_yaml))} to a release workspace:[/] {escape(str(exc))}")
         return 2
     if routed is None:
         console.print(
@@ -405,10 +406,11 @@ def _dispatch_layer(
         return 2
     if workspace is not None and not _same_path(workspace, routed):
         console.print(
-            f"[red]-w {workspace} does not match the release workspace {routed}[/] that the {release!r} "
+            f"[red]-w {escape(str(workspace))} does not match the release workspace {escape(str(routed))}[/] "
+            f"that the {escape(repr(release))} "
             f"build is routed to on {escape(host)}: "
             f"--on builds in the workspace the release maps to on {escape(host)}. "
-            f"Drop -w (or point it at {routed} if that path exists locally)."
+            f"Drop -w (or point it at {escape(str(routed))} if that path exists locally)."
         )
         return 2
     workspace_source = (

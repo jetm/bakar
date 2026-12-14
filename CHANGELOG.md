@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `--help` screens now show the description of each positional argument and print plain text instead of leftover reStructuredText markup (double backticks, roles), and help text uses dotted config key names and no internal names
+- Positional argument descriptions on `--help` screens no longer name internal helpers, help text drops reStructuredText double backticks and bold markers, and help text uses dotted config key names
 - Added tests that guard help screens against swallowed brackets and RST markup, scan the code for unescaped console output, cover option forwarding for `--on`, `gen-kas`, `setup`, `init`, `doctor --post-build`, `sstate-seed --source` and the feed verbs, and remove timing flakes from the lock, mount, probe and cache push tests
 - Declared `click>=8.2.1,<8.5`, because click 8.5 with the pinned typer 0.25 drops every argument description from `--help`
 - Raised the PyYAML floor to 6.0.4: a deeply nested merge-key document that takes about 1.1 s to load on 6.0.3 loads in about 1 ms on 6.0.4
