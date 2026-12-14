@@ -168,15 +168,15 @@ def log_cmd(
 ) -> None:
     """Tail the latest bakar run's kas.log live. Use --run for a specific run, --which to pick a different log file.
 
-    Pass a positional kas YAML for BYO builds (``bakar log my.yml``);
-    runs live next to the YAML under ``<yaml-parent>/build/runs/`` and
+    Pass a positional kas YAML for BYO builds (`bakar log my.yml`);
+    runs live next to the YAML under `<yaml-parent>/build/runs/` and
     the workspace lookup is skipped.
 
-    Outside any workspace, ``--run`` (or, without it, the newest unit's latest
+    Outside any workspace, `--run` (or, without it, the newest unit's latest
     run) is looked up among the runs a detached or dispatched unit registered.
 
-    With ``--on HOST`` nothing is resolved locally: ``bakar log --which W
-    [--run R]`` runs on the host from its home directory, so it finds the run
+    With `--on HOST` nothing is resolved locally: `bakar log --which W
+    [--run R]` runs on the host from its home directory, so it finds the run
     the host registered, and its stdout streams here until Ctrl-C.
     """
     if lines < 1:

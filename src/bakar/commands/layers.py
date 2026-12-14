@@ -149,8 +149,8 @@ def layers_inspect(
     """Print a per-layer report: name, path, priority, compat releases, version.
 
     Reads layer.conf from the local workspace to extract BBFILE_PRIORITY,
-    LAYERSERIES_COMPAT, and LAYERVERSION, then runs ``bitbake-layers
-    show-layers`` through kas for the canonical priority and
+    LAYERSERIES_COMPAT, and LAYERVERSION, then runs `bitbake-layers
+    show-layers` through kas for the canonical priority and
     what each layer provides.
 
     Requires a synced workspace.
@@ -307,7 +307,7 @@ def layers_status(
 
     Queries effective MACHINE, DISTRO, DISTRO_CODENAME, BB_NUMBER_THREADS,
     PARALLEL_MAKE, SOURCE_MIRROR_URL, SSTATE_MIRRORS, and the hashserv URL
-    via ``bitbake-getvar`` through kas.
+    via `bitbake-getvar` through kas.
 
     Requires a synced workspace.
     """
