@@ -22,12 +22,14 @@ exercise sequential dispatch instead.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from bakar.cli import app
+from bakar.commands import status as status_cmd
 from bakar.fork_race_signatures import FORK_RACE_SIGNATURES
 
 if TYPE_CHECKING:
@@ -204,6 +206,68 @@ def test_stress_parse_clean_run_exits_zero(runner: CliRunner, tmp_path: Path, mo
     # The Rich summary table renders the passed count.
     assert "5" in result.output
     assert "passed" in result.output
+
+
+def _run_end_codes(workspace: Path) -> list[int]:
+    """Every ``run_end`` exit_code recorded under the workspace's single run."""
+    event_files = sorted(workspace.rglob("events.jsonl"))
+    assert len(event_files) == 1, event_files
+    records = [json.loads(line) for line in event_files[0].read_text(encoding="utf-8").splitlines() if line]
+    return [r["exit_code"] for r in records if r.get("event") == "run_end"]
+
+
+def test_stress_parse_failed_iteration_records_exit_code_one(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed iteration exits 1 and the terminal record carries 1, so ``status`` reads failed."""
+    workspace = _make_workspace(tmp_path)
+    monkeypatch.chdir(workspace)
+    override_p, kas_p, stress_p = _patch_steps(summary=_failing_summary(runs=3, fail_index=2))
+
+    with override_p, kas_p, stress_p:
+        result = runner.invoke(app, ["stress-parse", "--runs", "3", "--manifest", "imx-6.6.52-2.2.2.xml"])
+
+    assert result.exit_code == 1, result.output
+    assert _run_end_codes(workspace) == [1]
+    event_file = next(workspace.rglob("events.jsonl"))
+    monkeypatch.setattr(status_cmd, "_unit_active", lambda _u: False)
+    monkeypatch.setattr(status_cmd, "is_build_running", lambda _rd: (False, None, False))
+    monkeypatch.setattr(status_cmd, "_frontend_alive", lambda _rd: False)
+    rec = status_cmd.compute_status(event_file.parent.name, workspace=workspace)
+    assert rec is not None
+    assert rec.state == "failed"
+
+
+def test_stress_parse_clean_run_records_exit_code_zero(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clean summary keeps recording ``run_end exit_code=0``."""
+    workspace = _make_workspace(tmp_path)
+    monkeypatch.chdir(workspace)
+    override_p, kas_p, stress_p = _patch_steps(summary=_clean_summary(2))
+
+    with override_p, kas_p, stress_p:
+        result = runner.invoke(app, ["stress-parse", "--runs", "2", "--manifest", "imx-6.6.52-2.2.2.xml"])
+
+    assert result.exit_code == 0, result.output
+    assert _run_end_codes(workspace) == [0]
+
+
+def test_stress_parse_errored_only_run_still_exits_zero(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Iterations that only errored (failed == 0) keep exiting 0 and recording 0."""
+    workspace = _make_workspace(tmp_path)
+    monkeypatch.chdir(workspace)
+    summary = _clean_summary(2)
+    summary["errored"] = 1
+    override_p, kas_p, stress_p = _patch_steps(summary=summary)
+
+    with override_p, kas_p, stress_p:
+        result = runner.invoke(app, ["stress-parse", "--runs", "2", "--manifest", "imx-6.6.52-2.2.2.xml"])
+
+    assert result.exit_code == 0, result.output
+    assert _run_end_codes(workspace) == [0]
 
 
 def test_stress_parse_invalid_runs_rejected(runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -252,6 +252,8 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
                     python_executable=python_executable,
                 )
             )
+            if summary["failed"] > 0:
+                log.exit_status = 1
     except step_stress_parse.BuildLiveError as exc:
         # A build appeared between iterations. The step already ran the gate
         # (marker re-read included); print its verdict, not a second run's.
