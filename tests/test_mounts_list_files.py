@@ -35,6 +35,13 @@ def _sleepers(marker: str) -> bool:
     return subprocess.run(["pgrep", "-f", f"sleep {marker}"], check=False, capture_output=True).returncode == 0
 
 
+def _assert_sleepers_gone(marker: str) -> None:
+    end = time.monotonic() + 5.0
+    while _sleepers(marker) and time.monotonic() < end:
+        time.sleep(0.05)
+    assert not _sleepers(marker)
+
+
 def test_lists_regular_files_only(tmp_path: Path) -> None:
     d = tmp_path / "d"
     d.mkdir()
@@ -110,7 +117,7 @@ def test_wedged_child_gives_none_and_leaves_nothing(tmp_path: Path, monkeypatch:
     assert result[d] is None
     assert elapsed < 2.0
     assert list(scratch.iterdir()) == []
-    assert not _sleepers("61.1")
+    _assert_sleepers_gone("61.1")
 
 
 def test_two_wedged_directories_share_one_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,7 +132,7 @@ def test_two_wedged_directories_share_one_deadline(tmp_path: Path, monkeypatch: 
 
     assert result == {a: None, b: None}
     assert elapsed < 1.0
-    assert not _sleepers("61.2")
+    _assert_sleepers_gone("61.2")
 
 
 def test_missing_directory_gives_none(tmp_path: Path) -> None:

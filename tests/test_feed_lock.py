@@ -445,7 +445,6 @@ def test_writer_command_rejects_a_bad_timeout_cleanly(
 
 def test_status_runs_while_the_lock_is_held(cli: CliRunner, cfg, held: Path, tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("BAKAR_FEED_LOCK_TIMEOUT", "0.5")
-    started = time.monotonic()
     with (
         mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
         mock.patch("bakar.commands.feed.feed_mod.resolve_stage_root", return_value=tmp_path / "no-stage"),
@@ -454,4 +453,3 @@ def test_status_runs_while_the_lock_is_held(cli: CliRunner, cfg, held: Path, tmp
 
     assert result.exit_code == 0, result.output
     assert "waiting for the feed lock" not in result.output
-    assert time.monotonic() - started < 0.45

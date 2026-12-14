@@ -73,5 +73,6 @@ def test_deadline_overrides_default_and_message_reports_it(monkeypatch: pytest.M
     assert elapsed < 0.4
     assert len(results) == 1
     assert results[0].status is Status.FAIL
+    assert results[0].message.startswith("did not finish within 0.1s")
     assert "0.1" in results[0].message
     assert "180" not in results[0].message
