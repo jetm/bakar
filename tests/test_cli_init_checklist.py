@@ -305,3 +305,32 @@ def _run_aborting(env: SimpleNamespace):
         return _run(env.ws)
     finally:
         questionary.checkbox = original
+
+
+def _fresh_run(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, *extra: str):
+    from bakar.commands import sync as sync_module
+
+    synced: list[object] = []
+    monkeypatch.setattr(sync_module, "sync", lambda **kw: synced.append(kw))
+    monkeypatch.setattr(init_module, "_install_buildtools_after_sync", lambda _p: None)
+    env.confirms["Run `bakar sync` now?"] = True
+    result = cli.invoke(app, ["init", "-w", str(env.ws), *extra])
+    return result, synced
+
+
+SYNC_PROMPT = "Run `bakar sync` now?"
+
+
+def test_init_no_sync_never_asks_or_syncs(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    result, synced = _fresh_run(env, monkeypatch, "--no-sync")
+    assert result.exit_code == 0, result.output
+    assert (env.ws / ".bakar.toml").is_file()
+    assert SYNC_PROMPT not in env.prompts
+    assert synced == []
+
+
+def test_init_without_no_sync_asks_and_syncs(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    result, synced = _fresh_run(env, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert SYNC_PROMPT in env.prompts
+    assert synced == [{"workspace": env.ws}]
