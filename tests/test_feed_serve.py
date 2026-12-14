@@ -221,6 +221,30 @@ def test_stopping_clears_a_stale_statefile(tmp_path) -> None:
     assert not statefile.exists()
 
 
+@pytest.mark.parametrize("bad_pid", [-1, 0, True], ids=["minus_one", "zero", "bool_true"])
+def test_invalid_pid_state_is_not_serving_and_stop_sends_no_signal(tmp_path, monkeypatch, bad_pid) -> None:
+    """A hand-written state pid of -1, 0 or true must not read as live or be signalled.
+
+    ``os.kill(-1, SIGTERM)`` signals every process the user owns and
+    ``os.kill(0, ...)`` the caller's own group.
+    """
+    feed = _feed(tmp_path)
+    state = feed / ".bakar"
+    state.mkdir(parents=True)
+    (state / "serve.json").write_text(json.dumps({"pid": bad_pid, "port": 8080}))
+
+    def _recorder(pid: int, sig: int) -> None:
+        if not (type(pid) is int and pid > 0):
+            pytest.fail(f"os.kill called with invalid pid {pid!r}")
+
+    monkeypatch.setattr("bakar.feed_serve.os.kill", _recorder)
+    monkeypatch.setattr("bakar.proc_tree.os.kill", _recorder)
+
+    assert is_serving(feed) is False
+    assert feed_status(feed, release="dev", channel="local", port=8080)["serving"] is False
+    assert stop_serving(feed) is False
+
+
 # --- status ----------------------------------------------------------------
 
 

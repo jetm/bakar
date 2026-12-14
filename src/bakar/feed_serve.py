@@ -46,7 +46,7 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
-from bakar import central_service
+from bakar import central_service, proc_tree
 from bakar.feed import DEFAULT_CHANNEL, DEFAULT_RELEASE, channel_root
 from bakar.feed_index import derive_targets
 from bakar.feed_retention import pinned_snapshots, pool_entries
@@ -106,7 +106,7 @@ def _read_state(feed_root: Path) -> dict[str, object]:
 def _pid_of(feed_root: Path) -> int | None:
     """Return the recorded PID, or None when absent or unparseable."""
     pid = _read_state(feed_root).get("pid")
-    return pid if isinstance(pid, int) else None
+    return pid if type(pid) is int and pid > 0 else None
 
 
 def recorded_port(feed_root: Path) -> int | None:
@@ -117,16 +117,7 @@ def recorded_port(feed_root: Path) -> int | None:
 
 def _alive(pid: int) -> bool:
     """True when ``pid`` names a live process this user can signal."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # Live, owned by somebody else. Still live, which is what is asked.
-        return True
-    except OSError:
-        return False
-    return True
+    return proc_tree.pid_alive(pid)
 
 
 def is_serving(feed_root: Path) -> bool:
