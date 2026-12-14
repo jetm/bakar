@@ -6,6 +6,7 @@ import json
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.cache_render import daemon_doc
@@ -69,11 +70,11 @@ def cluster_info(
         return
 
     if not report.reachable or cap is None:
-        console.print(f"[red]cluster unreachable:[/] {report.error}", highlight=False)
+        console.print(f"[red]cluster unreachable:[/] {escape(str(report.error))}", highlight=False)
         raise typer.Exit(1)
 
     console.print("sccache-dist cluster:", highlight=False)
-    console.print(f"  scheduler: {url or '(from sccache config)'}", highlight=False)
+    console.print(f"  scheduler: {escape(url) if url else '(from sccache config)'}", highlight=False)
     console.print(f"  build servers: {cap.num_servers}", highlight=False)
     console.print(f"  cpus: {cap.num_cpus}", highlight=False)
     console.print(f"  jobs in progress: {cap.in_progress}", highlight=False)
@@ -84,14 +85,14 @@ def cluster_info(
                 node_id = node.get("id", "?")
                 cpus = node.get("num_cpus", "?")
                 jobs = node.get("in_progress", 0)
-                console.print(f"    {node_id} - {cpus} cpus, {jobs} job(s)", highlight=False)
+                console.print(f"    {escape(str(node_id))} - {cpus} cpus, {jobs} job(s)", highlight=False)
             else:
-                console.print(f"    {node}", highlight=False)
+                console.print(f"    {escape(str(node))}", highlight=False)
 
     if daemon.running:
         console.print("  build daemon:", highlight=False)
         if daemon.error:
-            console.print(f"    [yellow]stats unavailable:[/] {daemon.error}", highlight=False)
+            console.print(f"    [yellow]stats unavailable:[/] {escape(str(daemon.error))}", highlight=False)
         else:
             local = max(daemon.cache_misses - daemon.distributed, 0)
             console.print(f"    cache: {daemon.cache_hits} hits / {daemon.cache_misses} misses", highlight=False)
@@ -100,15 +101,17 @@ def cluster_info(
                 lm = daemon.cache_misses_by_lang.get(lang, 0)
                 lt = lh + lm
                 lr = 100 * lh / lt if lt else 0.0
-                console.print(f"      cache[{lang}]: {lh}/{lm} hit/miss ({lr:.0f}% hit)", highlight=False)
+                console.print(
+                    f"      cache\\[{escape(str(lang))}]: {lh}/{lm} hit/miss ({lr:.0f}% hit)", highlight=False
+                )
             console.print(
                 f"    compiles: {daemon.distributed} distributed (all langs), {local} local, "
                 f"{daemon.dist_errors} dist errors",
                 highlight=False,
             )
             for addr, n in daemon.per_node:
-                console.print(f"      dist[{addr}]: {n}", highlight=False)
+                console.print(f"      dist\\[{escape(str(addr))}]: {n}", highlight=False)
             if daemon.cache_location:
-                console.print(f"    cache location: {daemon.cache_location}", highlight=False)
+                console.print(f"    cache location: {escape(str(daemon.cache_location))}", highlight=False)
             colour = {"DISTRIBUTING": "green", "LOCAL-ONLY": "red"}.get(daemon.verdict, "yellow")
             console.print(f"    [{colour}]verdict: {daemon.verdict}[/]", highlight=False)
