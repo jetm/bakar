@@ -6,21 +6,24 @@ Import what a test needs directly::
     from tests._feed_world import HASH, World, make_rpm
 
 ``World`` builds a tmpdir with deploy, pkgdata and stamps, a ``RefreshRequest``
-and call records. The ``world`` fixture that wires its monkeypatches stays in
-``tests/test_feed_refresh_pipeline.py``.
+and call records. ``make_world`` wires the monkeypatches for a refresh run.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from bakar import feed, layers, run_discovery
 from bakar.commands import _feed_refresh as refresh
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    import pytest
 
 HASH = "a" * 64
 
@@ -181,3 +184,56 @@ class World:
 
     def run(self, req: refresh.RefreshRequest | None = None, **kw: Any) -> refresh.RefreshResult:
         return refresh.run_refresh(req or self.req, builder=self.builder, **kw)
+
+
+def make_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    """A ``World`` with the live-run check, scripts dir, layer hashes, sync and createrepo faked."""
+    w = World(tmp_path)
+    w.codename = "2026/edge"
+
+    def fake_live(path: Path, **_k: Any) -> list:
+        w.guard_workspaces.append(path)
+        return []
+
+    monkeypatch.setattr(run_discovery, "live_workspace_runs", fake_live)
+    monkeypatch.setattr(refresh.feed_ops, "scripts_dir", lambda _y: tmp_path / "scripts")
+    monkeypatch.setattr(
+        layers,
+        "collect_layer_hashes",
+        lambda _cfg: [layers.LayerHash(repo="meta-oe", short_hash="abc123def456", branch="")],
+    )
+
+    def fake_sync(_cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: Any) -> dict:
+        w.events.append("sync")
+        w.head_only = publish.head_only
+        w.view_files = sorted(str(p.relative_to(publish.deploy_dir)) for p in publish.deploy_dir.rglob("*.rpm"))
+        chan = feed.channel_root(feed_root, release=publish.release, channel=publish.channel)
+        staged = feed.channel_root(stage_root, release=publish.release, channel=publish.channel)
+        # Like the real sync: RPMs are staged per repo root, the delta gets the
+        # pooled shape (repodata only, RPMs in _pkgs), and publishing is additive.
+        for rpm in publish.deploy_dir.rglob("*.rpm"):
+            dest = staged / "target" / "qemux86-64" / rpm.parent.name / rpm.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(rpm, dest)
+            pooled = chan / "_pkgs" / "09" / f"{rpm.name}.sha"
+            pooled.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(rpm, pooled.with_suffix(".rpm"))
+        (chan / "target" / "qemux86-64" / "repodata").mkdir(parents=True, exist_ok=True)
+        (chan / "target" / "qemux86-64" / "repodata" / "pooled-primary.xml.gz").write_bytes(b"pooled")
+        return {
+            "snapshot": None if publish.head_only else "snap-x",
+            "channel_root": chan,
+            "repos": ["target/qemux86-64"],
+        }
+
+    def fake_createrepo(repo: Path) -> None:
+        """Stand-in for createrepo_c: a primary with the package count and hrefs relative to ``repo``."""
+        w.createrepo_calls.append(repo)
+        rpms = sorted(repo.rglob("*.rpm"))
+        pkgs = "".join(f'<package type="rpm"><location href="{p.relative_to(repo)}"/></package>' for p in rpms)
+        (repo / "repodata").mkdir(exist_ok=True)
+        (repo / "repodata" / "primary.xml").write_text(f'<metadata packages="{len(rpms)}">{pkgs}</metadata>')
+
+    monkeypatch.setattr(refresh.feed, "sync", fake_sync)
+    monkeypatch.setattr(refresh, "_createrepo", fake_createrepo)
+    return w

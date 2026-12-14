@@ -13,10 +13,10 @@ from typing import Any, cast
 
 import pytest
 
-from bakar import feed, feed_delta, layers, run_discovery
+from bakar import feed, feed_delta, layers
 from bakar.commands import _feed_refresh as refresh
 from bakar.commands.bitbake import RecipeFiles
-from tests._feed_world import HASH, World
+from tests._feed_world import HASH, World, make_world
 from tests._feed_world import make_rpm as _make_rpm
 
 pytestmark = pytest.mark.unit
@@ -24,55 +24,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    w = World(tmp_path)
-    w.codename = "2026/edge"
-
-    def fake_live(path: Path, **_k: Any) -> list:
-        w.guard_workspaces.append(path)
-        return []
-
-    monkeypatch.setattr(run_discovery, "live_workspace_runs", fake_live)
-    monkeypatch.setattr(refresh.feed_ops, "scripts_dir", lambda _y: tmp_path / "scripts")
-    monkeypatch.setattr(
-        layers,
-        "collect_layer_hashes",
-        lambda _cfg: [layers.LayerHash(repo="meta-oe", short_hash="abc123def456", branch="")],
-    )
-
-    def fake_sync(_cfg: object, *, publish: feed.FeedPublish, feed_root: Path, stage_root: Path, **_kw: Any) -> dict:
-        w.events.append("sync")
-        w.head_only = publish.head_only
-        w.view_files = sorted(str(p.relative_to(publish.deploy_dir)) for p in publish.deploy_dir.rglob("*.rpm"))
-        chan = feed.channel_root(feed_root, release=publish.release, channel=publish.channel)
-        staged = feed.channel_root(stage_root, release=publish.release, channel=publish.channel)
-        # Like the real sync: RPMs are staged per repo root, the delta gets the
-        # pooled shape (repodata only, RPMs in _pkgs), and publishing is additive.
-        for rpm in publish.deploy_dir.rglob("*.rpm"):
-            dest = staged / "target" / "qemux86-64" / rpm.parent.name / rpm.name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(rpm, dest)
-            pooled = chan / "_pkgs" / "09" / f"{rpm.name}.sha"
-            pooled.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(rpm, pooled.with_suffix(".rpm"))
-        (chan / "target" / "qemux86-64" / "repodata").mkdir(parents=True, exist_ok=True)
-        (chan / "target" / "qemux86-64" / "repodata" / "pooled-primary.xml.gz").write_bytes(b"pooled")
-        return {
-            "snapshot": None if publish.head_only else "snap-x",
-            "channel_root": chan,
-            "repos": ["target/qemux86-64"],
-        }
-
-    def fake_createrepo(repo: Path) -> None:
-        """Stand-in for createrepo_c: a primary whose hrefs are relative to ``repo``."""
-        w.createrepo_calls.append(repo)
-        hrefs = "".join(f'<location href="{p.relative_to(repo)}"/>' for p in sorted(repo.rglob("*.rpm")))
-        (repo / "repodata").mkdir(exist_ok=True)
-        (repo / "repodata" / "primary.xml").write_text(hrefs)
-
-    w.createrepo_calls = []
-    monkeypatch.setattr(refresh.feed, "sync", fake_sync)
-    monkeypatch.setattr(refresh, "_createrepo", fake_createrepo)
-    return w
+    return make_world(tmp_path, monkeypatch)
 
 
 def _delta_rpms(w: World) -> list[str]:
