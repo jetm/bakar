@@ -1017,3 +1017,21 @@ def test_an_unreadable_overlay_is_left_to_kas_to_report(tmp_path: Path, payload:
     overlay.write_bytes(payload)
 
     assert kas_pins.included_kas_files([kas_yaml, overlay], checkout) == [kas_yaml.resolve(), overlay.resolve()]
+
+
+def test_layer_foreign_repos_skips_a_file_with_an_impossible_date(tmp_path: Path) -> None:
+    layer, _clone, _pin, _later = _layer_fixture(tmp_path, entry_body="stamp: 2026-02-30\n")
+
+    assert kas_pins._layer_foreign_repos(layer, tmp_path / "export") == []
+
+
+@pytest.mark.parametrize("stdout", ["a: [unclosed\n", "stamp: 2026-02-30\n"], ids=["syntax", "invalid-date"])
+def test_garbage_dump_stdout_raises_a_single_line_release_routing_error(tmp_path: Path, stdout: str) -> None:
+    out = subprocess.CompletedProcess(args=["kas"], returncode=0, stdout=stdout, stderr="")
+    kas_yaml = tmp_path / "m.yml"
+
+    with pytest.raises(ReleaseRoutingError) as exc:
+        kas_pins._parse_dump(out, kas_yaml, tmp_path / "wrapper.yml", set(), "")
+
+    assert "\n" not in str(exc.value)
+    assert "kas dump" in str(exc.value)

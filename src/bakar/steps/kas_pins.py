@@ -25,9 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import yaml
-
-from bakar import bsp_detect
+from bakar import bsp_detect, kas_read
 from bakar.gitutil import git_stdout
 from bakar.release_workspace import ReleaseRoutingError, release_key_from_merged
 
@@ -63,10 +61,9 @@ def _dump_argv(wrapper: Path, extras: Sequence[Path] = ()) -> list[str]:
 def _include_targets(path: Path, checkout: Path) -> tuple[list[Path], list[str]]:
     """Return the include files ``path`` names inside ``checkout`` and the foreign repos it names."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except OSError, UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError:
-        # kas reads the same file and reports the problem in its own words. ValueError is what
-        # yaml.safe_load raises for a scalar that looks like a date but is not one (2026-02-30).
+        data = kas_read.read_kas_yaml(path)
+    except kas_read.KasYamlError:
+        # kas reads the same file and reports the problem in its own words.
         return [], []
     header = data.get("header") if isinstance(data, dict) else None
     includes = header.get("includes") if isinstance(header, dict) else None
@@ -290,8 +287,8 @@ def _parse_dump(
         raise ReleaseRoutingError(f"kas dump of {kas_yaml}{context} failed: {line}{hint}")
 
     try:
-        config = yaml.safe_load(out.stdout)
-    except yaml.YAMLError as exc:
+        config = kas_read.parse_kas_yaml(out.stdout, source="kas dump")
+    except kas_read.KasYamlError as exc:
         raise ReleaseRoutingError(f"kas dump of {kas_yaml} printed unparseable YAML: {exc}") from exc
     if not isinstance(config, dict):
         raise ReleaseRoutingError(f"kas dump of {kas_yaml} did not print a mapping")
@@ -311,8 +308,8 @@ def _layer_foreign_repos(layer: bsp_detect.LayerRepo, export_dir: Path) -> list[
             continue
         seen.add(path)
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except OSError, yaml.YAMLError:
+            data = kas_read.read_kas_yaml(path)
+        except kas_read.KasYamlError:
             continue  # kas reads the same file and reports the problem in its own words
         header = data.get("header") if isinstance(data, dict) else None
         includes = header.get("includes") if isinstance(header, dict) else None
