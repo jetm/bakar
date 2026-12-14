@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 import bakar.commands._app as _state
 from bakar.bsp_detect import machine_from_yaml
@@ -218,7 +220,7 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
 
     label_bit = f"BYO {kas_yaml}" if byo_form else f"{cfg.machine} / {cfg.image}"
     console.print(
-        f"[bold]::[/] bakar stress-parse [{family}] {label_bit} "
+        f"[bold]::[/] bakar stress-parse \\[{escape(family)}] {escape(label_bit)} "
         f"target={target} runs={runs}"
         + (f" parse-threads={parse_threads}" if parse_threads is not None else "")
         + (f" label={label!r}" if label else "")
@@ -261,7 +263,7 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
         if exc.verdict is not None:
             _print_gate_refusal(exc.verdict, "wipe the parse caches")
         else:
-            console.print(f"[red]refusing to wipe the parse caches: {neutralize(exc)}[/]")
+            console.print(f"[red]refusing to wipe the parse caches: {escape(neutralize(exc))}[/]")
         raise typer.Exit(code=1) from None
 
     table = Table(title=f"stress-parse summary ({family})", show_edge=False)
@@ -284,7 +286,9 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
 
     if summary["failed"] > 0:
         for sig in summary["failure_signatures"][:10]:
-            console.print(f"[red]run {sig['run']}[/] [{sig['pattern']}] {sig['match']}")
+            # Text, not markup: a regex pattern such as ``Parser-\d+\[\d+\]`` loses a
+            # backslash through rich.markup.escape, so it must not be parsed at all.
+            console.print(Text.assemble((f"run {sig['run']}", "red"), f" [{sig['pattern']}] {sig['match']}"))
         if len(summary["failure_signatures"]) > 10:
             console.print(f"[dim]... {len(summary['failure_signatures']) - 10} more matches truncated[/]")
         raise typer.Exit(code=1)

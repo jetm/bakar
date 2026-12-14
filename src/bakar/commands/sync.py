@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -301,7 +302,7 @@ def _sync_impl(ctx: _SyncCtx) -> None:
                 generating_command="bakar sync --dry-run-script",
             )
         except ValueError as exc:
-            console.print(f"[red]Cannot generate dry-run script:[/] {exc}")
+            console.print(f"[red]Cannot generate dry-run script:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
         if ctx.dry_run_script == "-":
             sys.stdout.write(script)
@@ -311,7 +312,7 @@ def _sync_impl(ctx: _SyncCtx) -> None:
 
     effective_show_layers = ctx.show_layers or (_state._USER_CONFIG is not None and _state._USER_CONFIG.show_hashes)
 
-    console.print(f"[bold]::[/] bakar sync [{family}] manifest={cfg.manifest}")
+    console.print(f"[bold]::[/] bakar sync \\[{escape(family)}] manifest={escape(str(cfg.manifest))}")
 
     if ctx.clean:
         _clean_build_dir(cfg)
