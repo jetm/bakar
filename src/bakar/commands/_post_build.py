@@ -215,13 +215,15 @@ def _filter_image_sbom(cfg, log, request: _SbomRequest) -> list[Path]:
         result = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
     except OSError as exc:
         log.step_fail(_STEP_SBOM_FILTER, reason=str(exc))
-        console.print(f"[yellow]build succeeded but the SBOM was not filtered:[/] {exc}")
+        console.print(f"[yellow]build succeeded but the SBOM was not filtered:[/] {markup_safe(str(exc))}")
         return []
 
     if result.returncode != 0:
         detail = (result.stderr or "").strip().splitlines()[-1] if (result.stderr or "").strip() else "no output"
         log.step_fail(_STEP_SBOM_FILTER, reason=f"filter exited {result.returncode}: {detail}")
-        console.print(f"[yellow]build succeeded but the SBOM filter exited {result.returncode}[/]: {detail}")
+        console.print(
+            f"[yellow]build succeeded but the SBOM filter exited {result.returncode}[/]: {markup_safe(detail)}"
+        )
         return []
 
     filtered = sbom_publish.find_image_sboms(out_dir)
@@ -232,7 +234,7 @@ def _filter_image_sbom(cfg, log, request: _SbomRequest) -> list[Path]:
         )
         console.print("[red]--sbom: the filtered document is not publishable.[/] It still carries:")
         for reason in leaks:
-            console.print(f"  {reason}")
+            console.print(f"  {markup_safe(reason)}")
         console.print("Do NOT publish it. This is a filter defect or a document shape it did not anticipate.")
         return []
 
@@ -297,7 +299,7 @@ def _resolve_feed_request(
         for result in results:
             if result.status is Status.PASS:
                 continue
-            console.print(f"FAIL {result.name}: {markup_safe(result.message)}")
+            console.print(f"FAIL {markup_safe(result.name)}: {markup_safe(result.message)}")
             if result.fix_hint:
                 console.print(f"     -> {markup_safe(result.fix_hint)}")
         console.print("Fix the above, or drop --feed to build without touching the feed.")
@@ -335,7 +337,7 @@ def _sync_feed(cfg, log, request: _FeedRequest, *, sboms: list[Path] | None = No
     except Exception as exc:  # noqa: BLE001 - see the docstring: the contract is absolute
         reason = feed_ops.describe_failure(exc)
         log.step_fail(_STEP_FEED_SYNC, reason=reason)
-        console.print(f"[yellow]build succeeded but the feed was not updated:[/] {reason}")
+        console.print(f"[yellow]build succeeded but the feed was not updated:[/] {markup_safe(reason)}")
         console.print(
             f"Re-run `bakar feed sync --release {request.release} --channel {request.channel} "
             f"{request.kas_yaml}` once the cause is fixed; the build output is untouched."

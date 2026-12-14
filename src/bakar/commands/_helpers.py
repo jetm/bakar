@@ -467,7 +467,7 @@ def _refuse_if_build_live(
         raise typer.Exit(1)
     if verdict.kind == "warn":
         console.print(
-            f"[yellow]warning: {verdict.warning}; {doing} anyway[/]",
+            f"[yellow]warning: {markup_safe(verdict.warning)}; {doing} anyway[/]",
             highlight=False,
             soft_wrap=True,
         )
@@ -478,7 +478,7 @@ def _print_gate_refusal(verdict: GateVerdict, action: str) -> None:
     from bakar.commands import console
 
     console.print(
-        f"[red]refusing to {action}: {verdict.label}[/]{verdict.refusal}",
+        f"[red]refusing to {action}: {markup_safe(verdict.label)}[/]{markup_safe(verdict.refusal)}",
         highlight=False,
         soft_wrap=True,
     )
@@ -539,7 +539,7 @@ def _print_diagnosis(results: list[CheckResult]) -> None:
         # table below renders it, because the sink escapes the plain stored message.
         for r in results:
             if len(r.message) > _PASS_NOTE_MIN_CHARS:
-                console.print(f"  [bold]{r.name}[/]: {markup_safe(r.message)}")
+                console.print(f"  [bold]{markup_safe(r.name)}[/]: {markup_safe(r.message)}")
         return
     table = Table(title="Pre-flight diagnosis", show_edge=False)
     table.add_column("Check", no_wrap=True)
@@ -571,7 +571,7 @@ def _print_diagnosis(results: list[CheckResult]) -> None:
     if hints:
         console.print()
         for r, fix_hint in hints:
-            console.print(f"[yellow]fix[/] [bold]{r.name}[/]: {markup_safe(fix_hint)}")
+            console.print(f"[yellow]fix[/] [bold]{markup_safe(r.name)}[/]: {markup_safe(fix_hint)}")
 
 
 def _run_doctor_gate(cfg: BuildConfig, log, bsp: BspModel | None, *, dry_run: bool = False) -> None:

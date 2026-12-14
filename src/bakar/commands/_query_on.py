@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 import typer
 from rich.markup import escape
+from rich.text import Text
 
 from bakar.commands._app import console
 
@@ -66,7 +67,7 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], 
     from bakar.steps import avocado_dispatch, kas_pins
 
     def refuse(message: str) -> int:
-        console.print(f"[red]{message}[/]", soft_wrap=True)
+        console.print(Text.from_markup(message, style="red"), soft_wrap=True)
         return 2
 
     typed = _typed_kas_arg(kas_arg, command)
