@@ -76,6 +76,24 @@ def _statefile(feed_root: Path) -> Path:
     return _state_dir(feed_root) / _STATEFILE
 
 
+def delta_root_of(feed_root: Path) -> Path:
+    """Return the delta root ``feed refresh`` builds and serves next to ``feed_root``."""
+    return feed_root.parent / f"{feed_root.name}-delta"
+
+
+def serving_root(feed_root: Path) -> Path:
+    """Return the root a live server is recorded under, preferring the feed root.
+
+    ``refresh --serve`` records its state under the delta root, so ``stop`` and
+    ``status`` fall back to it when the feed root has no live server. With
+    neither serving the feed root is returned, so today's messages are kept.
+    """
+    delta = delta_root_of(feed_root)
+    if not is_serving(feed_root) and is_serving(delta):
+        return delta
+    return feed_root
+
+
 def serve_argv(feed_root: Path, *, port: int = DEFAULT_PORT, bind: str = DEFAULT_BIND) -> list[str]:
     """Return the argv for a static server rooted at the feed.
 
@@ -229,8 +247,9 @@ def feed_status(
     actually on.
     """
     channel_dir = channel_root(feed_root, release=release, channel=channel)
-    serving = is_serving(feed_root)
-    live_port = recorded_port(feed_root) if serving else None
+    server_root = serving_root(feed_root)
+    serving = is_serving(server_root)
+    live_port = recorded_port(server_root) if serving else None
     shown_port = live_port if live_port is not None else port
 
     return {

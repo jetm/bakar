@@ -457,7 +457,7 @@ def refresh(
         recipes=recipes,
         feed_root=feed_root,
         sync_stage_root=feed_mod.resolve_stage_root(cfg),
-        delta_root=feed_root.parent / f"{feed_root.name}-delta",
+        delta_root=feed_serve.delta_root_of(feed_root),
         work_root=feed_root.parent / f"{feed_root.name}-delta-stage",
         release=release,
         channel=channel,
@@ -930,7 +930,7 @@ def stop(
 ) -> None:
     """Stop the feed's static server."""
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
-    if feed_serve.stop_serving(feed_mod.resolve_feed_root(cfg)):
+    if feed_serve.stop_serving(feed_serve.serving_root(feed_mod.resolve_feed_root(cfg))):
         console.print("stopped")
     else:
         console.print("not running")
