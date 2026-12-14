@@ -18,6 +18,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** `bakar clean --all` no longer deletes a kas YAML passed on the command line; it removes the build directory, prints that it kept the file, and still removes the generated `kas-<family>.yml`
 - `bakar drift` and `bakar changelog` now read the lockfile `kas lock` writes (`<name>.lock.yml` next to the kas YAML, YAML or JSON; a legacy `kas.lock` still works)
 - Corrected the `--help` text of `bakar drift` (exit status and lockfile), `bakar bitbake-override` (default action), `bakar feed` (`compose`) and `feed refresh` (`--project`), and `bakar lock` (lockfile name)
+- **BREAKING** A failed `bakar shell -c`, `bakar run`, `bakar prefetch` or `bakar stress-parse` is now recorded as failed: `run_end` carries the real exit code, `bakar status` reports the run as failed and `bakar wait` exits 1, where they recorded exit code 0 before. A qemu step that exits non-zero or cannot start under `bakar run`, and a failing `bakar bitbake-override --apply`, now record the failing step too. Scripts that treated these runs as succeeded will see the failure
+- **BREAKING** `bakar clean-cache --full` now exits 1 when a reset command fails, on the local node or on a secondary node reached over ssh, and counts a failed reset with the refused nodes. The ssh connection to a secondary node uses `ConnectTimeout=15`
+- An `--on` host that holds whitespace or control characters or starts with a dash is refused with a one-line message instead of reaching ssh or rsync, and the ssh and rsync calls end their options with `--`. `bakar clean-cache --full` secondary nodes, `bakar cache push` targets and the `bakar status --on` host go through the same check, and a `cache push` target in `rsync://` form is refused (use `[user@]host:/path`)
+- A remote run id, unit name and log marker read back from an `--on` host are validated before bakar prints them in a hint or builds a command from them; a malformed value is refused
+- Error text now prints as written: a path or message holding square brackets, such as `[/tmp/x]`, no longer crashes the error printer
+- An unparseable kas YAML now exits 2 with a one-line error instead of a traceback
+- A pid that is not a positive integer (`-1`, `0` or a boolean) in a feed serve state file, a hashserv pid check or a kas lock no longer counts as a live process or receives a signal. `bakar feed stop` no longer signals every process you own when the serve state holds `-1`
+- The feed `latest` pointer, the feed targets index and the feed serve state are written through a temp file and a rename, so an interrupted write cannot leave a truncated file
+- `bakar status` now catches `typer.Exit`, and the settings documentation states that a settings write drops the comments in the config file
+
+### Changed
+
+- Declared `click>=8.2.1,<8.5`, because click 8.5 with the pinned typer 0.25 drops every argument description from `--help`
+- Raised the PyYAML floor to 6.0.4: a deeply nested merge-key document that takes about 1.1 s to load on 6.0.3 loads in about 1 ms on 6.0.4
 
 ## [0.45.0] - 2026-12-11
 
