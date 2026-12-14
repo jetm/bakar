@@ -189,3 +189,44 @@ def test_text_report_sections(runner: _CliRunner, tmp_path: Path, monkeypatch: p
     assert "distributed jobs: 2" in result.output
     assert "1x gate-full (insufficient cluster capacity)" in result.output
     assert "no remote rustc errors seen in the client log" in result.output
+
+
+_EPOCH_JOURNAL = [
+    "1720008000.500000 host sched[1]: dist-status poll: 0 in-progress jobs; "
+    'servers [("192.168.8.172:10501", 0, 32), ("10.42.0.2:10501", 0, 32)]',
+    "1720008010.500000 host sched[1]: dist-status poll: 32 in-progress jobs; "
+    'servers [("192.168.8.172:10501", 16, 32), ("10.42.0.2:10501", 16, 32)]',
+]
+
+
+def test_events_file_conditions_polls_by_live_compiles(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--events buckets each poll by the do_compile tasks live at its epoch."""
+    _serve(monkeypatch, _EPOCH_JOURNAL)
+    tasks = [
+        {"recipe": f"r{i}", "task": "do_compile", "started": 1720008005.0, "completed": 1720008020.0} for i in range(8)
+    ]
+    events = tmp_path / "bitbake-events.json"
+    events.write_text(json.dumps({"tasks": tasks}))
+
+    doc = _doc(runner, "--events", str(events))
+
+    conditioned = doc["conditioned"]
+    assert conditioned["high"]["polls"] == 1
+    assert conditioned["high"]["mean_util_pct"] == 50.0
+    assert conditioned["idle"]["polls"] == 1
+    assert conditioned["low"]["polls"] == 0
+
+
+def test_missing_events_file_puts_no_polls_in_any_bucket(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable events file gives no compile intervals, so the high and low buckets stay empty."""
+    _serve(monkeypatch, _EPOCH_JOURNAL)
+
+    doc = _doc(runner, "--events", str(tmp_path / "missing.json"))
+
+    conditioned = doc["conditioned"]
+    assert conditioned["high"]["polls"] == 0
+    assert conditioned["low"]["polls"] == 0
