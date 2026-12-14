@@ -102,4 +102,5 @@ def prefetch(
             command=f"bitbake --runall=fetch {shlex.quote(fetch_target)}",
             take_lock_marker=True,
         )
+        log.exit_status = rc
     raise typer.Exit(code=rc)

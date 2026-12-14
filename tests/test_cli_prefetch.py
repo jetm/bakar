@@ -138,6 +138,43 @@ def test_prefetch_nonzero_return_propagates(
     assert result.exit_code != 0, result.output
 
 
+def _run_end_exit_code(workspace: Path) -> tuple[Path, int]:
+    """Return the run dir and the ``exit_code`` of its ``run_end`` record."""
+    event_files = sorted(workspace.rglob("events.jsonl"))
+    assert len(event_files) == 1, event_files
+    records = [json.loads(line) for line in event_files[0].read_text(encoding="utf-8").splitlines() if line]
+    ends = [r for r in records if r.get("event") == "run_end"]
+    assert len(ends) == 1, records
+    return event_files[0].parent, ends[0]["exit_code"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("rc", "state"), [(3, "failed"), (0, "succeeded")])
+def test_prefetch_records_its_exit_code(
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rc: int,
+    state: str,
+) -> None:
+    """The terminal record carries the fetch rc, so ``bakar status`` reports the real outcome."""
+    import bakar.commands.status as status_cmd
+
+    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", _ShellStub(rc=rc))
+    result = runner.invoke(app, ["prefetch", "--workspace", str(nxp_workspace)])
+    assert result.exit_code == rc, result.output
+
+    run_dir, recorded = _run_end_exit_code(nxp_workspace)
+    assert recorded == rc
+
+    monkeypatch.setattr(status_cmd, "_unit_active", lambda _u: False)
+    monkeypatch.setattr(status_cmd, "is_build_running", lambda _rd: (False, None, False))
+    monkeypatch.setattr(status_cmd, "_frontend_alive", lambda _rd: False)
+    rec = status_cmd.compute_status(run_dir.name, workspace=nxp_workspace)
+    assert rec is not None
+    assert rec.state == state
+
+
 @pytest.mark.unit
 def test_prefetch_takes_the_lock_marker(
     runner: _CliRunner, nxp_workspace: Path, monkeypatch: pytest.MonkeyPatch
