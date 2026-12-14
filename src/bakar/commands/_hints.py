@@ -75,20 +75,28 @@ def after_failed_record(record: Mapping[str, Any], on: str | None = None) -> lis
 
 
 def after_detach(handle: str, run_id: str | None, on: str | None = None) -> list[str]:
-    """Follow-ups for a detached run: wait, status and stop."""
+    """Follow-ups for a detached run: wait, status and stop.
+
+    ``handle`` and ``run_id`` may come from a remote record, so a value that is not a plain token
+    is left out of every line; ``on`` is validated at the command boundary.
+    """
     suffix = f" --on {on}" if on else ""
-    lines = [
-        f"hint: wait: `bakar wait {handle} --timeout {_WAIT_TIMEOUT}{suffix}`"
-        " - run it in the background so the session is notified when the build ends; re-run it on exit 124",
-        f"hint: status: `bakar status {handle} --json{suffix}`",
-    ]
+    handle_ok = isinstance(handle, str) and _SAFE_RUN_ID.fullmatch(handle) is not None
+    run_ok = isinstance(run_id, str) and _SAFE_RUN_ID.fullmatch(run_id) is not None
+    lines: list[str] = []
+    if handle_ok:
+        lines = [
+            f"hint: wait: `bakar wait {handle} --timeout {_WAIT_TIMEOUT}{suffix}`"
+            " - run it in the background so the session is notified when the build ends; re-run it on exit 124",
+            f"hint: status: `bakar status {handle} --json{suffix}`",
+        ]
     if on:
         # `bakar stop` ignores --run when --on is given.
         lines.append(f"hint: stop: `bakar stop --on {on}`")
-    elif run_id:
+    elif run_ok:
         # `bakar stop` needs the kas YAML positional to resolve the BSP family.
         lines.append(f"hint: stop: `bakar stop <kas.yml> --run {run_id}`")
-    else:
+    elif handle_ok:
         lines.append(f"hint: `bakar status {handle} --json` names the run id once it is registered")
     return lines
 

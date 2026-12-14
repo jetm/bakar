@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from typing import Any
 
 import pytest
 from rich.console import Console
@@ -108,6 +109,46 @@ def test_after_detach_wait_line_stays_off_stdout(streams: tuple[io.StringIO, io.
     _hints.emit(_hints.after_detach("R", "r1", on="pc3"))
     assert out.getvalue() == ""
     assert "background" in err.getvalue()
+
+
+_HOSTILE = ["a;rm -rf x", "a$(id)", "a b", "$HOME", "`id`", "-x"]
+
+
+@pytest.mark.parametrize("bad", _HOSTILE)
+def test_after_detach_hostile_handle_prints_nothing_with_it(bad: str) -> None:
+    text = "\n".join(_hints.after_detach(bad, "r1"))
+    assert bad not in text
+    assert "bakar wait" not in text
+    assert "bakar status" not in text
+    assert "bakar stop <kas.yml> --run r1" in text
+
+
+@pytest.mark.parametrize("bad", _HOSTILE)
+def test_after_detach_hostile_run_id_drops_only_the_stop_line(bad: str) -> None:
+    text = "\n".join(_hints.after_detach("h", bad))
+    assert bad not in text
+    assert "bakar wait h --timeout 18000" in text
+    assert "bakar status h --json" in text
+    assert "--run" not in text
+
+
+@pytest.mark.parametrize("bad", _HOSTILE)
+def test_after_detach_hostile_both_prints_no_hostile_text(bad: str) -> None:
+    assert all(bad not in line for line in _hints.after_detach(bad, bad))
+
+
+@pytest.mark.parametrize("run_id", [123, ["r1"], {"a": 1}])
+def test_after_detach_non_str_run_id_is_absent(run_id: Any) -> None:
+    text = "\n".join(_hints.after_detach("h", run_id))
+    assert "--run" not in text
+    assert "`bakar status h --json` names the run id" in text
+
+
+def test_after_detach_user_at_host_on_still_prints_every_hint() -> None:
+    text = "\n".join(_hints.after_detach("h", "r1", on="user@host"))
+    assert "bakar wait h --timeout 18000 --on user@host" in text
+    assert "bakar status h --json --on user@host" in text
+    assert "bakar stop --on user@host" in text
 
 
 @pytest.mark.parametrize(
