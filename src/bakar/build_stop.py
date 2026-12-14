@@ -247,7 +247,7 @@ def _render_spinner(out: Console, elapsed: float, target_desc: str, *, show_hint
     """Render the spinner fallback used when the event log is frozen/unavailable."""
     line = f"Waiting for build to finish (elapsed {elapsed:.0f}s)"
     if show_hint:
-        line += f" - still waiting; press Ctrl-C to force [{target_desc}]"
+        line += f" - still waiting; press Ctrl-C to force {escape(f'[{target_desc}]')}"
     out.print(line)
 
 

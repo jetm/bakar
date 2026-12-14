@@ -11,6 +11,7 @@ processes, ``time.sleep`` is monkeypatched to a no-op, and
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import signal
@@ -2002,3 +2003,10 @@ def test_say_stop_refusal_shared_inaction_prints_no_manual_clear_hint(
     bs._say_stop_refusal(bs.LockRefusal(reason="shared-inaction", marker=tmp_path / "m"))
     captured = capsys.readouterr()
     assert "by hand" not in captured.out + captured.err
+
+
+def test_spinner_hint_keeps_bracketed_target_description() -> None:
+    buf = io.StringIO()
+    out = Console(file=buf, force_terminal=False, width=200)
+    build_stop._render_spinner(out, 40.0, "detached cooker", show_hint=True)
+    assert buf.getvalue().strip().endswith("press Ctrl-C to force [detached cooker]")
