@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar import detach_records, observability, proc_tree, run_discovery
@@ -191,6 +192,6 @@ def ps(
         return
     for row in rows:
         console.print(
-            f"{row.run_id}  mode={row.mode}  family={row.family}  "
-            f"machine={row.machine}  elapsed={fmt_duration(row.elapsed_seconds)}"
+            f"{escape(row.run_id)}  mode={row.mode}  family={escape(row.family)}  "
+            f"machine={escape(row.machine)}  elapsed={fmt_duration(row.elapsed_seconds)}"
         )

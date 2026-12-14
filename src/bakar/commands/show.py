@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -156,12 +157,12 @@ def show(
     console.print(_heading("Config"), highlight=False)
     for key, val in config_data.items():
         display = val if val else "(not set)"
-        console.print(f"  {key}: {display}", highlight=False)
+        console.print(f"  {escape(key)}: {escape(display)}", highlight=False)
 
     # Overlays
     console.print(_heading("Overlays"), highlight=False)
     for name in overlays_list:
-        console.print(f"  {name}", highlight=False)
+        console.print(f"  {escape(name)}", highlight=False)
 
     # Layers
     console.print(_heading("Layers"), highlight=False)
@@ -178,7 +179,7 @@ def show(
     console.print(_heading("Sources"), highlight=False)
     if source_repos:
         for name, path in source_repos:
-            console.print(f"  {name}: {path}", highlight=False)
+            console.print(f"  {escape(name)}: {escape(str(path))}", highlight=False)
     else:
         console.print("  (none - run `bakar sync` first)", highlight=False)
 
