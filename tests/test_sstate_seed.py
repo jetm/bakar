@@ -37,6 +37,8 @@ from bakar.sstate_seed import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 
 def _obj(root: Path, rel: str, body: str = "x", *, siginfo: bool = True) -> Path:
     """Create an sstate object at *rel* under *root*, with its sidecar."""
@@ -428,3 +430,21 @@ def test_workspace_flag_accepts_an_oe_core_tree_that_is_not_a_bakar_workspace(
     result = CliRunner().invoke(app, ["sstate-seed", "--status", "--workspace", str(ws)])
 
     assert "no oe-core under" not in result.output
+
+
+def test_no_sstate_dir_configured_names_the_build_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hint must print the literal ``[build]`` table name, not swallow it as markup."""
+    from typer.testing import CliRunner
+
+    from bakar.commands import app
+    from bakar.user_config import UserConfig
+
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", UserConfig)
+    ws = tmp_path / "ws"
+    _oe_core(ws, "wrynose")
+
+    result = CliRunner().invoke(app, ["sstate-seed", "--status", "--workspace", str(ws)])
+
+    assert result.exit_code == 1
+    assert "[build]" in result.output
+    assert "set  sstate_dir" not in result.output

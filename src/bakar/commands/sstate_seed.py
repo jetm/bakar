@@ -82,7 +82,7 @@ def sstate_seed(
 
     cfg_sstate = _state._USER_CONFIG.sstate_dir if _state._USER_CONFIG is not None else None
     if not cfg_sstate:
-        console.print("[red]no sstate_dir configured[/]; set [build] sstate_dir in ~/.config/bakar/config.toml.")
+        console.print("[red]no sstate_dir configured[/]; set \\[build] sstate_dir in ~/.config/bakar/config.toml.")
         raise typer.Exit(code=1)
 
     seed_dir, release_key = resolve_seed_for_workspace(workspace, cfg_sstate)
