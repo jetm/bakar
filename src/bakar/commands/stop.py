@@ -225,7 +225,7 @@ def stop(
             help=(
                 "Auto-escalate to SIGTERM->SIGKILL after this many seconds of graceful "
                 "waiting instead of waiting unbounded for a Ctrl-C. Overrides "
-                "[build] stop_grace_seconds; 0 forces the unbounded wait."
+                "build.stop_grace_seconds; 0 forces the unbounded wait."
             ),
         ),
     ] = None,

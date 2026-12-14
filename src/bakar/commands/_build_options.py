@@ -118,7 +118,7 @@ NoCaptureGraphOption = Annotated[
     typer.Option(
         "--no-capture-graph",
         help="Skip the post-build `bitbake -g` dependency-graph capture, including the "
-        "cooker-idle wait that precedes it. Equivalent to `[build] capture_graph = false`.",
+        "cooker-idle wait that precedes it. Equivalent to `build.capture_graph = false`.",
     ),
 ]
 
