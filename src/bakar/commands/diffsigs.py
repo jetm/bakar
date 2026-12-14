@@ -174,8 +174,8 @@ def diffsigs(
 ) -> None:
     """Show why a task missed sstate and rebuilt.
 
-    Runs ``bitbake -S printdiff <recipe>`` to generate sigdata, then
-    ``bitbake-diffsigs -t <recipe> <task>`` to render per-variable
+    Runs `bitbake -S printdiff <recipe>` to generate sigdata, then
+    `bitbake-diffsigs -t <recipe> <task>` to render per-variable
     old-vs-new differences. Requires a prior build so the reference
     sigdata files exist.
 

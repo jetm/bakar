@@ -94,16 +94,16 @@ def drift(
 
     Pin sources differ by workspace family:
 
-    - **NXP/TI**: pins are read from the manifest XML (``--manifest/-f``).
-    - **BYO/bbsetup**: pins are read from the lockfile ``kas lock`` writes next
-      to the kas YAML (``<name>.lock.yml`` for ``<name>.yml``; a legacy
-      ``kas.lock`` is still read), falling back to each source's current git
+    - NXP/TI: pins are read from the manifest XML (`--manifest/-f`).
+    - BYO/bbsetup: pins are read from the lockfile `kas lock` writes next
+      to the kas YAML (`<name>.lock.yml` for `<name>.yml`; a legacy
+      `kas.lock` is still read), falling back to each source's current git
       HEAD (zero drift reported).
 
     Exits 1 when any source has drifted, also with --all, --json or --format;
     exits 0 when none has; exits 2 when the pin input is not found.
 
-    With ``--on HOST`` the pins come from a meta-avocado kas file read here and
+    With `--on HOST` the pins come from a meta-avocado kas file read here and
     the clones are inspected read-only on the host's release workspace.
     """
     if fmt not in ("text", "md"):

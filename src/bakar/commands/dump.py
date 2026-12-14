@@ -56,12 +56,12 @@ def dump(
 ) -> None:
     """Flatten the build kas YAML plus tuning overlay into a single resolved YAML.
 
-    Runs host ``kas dump`` on the build-YAML-plus-overlay argument. With no
-    ``--output`` the resolved YAML is printed to stdout; otherwise it is
+    Runs host `kas dump` on the build-YAML-plus-overlay argument. With no
+    `--output` the resolved YAML is printed to stdout; otherwise it is
     written to the given path.
 
-    ``--on HOST`` runs the same dump on HOST and prints its output here; it
-    cannot be combined with ``--output`` (redirect stdout instead).
+    `--on HOST` runs the same dump on HOST and prints its output here; it
+    cannot be combined with `--output` (redirect stdout instead).
     """
     if on is not None:
         from bakar.commands._query_on import run_query_on
