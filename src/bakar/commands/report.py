@@ -117,15 +117,15 @@ def report(
 ) -> None:
     """Summarize a completed build run from its structured logs.
 
-    Reads the resolved run's ``events.jsonl`` and layer git state and prints
+    Reads the resolved run's `events.jsonl` and layer git state and prints
     the run id, build status, duration, deploy directory and image size, and
-    per-layer SHAs. With ``--json`` the same fields are emitted as one JSON
+    per-layer SHAs. With `--json` the same fields are emitted as one JSON
     object. Kernel version and recipe count are best-effort and omitted when
     unavailable.
 
     Outside a workspace a run id resolves through the registry of detached
-    runs. ``--on HOST`` runs the same report on the host, which reaches only
-    runs registered there (started with ``--detach``).
+    runs. `--on HOST` runs the same report on the host, which reaches only
+    runs registered there (started with `--detach`).
     """
     if on is not None:
         _report_on_host(on, run_id, manifest, workspace, json_out, show_sstate)

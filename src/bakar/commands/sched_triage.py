@@ -116,10 +116,10 @@ def sched_triage(
 ) -> None:
     """Aggregate the scheduler + client logs into a cluster-utilisation triage report.
 
-    Parses ``dist-alloc``/``dist-status`` from the scheduler journal and the
+    Parses `dist-alloc`/`dist-status` from the scheduler journal and the
     per-compile timers, fallbacks, and remote rustc errors from the client log.
-    Requires the R0 scheduler drop-in (``SCCACHE_LOG=info``) and a client run
-    logged to ``SCCACHE_ERROR_LOG``; sections whose source is empty report zero.
+    Requires the R0 scheduler drop-in (`SCCACHE_LOG=info`) and a client run
+    logged to `SCCACHE_ERROR_LOG`; sections whose source is empty report zero.
     """
     journal = _journal_lines(unit, since)
     alloc = parse_dist_alloc(journal)

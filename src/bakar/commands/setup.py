@@ -74,12 +74,12 @@ def setup(
         typer.Option("--git-name", help="Global git user.name to set (omit to skip git identity)"),
     ] = None,
 ) -> None:
-    """Prepare this machine for ``bakar build`` (run once per host).
+    """Prepare this machine for `bakar build` (run once per host).
 
-    Profiles the host, maps the failing host-environment ``doctor`` checks to
+    Profiles the host, maps the failing host-environment `doctor` checks to
     remediation actions, and applies them: unprivileged actions run inline,
-    privileged actions go into a single ``bakar-host-setup.sh`` run under one
-    confirmed ``sudo``. ``--dry-run`` prints the profile and the verbatim script
+    privileged actions go into a single `bakar-host-setup.sh` run under one
+    confirmed `sudo`. `--dry-run` prints the profile and the verbatim script
     and changes nothing.
     """
     profile = HostProfile.detect()
