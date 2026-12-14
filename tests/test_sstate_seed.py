@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
+    from click.testing import Result
 
 
 def _obj(root: Path, rel: str, body: str = "x", *, siginfo: bool = True) -> Path:
@@ -448,3 +449,64 @@ def test_no_sstate_dir_configured_names_the_build_table(tmp_path: Path, monkeypa
     assert result.exit_code == 1
     assert "[build]" in result.output
     assert "set  sstate_dir" not in result.output
+
+
+def _seed_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> tuple[Result, Path, Path, Path]:
+    """Run ``sstate-seed`` with a configured sstate_dir distinct from the source.
+
+    Returns the result, the configured dir, the workspace and the seed dir.
+    """
+    from typer.testing import CliRunner
+
+    from bakar.commands import app
+    from bakar.user_config import UserConfig
+
+    cfg_dir = tmp_path / "configured"
+    cfg_dir.mkdir(exist_ok=True)
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(sstate_dir=str(cfg_dir)))
+    ws = tmp_path / "ws"
+    _oe_core(ws, "wrynose")
+    seed_dir, _ = resolve_seed_for_workspace(ws, str(cfg_dir))
+    result = CliRunner().invoke(app, ["sstate-seed", "--workspace", str(ws), *args])
+    return result, cfg_dir, ws, seed_dir
+
+
+def test_source_flag_populates_from_the_named_source_not_the_configured_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "src"
+    _obj(src, "7a/sstate:foo-native:do_compile.tgz")
+    # The configured dir holds a different object; reading it would change the count.
+    cfg_obj_root = tmp_path / "configured"
+    _obj(cfg_obj_root, "7b/sstate:bar-native:do_compile.tgz")
+    _obj(cfg_obj_root, "7c/sstate:baz-native:do_compile.tgz")
+
+    result, _cfg, _ws, seed_dir = _seed_cli(tmp_path, monkeypatch, "--source", str(src))
+
+    assert result.exit_code == 0, result.output
+    marker = read_seed_marker(seed_dir)
+    assert marker is not None
+    assert marker.source_dir == str(src)
+    assert marker.files == 2
+
+
+def test_missing_source_exits_1_naming_the_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    missing = tmp_path / "nope"
+
+    result, _cfg, _ws, seed_dir = _seed_cli(tmp_path, monkeypatch, "--source", str(missing))
+
+    assert result.exit_code == 1
+    assert "source sstate directory does not exist" in result.output
+    assert read_seed_marker(seed_dir) is None
+
+
+def test_status_ignores_the_source_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = tmp_path / "src"
+    _obj(src, "7a/sstate:foo-native:do_compile.tgz")
+
+    result, _cfg, _ws, seed_dir = _seed_cli(tmp_path, monkeypatch, "--status", "--source", str(src))
+
+    assert result.exit_code == 0, result.output
+    assert "seeding" not in result.output
+    assert "no seed recorded" in result.output
+    assert read_seed_marker(seed_dir) is None
