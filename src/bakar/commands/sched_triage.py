@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 from bakar.commands._app import app, console
 from bakar.sched_triage import (
@@ -206,12 +207,13 @@ def sched_triage(
     if events is not None and series:
         buckets = conditioned_util(series, _compile_intervals(events))
         console.print("  per-supply util (polls bucketed by live do_compile count):", highlight=False)
-        for name, label in (("idle", "no compiles"), ("low", "1-7 compiles"), ("high", ">=8 compiles")):
+        for name, supply in (("idle", "no compiles"), ("low", "1-7 compiles"), ("high", ">=8 compiles")):
             bucket = buckets[name]
             if bucket.polls:
                 ratios = "  ".join(f"{addr} {r:.2f}" for addr, r in sorted(bucket.per_node_ratio.items()))
                 console.print(
-                    f"    {label}: {bucket.polls} polls, util {bucket.mean_util_pct:.1f}%   jobs/cores: {ratios}",
+                    f"    {supply}: {bucket.polls} polls, util {bucket.mean_util_pct:.1f}%   "
+                    f"jobs/cores: {escape(ratios)}",
                     highlight=False,
                 )
         console.print(
@@ -246,7 +248,7 @@ def sched_triage(
     if client.fallback_reasons:
         console.print("  fallbacks to local:", highlight=False)
         for reason, n in client.fallback_reasons.most_common():
-            console.print(f"    {n}x {reason}", highlight=False)
+            console.print(f"    {n}x {escape(reason)}", highlight=False)
 
     console.print("[bold]rust distribution (W3):[/]", highlight=False)
     if client.rust_error_codes:

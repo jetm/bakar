@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -73,7 +74,7 @@ def prefetch(
         try:
             write_bbsetup_yaml(setup_dir, target=fetch_target, machine_override=machine, distro_override=None)
         except ValueError as exc:
-            console.print(f"[red]bitbake-setup config error:[/] {exc}")
+            console.print(f"[red]bitbake-setup config error:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from exc
         overlay_source = _overlay_for(None)
     else:

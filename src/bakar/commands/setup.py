@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -48,7 +49,7 @@ def _print_plan(plan: setup_plan.SetupPlan) -> str:
     if plan.advisories:
         console.print("[bold]Advisories[/] (reported, never applied)")
         for note in plan.advisories:
-            console.print(f"  - {note}")
+            console.print(f"  - {escape(note)}")
 
     privileged_ops = [op for action in plan.actions for op in action.operations() if op.needs_root]
     return render_script(privileged_ops)
