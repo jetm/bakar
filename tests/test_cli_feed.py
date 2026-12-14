@@ -1260,3 +1260,53 @@ def test_feed_refresh_project_help_says_it_is_required() -> None:
     refresh = group.commands["refresh"]
     project = next(p for p in refresh.params if "--project" in p.opts)
     assert "required" in project.help
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        (("--snapshot",), {"snapshot": True, "run_avocado": False, "serve": False}),
+        (("--run-avocado",), {"snapshot": False, "run_avocado": True, "serve": False}),
+        (
+            ("--serve", "--bind", "0.0.0.0", "--port", "9", "--advertise", "h"),
+            {"serve": True, "bind": "0.0.0.0", "port": 9, "advertise": "h", "snapshot": False, "run_avocado": False},
+        ),
+    ],
+    ids=["snapshot", "run-avocado", "serve"],
+)
+def test_refresh_forwards_output_flags(cli: CliRunner, cfg, tmp_path: Path, flags: tuple[str, ...], expected) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    resolve, run, preflight, port, present = _refresh_patches(cfg)
+    args = ["feed", "refresh", str(_yaml(tmp_path)), "--recipe", "busybox", "--project", str(project), *flags]
+    with resolve, run as ran, preflight, port as checked, present as presented:
+        result = cli.invoke(app, args)
+
+    assert result.exit_code == 0, result.output
+    for opts in (presented.call_args.args[2], checked.call_args.args[0]):
+        for name, value in expected.items():
+            assert getattr(opts, name) == value, name
+    assert ran.call_args.args[0].snapshot is expected["snapshot"]
+
+
+def test_refresh_from_host_sends_the_run_id_and_never_runs_avocado(cli: CliRunner, cfg, tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    resolve, run, preflight, port, present = _refresh_patches(cfg)
+    args = ["feed", "refresh", str(_yaml(tmp_path)), "--recipe", "busybox", "--project", str(project)]
+    with (
+        resolve,
+        run as ran,
+        preflight,
+        port,
+        present as presented,
+        mock.patch("bakar.commands.feed._feed_refresh_remote.run_refresh_remote") as remote,
+    ):
+        remote.return_value = mock.Mock(notes=(), warnings=(), release=None, channel=None)
+        result = cli.invoke(app, [*args, "--from", "pc2", "--run", "r1"])
+
+    assert result.exit_code == 0, result.output
+    ran.assert_not_called()
+    assert remote.call_args.kwargs["host"] == "pc2"
+    assert remote.call_args.kwargs["run_id"] == "r1"
+    assert presented.call_args.args[2].run_avocado is False

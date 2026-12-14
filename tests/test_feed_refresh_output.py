@@ -339,3 +339,12 @@ def test_target_roots_list_the_ext_and_initramfs_stages_and_sdk_roots_only_sdk(
 
     assert "path: ../delta/2026/edge/target/qemux86-64\n    stages: [rootfs, runtime, ext, initramfs]\n" in stanza
     assert "path: ../delta/2026/edge/sdk/qemux86-64\n    stages: [sdk]\n" in stanza
+
+
+def test_forwarded_serve_bind_and_port_reach_the_real_presenter_and_port_check(tmp_path: Path, spy: Spy) -> None:
+    opts = _opts(tmp_path, serve=True, bind="0.0.0.0", port=9, advertise="h")
+    assert out.check_port(opts) is None
+    rc = out.present_refresh(_req(tmp_path), _result(tmp_path), opts)
+    assert rc == 0
+    assert spy.port_calls == [("0.0.0.0", 9)]
+    assert spy.serve_calls == [(tmp_path / "delta", 9, "0.0.0.0")]
