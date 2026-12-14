@@ -1,0 +1,27 @@
+bakar	<recipe>	<target>
+bakar_bitbake	<target>	<task>
+bakar_bitbake-override	<major>	<minor>
+bakar_build	<N>	<TARGET>	<bsp>	<multiconfig>	<recipe>
+bakar_changelog	<from>	<to>
+bakar_clean	<stem>	<yaml-stem>
+bakar_clean-recipe	<recipe>
+bakar_diffsigs	<recipe>	<task>
+bakar_drift	<name>
+bakar_feed_compose	<feed>	<name>
+bakar_feed_describe	<multiconfig>	<recipe>
+bakar_feed_import	<machine>
+bakar_feed_refresh	<multiconfig>	<recipe>
+bakar_gen-kas	<bsp>	<bsp_root>	<setup-dir>
+bakar_getvar	<VAR>
+bakar_graph	<recipe>
+bakar_init	<feature-id>	<input>
+bakar_inspect	<recipe>
+bakar_lock	<bsp_root>
+bakar_log	<yaml-parent>
+bakar_monitor	<yaml-parent>
+bakar_prefetch	<image>
+bakar_rebuild	<recipe>
+bakar_stop	<bsp_root>	<build_dir_name>	<host>	<machine>	<yaml-stem>
+bakar_stress-parse	<bsp>	<run-id>	<target>
+bakar_sync	<N>	<bsp>	<meta-avocado kas file>	<workspace>
+bakar_triage	<preset-subdir>	<yaml-parent>
