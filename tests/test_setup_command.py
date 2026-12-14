@@ -20,6 +20,7 @@ import bakar.commands.setup as setup_cmd
 from bakar.cli import app
 from bakar.setup.actions.base import RunCommand, WriteFile
 from bakar.setup.plan import SetupPlan
+from tests.conftest import make_host_profile
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -118,3 +119,78 @@ def test_dry_run_does_not_write_the_target_system_file(
     # The stub targets /etc/sysctl.d/99-bakar.conf; a dry run renders it into the
     # printed script but must not have applied it (no subprocess, no write).
     assert "99-bakar.conf" in result.stderr
+
+
+def _record_setup(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """Patch detection, the plan builder and the apply step with recording stubs."""
+    build_kwargs: list[dict[str, object]] = []
+    apply_kwargs: list[dict[str, object]] = []
+    plan = SetupPlan(actions=[], advisories=[])
+
+    def fake_build(profile: object, **kwargs: object) -> SetupPlan:
+        build_kwargs.append(kwargs)
+        return plan
+
+    def fake_apply(plan: object, **kwargs: object) -> None:
+        apply_kwargs.append(kwargs)
+
+    monkeypatch.setattr(setup_cmd.HostProfile, "detect", staticmethod(make_host_profile))
+    monkeypatch.setattr(setup_cmd.setup_plan, "build", fake_build)
+    monkeypatch.setattr(setup_cmd.setup_runner, "apply_plan", fake_apply)
+    return build_kwargs, apply_kwargs
+
+
+def test_git_identity_options_reach_the_plan_builder(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+    """--git-email and --git-name are forwarded to the plan builder verbatim."""
+    build_kwargs, _ = _record_setup(monkeypatch)
+
+    result = runner.invoke(app, ["setup", "--git-email", "dev@example.invalid", "--git-name", "Dev Name"])
+
+    assert result.exit_code == 0
+    assert len(build_kwargs) == 1
+    assert build_kwargs[0]["git_email"] == "dev@example.invalid"
+    assert build_kwargs[0]["git_name"] == "Dev Name"
+
+
+def test_git_identity_defaults_to_none(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the options the plan builder receives None for both."""
+    build_kwargs, _ = _record_setup(monkeypatch)
+
+    result = runner.invoke(app, ["setup"])
+
+    assert result.exit_code == 0
+    assert build_kwargs[0]["git_email"] is None
+    assert build_kwargs[0]["git_name"] is None
+
+
+@pytest.mark.parametrize("flag", ["--yes", "-y"])
+def test_yes_forwards_assume_yes_true(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, flag: str) -> None:
+    """--yes (and -y) reaches the apply step as assume_yes=True."""
+    _, apply_kwargs = _record_setup(monkeypatch)
+
+    result = runner.invoke(app, ["setup", flag])
+
+    assert result.exit_code == 0
+    assert len(apply_kwargs) == 1
+    assert apply_kwargs[0]["assume_yes"] is True
+
+
+def test_no_yes_forwards_assume_yes_false(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without --yes the apply step receives assume_yes=False."""
+    _, apply_kwargs = _record_setup(monkeypatch)
+
+    result = runner.invoke(app, ["setup"])
+
+    assert result.exit_code == 0
+    assert apply_kwargs[0]["assume_yes"] is False
+
+
+def test_dry_run_with_yes_never_reaches_apply(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+    """--dry-run skips the apply step even when --yes is given."""
+    build_kwargs, apply_kwargs = _record_setup(monkeypatch)
+
+    result = runner.invoke(app, ["setup", "--dry-run", "--yes"])
+
+    assert result.exit_code == 0
+    assert len(build_kwargs) == 1
+    assert apply_kwargs == []
