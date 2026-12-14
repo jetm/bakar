@@ -548,7 +548,10 @@ def _run_full_reset(
 
     def _reset_pc1() -> int:
         _log("resetting sccache-dist server on PC1 (local) ...")
-        subprocess.run(["bash", "-c", reset_cmd], check=False)
+        rc = subprocess.run(["bash", "-c", reset_cmd], check=False).returncode
+        if rc != 0:
+            console.print(f"[red]PC1 sccache-dist server reset failed[/] (exit {rc})", highlight=False)
+            return 1
         _log("PC1 sccache-dist server reset + restarted")
         return 0
 
@@ -557,18 +560,25 @@ def _run_full_reset(
         if not secondaries:
             _log("no secondary build servers detected; reset PC1 only.")
             return 0
-        refused = 0
+        failed = 0
         for node in secondaries:
             try:
                 require_ssh_host(node, what="secondary node")
             except ValueError as exc:
                 _log(neutralize(str(exc)))
-                refused += 1
+                failed += 1
                 continue
-            _log(f"resetting {node}: local build dir + sccache-dist server ...")
-            subprocess.run(["ssh", "-t", "--", node, _remote_reset_cmd(build_dirs, reset_cmd)], check=False)
-            _log(f"{node} reset complete")
-        return refused
+            _log(f"resetting {neutralize(node)}: local build dir + sccache-dist server ...")
+            rc = subprocess.run(
+                ["ssh", "-t", "-o", "ConnectTimeout=15", "--", node, _remote_reset_cmd(build_dirs, reset_cmd)],
+                check=False,
+            ).returncode
+            if rc != 0:
+                console.print(f"[red]reset of {neutralize(node)} failed[/] (ssh exit {rc})", highlight=False)
+                failed += 1
+                continue
+            _log(f"{neutralize(node)} reset complete")
+        return failed
 
     actions: list[tuple[str, Callable[[], int]]] = [
         ("stop hashserv/prserv daemons (if running)", _stop_daemons),

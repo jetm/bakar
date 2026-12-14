@@ -646,8 +646,13 @@ def _stuck_rmtree(stuck: set[Path]):
     return _fake
 
 
-def _full_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, list[list[str]]]:
-    """Common --full setup; returns (sstate, recorded subprocess calls)."""
+def _full_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rcs: dict[str, int] | None = None
+) -> tuple[Path, list[list[str]]]:
+    """Common --full setup; returns (sstate, recorded subprocess calls).
+
+    ``rcs`` maps a command's first argv word (``bash``, ``ssh``, ``pkill``) to its return code.
+    """
     sstate = tmp_path / "sstate"
     sstate.mkdir()
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
@@ -655,9 +660,10 @@ def _full_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, li
     _patch_no_secondaries(monkeypatch)
     _patch_full_reset_gates(monkeypatch)
     calls: list[list[str]] = []
+    rc_map = rcs or {}
     monkeypatch.setattr(
         "bakar.commands.clean_cache.subprocess.run",
-        lambda cmd, **_k: calls.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0),
+        lambda cmd, **_k: calls.append(list(cmd)) or subprocess.CompletedProcess(cmd, rc_map.get(cmd[0], 0)),
     )
     return sstate, calls
 
@@ -1067,4 +1073,48 @@ def test_full_reset_secondary_ssh_argv_has_double_dash(tmp_path: Path, monkeypat
     assert result.exit_code == 0, result.output
     ssh_calls = [c for c in calls if c[:1] == ["ssh"]]
     assert len(ssh_calls) == 1, calls
-    assert ssh_calls[0][:4] == ["ssh", "-t", "--", "10.42.0.2"], ssh_calls[0]
+    assert ssh_calls[0][:6] == ["ssh", "-t", "-o", "ConnectTimeout=15", "--", "10.42.0.2"], ssh_calls[0]
+
+
+def test_full_reset_local_reset_failure_exits_one_and_later_steps_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failing local server reset exits 1, names the step, and the remaining steps still run."""
+    _sstate, calls = _full_env(tmp_path, monkeypatch, rcs={"bash": 1})
+    monkeypatch.setenv("SECONDARY_NODES", "10.42.0.2")
+    build = tmp_path / "build-one"
+    build.mkdir()
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
+
+    assert result.exit_code == 1, result.output
+    assert "PC1" in result.output and "failed" in result.output, result.output
+    assert "PC1 sccache-dist server reset + restarted" not in result.output, result.output
+    assert any(c[:1] == ["ssh"] for c in calls), "the secondary reset must still run"
+
+
+def test_full_reset_secondary_ssh_failure_names_node_and_exits_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A secondary whose ssh returns 255 is named, not reported as reset, and exits 1."""
+    _sstate, _calls = _full_env(tmp_path, monkeypatch, rcs={"ssh": 255})
+    monkeypatch.setenv("SECONDARY_NODES", "10.42.0.2")
+    build = tmp_path / "build-one"
+    build.mkdir()
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
+
+    assert result.exit_code == 1, result.output
+    assert "10.42.0.2" in result.output and "failed" in result.output, result.output
+    assert "10.42.0.2 reset complete" not in result.output, result.output
+
+
+def test_full_reset_pkill_finding_nothing_is_not_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """pkill exits 1 when no process matched; that alone leaves the reset successful."""
+    _sstate, _calls = _full_env(tmp_path, monkeypatch, rcs={"pkill": 1})
+    build = tmp_path / "build-one"
+    build.mkdir()
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
+
+    assert result.exit_code == 0, result.output
