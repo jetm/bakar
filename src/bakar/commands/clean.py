@@ -87,7 +87,7 @@ def clean(
     A kas YAML passed on the command line is never removed by --all.
 
     Pass a kas YAML positionally to clean a BYO/meta-avocado build dir
-    (``workspace/build-<yaml-stem>/build``), mirroring ``bakar build my.yml``;
+    (`workspace/build-<yaml-stem>/build`), mirroring `bakar build my.yml`;
     otherwise the nxp/ti BSP build dir is cleaned.
     """
     if kas_yaml is not None:

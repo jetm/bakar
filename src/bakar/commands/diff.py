@@ -33,10 +33,10 @@ def diff(
 ) -> None:
     """Compare two versions and report per-layer SHA changes.
 
-    When both arguments are ``repo`` manifest XMLs (``.xml``), each layer's
+    When both arguments are `repo` manifest XMLs (`.xml`), each layer's
     old and new SHA are diffed and rendered with a best-effort commit count
     and a changed/unchanged marker. Otherwise the arguments are treated as
-    kas config files (BYO/bbsetup) and the command delegates to ``kas diff``.
+    kas config files (BYO/bbsetup) and the command delegates to `kas diff`.
     """
     family, _bsp = _dispatch_bsp(manifest)
     ws = _resolve_workspace(workspace, family=family)

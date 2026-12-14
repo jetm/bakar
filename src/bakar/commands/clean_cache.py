@@ -725,7 +725,7 @@ def clean_cache(
     sstate is pruned by removing files older than the threshold (atime only on
     strictatime mounts, mtime on relatime/noatime mounts where atime is not a
     reliable last-read signal). ccache is pruned with
-    ``ccache --evict-older-than Nd`` - ccache keeps its own index, so age-based
+    `ccache --evict-older-than Nd` - ccache keeps its own index, so age-based
     eviction must go through ccache itself. Restrict to one cache with
     --no-sstate / --no-ccache.
 
