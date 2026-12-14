@@ -73,9 +73,9 @@ def _record(param: Any) -> str:
             f"required={param.required}",
             f"flag={bool(getattr(param, 'is_flag', False))}",
             f"default={param.default!r}",
-            # Only options carry help in the fixture: typer 0.27's own command
-            # classes expose an argument's help text where click-backed typer
-            # leaves it empty, so recording it would pin the typer version.
+            # Only options carry help in the fixture, by choice: under the locked
+            # click-backed typer an argument also carries help, but the fixture
+            # records option help only to stay small.
             f"help={_one_line(getattr(param, 'help', None)) if kind == 'option' else ''}",
         ]
     )
