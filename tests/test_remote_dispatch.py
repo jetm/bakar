@@ -753,7 +753,7 @@ def test_dispatch_rsync_failure_skips_remote_build(fake_sp: FakeSubprocess) -> N
 def test_dispatch_propagates_remote_exit(fake_sp: FakeSubprocess, remote_rc: int) -> None:
     fake_sp.popen_rc = remote_rc
     fake_sp.find_stdout = "1.0 /home/tiamarin/repos/work/peridio-scarthgap-build/build/runs/20260716-000000-4242\n"
-    fake_sp.popen_lines = ["Run `bakar triage 20260716-000000` for details.\n"] if remote_rc else []
+    fake_sp.popen_lines = ["Run `bakar triage 20260716-000000-4242` for details.\n"] if remote_rc else []
     rc = rd.dispatch_remote_build(
         HOST,
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "my.yml", "--on", HOST]),
@@ -797,7 +797,7 @@ def test_dispatch_sccache_dist_opt_in_omits_env_token(fake_sp: FakeSubprocess) -
 
 def test_dispatch_run_id_from_failure_stream(fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]) -> None:
     fake_sp.popen_rc = 1
-    fake_sp.popen_lines = ["some build output\n", "Run `bakar triage 20260716-120000` for details.\n"]
+    fake_sp.popen_lines = ["some build output\n", "Run `bakar triage 20260716-120000-4242` for details.\n"]
     rc = rd.dispatch_remote_build(
         HOST,
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "my.yml", "--on", HOST]),
@@ -827,7 +827,7 @@ def test_dispatch_run_id_from_success_discovery(fake_sp: FakeSubprocess, capsys:
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "20260716-235959" in out
-    assert f"ssh {HOST} bakar triage 20260716-235959" in out
+    assert f"ssh {HOST} bakar triage 20260716-235959-4242" in out
     # Success path performs the discovery ssh(find).
     assert any((inp or "").lstrip().startswith("find ") for inp in fake_sp.run_inputs)
 
@@ -889,7 +889,7 @@ def test_dispatch_discards_stale_run_id_before_dispatch_start(
     out = _cap.out + _cap.err
     assert "no remote run dir was created" in out
     # The stale previous run-id is NOT surfaced as this build's run.
-    assert f"ssh {HOST} bakar triage 20260716-000000" not in out
+    assert f"ssh {HOST} bakar triage 20260716-000000-4242" not in out
 
 
 def test_dispatch_keeps_run_id_after_dispatch_start(
@@ -1061,6 +1061,46 @@ def test_no_run_dir_with_rc_zero_does_not_claim_a_failure(
     out = _cap.out + _cap.err
     assert "failed before starting" not in out
     assert "no remote run directory was found" in out
+
+
+def test_hostile_streamed_run_id_never_prints_and_falls_back_to_discovery(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _lookup_returning(monkeypatch, 0, stdout="1.0 /ws/runs/20260716-120000-4242\n")
+    rd._surface_run_id(HOST, WS, ["Run `bakar triage $(reboot)` for details.\n"], 2)
+    _cap = capsys.readouterr()
+    out = _cap.out + _cap.err
+    assert "$(reboot)" not in out
+    assert "bakar triage 20260716-120000-4242" in out
+
+
+def test_decoy_streamed_run_id_loses_to_the_last_well_formed_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _lookup_returning(monkeypatch, 0, stdout="")
+    lines = ["bakar triage 20260101-000000-1\n", "Run `bakar triage 20260716-120000-4242` for details.\n"]
+    rd._surface_run_id(HOST, WS, lines, 2)
+    _cap = capsys.readouterr()
+    out = _cap.out + _cap.err
+    assert "remote run-id: 20260716-120000-4242" in out
+    assert "20260101-000000-1\n" not in out
+
+
+def test_hostile_markup_run_id_neither_raises_nor_prints_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _lookup_returning(monkeypatch, 0, stdout="")
+    rd._surface_run_id(HOST, WS, ["bakar triage [/]\n"], 2)
+    _cap = capsys.readouterr()
+    assert "Traceback" not in _cap.out + _cap.err
+
+
+def test_hint_lines_print_with_markup_off(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _lookup_returning(monkeypatch, 0, stdout="")
+    rd._surface_run_id("[bold]h[/]", WS, ["bakar triage 20260716-120000-4242\n"], 2)
+    _cap = capsys.readouterr()
+    out = _cap.out + _cap.err
+    assert "ssh [bold]h[/] bakar triage 20260716-120000-4242" in out
 
 
 def test_lookup_that_hangs_is_a_lookup_failure(fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]) -> None:

@@ -583,7 +583,7 @@ def test_lost_stream_skips_run_id(rec: Recorder, checkout: Path) -> None:
 
 
 def test_remote_failure_rc_propagates(rec: Recorder, checkout: Path) -> None:
-    rec.stream = (1, ["Run `bakar triage 20260101-000000` for details.\n"], True)
+    rec.stream = (1, ["Run `bakar triage 20260101-000000-4242` for details.\n"], True)
     rc = _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
     assert rc == 1
     assert ("surface", (HOST, WORKSPACE / "build-m-feature-x", 1)) in rec.calls

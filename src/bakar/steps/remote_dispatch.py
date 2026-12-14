@@ -1261,11 +1261,14 @@ def _surface_run_id(host: str, ws_root: Path, captured: list[str], rc: int) -> N
 
     run_id: str | None = None
     if rc != 0:
+        # The remote streams this text, so the id is untrusted: take the last
+        # marker and accept it only when it is a run-directory name.
         for line in captured:
             match = _RUN_ID_RE.search(line)
             if match:
                 run_id = match.group(1).strip("`")
-                break
+        if run_id is not None and not _RUN_DIR_NAME_RE.fullmatch(run_id):
+            run_id = None
     # Discovery is the fallback: on success the stream carries no run-id, and on
     # failure the triage-hint line can be lost to Rich's 80-col wrap on a
     # non-TTY. Fence the discovered id by the dispatch-start marker so a build
@@ -1279,8 +1282,8 @@ def _surface_run_id(host: str, ws_root: Path, captured: list[str], rc: int) -> N
         run_id = discovered
 
     if run_id:
-        console.print(f"remote run-id: {run_id}")
-        console.print(f"inspect the remote run: ssh {host} bakar triage {run_id}")
+        console.print(f"remote run-id: {run_id}", markup=False)
+        console.print(f"inspect the remote run: ssh {host} bakar triage {run_id}", markup=False)
     elif lookup_failed is not None:
         console.print(
             f"could not look up the remote run-id (ssh exit {lookup_failed.rc}): {lookup_failed.detail}",

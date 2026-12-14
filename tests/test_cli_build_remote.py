@@ -248,7 +248,7 @@ def test_remote_exit_code_propagates(
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["bakar", "build", str(generic_yaml), "--on", HOST, "--yes"])
     fake_sp.popen_rc = 7
-    fake_sp.popen_lines = ["Run `bakar triage 20260716-120000` for details.\n"]
+    fake_sp.popen_lines = ["Run `bakar triage 20260716-120000-4242` for details.\n"]
 
     result = runner.invoke(app, ["build", str(generic_yaml), "--on", HOST, "--yes"])
 
@@ -269,12 +269,12 @@ def test_run_id_and_triage_line_printed(
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["bakar", "build", str(generic_yaml), "--on", HOST, "--yes"])
     fake_sp.popen_rc = 1
-    fake_sp.popen_lines = ["some output\n", "Run `bakar triage 20260716-120000` for details.\n"]
+    fake_sp.popen_lines = ["some output\n", "Run `bakar triage 20260716-120000-4242` for details.\n"]
 
     result = runner.invoke(app, ["build", str(generic_yaml), "--on", HOST, "--yes"])
 
-    assert "20260716-120000" in result.output
-    assert f"ssh {HOST} bakar triage 20260716-120000" in result.output
+    assert "20260716-120000-4242" in result.output
+    assert f"ssh {HOST} bakar triage 20260716-120000-4242" in result.output
 
 
 # ---------------------------------------------------------------------------
