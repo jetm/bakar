@@ -217,14 +217,15 @@ def _check_remote_capability(host: str, capability_key: str) -> bool:
     shown = escape(stderr) if stderr else "(no stderr)"
     if capability_key == _LAYER_CAPABILITY_KEY:
         console.print(
-            f"[red]could not confirm that the bakar on {host} supports layer-repository dispatch[/] "
-            f"(exit {result.returncode}): {shown}; it does not know {capability_key}. An older bakar would build a "
+            f"[red]could not confirm that the bakar on {escape(host)} supports layer-repository dispatch[/] "
+            f"(exit {result.returncode}): {shown}; it does not know {escape(capability_key)}. "
+            "An older bakar would build a "
             "layer entry with the kas policy and move the workspace's shared clones off their pins; update bakar on "
             "the host (git pull + uv tool install --force). --yes does not override this."
         )
         return False
     console.print(
-        f"[red]could not confirm that the bakar on {host} supports release-workspace dispatch[/] "
+        f"[red]could not confirm that the bakar on {escape(host)} supports release-workspace dispatch[/] "
         f"(exit {result.returncode}): {shown}; if that bakar predates this "
         f"feature, update it (git pull + uv tool install --force). Without it {REPO_POLICY_ENV} would be ignored "
         "and the workspace's shared clones moved off their pins; --yes does not override this."
@@ -451,7 +452,7 @@ def _deliver(
         # `kas` locally, so it is refused rather than overridden silently.
         parse_repo_policy(os.environ.get(REPO_POLICY_ENV))
     except ReleaseRoutingError as exc:
-        console.print(f"[red]cannot dispatch:[/] {exc}")
+        console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
         return 2
     if worktree_root is not None and not worktree_root.is_absolute():
         console.print(
@@ -465,7 +466,7 @@ def _deliver(
         remote_kas = rewrite_kas_arg(kas_arg, checkout, cwd, request.checkout_label)
         remote_argv = build_remote_argv(local_args, kas_arg, remote_kas)
     except KasArgError as exc:
-        console.print(f"[red]cannot dispatch:[/] {exc}")
+        console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
         return 2
 
     try:
@@ -496,10 +497,10 @@ def _deliver(
                 untracked = layer_delivery.snapshot_untracked_paths(checkout)
             ref_name = f"refs/bakar/{name}/{commit[:12]}"
     except ReleaseRoutingError as exc:
-        console.print(f"[red]cannot dispatch:[/] {exc}")
+        console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
         return 2
     except layer_delivery.DeliveryError as exc:
-        console.print(f"[red]cannot deliver {checkout}:[/] {exc}")
+        console.print(f"[red]cannot deliver {escape(str(checkout))}:[/] {escape(str(exc))}")
         return 1
 
     target_dir = root / name / target.checkout_dirname
@@ -553,7 +554,7 @@ def _deliver(
     except rd.DispatchError as exc:
         if flags.dry_run and target.plan_before_refusal:
             show_plan([])
-        console.print(f"[red]remote workspace check failed:[/] {exc}")
+        console.print(f"[red]remote workspace check failed:[/] {escape(str(exc))}")
         return 1
 
     # Classified on the host by the build's own rules, before anything is written
@@ -566,7 +567,7 @@ def _deliver(
             try:
                 repos = kas_pins.read_merged_config(kas_yaml, checkout=checkout).get("repos") or {}
             except ReleaseRoutingError as exc:
-                console.print(f"[red]cannot dispatch:[/] {exc}")
+                console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
                 return 2
         entries = repo_reuse.pinned_entries(repos, workspace)
     states: list[repo_reuse.RepoState] = []
@@ -576,7 +577,8 @@ def _deliver(
             facts = pin_probe.probe_host(host, entries)
         except pin_probe.PinProbeIncomplete as exc:
             console.print(
-                f"[red]the shared-clone pin check on {host} did not complete:[/] {escape(repo_reuse.printable(exc))}"
+                f"[red]the shared-clone pin check on {escape(host)} did not complete:[/] "
+                f"{escape(repo_reuse.printable(exc))}"
             )
             return 1
         states = repo_reuse.classify_facts(entries, facts, pair_core_with_bitbake=True)
@@ -617,8 +619,8 @@ def _deliver(
         created = rd._ssh_bash_capture(host, target.ensure_repo_script)
         if created.returncode != 0:
             console.print(
-                f"[red]could not prepare the repository {escape(remote_repo)} on {host}:[/] "
-                f"{layer_delivery_remote.describe_exit(created.returncode)}"
+                f"[red]could not prepare the repository {escape(remote_repo)} on {escape(host)}:[/] "
+                f"{escape(layer_delivery_remote.describe_exit(created.returncode))}"
             )
             for text in (created.stdout.strip(), created.stderr.strip()):
                 if text:
@@ -628,7 +630,7 @@ def _deliver(
     try:
         push = layer_delivery.push_argv(checkout, host, remote_repo, commit, name)
     except layer_delivery.DeliveryError as exc:
-        console.print(f"[red]cannot deliver {checkout}:[/] {exc}")
+        console.print(f"[red]cannot deliver {escape(str(checkout))}:[/] {escape(str(exc))}")
         return 1
     push_env = os.environ.copy()
     if not _user_ssh_configured(checkout, push_env):
@@ -672,16 +674,16 @@ def _deliver(
         # Only the local ssh was killed. The host answered the preflight, so
         # "could not reach" would be false, and the script may still be running.
         console.print(
-            f"[red]the delivery script did not finish within {ensured.timeout:g}s on {host}:[/] "
-            f"{host} was reachable, but the script may still be running there, so retrying right away "
-            f"can hit the delivery lock. Wait a few minutes, or inspect {host} (the worktree under "
+            f"[red]the delivery script did not finish within {ensured.timeout:g}s on {escape(host)}:[/] "
+            f"{escape(host)} was reachable, but the script may still be running there, so retrying right away "
+            f"can hit the delivery lock. Wait a few minutes, or inspect {escape(host)} (the worktree under "
             f"{escape(str(root))}), before retrying."
         )
         return ensured.returncode
     if ensured.returncode != 0:
         console.print(
-            f"[red]could not place the worktree {target_dir} on {host}:[/] "
-            f"{layer_delivery_remote.describe_exit(ensured.returncode)}"
+            f"[red]could not place the worktree {escape(str(target_dir))} on {escape(host)}:[/] "
+            f"{escape(layer_delivery_remote.describe_exit(ensured.returncode))}"
         )
         for text in (ensured.stdout.strip(), ensured.stderr.strip()):
             if text:
@@ -785,7 +787,7 @@ def _query_preflight(host: str) -> bool:
         return True
     if _version_base(remote) == _version_base(local):
         console.print(
-            f"[yellow]bakar:[/] {host} runs {escape(repr(remote))} but this bakar is {escape(repr(local))}: "
+            f"[yellow]bakar:[/] {escape(host)} runs {escape(repr(remote))} but this bakar is {escape(repr(local))}: "
             "same version, different build; continuing because this query only reads"
         )
         return True
