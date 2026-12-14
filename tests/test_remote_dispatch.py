@@ -2672,3 +2672,78 @@ def test_plan_prints_workspace_line_first(capsys: pytest.CaptureFixture[str]) ->
 def test_dispatch_flags_dry_run_defaults_false() -> None:
     flags = rd.DispatchFlags(sccache_dist=False, assume_yes=True)
     assert flags.dry_run is False
+
+
+# --- hostile unit / log announcements ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("unit_line", "log_line"),
+    [
+        ("BAKAR_DISPATCH_UNIT=bakar-dispatch-x;reboot\n", "BAKAR_DISPATCH_LOG=/run/user/1000/x.log\n"),
+        ("BAKAR_DISPATCH_UNIT=bakar-dispatch-x\n", "BAKAR_DISPATCH_LOG=/run/user/1000/x.log;reboot\n"),
+    ],
+)
+def test_hostile_unit_or_log_announcement_is_refused_and_never_printed(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], unit_line: str, log_line: str
+) -> None:
+    fake_sp.popen_lines = [unit_line, log_line]
+    fake_sp.popen_rc = 0
+    rc, _lines, finished = rd._stream_remote_build(HOST, "script")
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert rc != 0
+    assert finished is False
+    assert ";reboot" not in text
+    assert HOST in text
+    assert f"bakar stop --on {HOST}" in text
+    assert "failed before starting" not in text
+    assert "did not start" not in text
+
+
+def test_hostile_unit_announcement_dispatch_returns_lost_exit(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_sp.popen_lines = ["BAKAR_DISPATCH_UNIT=bakar-dispatch-x;reboot\n", "BAKAR_DISPATCH_LOG=/run/user/1000/x.log\n"]
+    rc = rd.dispatch_remote_build(
+        HOST,
+        rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "--on", HOST]),
+        rd.DispatchFlags(sccache_dist=False, assume_yes=True),
+    )
+    out = capsys.readouterr()
+    assert rc == rd._DISPATCH_LOST_EXIT
+    assert ";reboot" not in out.out + out.err
+    assert "failed before starting" not in out.out + out.err
+
+
+def test_hostile_decoy_unit_loses_to_the_last_announcement(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_sp.popen_lines = [
+        "BAKAR_DISPATCH_UNIT=bakar-dispatch-x;reboot\n",
+        "BAKAR_DISPATCH_UNIT=bakar-dispatch-20260716-120000-aabbcc\n",
+        "BAKAR_DISPATCH_LOG=/run/user/1000/bakar-dispatch-20260716-120000-aabbcc.log\n",
+    ]
+    fake_sp.popen_rc = 0
+    rc, _lines, finished = rd._stream_remote_build(HOST, "script", follow=False)
+    out = capsys.readouterr()
+    assert (rc, finished) == (0, True)
+    assert "bakar-dispatch-20260716-120000-aabbcc" in out.out + out.err
+    assert ";reboot" not in out.out + out.err
+
+
+def test_hostile_unit_in_report_detached_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    rc = rd._report_detached(HOST, ["BAKAR_DISPATCH_UNIT=x;reboot\n"], None)
+    out = capsys.readouterr()
+    assert rc != 0
+    assert ";reboot" not in out.out + out.err
+
+
+def test_generated_unit_and_log_still_print(fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]) -> None:
+    unit = rd.dispatch_unit_name()
+    fake_sp.popen_lines = [f"BAKAR_DISPATCH_UNIT={unit}\n", f"BAKAR_DISPATCH_LOG=/run/user/1000/{unit}.log\n"]
+    fake_sp.follow_lines = ["BAKAR_DISPATCH_RC=0\n"]
+    fake_sp.popen_rc = 0
+    rd._stream_remote_build(HOST, "script")
+    out = capsys.readouterr()
+    assert unit in out.out + out.err

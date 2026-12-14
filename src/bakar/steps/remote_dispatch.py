@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from rich.console import Console
+from rich.markup import escape
 
 from bakar import detach_records, observability
 from bakar.buildtools import parse_layerseries_corenames
@@ -620,6 +621,13 @@ _FOLLOW_LOST_RC = 255
 # a temporary failure of the transport, retryable by re-attaching.
 _DISPATCH_LOST_EXIT = 75
 
+# What the launch script announces: a unit is `dispatch_unit_name`'s output
+# (letters, digits, `.`, `_`, `-`) and a log is an absolute path of the same
+# characters plus `/` (`remote_log_expr` under $XDG_RUNTIME_DIR). Anything else
+# came from somewhere other than that script and must not reach a printed hint.
+_DISPATCH_UNIT_NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
+_DISPATCH_LOG_PATH_RE = re.compile(r"/[A-Za-z0-9._/-]+")
+
 
 def _first_match(pattern: re.Pattern[str], lines: list[str]) -> str | None:
     """Return the first capture of ``pattern`` across ``lines``, or None."""
@@ -628,6 +636,20 @@ def _first_match(pattern: re.Pattern[str], lines: list[str]) -> str | None:
         if match:
             return match.group(1)
     return None
+
+
+def _last_match(pattern: re.Pattern[str], lines: list[str]) -> str | None:
+    """Return the last capture of ``pattern`` across ``lines``, or None.
+
+    The remote can print a decoy marker before the real one, so the last
+    announcement is the one the launch script's own ``printf`` produced.
+    """
+    found: str | None = None
+    for line in lines:
+        match = pattern.search(line)
+        if match:
+            found = match.group(1)
+    return found
 
 
 def preflight_remote(host: str) -> tuple[bool, str | None]:
@@ -1084,6 +1106,17 @@ class _StreamState:
 _stream_state = _StreamState()
 
 
+def _print_refused_announcement(host: str) -> None:
+    """Refuse a unit or log announcement that fails its full match; the value is never printed."""
+    console.print(
+        f"refused the dispatch announcement from {host}: its unit or log name is malformed. "
+        "The build may still be running there.\n"
+        f"stop it:    bakar stop --on {host}",
+        markup=False,
+        highlight=False,
+    )
+
+
 def _stream_remote_build(host: str, script: str, *, follow: bool = True) -> tuple[int, list[str], bool]:
     """Run the dispatch script on ``host`` and stream the build's output back.
 
@@ -1150,8 +1183,13 @@ def _stream_remote_build(host: str, script: str, *, follow: bool = True) -> tupl
         captured.append(line)
     rc = proc.wait()
 
-    unit = _first_match(_DISPATCH_UNIT_RE, launch)
-    log = _first_match(_DISPATCH_LOG_RE, launch)
+    unit = _last_match(_DISPATCH_UNIT_RE, launch)
+    log = _last_match(_DISPATCH_LOG_RE, launch)
+    if (unit is not None and not _DISPATCH_UNIT_NAME_RE.fullmatch(unit)) or (
+        log is not None and not _DISPATCH_LOG_PATH_RE.fullmatch(log)
+    ):
+        _print_refused_announcement(host)
+        return 1, [*launch, *captured], False
     if unit is None or log is None:
         return rc, [*launch, *captured], True
     if rc != 0:
@@ -1162,9 +1200,9 @@ def _stream_remote_build(host: str, script: str, *, follow: bool = True) -> tupl
         return rc, [*launch, *captured], True
 
     if not follow:
-        console.print(f"remote build detached as [bold]{unit}[/] on {host}")
+        console.print(f"remote build detached as [bold]{escape(unit)}[/] on {host}")
     else:
-        console.print(f"remote build detached as [bold]{unit}[/] on {host}; following {log}")
+        console.print(f"remote build detached as [bold]{escape(unit)}[/] on {host}; following {log}")
     if _first_match(_DISPATCH_WARN_RE, launch) == "linger-disabled":
         console.print(
             f"[yellow]{host} has no linger enabled[/] - its user manager, and this build with it, "
@@ -1391,13 +1429,18 @@ def _report_detached(
     Returns 3 when the host never produced a status record or reported
     ``unknown``: the handle is still printed, but the start is unconfirmed.
     """
-    unit = _first_match(_DISPATCH_UNIT_RE, launch) or ""
-    log = _first_match(_DISPATCH_LOG_RE, launch)
+    unit = _last_match(_DISPATCH_UNIT_RE, launch) or ""
+    log = _last_match(_DISPATCH_LOG_RE, launch)
+    if (unit and not _DISPATCH_UNIT_NAME_RE.fullmatch(unit)) or (
+        log is not None and not _DISPATCH_LOG_PATH_RE.fullmatch(log)
+    ):
+        _print_refused_announcement(host)
+        return 1
     try:
         record = _poll_detached_status(host, unit)
     except KeyboardInterrupt:
         console.print(
-            f"[yellow]Ctrl-C does not stop the remote build[/] - it keeps running as {unit} on {host}.",
+            f"[yellow]Ctrl-C does not stop the remote build[/] - it keeps running as {escape(unit)} on {host}.",
             highlight=False,
         )
         console.print(f"check it:   bakar status {unit} --on {host}", highlight=False)
