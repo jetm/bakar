@@ -15,6 +15,7 @@ actually signals.
 from __future__ import annotations
 
 import json
+import os
 import socket
 import time
 from typing import TYPE_CHECKING
@@ -23,6 +24,8 @@ import pytest
 
 from bakar.feed_serve import (
     DEFAULT_BIND,
+    _state_dir,
+    _statefile,
     feed_status,
     is_serving,
     recorded_port,
@@ -179,6 +182,30 @@ def test_stopping_actually_signals_the_server(tmp_path) -> None:
         time.sleep(0.05)
 
     assert closed, "the server is still accepting connections, so no signal reached it"
+
+
+def test_an_interrupted_state_write_keeps_the_previous_state_and_leaves_no_temp_file(tmp_path, monkeypatch) -> None:
+    """A failed ``os.replace`` must not truncate the state file or strand a temp file."""
+    feed = _feed(tmp_path)
+    feed.mkdir(parents=True, exist_ok=True)
+    state_dir = _state_dir(feed)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    statefile = _statefile(feed)
+    previous = json.dumps({"pid": os.getpid(), "port": 12345, "bind": DEFAULT_BIND}) + "\n"
+    statefile.write_text(previous, encoding="utf-8")
+    before = sorted(p.name for p in state_dir.iterdir())
+
+    def _boom(src, dst) -> None:
+        raise OSError("replace interrupted")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with pytest.raises(OSError, match="replace interrupted"):
+        start_serving(feed, port=_free_port())
+    monkeypatch.undo()
+
+    assert statefile.read_text(encoding="utf-8") == previous
+    assert recorded_port(feed) == 12345
+    assert sorted(p.name for p in state_dir.iterdir()) == before
 
 
 def test_a_start_that_cannot_bind_reports_failure(tmp_path) -> None:

@@ -47,6 +47,7 @@ from contextlib import suppress
 from typing import TYPE_CHECKING
 
 from bakar import central_service, proc_tree
+from bakar.atomic_write import atomic_write_text
 from bakar.feed import DEFAULT_CHANNEL, DEFAULT_RELEASE, channel_root
 from bakar.feed_index import derive_targets
 from bakar.feed_retention import pinned_snapshots, pool_entries
@@ -175,10 +176,15 @@ def start_serving(feed_root: Path, *, port: int = DEFAULT_PORT, bind: str = DEFA
         if process.poll() is not None:
             return None
         if central_service.is_listening(bind, port):
-            _statefile(feed_root).write_text(
-                json.dumps({"pid": process.pid, "port": port, "bind": bind}) + "\n",
-                encoding="utf-8",
-            )
+            try:
+                atomic_write_text(
+                    _statefile(feed_root),
+                    json.dumps({"pid": process.pid, "port": port, "bind": bind}) + "\n",
+                )
+            except OSError:
+                # No state means no way to stop it later: do not leave it running.
+                process.kill()
+                raise
             return process.pid
         time.sleep(_STARTUP_PROBE_INTERVAL_SECONDS)
 
