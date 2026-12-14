@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
+from rich.markup import escape
 
 from bakar import (
     build_scope,
@@ -1172,7 +1173,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
     # build's process group.
     cmd = build_scope.wrap_build_command(cmd, cfg, log, unit_suffix="build")
 
-    log.info(f"exec: {' '.join(cmd)}")
+    log.info(f"exec: {escape(' '.join(cmd))}")
     # Baselines are scoped per (workspace, machine): a different
     # project's builds must not train the stuck-task thresholds this one reads.
     timings_path = task_timings.timings_path_for(cfg.bsp_root, cfg.machine)
@@ -1271,8 +1272,8 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
         err = ui.error_count
         w_label = "warning" if warn == 1 else "warnings"
         e_label = "error" if err == 1 else "errors"
-        log.console.print(f"{warn} {w_label}, {err} {e_label}")
-        log.console.print(f"[dim]hint: bakar log --run {log.run_dir.name} to follow the full build log[/]")
+        log.console.print(f"{neutralize(warn)} {w_label}, {neutralize(err)} {e_label}")
+        log.console.print(f"[dim]hint: bakar log --run {neutralize(log.run_dir.name)} to follow the full build log[/]")
         # Build-end cache-usage summary, printed at the post-block site (after
         # the live frame closed and its heartbeat joined) so it cannot interleave
         # with a frame. Emits nothing when no cache backend was active.
@@ -1434,7 +1435,7 @@ def run_shell_live(ctx: KasBuildContext, command: str) -> int:
         err = ui.error_count
         w_label = "warning" if warn == 1 else "warnings"
         e_label = "error" if err == 1 else "errors"
-        log.console.print(f"{warn} {w_label}, {err} {e_label}")
+        log.console.print(f"{neutralize(warn)} {w_label}, {neutralize(err)} {e_label}")
         # Build-end cache summary at the post-block site (see run_build).
         if outcome is not None:
             _print_cache_summary(log, outcome.cache_backend, outcome.cache_doc, ctx.output_mode)

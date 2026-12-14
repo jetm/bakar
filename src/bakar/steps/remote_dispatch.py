@@ -1599,7 +1599,7 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
     try:
         assert_safe_workspace(ws_root)
     except ValueError as exc:
-        console.print(f"[red]unsafe workspace for remote sync:[/] {exc}")
+        console.print(f"[red]unsafe workspace for remote sync:[/] {escape(str(exc))}")
         return 1
 
     if not preflight_or_report(host, assume_yes=assume_yes):
@@ -1802,7 +1802,7 @@ def stop_remote_dispatch(host: str, *, force: bool, grace_seconds: float, stop_a
     if len(units) > 1 and not stop_all:
         console.print(f"[yellow]{len(units)} detached bakar builds are running on {escape(host)}[/]:")
         for name in units:
-            console.print(f"  {name}")
+            console.print(f"  {escape(name)}")
         console.print(
             "refusing to stop more than one - on a shared builder the others are "
             f"someone else's in-flight build.\nstop them all:  bakar stop --on {escape(host)} --all"
