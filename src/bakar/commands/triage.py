@@ -315,21 +315,21 @@ def triage(
 ) -> None:
     """Surface the last failed step of the named run (or the most recent).
 
-    Without ``--kas-yaml`` searches both ``nxp/build/runs/`` and
-    ``ti/build/runs/`` under the workspace, plus any preset fan-out run dirs
-    under ``build/<preset-subdir>/build/runs/``. Pass ``--kas-yaml my.yml``
+    Without `--kas-yaml` searches both `nxp/build/runs/` and
+    `ti/build/runs/` under the workspace, plus any preset fan-out run dirs
+    under `build/<preset-subdir>/build/runs/`. Pass `--kas-yaml my.yml`
     for a BYO build whose runs live next to the YAML
-    (``<yaml-parent>/build/runs/``); the BSP family is inferred from
-    the run directory's location and reported as ``generic`` for
+    (`<yaml-parent>/build/runs/`); the BSP family is inferred from
+    the run directory's location and reported as `generic` for
     generic BYO YAMLs.
 
     Under preset fan-out (multiple candidate run dirs) the default is the
-    most-recent run dir that recorded a failure. Use ``--run`` (or the
-    positional run ID), ``--preset``, or ``--release`` to override that
+    most-recent run dir that recorded a failure. Use `--run` (or the
+    positional run ID), `--preset`, or `--release` to override that
     default selection. When the selected run dir holds a
-    ``bitbake-events.json`` artifact, the failing recipe/task and a tail of
+    `bitbake-events.json` artifact, the failing recipe/task and a tail of
     the recorded task logfile are read from it; otherwise triage falls back
-    to its ``kas.log`` analysis.
+    to its `kas.log` analysis.
     """
     effective_run_id = run if run is not None else run_id
     if on is not None:

@@ -201,19 +201,19 @@ def sync(
 ) -> None:
     """Run the manifest-driven sync without building.
 
-    ``bakar sync --revert FILE [--on HOST]`` undoes a pin sync from its record.
+    `bakar sync --revert FILE [--on HOST]` undoes a pin sync from its record.
 
-    With a kas file (``bakar sync <meta-avocado kas file>``) it instead moves the
+    With a kas file (`bakar sync <meta-avocado kas file>`) it instead moves the
     shared clones of that release workspace onto the commits the kas file pins;
-    ``--dry-run`` lists what would move, ``--on HOST`` runs it on that host.
+    `--dry-run` lists what would move, `--on HOST` runs it on that host.
 
-    Equivalent to the first half of ``bakar build``: doctor, then
+    Equivalent to the first half of `bakar build`: doctor, then
     repo init+sync (NXP) or oe-layertool populate (TI), then var-setup-release
-    or local.conf fixup. Useful when you want to refresh ``sources/``
+    or local.conf fixup. Useful when you want to refresh `sources/`
     without kicking off a kas build.
 
     bitbake-setup workspaces are initialized externally via
-    ``bitbake-setup init``; ``bakar sync`` fails fast for them.
+    `bitbake-setup init`; `bakar sync` fails fast for them.
     """
     if kas_yaml is not None or on is not None or revert is not None:
         from bakar.commands._sync_pins import SyncPinsRequest, run_pin_sync
