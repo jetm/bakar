@@ -325,3 +325,30 @@ def test_list_settings_with_no_file_reports_all_unset(tmp_path: Path) -> None:
     settings = list_settings(config_file)
     assert set(settings) == set(SETTINGS_SCHEMA)
     assert all(value is None for value in settings.values())
+
+
+@pytest.mark.unit
+def test_set_setting_drops_comments_and_blank_lines_but_keeps_values(tmp_path: Path) -> None:
+    """A write re-serializes the file: comments go, every value stays (docs/settings.md says so)."""
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        "# header comment\n"
+        "\n"
+        "version = 4\n"
+        "\n"
+        "[defaults.nxp]\n"
+        'machine = "imx8mp-var-dart"  # inline comment\n'
+        "\n"
+        "[build]\n"
+        "stall_abort_secs = 900\n"
+    )
+
+    set_setting("build.scheduler", "speed", config_file)
+
+    text = config_file.read_text()
+    assert "#" not in text
+    assert "header comment" not in text
+    assert "inline comment" not in text
+    assert get_setting("defaults.nxp.machine", config_file) == "imx8mp-var-dart"
+    assert get_setting("build.stall_abort_secs", config_file) == 900
+    assert get_setting("build.scheduler", config_file) == "speed"
