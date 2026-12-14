@@ -433,7 +433,7 @@ def _dispatch_bsp(manifest_arg: str | None) -> tuple[ManifestFamily, BspModel]:
     if family == "unknown":
         console.print(
             "[red]Unrecognized manifest shape:[/red] "
-            f"{pre!r} matches neither NXP (imx-A.B.C-X.Y.Z.xml) nor TI "
+            f"{escape(repr(pre))} matches neither NXP (imx-A.B.C-X.Y.Z.xml) nor TI "
             "(processor-sdk-...-config_var<N>.txt / arago-*.txt). "
             "Check the manifest filename format.",
             markup=True,
@@ -446,8 +446,8 @@ def _dispatch_bsp(manifest_arg: str | None) -> tuple[ManifestFamily, BspModel]:
         entry = next((v for v in load_vendors() if re.match(v.manifest_regex, name)), None)
         vendor = entry.name if entry is not None else "?"
         console.print(
-            f"[red]Vendor entry {vendor!r} declares family {family!r}, which has no manifest "
-            f"build model:[/red] {pre!r} cannot be built with --manifest. "
+            f"[red]Vendor entry {escape(repr(vendor))} declares family {escape(repr(family))}, which has no manifest "
+            f"build model:[/red] {escape(repr(pre))} cannot be built with --manifest. "
             "Use a kas YAML (bakar build my.yml) or a manifest family (nxp, ti, qcom).",
             markup=True,
         )

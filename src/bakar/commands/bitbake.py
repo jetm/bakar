@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands import _detach_cmd, _hints
@@ -324,10 +325,10 @@ def _run_task(
             persist_run_artifacts(cfg, log)
             out_text = stdout_path.read_text(errors="replace") if stdout_path.exists() else ""
             if rc != 0:
-                console.print(f"[red]bitbake -c listtasks {target} failed (exit {rc}).[/]\n{out_text}")
+                console.print(f"[red]bitbake -c listtasks {escape(target)} failed (exit {rc}).[/]\n{escape(out_text)}")
                 raise typer.Exit(code=rc)
             tasks = _parse_listtasks(out_text)
-            console.print(f"[bold]Tasks for {target}:[/]", highlight=False)
+            console.print(f"[bold]Tasks for {escape(target)}:[/]", highlight=False)
             if tasks:
                 for t in tasks:
                     typer.echo(t)
@@ -338,7 +339,7 @@ def _run_task(
         rc = run_shell_live(kas_ctx, command)
         persist_run_artifacts(cfg, log)
         if rc != 0:
-            console.print(f"[red]{command} failed (exit {rc}, run {log.run_id}).[/]")
+            console.print(f"[red]{escape(command)} failed (exit {rc}, run {log.run_id}).[/]")
         if _hints.agent_mode():
             _hints.emit(_hints.after_finish(log.run_id, rc))
         raise typer.Exit(code=rc)
@@ -410,7 +411,7 @@ def build_targets(
         persist_run_artifacts(cfg, log)
         if rc != 0:
             log.exit_status = rc
-            console.print(f"[red]{command} failed (exit {rc}, run {log.run_id}).[/]")
+            console.print(f"[red]{escape(command)} failed (exit {rc}, run {log.run_id}).[/]")
         return BuildResult(exit_code=rc, run_id=log.run_id, codename=codename)
 
 

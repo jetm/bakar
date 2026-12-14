@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
@@ -97,14 +98,14 @@ def _print_text_report(recipe: str, insights: dict, runtime: list[tuple[str, int
     chain = insights.get("longest_chain", [])
     console.print("[bold]Longest build chain:[/]", highlight=False)
     if chain:
-        console.print(f"  length {len(chain)}: {' -> '.join(chain)}", highlight=False)
+        console.print(f"  length {len(chain)}: {escape(' -> '.join(chain))}", highlight=False)
     else:
         console.print("  (none)", highlight=False)
 
     cycle = insights.get("cycle", [])
     console.print("[bold]Cycle report:[/]", highlight=False)
     if cycle:
-        console.print(f"  cycle: {' -> '.join(cycle)} -> ...", highlight=False)
+        console.print(f"  cycle: {escape(' -> '.join(cycle))} -> ...", highlight=False)
     else:
         console.print("  no cycles", highlight=False)
 
@@ -112,14 +113,14 @@ def _print_text_report(recipe: str, insights: dict, runtime: list[tuple[str, int
     console.print("[bold]Most depended-on recipes:[/]", highlight=False)
     if critical:
         for name, degree in critical:
-            console.print(f"  {name} ({degree} dependents)", highlight=False)
+            console.print(f"  {escape(str(name))} ({degree} dependents)", highlight=False)
     else:
         console.print("  (none)", highlight=False)
 
     if runtime:
         console.print("[bold]Top runtime packages (buildhistory fan-in):[/]", highlight=False)
         for name, degree in runtime:
-            console.print(f"  {name} ({degree})", highlight=False)
+            console.print(f"  {escape(str(name))} ({degree})", highlight=False)
 
 
 @app.command("graph")
