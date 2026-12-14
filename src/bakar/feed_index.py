@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from bakar.atomic_write import atomic_write_text
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
@@ -75,5 +77,5 @@ def write_targets_index(channel_root: Path) -> Path:
     targets = {machine: canonical_repos(machine) for machine in derive_targets(channel_root)}
     channel_root.mkdir(parents=True, exist_ok=True)
     path = channel_root / _TARGETS
-    path.write_text(json.dumps(targets, indent=2, sort_keys=True) + "\n")
+    atomic_write_text(path, json.dumps(targets, indent=2, sort_keys=True) + "\n")
     return path

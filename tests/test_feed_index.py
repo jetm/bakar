@@ -130,3 +130,33 @@ def test_the_index_ignores_snapshot_subtrees(tmp_path) -> None:
     _rendered(tmp_path, "snapshots/20260822T000000Z/target/only-in-a-snapshot")
 
     assert list(derive_targets(tmp_path)) == ["qemux86-64"]
+
+
+def test_write_targets_index_text_is_indented_sorted_and_newline_terminated(tmp_path) -> None:
+    """The exact JSON text is part of the contract: indent 2, sorted keys, trailing newline."""
+    _rendered(tmp_path, "target/qemux86-64")
+    _rendered(tmp_path, "target/imx93-frdm")
+
+    path = write_targets_index(tmp_path)
+
+    targets = {m: canonical_repos(m) for m in derive_targets(tmp_path)}
+    assert path.read_text() == json.dumps(targets, indent=2, sort_keys=True) + "\n"
+    assert list(json.loads(path.read_text())) == sorted(targets)
+
+
+def test_an_interrupted_index_write_keeps_the_previous_index_and_leaves_no_temp(tmp_path, monkeypatch) -> None:
+    """A failed replace must not truncate ``targets.json`` or strand a temporary file."""
+    _rendered(tmp_path, "target/qemux86-64")
+    path = write_targets_index(tmp_path)
+    before = path.read_bytes()
+    _rendered(tmp_path, "target/imx93-frdm")
+
+    def boom(*_args, **_kwargs):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr("bakar.atomic_write.os.replace", boom)
+    with pytest.raises(OSError, match="replace failed"):
+        write_targets_index(tmp_path)
+
+    assert path.read_bytes() == before
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
