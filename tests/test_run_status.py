@@ -7,6 +7,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 import bakar.commands.status as status_cmd
@@ -618,3 +619,11 @@ def test_stopped_and_doctor_failures_print_their_own_lines(env: Path, monkeypatc
     result = CliRunner().invoke(app, ["status", doctor.name])
     assert "pre-flight checks refused" in result.stderr
     assert "bakar triage" not in result.stderr
+
+
+def test_find_foreground_swallows_exit_from_dir_resolution(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _raise(_kas: object, _ws: object) -> None:
+        raise typer.Exit(2)
+
+    monkeypatch.setattr(status_cmd, "_resolve_triage_dirs", _raise)
+    assert status_cmd._find_foreground(None, None) is None

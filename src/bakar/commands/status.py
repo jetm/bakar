@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
-from click.exceptions import Exit as ClickExit
 
 from bakar import detach_records, observability
 from bakar.build_stop import is_build_running
@@ -152,7 +151,7 @@ def _event_failure(run_dir: Path) -> dict[str, str | None] | None:
 def _find_foreground(handle: str | None, workspace: Path | None) -> Path | None:
     try:
         runs_dirs, _root, _label, _tw = _resolve_triage_dirs(None, workspace)
-    except ClickExit:
+    except typer.Exit:
         return None
     found = _find_run(runs_dirs, handle)
     return found[0] if found else None

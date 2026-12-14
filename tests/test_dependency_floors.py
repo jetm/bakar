@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import tomllib
 from pathlib import Path
 
@@ -67,3 +68,19 @@ def test_getvar_help_shows_var_argument_description(monkeypatch) -> None:
     assert result.exit_code == 0, result.output
     flat = re.sub(r"\s+", " ", result.output)
     assert "BitBake variable name to resolve" in flat, flat
+
+
+def test_no_module_outside_cli_imports_click() -> None:
+    offenders: list[str] = []
+    for path in sorted((ROOT / "src" / "bakar").rglob("*.py")):
+        if path == ROOT / "src" / "bakar" / "cli.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+            if isinstance(node, ast.ImportFrom) and node.module:
+                names.append(node.module)
+            if any(n == "click" or n.startswith("click.") for n in names):
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+    assert not offenders, offenders
