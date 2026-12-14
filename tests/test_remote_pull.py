@@ -650,6 +650,17 @@ def test_a_host_starting_with_a_hyphen_is_refused_before_any_subprocess(host: _H
     assert not staging.exists()
 
 
+@pytest.mark.parametrize("bad", ["-oProxyCommand=x", "", "a b", "a\nb"])
+def test_build_pull_argv_refuses_an_unsafe_host(host: _Host, tmp_path: Path, bad: str) -> None:
+    with pytest.raises(ValueError, match="invalid host"):
+        remote_pull.build_pull_argv(bad, host.desc(), tmp_path / "s", tmp_path / "list")
+
+
+def test_build_pull_argv_puts_double_dash_before_both_operands(host: _Host, tmp_path: Path) -> None:
+    argv = remote_pull.build_pull_argv(HOST, host.desc(), tmp_path / "s", tmp_path / "list")
+    assert argv[-3:] == ["--", f"{HOST}:{host.deploy}/", f"{tmp_path / 's'}/"]
+
+
 def test_free_space_below_the_need_is_refused_before_copying(host: _Host, tmp_path: Path) -> None:
     calls: list[object] = []
     staging = _new_staging(tmp_path)
@@ -767,6 +778,7 @@ def test_rsync_argv_names_exact_files_with_the_bounded_flags(host: _Host, tmp_pa
     assert "BatchMode=yes" in ssh_cmd
     assert "ConnectTimeout=15" in ssh_cmd
     assert argv[-2:] == [f"{HOST}:{host.deploy}/", f"{staging}/"]
+    assert argv[-3] == "--"
     assert not any(ch in arg for arg in argv[-2:] for ch in "*?[")
     assert listing == [b"\0".join(p.encode() for p in host.contents) + b"\0"]
 

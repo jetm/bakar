@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from bakar.feed_mirror_paths import UnsafePathError, resolve_destination
+from bakar.ssh_host import require_ssh_host
 from bakar.steps.remote_dispatch import RSYNC_IO_TIMEOUT_SECONDS, SSH_BOUND_OPTS
 
 if TYPE_CHECKING:
@@ -297,6 +298,7 @@ def _run_rsync(argv: list[str], timeout: float) -> tuple[int, str]:
 
 def build_pull_argv(host: str, desc: BuildDescription, staging: Path, list_file: Path) -> list[str]:
     """The rsync argv: exact listed files only, links and special files never copied."""
+    require_ssh_host(host)
     ssh_cmd = shlex.join(["ssh", *SSH_BOUND_OPTS, "-o", "BatchMode=yes"])
     return [
         "rsync",
@@ -317,6 +319,7 @@ def build_pull_argv(host: str, desc: BuildDescription, staging: Path, list_file:
         ssh_cmd,
         f"--files-from={list_file}",
         "--from0",
+        "--",
         f"{host}:{desc.deploy_dir}/",
         f"{staging}/",
     ]
