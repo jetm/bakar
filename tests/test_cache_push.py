@@ -1,13 +1,49 @@
 from __future__ import annotations
 
+import gc
 import os
 import subprocess
+import sys
+import warnings
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 from bakar.steps import cache_push as cp
 from bakar.steps.cache_queue import PushQueue
+
+QueueFactory = Callable[[Path], PushQueue]
+
+
+@pytest.fixture
+def queue_factory() -> Iterator[QueueFactory]:
+    made: list[PushQueue] = []
+
+    def make(directory: Path) -> PushQueue:
+        q = PushQueue(directory)
+        made.append(q)
+        return q
+
+    yield make
+    for q in made:
+        q.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_unclosed_databases() -> Iterator[None]:
+    """Fail the test that leaked an open queue database, not a later one."""
+    yield
+    leaked: list[object] = []
+    previous = sys.unraisablehook
+    sys.unraisablehook = lambda args: leaked.append(args.exc_value or args.object)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ResourceWarning)
+            gc.collect()
+    finally:
+        sys.unraisablehook = previous
+    assert not leaked, f"unclosed database: {leaked!r}"
 
 
 def _mk(dl: Path, name: str, content: str = "x") -> None:
@@ -113,12 +149,12 @@ def test_classify(rc: int, err: str, want: cp.Outcome) -> None:
     assert cp.classify_rsync(rc, err) is want
 
 
-def _setup(tmp_path: Path) -> tuple[PushQueue, Path]:
+def _setup(tmp_path: Path, queue_factory: QueueFactory) -> tuple[PushQueue, Path]:
     dl = tmp_path / "dl"
     dl.mkdir()
     _mk(dl, "a")
     _mk(dl, "a.done")
-    q = PushQueue(tmp_path / "state")
+    q = queue_factory(tmp_path / "state")
     q.enqueue(["a", "a.done"], now=1.0)
     return q, dl
 
@@ -130,32 +166,32 @@ def _runner(rc: int, err: str = ""):
     return run
 
 
-def test_drain_ok_removes(tmp_path: Path) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_ok_removes(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     q.set_paused("x")
     assert cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_runner(0)) is cp.Outcome.OK
     assert q.pending() == []
     assert not q.snapshot().paused
 
 
-def test_drain_full_pauses_keeps(tmp_path: Path) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_full_pauses_keeps(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     assert cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_runner(11)) is cp.Outcome.FULL
     assert q.pending() == ["a", "a.done"]
     snap = q.snapshot()
     assert snap.paused and snap.paused_reason == "target disk full"
 
 
-def test_drain_unreachable_records_failure(tmp_path: Path) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_unreachable_records_failure(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     assert cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_runner(255, "ssh: refused")) is cp.Outcome.UNREACHABLE
     assert q.pending() == ["a", "a.done"]
     attempts = q._conn.execute("SELECT attempts, last_error FROM entries WHERE name='a'").fetchone()
     assert attempts == (1, "ssh: refused")
 
 
-def test_drain_drops_vanished(tmp_path: Path) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_drops_vanished(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     (dl / "a").unlink()
     calls: list[object] = []
 
@@ -168,10 +204,10 @@ def test_drain_drops_vanished(tmp_path: Path) -> None:
     assert calls == []
 
 
-def _pairs_queue(tmp_path: Path, n: int) -> tuple[PushQueue, Path]:
+def _pairs_queue(tmp_path: Path, n: int, queue_factory: QueueFactory) -> tuple[PushQueue, Path]:
     dl = tmp_path / "dl"
     dl.mkdir()
-    q = PushQueue(tmp_path / "state")
+    q = queue_factory(tmp_path / "state")
     for i in range(n):
         _mk(dl, f"f{i}")
         _mk(dl, f"f{i}.done")
@@ -201,8 +237,10 @@ def _counting_runner(calls: list[list[str]]):
     return run
 
 
-def test_drain_pair_on_hub_is_removed_without_push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_pair_on_hub_is_removed_without_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     checks = _hub(monkeypatch, {"http://hub.test/dl/a": 200, "http://hub.test/dl/a.done": 200})
     pushes: list[list[str]] = []
     out = cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_counting_runner(pushes), mirror_url="http://hub.test/dl/")
@@ -212,8 +250,10 @@ def test_drain_pair_on_hub_is_removed_without_push(tmp_path: Path, monkeypatch: 
     assert checks == [("http://hub.test/dl/a", 2.0), ("http://hub.test/dl/a.done", 2.0)]
 
 
-def test_drain_payload_on_hub_but_stamp_missing_is_pushed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_payload_on_hub_but_stamp_missing_is_pushed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     checks = _hub(monkeypatch, {"http://hub.test/a": 200})
     pushes: list[list[str]] = []
     cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_counting_runner(pushes), mirror_url="http://hub.test")
@@ -221,15 +261,19 @@ def test_drain_payload_on_hub_but_stamp_missing_is_pushed(tmp_path: Path, monkey
     assert pushes == [[b"a", b"a.done"]]
 
 
-def test_drain_payload_404_skips_the_stamp_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_payload_404_skips_the_stamp_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     checks = _hub(monkeypatch, {"http://hub.test/a.done": 200})
     cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_counting_runner([]), mirror_url="http://hub.test")
     assert [u for u, _ in checks] == ["http://hub.test/a"]
 
 
-def test_drain_stamp_error_stops_checking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _pairs_queue(tmp_path, 3)
+def test_drain_stamp_error_stops_checking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _pairs_queue(tmp_path, 3, queue_factory)
     checks = _hub(monkeypatch, {"http://hub.test/f0": 200, "http://hub.test/f0.done": None})
     pushes: list[list[str]] = []
     cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_counting_runner(pushes), mirror_url="http://hub.test")
@@ -239,9 +283,9 @@ def test_drain_stamp_error_stops_checking(tmp_path: Path, monkeypatch: pytest.Mo
 
 @pytest.mark.parametrize("status", [403, 500])
 def test_drain_non_2xx_non_404_payload_is_pushed_and_checks_continue(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, queue_factory: QueueFactory
 ) -> None:
-    q, dl = _pairs_queue(tmp_path, 3)
+    q, dl = _pairs_queue(tmp_path, 3, queue_factory)
     checks = _hub(
         monkeypatch,
         {
@@ -260,8 +304,10 @@ def test_drain_non_2xx_non_404_payload_is_pushed_and_checks_continue(
     assert q.pending() == []
 
 
-def test_drain_check_budget_exhausted_pushes_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _pairs_queue(tmp_path, 4)
+def test_drain_check_budget_exhausted_pushes_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _pairs_queue(tmp_path, 4, queue_factory)
     now = [0.0]
     checks: list[str] = []
 
@@ -280,10 +326,12 @@ def test_drain_check_budget_exhausted_pushes_the_rest(tmp_path: Path, monkeypatc
     assert sorted(pushes[0]) == [b"f1", b"f1.done", b"f2", b"f2.done", b"f3", b"f3.done"]
 
 
-def test_drain_stop_set_makes_no_further_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_drain_stop_set_makes_no_further_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
     import threading
 
-    q, dl = _pairs_queue(tmp_path, 3)
+    q, dl = _pairs_queue(tmp_path, 3, queue_factory)
     stop = threading.Event()
     checks: list[str] = []
 
@@ -299,8 +347,10 @@ def test_drain_stop_set_makes_no_further_checks(tmp_path: Path, monkeypatch: pyt
     assert len(pushes[0]) == 6
 
 
-def test_drain_pair_missing_on_hub_is_pushed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_pair_missing_on_hub_is_pushed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     _hub(monkeypatch, {})
     pushes: list[list[str]] = []
     cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_counting_runner(pushes), mirror_url="http://hub.test/dl")
@@ -308,8 +358,10 @@ def test_drain_pair_missing_on_hub_is_pushed(tmp_path: Path, monkeypatch: pytest
     assert q.pending() == []
 
 
-def test_drain_hub_error_pushes_everything_and_stops_checking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _pairs_queue(tmp_path, 3)
+def test_drain_hub_error_pushes_everything_and_stops_checking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _pairs_queue(tmp_path, 3, queue_factory)
     checks = _hub(monkeypatch, {"http://hub.test/f0": None, "http://hub.test/f1": 200})
     pushes: list[list[str]] = []
     cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_counting_runner(pushes), mirror_url="http://hub.test")
@@ -319,8 +371,10 @@ def test_drain_hub_error_pushes_everything_and_stops_checking(tmp_path: Path, mo
     assert q.pending() == []
 
 
-def test_drain_without_mirror_url_makes_no_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_without_mirror_url_makes_no_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     checks = _hub(monkeypatch, {"http://hub.test/a": 200})
     pushes: list[list[str]] = []
     cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_counting_runner(pushes))
@@ -328,20 +382,24 @@ def test_drain_without_mirror_url_makes_no_checks(tmp_path: Path, monkeypatch: p
     assert pushes == [[b"a", b"a.done"]]
 
 
-def test_drain_percent_encodes_payload_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_drain_percent_encodes_payload_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
     dl = tmp_path / "dl"
     dl.mkdir()
     _mk(dl, "a b+c%.tar.gz")
     _mk(dl, "a b+c%.tar.gz.done")
-    q = PushQueue(tmp_path / "state")
+    q = queue_factory(tmp_path / "state")
     q.enqueue(["a b+c%.tar.gz", "a b+c%.tar.gz.done"], now=1.0)
     checks = _hub(monkeypatch, {})
     cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_counting_runner([]), mirror_url="http://hub.test")
     assert [u for u, _ in checks] == ["http://hub.test/a%20b%2Bc%25.tar.gz"]
 
 
-def test_drain_mixed_batch_pushes_only_missing_pairs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _pairs_queue(tmp_path, 3)
+def test_drain_mixed_batch_pushes_only_missing_pairs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _pairs_queue(tmp_path, 3, queue_factory)
     checks = _hub(
         monkeypatch,
         {
@@ -359,8 +417,10 @@ def test_drain_mixed_batch_pushes_only_missing_pairs(tmp_path: Path, monkeypatch
     assert q.pending() == []
 
 
-def test_drain_hub_hit_is_not_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    q, dl = _setup(tmp_path)
+def test_drain_hub_hit_is_not_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_factory: QueueFactory
+) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     _hub(monkeypatch, {"http://hub.test/a": 200, "http://hub.test/a.done": 200})
     cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_counting_runner([]), mirror_url="http://hub.test")
     assert q._conn.execute("SELECT count(*) FROM entries").fetchone() == (0,)
@@ -370,8 +430,8 @@ def _listed(list_file: str) -> list[str]:
     return Path(list_file).read_text().split("\0")[:-1]
 
 
-def test_one_bad_pair_in_64_is_found_by_bisection(tmp_path: Path) -> None:
-    q, dl = _pairs_queue(tmp_path, 64)
+def test_one_bad_pair_in_64_is_found_by_bisection(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _pairs_queue(tmp_path, 64, queue_factory)
     calls = 0
 
     def run(argv, **kw):
@@ -396,7 +456,7 @@ def test_lock_and_tmp_base_names_with_stamp_yield_nothing(tmp_path: Path) -> Non
     assert cp.scan_candidates(tmp_path) == []
 
 
-def test_control_character_names_are_rejected(tmp_path: Path) -> None:
+def test_control_character_names_are_rejected(tmp_path: Path, queue_factory: QueueFactory) -> None:
     _mk(tmp_path, "a\nb")
     _mk(tmp_path, "a\nb.done")
     assert cp.eligible_pairs(tmp_path, ["a\nb.done"]) == []
@@ -404,13 +464,13 @@ def test_control_character_names_are_rejected(tmp_path: Path) -> None:
     assert cp._valid_name("a\tb") is False
     assert cp._valid_name("a\x7fb") is False
     assert cp._valid_name("ab") is True
-    q = PushQueue(tmp_path / "state")
+    q = queue_factory(tmp_path / "state")
     with pytest.raises(ValueError, match="invalid cache entry name"):
         q.enqueue(["a\nb"], now=1.0)
 
 
-def test_list_files_are_nul_separated(tmp_path: Path) -> None:
-    q, dl = _setup(tmp_path)
+def test_list_files_are_nul_separated(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     seen: list[str] = []
 
     def run(argv, **kw):
@@ -423,8 +483,8 @@ def test_list_files_are_nul_separated(tmp_path: Path) -> None:
     assert seen == ["a\0a.done\0"]
 
 
-def test_reconcile_output_lines_failing_validation_are_skipped(tmp_path: Path) -> None:
-    q = PushQueue(tmp_path / "state")
+def test_reconcile_output_lines_failing_validation_are_skipped(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q = queue_factory(tmp_path / "state")
     dl = tmp_path / "dl"
     dl.mkdir()
 
@@ -435,8 +495,8 @@ def test_reconcile_output_lines_failing_validation_are_skipped(tmp_path: Path) -
     assert sorted(q.pending()) == ["ok.tar", "ok.tar.done"]
 
 
-def test_failed_batch_is_isolated_per_pair(tmp_path: Path) -> None:
-    q, dl = _pairs_queue(tmp_path, 3)
+def test_failed_batch_is_isolated_per_pair(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _pairs_queue(tmp_path, 3, queue_factory)
 
     def run(argv, **kw):
         lf = next(a for a in argv if a.startswith("--files-from=")).split("=", 1)[1]
@@ -449,8 +509,8 @@ def test_failed_batch_is_isolated_per_pair(tmp_path: Path) -> None:
     assert q._conn.execute("SELECT attempts FROM entries WHERE name='f1'").fetchone() == (1,)
 
 
-def test_poison_pair_does_not_block_later_entries(tmp_path: Path) -> None:
-    q, dl = _pairs_queue(tmp_path, 3)
+def test_poison_pair_does_not_block_later_entries(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _pairs_queue(tmp_path, 3, queue_factory)
     q.record_failure(["f0", "f0.done"], "poison")
     seen: list[list[str]] = []
 
@@ -463,8 +523,8 @@ def test_poison_pair_does_not_block_later_entries(tmp_path: Path) -> None:
     assert seen == [["f1", "f1.done"]]
 
 
-def test_unreachable_during_isolation_keeps_everything(tmp_path: Path) -> None:
-    q, dl = _pairs_queue(tmp_path, 2)
+def test_unreachable_during_isolation_keeps_everything(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _pairs_queue(tmp_path, 2, queue_factory)
     calls = []
 
     def run(argv, **kw):
@@ -478,8 +538,8 @@ def test_unreachable_during_isolation_keeps_everything(tmp_path: Path) -> None:
     assert attempts == (0,)
 
 
-def test_systemic_failure_is_bounded(tmp_path: Path) -> None:
-    q, dl = _pairs_queue(tmp_path, 128)  # 256 names
+def test_systemic_failure_is_bounded(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _pairs_queue(tmp_path, 128, queue_factory)  # 256 names
     calls = 0
 
     def run(argv, **kw):
@@ -493,10 +553,10 @@ def test_systemic_failure_is_bounded(tmp_path: Path) -> None:
     assert q._conn.execute("SELECT COUNT(*) FROM entries WHERE attempts = 1").fetchone() == (256,)
 
 
-def test_stop_event_ends_isolation_between_pushes(tmp_path: Path) -> None:
+def test_stop_event_ends_isolation_between_pushes(tmp_path: Path, queue_factory: QueueFactory) -> None:
     import threading
 
-    q, dl = _pairs_queue(tmp_path, 8)
+    q, dl = _pairs_queue(tmp_path, 8, queue_factory)
     stop = threading.Event()
     calls = 0
 
@@ -512,9 +572,9 @@ def test_stop_event_ends_isolation_between_pushes(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("name", ["#a", ";a", "#a.done"])
-def test_comment_prefixed_names_are_never_queued(tmp_path: Path, name: str) -> None:
+def test_comment_prefixed_names_are_never_queued(tmp_path: Path, name: str, queue_factory: QueueFactory) -> None:
     assert cp._valid_name(name) is False
-    q = PushQueue(tmp_path / "state")
+    q = queue_factory(tmp_path / "state")
     with pytest.raises(ValueError, match="invalid cache entry name"):
         q.enqueue([name], now=1.0)
     stem = name.removesuffix(".done")
@@ -523,9 +583,9 @@ def test_comment_prefixed_names_are_never_queued(tmp_path: Path, name: str) -> N
     assert cp.eligible_pairs(tmp_path, [stem + ".done"]) == []
 
 
-def test_non_utf8_name_does_not_raise(tmp_path: Path) -> None:
+def test_non_utf8_name_does_not_raise(tmp_path: Path, queue_factory: QueueFactory) -> None:
     bad = os.fsdecode(b"caf\xe9.tar")
-    q = PushQueue(tmp_path / "state")
+    q = queue_factory(tmp_path / "state")
     seen: list[bytes] = []
 
     def run(argv, **kw):
@@ -543,8 +603,8 @@ def test_non_utf8_name_does_not_raise(tmp_path: Path) -> None:
     assert seen[-1] == b"caf\xe9.tar\0"
 
 
-def test_two_poison_pairs_in_opposite_halves_leave_only_themselves(tmp_path: Path) -> None:
-    q, dl = _pairs_queue(tmp_path, 128)
+def test_two_poison_pairs_in_opposite_halves_leave_only_themselves(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _pairs_queue(tmp_path, 128, queue_factory)
     poison = {"f3", "f120"}
 
     def run(argv, **kw):
@@ -559,8 +619,8 @@ def test_two_poison_pairs_in_opposite_halves_leave_only_themselves(tmp_path: Pat
     assert sorted(r[0] for r in rows) == expected
 
 
-def test_always_failing_runner_is_bounded_by_the_call_budget(tmp_path: Path) -> None:
-    q, dl = _pairs_queue(tmp_path, 128)
+def test_always_failing_runner_is_bounded_by_the_call_budget(tmp_path: Path, queue_factory: QueueFactory) -> None:
+    q, dl = _pairs_queue(tmp_path, 128, queue_factory)
     calls = 0
 
     def run(argv, **kw):
@@ -575,10 +635,10 @@ def test_always_failing_runner_is_bounded_by_the_call_budget(tmp_path: Path) -> 
     assert q._conn.execute("SELECT COUNT(*) FROM entries WHERE attempts = 1").fetchone() == (256,)
 
 
-def test_reconcile_argv_and_roundtrip_of_names(tmp_path: Path) -> None:
+def test_reconcile_argv_and_roundtrip_of_names(tmp_path: Path, queue_factory: QueueFactory) -> None:
     argv = cp.build_reconcile_argv(tmp_path, "hub:/dl", Path("/k/id"), tmp_path / "l")
     assert "-8" in argv
-    q = PushQueue(tmp_path / "state")
+    q = queue_factory(tmp_path / "state")
     dl = tmp_path / "dl"
     dl.mkdir()
 
@@ -593,8 +653,10 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == cp.logger.name and r.levelname == "WARNING"]
 
 
-def test_failed_drain_logs_rsync_error(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    q, dl = _setup(tmp_path)
+def test_failed_drain_logs_rsync_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, queue_factory: QueueFactory
+) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     err = "Bad owner or permissions on /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf"
     with caplog.at_level("WARNING", logger=cp.logger.name):
         cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_runner(255, err))
@@ -605,15 +667,19 @@ def test_failed_drain_logs_rsync_error(tmp_path: Path, caplog: pytest.LogCapture
     assert err in warnings[0]
 
 
-def test_successful_drain_logs_nothing(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    q, dl = _setup(tmp_path)
+def test_successful_drain_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, queue_factory: QueueFactory
+) -> None:
+    q, dl = _setup(tmp_path, queue_factory)
     with caplog.at_level("WARNING", logger=cp.logger.name):
         cp.drain_once(q, dl, "hub:/d", Path("/k"), runner=_runner(0))
     assert _warnings(caplog) == []
 
 
-def test_failed_reconcile_logs_rsync_error(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    q = PushQueue(tmp_path / "state")
+def test_failed_reconcile_logs_rsync_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, queue_factory: QueueFactory
+) -> None:
+    q = queue_factory(tmp_path / "state")
     dl = tmp_path / "dl"
     dl.mkdir()
     with caplog.at_level("WARNING", logger=cp.logger.name):
@@ -626,8 +692,10 @@ def test_failed_reconcile_logs_rsync_error(tmp_path: Path, caplog: pytest.LogCap
     assert q.snapshot().last_reconcile is None
 
 
-def test_failed_reconcile_without_stderr_logs_the_exit_code(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    q = PushQueue(tmp_path / "state")
+def test_failed_reconcile_without_stderr_logs_the_exit_code(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, queue_factory: QueueFactory
+) -> None:
+    q = queue_factory(tmp_path / "state")
     dl = tmp_path / "dl"
     dl.mkdir()
     with caplog.at_level("WARNING", logger=cp.logger.name):
@@ -635,8 +703,10 @@ def test_failed_reconcile_without_stderr_logs_the_exit_code(tmp_path: Path, capl
     assert "rsync exit 255" in _warnings(caplog)[0]
 
 
-def test_isolated_pair_failure_names_the_pair(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    q, dl = _pairs_queue(tmp_path, 3)
+def test_isolated_pair_failure_names_the_pair(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, queue_factory: QueueFactory
+) -> None:
+    q, dl = _pairs_queue(tmp_path, 3, queue_factory)
 
     def run(argv, **kw):
         lf = next(a for a in argv if a.startswith("--files-from=")).split("=", 1)[1]
