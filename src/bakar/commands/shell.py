@@ -98,7 +98,8 @@ def run(
         bool,
         typer.Option(
             "--swtpm/--no-swtpm",
-            help="Run with software TPM via swtpm daemon (default: enabled).",
+            help="Run with a software TPM via the swtpm daemon. Applies to the machines that "
+            "support a software TPM (qemux86-64) and is ignored for others (default: enabled).",
         ),
     ] = True,
     workspace: WorkspaceOption = None,

@@ -358,3 +358,44 @@ def test_cli_run_runtime_error_records_step_fail(tmp_path: Path) -> None:
     fail = _last_step_fail(cfg.runs_dir)
     assert fail["step"] == "run_qemu"
     assert fail["error"] == "qemu exploded"
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [([], True), (["--swtpm"], True), (["--no-swtpm"], False)],
+)
+def test_cli_run_forwards_swtpm_and_kas_yaml(tmp_path: Path, flags: list[str], expected: bool) -> None:
+    from typer.testing import CliRunner
+
+    import bakar.commands._app as cli_module
+    from bakar.cli import app
+
+    cli_module._VENDORS = None
+    sources = tmp_path / "sources"
+    kas_yaml = _make_kas_yaml(sources)
+
+    with (
+        patch("bakar.commands._app.load_vendors", return_value=[]),
+        patch("bakar.steps.run_qemu.run_qemu", return_value=0) as mock_step,
+    ):
+        result = CliRunner().invoke(app, ["run", str(kas_yaml), *flags])
+
+    assert result.exit_code == 0, result.output
+    mock_step.assert_called_once()
+    assert mock_step.call_args.kwargs["swtpm"] is expected
+    assert mock_step.call_args.kwargs["kas_yaml"] == kas_yaml
+
+
+def test_cli_run_help_names_software_tpm_and_supported_machine() -> None:
+    import re
+
+    from typer.testing import CliRunner
+
+    from bakar.cli import app
+
+    result = CliRunner().invoke(app, ["run", "--help"])
+
+    text = re.sub(r"\s+", " ", result.output)
+    assert "software TPM" in text
+    assert "qemux86-64" in text
+    assert "ignored for others" in text
