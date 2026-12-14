@@ -8,6 +8,7 @@ the real ``~/.config/bakar/config.toml`` is never read.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -116,3 +117,21 @@ def test_extra_args_are_passed_through(runner: _CliRunner, nxp_workspace: Path) 
     assert result.exit_code == 0, result.output
     assert calls[0]["command"] == "true"
     assert calls[0]["args"] == ["--flag", "value"]
+
+
+def _run_end_exit_codes(workspace: Path) -> list[int]:
+    codes: list[int] = []
+    for events in workspace.rglob("events.jsonl"):
+        for line in events.read_text().splitlines():
+            rec = json.loads(line)
+            if rec.get("event") == "run_end":
+                codes.append(rec["exit_code"])
+    return codes
+
+
+def test_shell_command_records_its_exit_code_in_run_end(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """A failed ``-c`` command must not leave ``run_end exit_code=0`` for status and wait to trust."""
+    result, _ = _invoke(runner, nxp_workspace, 3, "-c", "false")
+
+    assert result.exit_code == 3, result.output
+    assert _run_end_exit_codes(nxp_workspace) == [3]

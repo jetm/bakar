@@ -79,6 +79,7 @@ def shell(
             command=command,
             take_lock_marker=command is not None,
         )
+        log.exit_status = rc
     raise typer.Exit(code=rc)
 
 
@@ -129,6 +130,7 @@ def run(
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         try:
             rc = step_run.run_qemu(cfg, log, swtpm=swtpm, kas_yaml=main_yaml)
+            log.exit_status = rc
         except FileNotFoundError as exc:
             console.print(f"[red]{exc}[/]")
             raise typer.Exit(code=2) from None
