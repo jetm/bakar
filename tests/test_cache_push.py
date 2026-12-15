@@ -32,7 +32,12 @@ def queue_factory() -> Iterator[QueueFactory]:
 
 @pytest.fixture(autouse=True)
 def _no_unclosed_databases() -> Iterator[None]:
-    """Fail the test that leaked an open queue database, not a later one."""
+    """Fail the test that leaked an open queue database, not a later one.
+
+    Garbage left by earlier tests in this worker (other files too) is collected
+    before the test starts, so only this test's own leaks reach the check below.
+    """
+    gc.collect()
     yield
     leaked: list[object] = []
     previous = sys.unraisablehook
