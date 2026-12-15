@@ -648,10 +648,11 @@ def _patch_blocked(name: str = "meta-x") -> RepoState:
     return RepoState(name, Path("/ws") / name, PIN, "frozen", head=PIN, clean=True, blocking=PATCHES_BLOCKING)
 
 
-def test_refusal_for_patches_only_has_fix_line_and_no_sync_repair() -> None:
+def test_refusal_for_patches_only_has_patches_advice_and_no_sync_repair() -> None:
     text = render_refusal([_patch_blocked()], repair="bakar sync m.yml")
     assert PATCHES_BLOCKING in text
-    assert "fix them by hand: meta-x" in text
+    # A hand edit of the clone cannot clear this blocker, so the by-hand line must not name it.
+    assert "fix them by hand" not in text
     assert "the patches of meta-x would never be applied" in text
     assert "move them into a recipe or bbappend in the layer" in text
     assert "BAKAR_REPO_POLICY=kas" in text
@@ -659,11 +660,11 @@ def test_refusal_for_patches_only_has_fix_line_and_no_sync_repair() -> None:
     assert "Move the clean clones to their pins" not in text
 
 
-def test_refusal_beside_a_syncable_blocker_names_only_the_patched_one_by_hand() -> None:
+def test_refusal_beside_a_syncable_blocker_gives_the_patched_one_only_the_patches_advice() -> None:
     syncable = _blocker("meta-a", head="f" * 40, clean=True)
     text = render_refusal([syncable, _patch_blocked()], repair="bakar sync m.yml")
     assert text.count("Move the clean clones to their pins with: bakar sync m.yml") == 1
-    assert "fix them by hand: meta-x" in text
+    assert "fix them by hand" not in text
     assert "patches of meta-x would never" in text
     assert "meta-a would never" not in text
 

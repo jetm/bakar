@@ -560,7 +560,7 @@ def render_refusal(
             )
         else:
             lines.append(f"Move the clean clones to their pins with: {printable(repair)}")
-    by_hand = [printable(st.name) for st in blockers if not sync_can_fix(st)]
+    by_hand = [printable(st.name) for st in blockers if not sync_can_fix(st) and not _blocked_by_patches(st)]
     if by_hand:
         lines.append(f"bakar sync leaves these alone, so fix them by hand: {', '.join(by_hand)}")
     patched = [printable(st.name) for st in blockers if _blocked_by_patches(st)]
