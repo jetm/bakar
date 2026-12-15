@@ -67,6 +67,13 @@ atexit.register(shutil.rmtree, _HOMES_ROOT, ignore_errors=True)
 os.environ.pop("COLUMNS", None)
 os.environ.pop("LINES", None)
 
+# Typer forces a terminal when GITHUB_ACTIONS, FORCE_COLOR or PY_COLORS is set, and NO_COLOR
+# only drops colours: bold and dim codes still split ``--container`` into ``-`` + ``-container``
+# in captured error output, so plain substring assertions pass locally and fail on the CI
+# runner. Typer reads this once, when it first loads its Rich helpers, so set it before any
+# command runs.
+os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
+
 # Environment variables ``_isolated_home`` removes before every test: ones a
 # developer's shell may export that point at real paths or change behavior.
 # ``BAKAR_``-prefixed names are scrubbed by prefix (see SCRUBBED_ENV_PREFIXES).
