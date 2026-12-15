@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
 import time
 from typing import TYPE_CHECKING
 
@@ -270,6 +271,29 @@ def test_invalid_pid_state_is_not_serving_and_stop_sends_no_signal(tmp_path, mon
     assert is_serving(feed) is False
     assert feed_status(feed, release="dev", channel="local", port=8080)["serving"] is False
     assert stop_serving(feed) is False
+
+
+def test_a_recycled_pid_naming_an_unrelated_process_is_not_signalled(tmp_path) -> None:
+    """A state file left by a crash can name a PID another process now holds.
+
+    The recorded PID is alive but is not an http.server for this root, so it must
+    read as not serving, stop must not signal it, and the stale file is cleared.
+    """
+    feed = _feed(tmp_path)
+    state = feed / ".bakar"
+    state.mkdir(parents=True)
+    statefile = state / "serve.json"
+    bystander = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    try:
+        statefile.write_text(json.dumps({"pid": bystander.pid, "port": 8080}))
+
+        assert is_serving(feed) is False
+        assert stop_serving(feed) is False
+        assert bystander.poll() is None, "stop signalled a process that is not the feed server"
+        assert not statefile.exists()
+    finally:
+        bystander.kill()
+        bystander.wait()
 
 
 # --- status ----------------------------------------------------------------

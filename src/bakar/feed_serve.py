@@ -141,14 +141,34 @@ def _alive(pid: int) -> bool:
     return proc_tree.pid_alive(pid)
 
 
+def _is_feed_server(pid: int, feed_root: Path) -> bool:
+    """True when ``pid`` is alive and is the static server recorded for ``feed_root``.
+
+    A state file outlives a reboot or a crash, and a recycled PID then names an
+    unrelated process of the same user that ``stop`` would SIGTERM. Where
+    ``/proc`` exists the command line must be an ``http.server`` serving this
+    root; where it does not, liveness is all that can be checked.
+    """
+    if not _alive(pid):
+        return False
+    if not os.path.isdir("/proc"):
+        return True
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            argv = handle.read().split(b"\0")
+    except OSError:
+        return False
+    return b"http.server" in argv and str(feed_root).encode() in argv
+
+
 def is_serving(feed_root: Path) -> bool:
-    """True only when the recorded PID names a live process.
+    """True only when the recorded PID names a live feed server for this root.
 
     A stale or unparseable state file reads as not running, deliberately - see
     the module docstring on why trusting the file is unrecoverable.
     """
     pid = _pid_of(feed_root)
-    return pid is not None and _alive(pid)
+    return pid is not None and _is_feed_server(pid, feed_root)
 
 
 def port_available(bind: str, port: int) -> bool:
@@ -222,7 +242,7 @@ def stop_serving(feed_root: Path) -> bool:
     start. Idempotent, so a caller need not check first.
     """
     pid = _pid_of(feed_root)
-    running = pid is not None and _alive(pid)
+    running = pid is not None and _is_feed_server(pid, feed_root)
     if running and pid is not None:
         with suppress(OSError):
             os.kill(pid, signal.SIGTERM)
