@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 ### Removed
 
 - **BREAKING** Removed kas-container support; bakar runs kas on the host only. This drops the `--container` and `--host` global options, the `BAKAR_CONTAINER` and `BAKAR_HOST_MODE` environment variables, the config keys `build.container`, `build.host_mode`, `build.kas_container_image` and `host.nofile_soft`, the preset keys `container_image` and `tuning_overlay`, and the docker doctor checks and setup steps. `bakar stop` and `bakar ps` lose their container rows: a launch record naming `container`, or a legacy pidfile, now reads as an unknown launch mode, and `bakar stop` asks you to stop it by hand. Stop any running kas-container build before upgrading: bakar can no longer see or stop one, so a second build in the same tree can take over its lock
 - **BREAKING** Moved the user config to version 4. The removed keys are dropped once on first load, workspace `.bakar.toml` leftovers warn as unknown keys, and leftover `container_image` or `tuning_overlay` keys in presets and `container_image` or `kas_container_image` keys in vendor entries are ignored with a warning (vendor `tuning_overlay` is unchanged)
 - Removed the `host_mode` key from `step_start` journal events, and stopped passing `BAKAR_SCCACHE_CONF` and `BAKAR_SCCACHE_DIR` into builds
+- Removed the container name from the build daemon report in `bakar cluster-info` and its cache JSON, and the `kas_container_image` row from `bakar show`
 
 ### Fixed
 
@@ -38,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added tests that guard help screens against swallowed brackets and RST markup, scan the code for unescaped console output, cover option forwarding for `--on`, `gen-kas`, `setup`, `init`, `doctor --post-build`, `sstate-seed --source` and the feed verbs, and remove timing flakes from the lock, mount, probe and cache push tests
 - Declared `click>=8.2.1,<8.5`, because click 8.5 with the pinned typer 0.25 drops every argument description from `--help`
 - Raised the PyYAML floor to 6.0.4: a deeply nested merge-key document that takes about 1.1 s to load on 6.0.3 loads in about 1 ms on 6.0.4
+- A missing `kas` binary now reports that plain kas must be installed and on `PATH`, and the top-level help lists the supported workspace types
+- `bakar init` now always offers the buildtools hint and the post-sync buildtools install, whatever the workspace
 
 ## [0.45.0] - 2026-12-11
 
@@ -1284,7 +1289,8 @@ repos in the `bbsetup` kas translation now emit only the SHA, omitting the branc
 - `bakar triage` post-mortem with keyed failure-pattern suggestions.
 - Vendor config layer at `~/.config/bakar/vendors.toml` for custom board families.
 
-[Unreleased]: https://github.com/jetm/bakar/compare/v0.45.0...HEAD
+[Unreleased]: https://github.com/jetm/bakar/compare/v0.46.0...HEAD
+[0.46.0]: https://github.com/jetm/bakar/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/jetm/bakar/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/jetm/bakar/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/jetm/bakar/compare/v0.42.0...v0.43.0
