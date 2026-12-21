@@ -122,8 +122,8 @@ from `/proc/mounts`:
   threshold measures **last read**: a file created 60 days ago but reused in a
   build yesterday is kept.
 - **relatime** (the default on most Linux systems) and **noatime** mounts do not
-  give a dependable last-read time, so `clean-cache` falls back to **mtime
-  (creation date)** with a warning. `relatime` updates atime at most once per
+  give a dependable last-read time, so `clean-cache` falls back to **mtime**
+  with a warning. `relatime` updates atime at most once per
   24h and any full-tree read - a backup, `du`, or a file indexer - resets every
   file's atime at once, which silently defeats last-read eviction; `noatime`
   never updates atime at all.
@@ -131,14 +131,22 @@ from `/proc/mounts`:
 ```text
 Warning: this filesystem is mounted relatime or noatime, so access times are not
 a reliable last-read signal (a backup or indexer pass resets them). Falling back
-to mtime (creation date).
-Files created more than N days ago will be removed even if reused recently.
+to mtime.
+bitbake from OE-core 5.0 (scarthgap) on refreshes a file's mtime whenever it reuses it, so
+there mtime is the last use. On older releases mtime is the creation date, and a file past
+the threshold is removed even if reused recently.
 ```
 
-sstate archives are written once and never rewritten, so mtime is the creation
-date and a stable age signal regardless of scans or backups. To get true
-last-read semantics instead, mount the partition holding SSTATE_DIR with
-`strictatime`. (ccache eviction is mtime-based and unaffected.)
+What mtime means depends on the OE-core release that wrote the cache. Since
+OE-core commit a27fc0bd57 ("sstate: Ensure sstate searches update file mtime",
+2023-11-06), bitbake touches a reused archive and its `.sig` and `.siginfo`
+files when it finds them in the local cache (`sstate.bbclass`, in scarthgap,
+walnascar, whinlatter and wrynose; kirkstone lacks it). On those releases mtime
+is a last-use signal that a backup or indexer pass does not reset, so the
+fallback evicts what no build has used lately. On kirkstone-era caches mtime is
+the creation date. To get true last-read semantics on any release, mount the
+partition holding SSTATE_DIR with `strictatime`. (ccache eviction is mtime-based
+and unaffected.)
 
 ## Examples
 

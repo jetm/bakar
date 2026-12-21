@@ -803,10 +803,12 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
                 console.print(
                     "[yellow]Warning:[/] this filesystem is mounted relatime or noatime, "
                     "so access times are not a reliable last-read signal (a backup or indexer "
-                    "pass resets them). Falling back to [bold]mtime (creation date)[/].\n"
-                    "Files created more than N days ago will be removed even if reused recently."
+                    "pass resets them). Falling back to [bold]mtime[/].\n"
+                    "bitbake from OE-core 5.0 (scarthgap) on refreshes a file's mtime whenever it reuses it, so "
+                    "there mtime is the last use. On older releases mtime is the creation date, and a file past "
+                    "the threshold is removed even if reused recently."
                 )
-                time_label = "mtime (creation date)"
+                time_label = "mtime (last use on OE-core 5.0+, creation date before)"
             console.print(f"Time basis : {time_label}")
             console.print(f"Threshold  : {ctx.older_than} days")
             stat_attr = "st_atime" if use_atime else "st_mtime"
