@@ -344,6 +344,39 @@ def test_sync_dry_run_preview_goes_to_stderr_not_stdout(
     )
 
 
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://user:pw@git.example/m.git", "https://***@git.example/m.git"),
+        ("https://git.example/m.git", "https://git.example/m.git"),
+    ],
+)
+def test_sync_dry_run_masks_repo_url_credentials(
+    runner: CliRunner,
+    fake_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    shown: str,
+) -> None:
+    """The preview prints the ``repo init`` URL without its user name and password."""
+    from dataclasses import replace
+
+    monkeypatch.chdir(fake_workspace)
+    monkeypatch.setenv("BAKAR_REPO_URL", url)
+    # A manifest mismatch forces a re-init, so the preview contains ``repo init``.
+    stale = replace(_state_needing_sync("nxp"), repo_manifest_include="old.xml")
+    monkeypatch.setattr("bakar.commands.sync.detect", lambda cfg: stale)
+
+    result = runner.invoke(
+        app,
+        ["sync", "--manifest", "imx-6.6.52-2.2.2.xml", "--dry-run"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert f"repo init -u {shown} -b " in result.stderr
+    assert "user:pw" not in result.output
+
+
 def test_sync_ctx_carries_every_flag_unchanged(
     runner: CliRunner,
     tmp_path: Path,

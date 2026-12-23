@@ -27,6 +27,7 @@ from bakar.commands._helpers import (
 )
 from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
 from bakar.config import BSPSpec, ResolveRequest
+from bakar.fmt import mask_url_userinfo
 from bakar.observability import RunLogger
 from bakar.workspace import detect
 
@@ -65,7 +66,7 @@ def _print_dry_run(cfg, family) -> None:
     # from resolved paths, and Rich would parse a literal `[` as markup and
     # hard-wrap it at console width - matching kas_build.py's own dry-run
     # preview and _build_flavors.py.
-    print(f"command: {command}", file=sys.stderr)
+    print(f"command: {mask_url_userinfo(command)}", file=sys.stderr)
 
 
 def _run_sync_body(
