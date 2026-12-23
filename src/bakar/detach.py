@@ -51,6 +51,7 @@ __all__ = [
 
 _LAUNCH_TIMEOUT_SECS = 30
 _LINGER_TIMEOUT_SECS = 5
+_PROBE_TIMEOUT_SECS = 10
 _POLL_INTERVAL_SECS = 0.2
 
 _FORWARDED_PREFIXES = ("BAKAR_", *BUILD_ENV_PREFIXES)
@@ -111,6 +112,9 @@ def build_unit_argv(unit: str, request: LaunchRequest, paths: UnitPaths) -> list
     so the sentinel's presence means the log is complete. Every interpolated
     value is shlex-quoted: the log path sits under ``$XDG_RUNTIME_DIR`` and the
     argv is user input. The payload is then ``$``-escaped for systemd itself.
+
+    Forwarded variables are named without their values, so the caller must run
+    the argv in an environment that holds :func:`forwarded_env` of ``request``.
     """
     # -P keeps the unit's working directory off sys.path, so a stray yaml.py or
     # typer.py in the user's cwd cannot shadow the real modules under ``-m``.
@@ -118,8 +122,8 @@ def build_unit_argv(unit: str, request: LaunchRequest, paths: UnitPaths) -> list
     log = shlex.quote(str(paths.log))
     sentinel = shlex.quote(str(paths.sentinel))
     wrapped = f"{front_end} >{log} 2>&1; rc=$?; printf '%s\\n' \"$rc\" >{sentinel}; exit $rc"
-    env = forwarded_env(request.environ)
-    setenv = [f"--setenv={name}={env[name]}" for name in sorted(env)]
+    # By name only: other users can read a process's command line.
+    setenv = [f"--setenv={name}" for name in sorted(forwarded_env(request.environ))]
     setenv.append(f"--setenv={REGISTRATION_ENV}={unit}")
     return [
         "systemd-run",
@@ -140,6 +144,21 @@ def build_unit_argv(unit: str, request: LaunchRequest, paths: UnitPaths) -> list
     ]
 
 
+def _setenv_by_name_works() -> bool:
+    """Return True when ``systemd-run`` takes a variable by name from its own environment."""
+    try:
+        result = subprocess.run(
+            # A service, like the launch: old systemd does not check the form in scope mode.
+            ["systemd-run", "--user", "--collect", "--quiet", "--setenv=PATH", "--", "true"],
+            capture_output=True,
+            timeout=_PROBE_TIMEOUT_SECS,
+            check=False,
+        )
+    except OSError, subprocess.SubprocessError:
+        return False
+    return result.returncode == 0
+
+
 def check_available() -> None:
     """Raise :class:`DetachUnavailable` unless a user unit can be created."""
     if shutil.which("systemd-run") is None:
@@ -150,6 +169,8 @@ def check_available() -> None:
         raise DetachUnavailable(f"XDG_RUNTIME_DIR unset or unusable ({exc})") from exc
     if not build_scope.systemd_run_available():
         raise DetachUnavailable("user manager unreachable (systemd-run --user failed)")
+    if not _setenv_by_name_works():
+        raise DetachUnavailable("systemd-run --user --setenv=NAME failed (a variable cannot be passed by name)")
 
 
 def linger_enabled() -> bool | None:
@@ -198,8 +219,10 @@ def launch(
     unit = detach_records.new_unit_name()
     paths = detach_records.unit_paths(unit)
     argv = build_unit_argv(unit, request, paths)
+    # The argv only names the forwarded variables; systemd-run reads their values here.
+    env = {**os.environ, **forwarded_env(request.environ)}
     try:
-        result = runner(argv, capture_output=True, text=True, timeout=_LAUNCH_TIMEOUT_SECS, check=False)
+        result = runner(argv, capture_output=True, text=True, timeout=_LAUNCH_TIMEOUT_SECS, check=False, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         raise DetachUnavailable(f"systemd-run failed to start the unit: {exc}") from exc
     if result.returncode != 0:

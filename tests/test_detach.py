@@ -20,6 +20,7 @@ def runtime(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(rt))
     monkeypatch.setattr(detach.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(build_scope, "systemd_run_available", lambda: True)
+    monkeypatch.setattr(detach, "_setenv_by_name_works", lambda: True)
     return rt
 
 
@@ -69,6 +70,68 @@ def test_refuses_without_runtime_dir(runtime, monkeypatch, tmp_path):
     monkeypatch.delenv("XDG_RUNTIME_DIR")
     with pytest.raises(detach.DetachUnavailable, match="XDG_RUNTIME_DIR unset"):
         detach.launch(_request(tmp_path), runner=_ok_runner([]))
+
+
+def test_refuses_when_setenv_by_name_is_unsupported(runtime, monkeypatch, tmp_path):
+    monkeypatch.setattr(detach, "_setenv_by_name_works", lambda: False)
+    calls: list = []
+    with pytest.raises(detach.DetachUnavailable, match="--setenv=NAME"):
+        detach.launch(_request(tmp_path), runner=_ok_runner(calls), bound=0.0)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        (SimpleNamespace(returncode=0), True),
+        (SimpleNamespace(returncode=1), False),
+        (OSError("gone"), False),
+        (subprocess.TimeoutExpired(["systemd-run"], 10), False),
+    ],
+)
+def test_setenv_by_name_probe(monkeypatch, outcome, expected):
+    calls: list = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(detach.subprocess, "run", run)
+    assert detach._setenv_by_name_works() is expected
+    assert calls == [["systemd-run", "--user", "--collect", "--quiet", "--setenv=PATH", "--", "true"]]
+
+
+def test_launch_passes_forwarded_values_by_name(runtime, tmp_path, monkeypatch):
+    monkeypatch.setenv("CALLER_ONLY", "kept")
+    monkeypatch.setenv("BAKAR_X", "stale")
+    monkeypatch.setenv("KAS_UNREQUESTED", "1")
+    environ = {
+        "BAKAR_X": "s3cret-one",
+        "BB_HASHSERVE_PASSWORD": "s3cret-two",
+        "SSTATE_DIR": "",
+        "BAKAR_DETACH_UNIT": "outer-unit",
+        "EDITOR": "not-forwarded",
+    }
+    calls: list = []
+    clock = FakeClock()
+    detach.launch(
+        _request(tmp_path, environ=environ), runner=_ok_runner(calls), clock=clock, sleep=clock.sleep, bound=0.0
+    )
+    argv, kwargs = calls[0]
+    assert not any("s3cret" in a for a in argv)
+    unit = next(a for a in argv if a.startswith("--unit=")).split("=", 1)[1]
+    assert [a for a in argv if a.startswith("--setenv=")] == [
+        "--setenv=BAKAR_X",
+        "--setenv=BB_HASHSERVE_PASSWORD",
+        "--setenv=SSTATE_DIR",
+        f"--setenv=BAKAR_DETACH_UNIT={unit}",
+    ]
+    env = kwargs["env"]
+    assert (env["BAKAR_X"], env["BB_HASHSERVE_PASSWORD"], env["SSTATE_DIR"]) == ("s3cret-one", "s3cret-two", "")
+    assert env["CALLER_ONLY"] == "kept"
+    assert env.get("EDITOR") != "not-forwarded"
 
 
 def test_strip_detach_drops_every_occurrence():
@@ -131,7 +194,7 @@ def test_build_unit_argv_uses_cwd_and_quotes_log(tmp_path):
         "--property=Type=exec",
         f"--working-directory={tmp_path / 'cwd'}",
     ]
-    assert "--setenv=SSH_AUTH_SOCK=/s" in argv
+    assert "--setenv=SSH_AUTH_SOCK" in argv
     assert f"--setenv=BAKAR_DETACH_UNIT={unit}" in argv
     assert not any("DISPLAY" in a for a in argv)
     assert argv[-3:-1] == ["bash", "-c"]
