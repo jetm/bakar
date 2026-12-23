@@ -142,20 +142,44 @@ def is_directory_name(value: str) -> bool:
     return value not in {"", ".", ".."} and not any(c in value for c in "/\\\0")
 
 
+def _is_complete_extension_mirror(channel_dir: Path, marker: Path) -> bool:
+    """Whether ``marker`` belongs to a fully downloaded mirror of ``target/<machine>-ext``.
+
+    A sync only reads such a repository. The mirror writes the marker before
+    ``repomd.xml``, so a marker without an index is a killed run.
+    """
+    repo = marker.parent
+    if repo.parent != channel_dir / _TARGET_DIR or not repo.name.endswith(_EXT_SUFFIX):
+        return False
+    if marker.is_symlink() or not marker.is_file() or not (repo / "repodata" / "repomd.xml").is_file():
+        return False
+    try:
+        body = json.loads(marker.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return False
+    return isinstance(body, dict) and body.get("mode") == "full"
+
+
 def _refuse_mirrored_channel(channel_dir: Path) -> None:
     """Refuse to publish a local build into a repository ``feed mirror`` wrote.
 
     A mirror holds another publisher's metadata, possibly repodata only with no
     packages. Rendering a local build over it would interleave two publishers
     under one head. Any marker under the channel counts, declared repo or not,
-    so the check runs before staging touches the disk.
+    except that of a complete extension mirror, which a sync never writes to.
+    The check runs before staging touches the disk.
     """
     if not channel_dir.is_dir():
         return
-    marked = sorted(p.parent for p in channel_dir.rglob(MIRROR_MARKER))
-    if marked:
+    marked = sorted(channel_dir.rglob(MIRROR_MARKER), key=lambda p: p.parent)
+    refused = [p.parent for p in marked if not _is_complete_extension_mirror(channel_dir, p)]
+    if marked and not refused:
+        # A repository that is a link into a mirror would be published through the link.
+        links = [p.resolve() for p in channel_dir.rglob("*") if p.is_symlink() and p.is_dir()]
+        refused = [p.parent for p in marked if any(link.is_relative_to(p.parent.resolve()) for link in links)]
+    if refused:
         raise MirrorMarkerError(
-            f"refusing to sync into {channel_dir}: {marked[0]} carries {MIRROR_MARKER}, "
+            f"refusing to sync into {channel_dir}: {refused[0]} carries {MIRROR_MARKER}, "
             "so it was created by `bakar feed mirror`; choose another feed root "
             "(-w or build.feed_dir) or remove the mirrored repository"
         )
