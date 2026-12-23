@@ -24,47 +24,45 @@ EXIT_REFUSED = 2
 # status stays visible: that helper folds an unreachable host and a missing
 # bakar into one message.
 _PROBE_SCRIPT = "command -v bakar >/dev/null 2>&1 || exit 127\nbakar --version 2>&1\n"
+_HOST_REMEDY = "remove what keeps a copy of this bakar from running there, or update the host's own bakar"
 
 
-def _report_transport(host: str, proc: subprocess.CompletedProcess[str]) -> None:
-    if proc.stderr:
-        print(proc.stderr, end="", file=sys.stderr)
-    print(f"ssh to {host} failed (ssh exit status {proc.returncode})", file=sys.stderr)
+def _report_transport(host: str, stderr: str) -> None:
+    if stderr:
+        print(stderr.rstrip("\n"), file=sys.stderr)
+    print(f"ssh to {host} failed (ssh exit status {SSH_TRANSPORT_FAILURE})", file=sys.stderr)
 
 
 def _preflight(host: str, *, transport_exit: int) -> HostBakar | int:
-    """The bakar that answers on ``host``, else the exit status to return.
+    """The bakar to run on ``host``, else the exit status to return.
 
-    An unreachable host (ssh exit 255) is a transport failure and returns
-    ``transport_exit``; a bakar that is missing or differs from the local one is
-    a refusal (exit 2) because the caller must install bakar there.
+    That is a copy of this bakar, installed first when it is missing, or the
+    host's own bakar when no copy is possible. An unreachable host is a transport
+    failure and returns ``transport_exit``; a host bakar that cannot stand in for
+    the copy is a refusal (exit 2).
     """
-    from bakar.steps import dispatch_ssh
-    from bakar.steps import remote_dispatch as rd
-    from bakar.steps.host_copy_script import HOST_OWN
+    from bakar.steps import host_copy
 
     try:
         require_ssh_host(host)
     except ValueError as exc:
         print(f"bakar: {exc}", file=sys.stderr)
         return EXIT_REFUSED
-    proc = dispatch_ssh._ssh_bash_capture(host, _PROBE_SCRIPT)
-    if proc.returncode == SSH_TRANSPORT_FAILURE:
-        _report_transport(host, proc)
+    found = host_copy.probe(host)
+    if found.state == "unreachable":
+        _report_transport(host, found.reason)
         return transport_exit
-    if proc.returncode != 0:
-        reason = (
-            "bakar is not installed on the remote non-login PATH"
-            if proc.returncode == 127
-            else f"the remote probe failed (ssh exit status {proc.returncode})"
-        )
-        print(f"remote preflight failed for {host}: {reason}; install a matching bakar there", file=sys.stderr)
-        if proc.stderr:
-            print(proc.stderr.strip(), file=sys.stderr)
-        return EXIT_REFUSED
-    version = proc.stdout.strip() or proc.stderr.strip() or None
-    refused = _check_remote_version(host, version, local=rd._local_bakar_version())
-    return HOST_OWN if refused is None else refused
+    refused = EXIT_REFUSED
+
+    def own_ok(reason: str) -> bool:
+        nonlocal refused
+        status = _check_own_bakar(host, reason, transport_exit=transport_exit)
+        if status is not None:
+            refused = status
+        return status is None
+
+    host_bakar = host_copy.settle(found, own_ok)
+    return refused if host_bakar is None else host_bakar
 
 
 def _version_base(version: str) -> str:
@@ -72,26 +70,47 @@ def _version_base(version: str) -> str:
     return version.split(" (", 1)[0].strip()
 
 
-def _check_remote_version(host: str, remote: str | None, *, local: str | None) -> int | None:
-    """None when the remote bakar can answer a read-only query, else the exit status.
+def _check_own_bakar(host: str, reason: str, *, transport_exit: int) -> int | None:
+    """None when the host's own bakar can answer a read-only query, else the exit status.
 
     These commands only read run records, so a content-hash difference between
     two builds of the same version warns and continues. A different version
-    refuses: the record layout may differ.
+    refuses: the record layout may differ. ``reason`` says why no copy could be
+    used; it follows a refusal or a warning.
     """
-    if not local or not remote or remote == local:
+    from bakar.steps import dispatch_ssh
+    from bakar.steps import remote_dispatch as rd
+
+    def report(message: str) -> None:
+        print(message, file=sys.stderr)
+        print(f"bakar could not use a copy of itself on {host}: {reason}", file=sys.stderr)
+
+    proc = dispatch_ssh._ssh_bash_capture(host, _PROBE_SCRIPT)
+    if proc.returncode == SSH_TRANSPORT_FAILURE:
+        _report_transport(host, proc.stderr)
+        return transport_exit
+    if proc.returncode != 0:
+        problem = (
+            "bakar is not installed on the remote non-login PATH"
+            if proc.returncode == 127
+            else f"the remote probe failed (ssh exit status {proc.returncode})"
+        )
+        message = f"remote preflight failed for {host}: {problem}; {_HOST_REMEDY}"
+        report(f"{message}\n{proc.stderr.strip()}".rstrip())
+        return EXIT_REFUSED
+    local = rd._local_bakar_version()
+    remote = proc.stdout.strip() or proc.stderr.strip()
+    if not remote or remote == local:
         return None
     if _version_base(remote) == _version_base(local):
-        print(
+        report(
             f"bakar: {host} runs {remote!r} but this bakar is {local!r}: same version, different build; "
-            "continuing because this query only reads run records",
-            file=sys.stderr,
+            "continuing because this query only reads run records"
         )
         return None
-    print(
+    report(
         f"remote preflight failed for {host}: bakar version mismatch (local {local!r}, remote {remote!r}); "
-        "install a matching bakar there",
-        file=sys.stderr,
+        f"{_HOST_REMEDY}"
     )
     return EXIT_REFUSED
 
@@ -157,7 +176,8 @@ def run_on_host(
     every word shlex-quoted, and ``--`` precedes ``handle`` so a handle starting
     with ``-`` cannot become a flag. ``workspace`` is refused here because it
     names a local path. A failed transport (ssh exit 255, which includes a
-    timed-out capture) returns ``transport_exit`` and names the ssh status.
+    timed-out capture) returns ``transport_exit`` and names the ssh status; so
+    does a copy of bakar that went away before the command started.
     Only the status-record commands (status, wait) have a ``host`` field to
     fill from ``--on``.
 
@@ -171,7 +191,7 @@ def run_on_host(
     ``on_record`` receives the parsed record last, after the remote's stdout and
     stderr were mirrored, when the remote printed one; it never changes the result.
     """
-    from bakar.steps import dispatch_ssh
+    from bakar.steps import dispatch_ssh, host_copy
 
     if workspace is not None:
         print(f"bakar {command}: -w/--workspace cannot be combined with --on", file=sys.stderr)
@@ -187,7 +207,11 @@ def run_on_host(
         print(f"bakar {command}: {host} did not finish within {proc.timeout:g}s", file=sys.stderr)
         return transport_exit
     if proc.returncode == SSH_TRANSPORT_FAILURE:
-        _report_transport(host, proc)
+        _report_transport(host, proc.stderr)
+        return transport_exit
+    stopped = host_copy.stopped_before_start(proc, host_bakar)
+    if stopped is not None:
+        print(stopped, file=sys.stderr)
         return transport_exit
     record: dict[str, Any] | None = None
     if status_record and proc.returncode != EXIT_REFUSED:
@@ -217,10 +241,12 @@ def stream_on_host(host: str, command: str, options: list[str], *, transport_exi
     The streaming twin of :func:`run_on_host`, for a command that runs until
     interrupted (``bakar log``). The same preflight runs first, the command goes
     over stdin to ``bash -s`` with every word shlex-quoted, and a failed
-    transport (ssh exit 255) returns ``transport_exit``. A ``KeyboardInterrupt``
-    propagates to the caller after the ssh child is stopped.
+    transport (ssh exit 255) or a copy of bakar that went away returns
+    ``transport_exit``. A ``KeyboardInterrupt`` propagates to the caller after
+    the ssh child is stopped.
     """
     from bakar.steps import dispatch_ssh
+    from bakar.steps.host_copy_script import EXIT_COPY_GONE, EXIT_NO_COPY_LOCK
 
     host_bakar = _preflight(host, transport_exit=transport_exit)
     if isinstance(host_bakar, int):
@@ -228,5 +254,8 @@ def stream_on_host(host: str, command: str, options: list[str], *, transport_exi
     code = dispatch_ssh.stream_bash_script(host, host_bakar.script(shlex.join(["bakar", command, *options])))
     if code == SSH_TRANSPORT_FAILURE:
         print(f"bakar {command}: ssh to {host} failed (exit {SSH_TRANSPORT_FAILURE})", file=sys.stderr)
+        return transport_exit
+    if host_bakar.copy_dir is not None and code in (EXIT_COPY_GONE, EXIT_NO_COPY_LOCK):
+        # The host already said why: its stderr is inherited.
         return transport_exit
     return code
