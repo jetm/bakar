@@ -211,7 +211,8 @@ for both failures. A host starting with `-` and `-w` with `--on` exit 2 for both
 commands. The handle is sent after `--`, so a handle beginning with `-` is never
 read as a flag. With `--json`, a remote object whose `host` is null gets `HOST`
 filled in and is re-emitted as one JSON line; output that is not one JSON object
-is mirrored unchanged. The remote call is bounded to 30 seconds;
+is mirrored unchanged. The remote call is bounded to 30 seconds, or 90 when a copy of bakar answers,
+which may first wait 60 seconds for its lock;
 a first-use install of the [copy](dispatch.md) happens before it and can add up
 to 600 seconds.
 

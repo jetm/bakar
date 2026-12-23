@@ -72,7 +72,8 @@ stays empty.
 ## Remote runs
 
 `--on HOST` runs `bakar wait` on `HOST` over ssh and mirrors its stdout and
-exit status. The ssh call is bounded to the timeout plus 60 seconds; without
+exit status. The ssh call is bounded to the timeout plus 60 seconds, plus 60
+more when a copy of bakar answers and may wait for its lock; without
 `--timeout` it is unbounded. A first-use install of the [copy](dispatch.md)
 happens before that bound starts and can add up to 600 seconds.
 An unreachable host or failed transport exits 3

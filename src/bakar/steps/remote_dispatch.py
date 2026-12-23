@@ -523,6 +523,8 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
 
     Each step gates the next: (1) guard the rsync destination; (2) look for a
     copy of the local bakar on the host (:func:`host_copy.probe`) and, when none
+    is possible, check the host's own bakar (:func:`own_bakar_ok`, whose version
+    check ``flags.assume_yes`` overrides); (3) print the dispatch plan, without a
     prompt; (4) install a missing copy, with the same check of the host's own
     bakar when that fails, and ask a copy for a setting, so that one that cannot
     start refuses before the mirror; (5) run the additive ``rsync -a`` for
