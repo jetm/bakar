@@ -9,8 +9,14 @@ verify command.
 
 from __future__ import annotations
 
+import contextlib
+import os
 import re
+import shutil
+import subprocess
+import sys
 import textwrap
+import types
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -925,6 +931,148 @@ def test_sccache_guard_probes_dispatch_authentication() -> None:
     assert "--zero-stats" in guard
     assert "dist_compiles" in guard
     assert "FELL BACK" in guard
+
+
+class _GuardFatalError(Exception):
+    """Stands in for bb.fatal, which never returns."""
+
+
+class _BuildStarted:
+    pass
+
+
+def _run_sccache_guard(
+    monkeypatch: pytest.MonkeyPatch,
+    variables: dict[str, str],
+    *,
+    status: subprocess.CompletedProcess[str] | Exception,
+    probe: subprocess.CompletedProcess[str] | Exception | None = None,
+) -> str:
+    """Run the packaged guard body with a fake bb and sccache; return every message it emits."""
+    text = _sccache_bbclass_text()
+    body = text.split("python sccache_dist_guard () {\n")[1].split("\n}\n")[0]
+    helpers = re.findall(r"^def .*\n(?:(?:[ \t].*)?\n)+", text, flags=re.MULTILINE)
+    source = "\n".join(helpers) + "\ndef guard(d, e):\n" + body + "\n"
+
+    messages: list[str] = []
+
+    def fatal(message: str) -> None:
+        messages.append(message)
+        raise _GuardFatalError
+
+    bb = types.ModuleType("bb")
+    event = types.ModuleType("bb.event")
+    monkeypatch.setattr(event, "BuildStarted", _BuildStarted, raising=False)
+    for name, value in (("event", event), ("fatal", fatal), ("warn", messages.append), ("plain", messages.append)):
+        monkeypatch.setattr(bb, name, value, raising=False)
+    monkeypatch.setitem(sys.modules, "bb", bb)
+    monkeypatch.setitem(sys.modules, "bb.event", event)
+
+    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        result: subprocess.CompletedProcess[str] | Exception | None
+        if "--dist-status" in cmd:
+            result = status
+        elif "-c" in cmd:
+            result = probe
+        else:
+            result = subprocess.CompletedProcess(cmd, 0, stdout='{"stats": {}}', stderr="")
+        if isinstance(result, Exception):
+            raise result
+        assert result is not None, f"unexpected command: {cmd}"
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    namespace: dict[str, Any] = {"bb": bb, "os": os}
+    exec(compile(source, "sccache.bbclass", "exec"), namespace)
+    with contextlib.suppress(_GuardFatalError):
+        namespace["guard"](types.SimpleNamespace(getVar=variables.get), _BuildStarted())
+    return "\n".join(messages)
+
+
+def _completed(*, rc: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess([], rc, stdout=stdout, stderr=stderr)
+
+
+_REACHABLE = _completed(stdout='{"SchedulerStatus": ["http://host", {"num_servers": 1}]}')
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("scheme", ["http://", ""])
+@pytest.mark.parametrize("credential", ["user:s3cret", "user:s3c@ret", "user:s3c ret", "s3cret-token"])
+def test_sccache_guard_unreachable_error_masks_configured_url(
+    monkeypatch: pytest.MonkeyPatch, scheme: str, credential: str
+) -> None:
+    """The unreachable error masks the configured credential in the URL and in the status text."""
+    url = f"{scheme}{credential}@sched.example:10600"
+    status = _completed(rc=1, stderr=f"cannot reach {url}\nlookup of {credential}@sched.example:10600 failed")
+
+    out = _run_sccache_guard(monkeypatch, {"SCCACHE_DIST_SCHEDULER_URL": url}, status=status)
+
+    assert credential not in out
+    assert "ret" not in out
+    assert "s3c" not in out
+    assert f"SCCACHE_DIST_SCHEDULER_URL={scheme}***@sched.example:10600" in out
+    assert f"cannot reach {scheme}***@sched.example:10600" in out
+    assert "lookup of ***@sched.example:10600 failed" in out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("scheme", ["http://", ""])
+def test_sccache_guard_masks_the_conf_file_url(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scheme: str) -> None:
+    """The daemon dials the SCCACHE_CONF URL, so its credential can come back in both messages."""
+    conf = tmp_path / "config"
+    conf.write_text(f'[dist]\nscheduler_url = "{scheme}user:s3cret@conf.example"\n[dist.auth]\ntoken = "t"\n')
+    variables = {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example", "SCCACHE_CONF": str(conf)}
+    leak = _completed(rc=1, stderr=f"tried {scheme}user:s3cret@conf.example, then user:s3cret@conf.example")
+
+    unreachable = _run_sccache_guard(monkeypatch, variables, status=leak)
+    warned = _run_sccache_guard(monkeypatch, variables, status=_REACHABLE, probe=leak)
+
+    expected = f"tried {scheme}***@conf.example, then ***@conf.example"
+    assert "s3cret" not in unreachable + warned
+    assert expected in unreachable
+    assert "auth probe compile did not run cleanly" in warned
+    assert expected in warned
+
+
+@pytest.mark.unit
+def test_sccache_guard_masks_probe_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The auth-probe warning masks the configured credential and any other URL's."""
+    probe = _completed(rc=1, stderr="no route to user:s3cret@sched.example via http://p:0ther@proxy.example/x")
+
+    out = _run_sccache_guard(
+        monkeypatch,
+        {"SCCACHE_DIST_SCHEDULER_URL": "user:s3cret@sched.example"},
+        status=_REACHABLE,
+        probe=probe,
+    )
+
+    assert "no route to ***@sched.example via http://***@proxy.example/x" in out
+    assert "s3cret" not in out
+    assert "0ther" not in out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("conf_text", [None, "not = [toml", "[dist]\nscheduler_url = 5\n[dist.auth]\ntoken = 't'\n"])
+def test_sccache_guard_masks_by_pattern_without_a_usable_conf_url(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, conf_text: str | None
+) -> None:
+    """A conf file that is absent, malformed or holds no URL still reaches a masked error."""
+    conf = tmp_path / "config"
+    if conf_text is not None:
+        conf.write_text(conf_text)
+
+    out = _run_sccache_guard(
+        monkeypatch,
+        {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example", "SCCACHE_CONF": str(conf)},
+        status=OSError("dial http://user:s3cret@conf.example refused"),
+    )
+
+    assert "dial http://***@conf.example refused" in out
+    assert "SCCACHE_DIST_SCHEDULER_URL=http://sched.example\n" in out
+    assert "s3cret" not in out
 
 
 @pytest.mark.unit

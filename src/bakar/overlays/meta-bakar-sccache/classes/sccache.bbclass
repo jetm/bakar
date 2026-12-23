@@ -320,6 +320,22 @@ python sccache_dist_summary () {
 addhandler sccache_dist_summary
 sccache_dist_summary[eventmask] = "bb.event.BuildStarted bb.event.BuildCompleted"
 
+# Replace every scheduler credential in `text` with ***. A credential is all of a
+# URL up to its last '@', less a leading scheme://. Those of `urls` are masked
+# wherever they appear, since a tool may quote one without its scheme; any other
+# URL in the text is masked by pattern. bakar has the same masking in fmt.py, but
+# a class cannot import bakar.
+def sccache_mask_credentials(text, urls):
+    import re
+    creds = set()
+    for url in urls:
+        if isinstance(url, str) and '@' in url:
+            creds.add(re.sub(r'\A[A-Za-z][A-Za-z0-9+.-]*://', '', url.rpartition('@')[0]))
+    # Longest first: one credential can be the tail of another.
+    for cred in sorted(filter(None, creds), key=len, reverse=True):
+        text = text.replace(cred + '@', '***@')
+    return re.sub(r'(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@', r'\1***@', text)
+
 # Build-start guard: when distributed compilation was requested
 # (SCCACHE_DIST_SCHEDULER_URL set), fail fast on any wiring that would silently
 # degrade the whole image to LOCAL-ONLY while the cluster sits idle, wasting
@@ -359,6 +375,10 @@ python sccache_dist_guard () {
         if value:
             env[sccname] = value
 
+    # URLs whose credential sccache's output may repeat. The daemon dials the one
+    # in SCCACHE_CONF, which gate 1 adds when the file is readable.
+    dist_urls = [d.getVar('SCCACHE_DIST_SCHEDULER_URL')]
+
     # Gate 1 (config): only fatal when the config parsed and the token/url is
     # genuinely absent. A tomllib import or parse failure skips this gate (gate 3
     # still catches a broken token end-to-end) rather than false-blocking a build.
@@ -372,6 +392,7 @@ python sccache_dist_guard () {
             conf = None
         if isinstance(conf, dict):
             dist_conf = conf.get('dist', {}) or {}
+            dist_urls.append(dist_conf.get('scheduler_url'))
             token = (dist_conf.get('auth', {}) or {}).get('token')
             if not dist_conf.get('scheduler_url') or not token:
                 bb.fatal(
@@ -403,8 +424,8 @@ python sccache_dist_guard () {
             '  sccache --dist-status: %s\n'
             'The pre-started sccache daemon must be configured with the dist config.'
             % (d.getVar('SCCACHE_CONF') or '(unset)',
-               d.getVar('SCCACHE_DIST_SCHEDULER_URL') or '(unset)',
-               detail or '(no output)'))
+               sccache_mask_credentials(d.getVar('SCCACHE_DIST_SCHEDULER_URL'), dist_urls),
+               sccache_mask_credentials(detail, dist_urls) or '(no output)'))
 
     # Gate 3 (auth, end-to-end): distribute one throwaway compile and confirm it
     # reached the cluster. A bare gcc is the build/host compiler the fork
@@ -453,7 +474,7 @@ python sccache_dist_guard () {
     if probe_rc != 0:
         bb.warn('sccache-dist guard: the auth probe compile did not run cleanly (%s); '
                 'skipping the end-to-end auth check (reachability only)'
-                % (probe_err or 'no output'))
+                % (sccache_mask_credentials(probe_err, dist_urls) or 'no output'))
     elif distributed < 1:
         bb.fatal(
             'sccache-dist auth probe FELL BACK to local (%d dist error(s)): the scheduler is '
