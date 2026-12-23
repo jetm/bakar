@@ -57,9 +57,10 @@ Only a recorded exit status decides `succeeded` or `failed`. For a run id,
    recorded no terminal event.
 4. Liveness, which separates `running` from `unknown` and never produces
    `succeeded` or `failed`. A run is live while its build process is alive
-   (`build.pid` names a process group whose command line is a kas process) or
-   while its front-end process, the pid after the last hyphen of the run id, is
-   a live `bakar` process.
+   (`build.pid` names a process group whose leader matches its launch record: a
+   kas process, or for a Qualcomm build a `bitbake` process or its
+   `setup-environment` wrapper) or while its front-end process, the pid after
+   the last hyphen of the run id, is a live `bakar` process.
 
 A unit name reads the unit's sentinel and never a per-run event. An inactive
 unit with no sentinel (stopped with `systemctl stop`, killed by the OOM killer,
