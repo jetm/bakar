@@ -33,6 +33,10 @@ the stage beside the new build's, and compares every rendered list with that
 union before a client can see it. The stage lives only as long as the sync: it
 is emptied before and after, and deleting it loses nothing. Only a delta publish
 (``accumulate=False``) lists just what is staged and leaves the stage alone.
+
+An extension repository (``target/<machine>-ext``) is never built. A sync copies
+the synced machine's into its snapshot and creates an empty one for any machine
+of the channel that has none; one that holds anything is only read.
 """
 
 from __future__ import annotations
@@ -43,7 +47,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from bakar import feed_merge, feed_sbom
+from bakar import feed_index, feed_merge, feed_sbom
 from bakar.atomic_write import atomic_write_text
 from bakar.bsp_detect import detect_kas_workspace
 from bakar.config import FEED_STAGE_SUFFIX
@@ -87,8 +91,9 @@ class FeedPublish:
     # minting a snapshot a client could pin against.
     head_only: bool = False
     # Merge into the channel: keep the packages it publishes, check each rendered
-    # list, and empty the stage before and after. On by default because a caller
-    # that forgets it must not publish a shortened list.
+    # list, copy the extension repository into the snapshot, create the missing
+    # extension repositories, and empty the stage before and after. On by default
+    # because a caller that forgets it must not publish a shortened list.
     accumulate: bool = True
 
 
@@ -452,7 +457,12 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
     snap = publish.snapshot or snapshot_id()
     declared = parse_repo_map(publish.deploy_dir / "avocado-repo.map")
     published = {root: feed_merge.read_published(channel_dir, root) for root in declared}
-    warnings = [p.warning for p in published.values() if p.warning]
+    # The map's `-ext` lines are not in `declared`; read now, so an unreadable one refuses before any write.
+    extensions = {
+        machine: feed_merge.read_published(channel_dir, f"{_TARGET_DIR}/{machine}{_EXT_SUFFIX}")
+        for machine in pointer_machines(declared)
+    }
+    warnings = [p.warning for p in (*published.values(), *extensions.values()) if p.warning]
 
     feed_merge.clear_side(channel_dir)
     feed_merge.empty_stage(roots.stage_root, release, channel)
@@ -478,6 +488,19 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
             # The renderer writes nothing for a tree without packages.
             feed_merge.create_empty_repository(channel_dir / subpath)
 
+    # A snapshot gets a copy of each extension repository; the published one is only read.
+    machines = pointer_machines(kept)
+    for machine in machines:
+        subpath = f"{_SNAPSHOTS_DIR}/{snap}/{_TARGET_DIR}/{machine}{_EXT_SUFFIX}"
+        # A directory of its own: no map line stages here.
+        staged = staged_base / "_extensions" / machine
+        names = feed_merge.carry_over(extensions[machine].packages, staged)
+        if names:
+            render_repo(scripts=scripts, staged=staged, channel_root=channel_dir, subpath=subpath)
+            feed_merge.check_rendered(channel_dir, subpath, names)
+        else:
+            feed_merge.create_empty_repository(channel_dir / subpath)
+
     for root in built:
         if not expected[root] and published[root].exists:
             continue
@@ -494,8 +517,13 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
         finally:
             feed_merge.clear_side(channel_dir)
 
+    # The index lists an extension repository for every machine, not only the synced one.
+    for machine in feed_index.derive_targets(channel_dir):
+        warning = feed_merge.ensure_extension(channel_dir / _TARGET_DIR / f"{machine}{_EXT_SUFFIX}")
+        if warning:
+            warnings.append(warning)
+
     # Inventory before pointer, for the reason given in `_sync_staged`.
-    machines = pointer_machines(kept)
     published_sboms = feed_sbom.publish_sbom(channel_dir, snap, list(publish.sboms or []))
     pointers = write_latest_pointer(channel_dir, snap, machines=machines)
     try:

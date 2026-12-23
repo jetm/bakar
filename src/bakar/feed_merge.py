@@ -123,8 +123,10 @@ def _refusal(channel_dir: Path, repo: str, reason: object) -> FeedMergeError:
             if copy
             else f"no announced snapshot holds it, so deleting {repo_dir} loses nothing that was announced"
         )
+    # A reader's reason opens with the repository, which the message has already named.
+    cause = str(reason).removeprefix(f"repository {repo!r}: ")
     return FeedMergeError(
-        f"cannot read what repository {repo!r} publishes at {repo_dir}: {reason}. Nothing was staged; {where}"
+        f"cannot read what repository {repo!r} publishes at {repo_dir}: {cause}. Nothing was staged; {where}"
     )
 
 
@@ -337,3 +339,35 @@ def create_empty_repository(repo_dir: Path) -> None:
         write_repository(repo_dir, {})
     except (SelfContainedError, OSError) as exc:
         raise FeedMergeError(f"cannot create the empty repository {repo_dir}: {exc}") from None
+
+
+def ensure_extension(repo_dir: Path) -> str | None:
+    """Create an extension repository where ``repo_dir`` is missing or empty; return a warning, if any.
+
+    Anything else stays as it is, because its content belongs to another writer.
+    """
+    try:
+        # First: ``write_repository`` would rename a leftover ``.old`` back itself and then delete it.
+        recovered = recover_swap(repo_dir)
+    except FeedMergeError as exc:
+        return str(exc)
+    old = repo_dir.parent / f".{repo_dir.name}.old"
+    try:
+        try:
+            held = any(repo_dir.iterdir())
+        except FileNotFoundError:
+            held = False
+        if held:
+            if (repo_dir / _REPODATA / _INDEX).is_file():
+                return recovered
+            left = f"{repo_dir} holds files but no index, so clients cannot read it; run createrepo_c on it"
+        elif _present(old):
+            left = f"{repo_dir} is empty and {old} is left over; rename {old} back or delete it"
+        elif repo_dir.is_symlink():
+            left = f"{repo_dir} is a link to no packages; remove it, then sync again"
+        else:
+            create_empty_repository(repo_dir)
+            return recovered
+    except OSError as exc:
+        left = f"cannot read the extension repository {repo_dir}: {exc}"
+    return "; ".join(filter(None, (recovered, left)))
