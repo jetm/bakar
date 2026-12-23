@@ -76,6 +76,7 @@ from bakar.commands._helpers import (
     _dispatch_bsp,
     _dispatch_from_yaml,
     _overlay_for,
+    _refuse_clean_if_blocked,
     _resolve_workspace,
     _uninitialized_bbsetup_dir,
     _workspace_from_cwd,
@@ -100,7 +101,7 @@ from bakar.commands._post_build import (
     _SbomRequest,  # noqa: F401
     _sync_feed,  # noqa: F401
 )
-from bakar.commands._tree_removal import _clean_build_dir
+from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
 from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
 from bakar.feed_ready import overlay_name
 from bakar.preset_config import load_presets
@@ -669,6 +670,9 @@ def build(
     sbom_request = _resolve_sbom_request(cfg, sbom=sbom, dry_run=dry_run)
 
     if clean and not dry_run:
+        _refuse_if_build_live(cfg)
+        _refuse_clean_if_blocked(cfg, bsp)
+        # Not ``gated``: the checks can take minutes and a build may have started meanwhile.
         _clean_build_dir(cfg)
 
     ctx = _BuildCtx(

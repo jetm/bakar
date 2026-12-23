@@ -102,6 +102,7 @@ __all__ = [
     "_print_diagnosis",
     "_print_layer_hashes",
     "_print_sstate_summary",
+    "_refuse_clean_if_blocked",
     "_render_sstate_lines",
     "_resolve_workspace",
     "_run_doctor_gate",
@@ -323,6 +324,38 @@ def _run_doctor_gate(cfg: BuildConfig, log, bsp: BspModel | None, *, dry_run: bo
         log.step_fail("doctor", reason="blocking failure", error=doctor_failure_text(results))
         raise typer.Exit(code=2)
     log.step_ok("doctor", checks=len(results))
+
+
+# Checks the early pass of ``--clean`` leaves to the full gate that runs after the removal.
+_AFTER_CLEAN_CHECKS: frozenset[str] = frozenset(
+    {
+        "disk-free",  # cleaning is what frees the space
+        "bitbake-locks",  # deletes stale locks; the live-build gate judges the lock before a clean
+        "override-syntax",  # reads the layer list inside the build directory
+        "dl-mirror-links",  # creates links
+        "uninative-dldir-links",  # deletes broken cache entries and reports that only once
+    }
+)
+
+
+def _refuse_clean_if_blocked(cfg: BuildConfig, bsp: BspModel | None, *, tmpdir_only: bool = False) -> None:
+    """Raise typer.Exit(2) before ``--clean`` removes anything when a pre-flight check blocks.
+
+    :func:`_run_doctor_gate` records its result in a run directory inside the
+    build directory, so it can only run after the clean. This pass records
+    nothing and prints only the blocking rows, whatever the report setting.
+
+    ``tmpdir_only`` is for a removal that keeps the layer list, which
+    ``override-syntax`` can then judge up front.
+    """
+    from bakar.commands import console
+
+    exclude = _AFTER_CLEAN_CHECKS - {"override-syntax"} if tmpdir_only else _AFTER_CLEAN_CHECKS
+    blocking = blocking_failures(run_all(cfg, bsp, exclude=exclude))
+    if blocking:
+        _print_diagnosis(blocking)
+        console.print("[red]refusing --clean: a pre-flight check blocks; nothing was removed[/]")
+        raise typer.Exit(code=2)
 
 
 #: Lines of a failed capture echoed to the terminal; the capture dies with an ephemeral run directory.
