@@ -1,10 +1,12 @@
 """The ``--machine/-m`` and ``--manifest/-f`` declarations forwarded to config resolution.
 
-Each case drives the command through the Typer ``CliRunner`` with the module's
-config resolver replaced by a recorder that captures the ``ResolveRequest`` and
-stops the command with a sentinel exit code. The test then reads the
-``BSPSpec`` the command built, so a declaration whose short form is wired to a
-different parameter than its long form fails here.
+Each case drives the command through the Typer ``CliRunner`` with a config
+resolver replaced by a recorder that captures the ``ResolveRequest`` and stops
+the command with a sentinel exit code. The test then reads the ``BSPSpec`` the
+command built, so a declaration whose short form is wired to a different
+parameter than its long form fails here. The ``--machine`` cases patch
+``bakar.config.resolve``, which ``resolve_global_config`` imports when called,
+so they hold whichever helper a command resolves through.
 """
 
 from __future__ import annotations
@@ -32,26 +34,11 @@ _MANIFEST = "imx-6.6.52-2.2.0.xml"
 
 # (argv prefix, module holding the resolver, resolver name, spec field, long flag, short flag, value)
 _CASES = [
-    (
-        ["clean-recipe", "busybox"],
-        "bakar.commands.bitbake",
-        "resolve_global_config",
-        "machine",
-        "--machine",
-        "-m",
-        _MACHINE,
-    ),
-    (["rebuild", "busybox"], "bakar.commands.bitbake", "resolve_global_config", "machine", "--machine", "-m", _MACHINE),
-    (
-        ["diffsigs", "busybox", "do_compile"],
-        "bakar.commands.diffsigs",
-        "resolve_global_config",
-        "machine",
-        "--machine",
-        "-m",
-        _MACHINE,
-    ),
-    (["graph", "busybox"], "bakar.commands.graph", "resolve_global_config", "machine", "--machine", "-m", _MACHINE),
+    (["clean-recipe", "busybox"], "bakar.config", "resolve", "machine", "--machine", "-m", _MACHINE),
+    (["rebuild", "busybox"], "bakar.config", "resolve", "machine", "--machine", "-m", _MACHINE),
+    (["diffsigs", "busybox", "do_compile"], "bakar.config", "resolve", "machine", "--machine", "-m", _MACHINE),
+    (["inspect", "busybox"], "bakar.config", "resolve", "machine", "--machine", "-m", _MACHINE),
+    (["graph", "busybox"], "bakar.config", "resolve", "machine", "--machine", "-m", _MACHINE),
     (["changelog", "v1", "v2"], "bakar.commands.changelog", "resolve", "manifest", "--manifest", "-f", _MANIFEST),
     (["for-all", "true"], "bakar.commands.for_all", "resolve", "manifest", "--manifest", "-f", _MANIFEST),
 ]
@@ -59,6 +46,7 @@ _IDS = [
     "clean-recipe-machine",
     "rebuild-machine",
     "diffsigs-machine",
+    "inspect-machine",
     "graph-machine",
     "changelog-manifest",
     "for-all-manifest",

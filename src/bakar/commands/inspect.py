@@ -27,17 +27,11 @@ from typing import Annotated
 
 import typer
 
-import bakar.commands._app as _state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
-    _combine_overlays_with_tuning,
-    _overlay_for,
-    _resolve_workspace,
-    normalize_stack_dispatch,
-    resolve_global_config,
+    resolve_query_target,
 )
-from bakar.config import BSPSpec, ResolveRequest
 from bakar.inspect_parse import parse_env_vars, parse_getvar_value
 from bakar.observability import RunLogger
 from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_capture
@@ -376,25 +370,13 @@ def inspect(
             manifest=manifest,
             workspace=workspace,
         )
-    stack = normalize_stack_dispatch(kas_yaml, manifest)
-    ws = _resolve_workspace(workspace, kas_yaml=stack.kas_yaml, family=stack.family)
-    cfg = resolve_global_config(
-        ResolveRequest(
-            workspace=ws,
-            bsp_family=stack.family,
-            spec=BSPSpec(manifest=stack.manifest, machine=machine),
-            kas_yaml=stack.kas_yaml,
-            user_config=_state._USER_CONFIG,
-        )
-    )
-    overlay_source = _overlay_for(stack.bsp)
+    target = resolve_query_target(kas_yaml, manifest, workspace, machine=machine)
+    cfg = target.cfg
 
     # inspect is not a build: an ephemeral run dir keeps it from leaving a bogus
     # build/runs/<ts>/ entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(
-            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning(stack.extras, cfg)
-        )
+        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
 
         # --- Step 1: layer, recipe file, bbappends ---
         show_recipes_out = log.run_dir / "inspect-show-recipes.log"
