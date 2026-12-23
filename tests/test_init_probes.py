@@ -6,6 +6,7 @@ no test reaches a real host.
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -16,7 +17,7 @@ from bakar.commands._init_probes import PROBES
 from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.setup import features
 from bakar.setup.actions import central_tier
-from bakar.steps import host_copy, remote_dispatch
+from bakar.steps import dispatch_ssh, host_copy, remote_dispatch
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -135,8 +136,24 @@ def test_remote_host_with_a_copy_is_met_without_installing(
     monkeypatch: pytest.MonkeyPatch, state: Literal["ready", "installable"]
 ) -> None:
     found = _found(monkeypatch, state, copy_dir="/home/u/.local/share/bakar/dispatch/k")
+    # A ready copy is asked for a setting; nothing is asked of one that is not there yet.
+    started = subprocess.CompletedProcess(["ssh"], 0, "", "")
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", (lambda *_a, **_k: started) if state == "ready" else _forbid)
     expected = f"pc3 answers over ssh and will run {host_copy.plan_line(found)}"
     assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (True, expected)
+
+
+def test_remote_host_with_a_ready_copy_that_cannot_start_is_unmet(monkeypatch: pytest.MonkeyPatch) -> None:
+    _found(monkeypatch, "ready", copy_dir="/home/u/.local/share/bakar/dispatch/k")
+    failed = subprocess.CompletedProcess(["ssh"], 2, "", "Invalid bakar config: bad\n")
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda *_a, **_k: failed)
+
+    met, reason = PROBES["remote-host"](CFG, {}, {"host": "pc3"})
+
+    assert met is False
+    assert "cannot start on pc3 (exit 2)" in reason
+    assert "Invalid bakar config: bad" in reason
+    assert "\n" not in reason
 
 
 @pytest.mark.parametrize(

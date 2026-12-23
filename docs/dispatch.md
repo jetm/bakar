@@ -10,7 +10,7 @@ A command that needs bakar on another host runs a copy of the bakar you started 
 | `getvar`, `dump`, `inspect`, `graph`, `diffsigs`, `show`, `layers inspect`, `layers status` and `bitbake --task listtasks`, all with `--on` | The query, from the copy |
 | `status`, `wait`, `log`, `ps`, `triage`, `report` and `insights`, all with `--on` | The query about a run, from the copy |
 | `feed refresh --from HOST --run RUN_ID` | The step that describes the finished build, from the copy |
-| `bakar init`, remote-dispatch feature | Nothing is installed; it checks whether a copy is there or can be installed |
+| `bakar init`, remote-dispatch feature | Nothing is installed; it checks whether a copy is there and starts, or can be installed |
 | `sync`, `drift` and `stop`, all with `--on` | No bakar at all, so they install nothing and need none of the tools below |
 
 ## What the host needs
@@ -72,7 +72,7 @@ The usual reasons are a host that lacks `uv`, `flock`, `base64` or the Python mi
 | Other version | refuses; `--yes` runs it | refuses | refuses the host |
 | Missing | refuses | refuses | refuses the host |
 
-A refusal gives the reason no copy could be used, for example `buildhost has no uv`. `bakar init` only looks, so it accepts a host that can be given a copy even if a later install fails there.
+A refusal gives the reason no copy could be used, for example `buildhost has no uv`. `bakar init` changes nothing on the host, so it accepts one that can be given a copy even if a later install fails there. A copy that is already there is asked for a setting, and one that cannot start leaves the requirement unmet.
 
 **`--yes` runs a different bakar.** It does not force the copy. It accepts the host's own bakar with its other code, so the result may not match a local build. Adding what the host lacks is the better fix. A script or an agent should leave `--yes` to the user.
 

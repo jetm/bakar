@@ -23,6 +23,7 @@ from bakar.diagnostics import Status
 from bakar.log_text import one_line
 from bakar.setup.actions.central_tier import CentralTierAction, CentralTierConfig
 from bakar.steps import host_copy, remote_dispatch
+from bakar.steps.host_copy_script import HostBakar
 
 if TYPE_CHECKING:
     from bakar.config import BuildConfig
@@ -62,6 +63,10 @@ def _remote_host(_cfg: BuildConfig, _values: Mapping[str, str], inputs: Mapping[
     found = host_copy.probe(host)
     if found.state == "unreachable":
         return False, found.reason or f"ssh to {host} failed (no detail)"
+    if found.state == "ready":
+        failure = host_copy.load_failure(host, HostBakar(found.copy_dir))
+        if failure is not None:
+            return False, one_line(f"{failure.summary} {failure.detail}")
     if found.state != "unavailable":
         return True, f"{host} answers over ssh and will run {host_copy.plan_line(found)}"
     met, reason = _own_bakar(host)
