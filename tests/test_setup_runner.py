@@ -15,6 +15,7 @@ them is exercised here by monkeypatching ``subprocess.run`` and
 
 from __future__ import annotations
 
+import io
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 import typer
+from rich.console import Console
 
 from bakar.diagnostics import BuildtoolsToolchain
 from bakar.setup import runner
@@ -377,3 +379,31 @@ def test_declined_plan_runs_no_before_privileged_op(monkeypatch) -> None:
     runner.apply_plan(_ordered_plan(), assume_yes=False)
 
     assert order == []
+
+
+def _declinable_plan() -> SetupPlan:
+    op = RunCommand(argv=["sysctl", "--system"], needs_root=True)
+    return SetupPlan(actions=[_FakeAction("sysctl", needs_root=True, ops=[op])])
+
+
+def test_declined_plan_without_console_leaves_stdout_empty(monkeypatch, capsys) -> None:
+    """Stdout is reserved for payloads: both the prompt and the message go to stderr."""
+    monkeypatch.setattr(runner.subprocess, "run", _Recorder())
+    monkeypatch.setattr("sys.stdin", io.StringIO("n\n"))
+
+    runner.apply_plan(_declinable_plan())
+
+    captured = capsys.readouterr()
+    assert "Declined - no changes made." in captured.err
+    assert "privileged operation(s)" in captured.err
+    assert captured.out.strip() == ""
+
+
+def test_declined_plan_uses_the_caller_console(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
+    buffer = io.StringIO()
+
+    runner.apply_plan(_declinable_plan(), console=Console(file=buffer))
+
+    assert "Declined - no changes made." in buffer.getvalue()
+    assert capsys.readouterr().err == ""

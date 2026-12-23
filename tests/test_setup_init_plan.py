@@ -121,7 +121,7 @@ def test_apply_plan_confirmed_skips_prompt(monkeypatch: pytest.MonkeyPatch) -> N
 def test_apply_plan_default_still_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[str] = []
 
-    def _decline(msg: str) -> bool:
+    def _decline(msg: str, **_: Any) -> bool:
         asked.append(msg)
         return False
 

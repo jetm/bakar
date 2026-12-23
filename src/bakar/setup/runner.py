@@ -113,7 +113,7 @@ def apply_plan(
     Raises :class:`typer.Exit` with a non-zero code when ``assume_yes`` is set
     but passwordless sudo is not available.
     """
-    _con = console or Console()
+    _con = console or Console(stderr=True)  # stdout is reserved for payloads
     privileged_ops: list[RunCommand | WriteFile] = []
     for action in plan.actions:
         privileged_ops.extend(op for op in action.operations() if op.needs_root)
@@ -128,7 +128,8 @@ def apply_plan(
                 )
                 raise typer.Exit(code=1)
         elif not confirmed:
-            accepted = typer.confirm(f"Apply {len(privileged_ops)} privileged operation(s) via one sudo script?")
+            question = f"Apply {len(privileged_ops)} privileged operation(s) via one sudo script?"
+            accepted = typer.confirm(question, err=_con.stderr)
             if not accepted:
                 _con.print("Declined - no changes made.")
                 return
