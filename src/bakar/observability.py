@@ -665,6 +665,21 @@ def run_has_ended(run_dir: Path) -> bool:
     return last_run_event(run_dir / "events.jsonl", lambda r: r.get("event") in ("run_end", "run_error")) is not None
 
 
+def terminal_exit_code(run_dir: Path) -> int | None:
+    """The exit code of the run's last ``run_end`` or ``run_error`` event.
+
+    None when there is no such event, or its ``exit_code`` is absent, not an integer or a boolean.
+    """
+    rec = last_run_event(run_dir / "events.jsonl", lambda r: r.get("event") in ("run_end", "run_error"))
+    if rec is None:
+        return None
+    code = rec.get("exit_code")
+    # bool is an int subclass; a boolean is not a recorded exit status.
+    if isinstance(code, int) and not isinstance(code, bool):
+        return code
+    return None
+
+
 def _record_epoch(rec: dict[str, Any]) -> float | None:
     """Epoch seconds of a record's ISO-8601 ``ts``, or None when it does not parse."""
     ts = rec.get("ts")

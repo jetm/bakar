@@ -28,7 +28,8 @@ from bakar.commands.monitor import _build_progress
 from bakar.commands.triage import _read_structured_failures, _resolve_triage_dirs
 from bakar.observability import frontend_alive as _frontend_alive
 from bakar.observability import frontend_pid as _frontend_pid  # noqa: F401 - tests reach it as status._frontend_pid
-from bakar.observability import iter_run_events, last_run_event
+from bakar.observability import iter_run_events
+from bakar.observability import terminal_exit_code as _terminal_exit_code
 from bakar.ssh_host import require_ssh_host
 
 if TYPE_CHECKING:
@@ -69,17 +70,6 @@ def _unit_active(unit: str) -> bool:
     except OSError, subprocess.SubprocessError:
         return False
     return proc.returncode == 0 and proc.stdout.strip() == "active"
-
-
-def _terminal_exit_code(run_dir: Path) -> int | None:
-    rec = last_run_event(run_dir / "events.jsonl", lambda r: r.get("event") in ("run_end", "run_error"))
-    if rec is None:
-        return None
-    code = rec.get("exit_code")
-    # bool is an int subclass; a boolean is not a recorded exit status.
-    if isinstance(code, int) and not isinstance(code, bool):
-        return code
-    return None
 
 
 def _read_progress(run_dir: Path | None) -> tuple[dict[str, Any] | None, bool]:

@@ -7,6 +7,7 @@ Focused on the ``_console_header`` mechanism: headers must appear in
 from __future__ import annotations
 
 import errno
+import json
 import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -23,6 +24,7 @@ from bakar.observability import (
     last_run_event,
     run_error_failure,
     run_id_epoch,
+    terminal_exit_code,
 )
 
 if TYPE_CHECKING:
@@ -515,6 +517,30 @@ def test_last_run_event_none_when_no_match(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     events.write_text('{"event": "step_ok", "step": "sync"}\n')
     assert last_run_event(events, lambda rec: rec.get("event") == "step_fail") is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        ([{"event": "run_end", "exit_code": 0}], 0),
+        ([{"event": "run_error", "exit_code": 2}], 2),
+        ([{"event": "run_error", "exit_code": 2}, {"event": "run_end", "exit_code": 0}], 0),
+        ([{"event": "run_end", "exit_code": 0}, {"event": "run_error", "exit_code": 2}], 2),
+        ([{"event": "run_end", "exit_code": True}], None),
+        ([{"event": "run_end", "exit_code": "0"}], None),
+        ([{"event": "run_end"}], None),
+        ([{"event": "step_ok", "exit_code": 0}], None),
+    ],
+)
+def test_terminal_exit_code(tmp_path: Path, lines: list[dict[str, Any]], expected: int | None) -> None:
+    (tmp_path / "events.jsonl").write_text("".join(json.dumps(rec) + "\n" for rec in lines))
+    assert terminal_exit_code(tmp_path) == expected
+
+
+@pytest.mark.unit
+def test_terminal_exit_code_none_without_events_file(tmp_path: Path) -> None:
+    assert terminal_exit_code(tmp_path) is None
 
 
 @pytest.mark.unit
