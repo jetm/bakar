@@ -38,7 +38,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from rich.console import Console
 from rich.markup import escape
@@ -47,6 +47,7 @@ from bakar import detach_records, observability
 from bakar.buildtools import parse_layerseries_corenames
 from bakar.config import WORKSPACE_FEED_DIRNAME, WORKSPACE_FEED_STAGE_DIRNAME
 from bakar.detach import escape_for_systemd_run
+from bakar.log_text import clean_line, one_line
 from bakar.observability import RUN_ID_TS_FORMAT
 from bakar.output_mode import silence_stdout as _silence_stdout
 from bakar.output_mode import stdout_reader_gone
@@ -1393,20 +1394,35 @@ _DETACH_CAPTURE_TIMEOUT_SECONDS = 15.0
 _DETACH_UNCONFIRMED_EXIT = 3
 
 
+class DetachedPoll(NamedTuple):
+    """What the status poll of a detached dispatch saw."""
+
+    record: dict
+    failure: str | None
+
+
+def _ssh_failure(proc: subprocess.CompletedProcess[str]) -> str:
+    """``ssh exit N``, with the last printable line ssh put on stderr when there is one."""
+    lines = [line for raw in proc.stderr.splitlines() if (line := clean_line(raw))]
+    return f"ssh exit {proc.returncode}: {lines[-1]}" if lines else f"ssh exit {proc.returncode}"
+
+
 def _poll_detached_status(
     host: str,
     unit: str,
     *,
     clock: Callable[[], float] | None = None,
     sleep: Callable[[float], None] | None = None,
-) -> dict:
+) -> DetachedPoll:
     """Ask the host for ``unit``'s status until a run id is set or the state is terminal.
 
     Polls every two seconds against one monotonic deadline of sixty, so a
     stalled host cannot hold the caller longer: each ssh gets at most fifteen
     seconds or what is left of the deadline. A failed ssh or an unparsable
-    answer counts as "no record yet". Returns the last parsed status record,
-    or an empty dict when the host never answered with JSON.
+    answer counts as "no record yet". ``record`` is the last parsed status
+    record, or an empty dict when the host never answered with JSON.
+    ``failure`` says why the latest poll gave no record, and is None when it
+    gave one.
     """
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
@@ -1419,19 +1435,23 @@ def _poll_detached_status(
         parsed = None
         try:
             proc = _ssh_bash_capture(host, script, timeout=timeout)
-        except OSError, subprocess.SubprocessError:
-            proc = None
-        if proc is not None and proc.returncode == 0:
-            try:
-                parsed = json.loads(proc.stdout)
-            except ValueError:
-                parsed = None
+        except (OSError, subprocess.SubprocessError) as exc:
+            failure = f"{type(exc).__name__}: {one_line(str(exc))}"
+        else:
+            if proc.returncode != 0:
+                failure = _ssh_failure(proc)
+            else:
+                try:
+                    parsed = json.loads(proc.stdout)
+                except ValueError:
+                    parsed = None
+                failure = None if isinstance(parsed, dict) else "the answer could not be read"
         if isinstance(parsed, dict):
             record = parsed
             if record.get("run_id") or record.get("state") in ("succeeded", "failed"):
-                return record
+                return DetachedPoll(record, None)
         if clock() >= deadline:
-            return record
+            return DetachedPoll(record, failure)
         sleep(_DETACH_POLL_SECONDS)
 
 
@@ -1451,7 +1471,7 @@ def _report_detached(
         _print_refused_announcement(host)
         return 1
     try:
-        record = _poll_detached_status(host, unit)
+        record, failure = _poll_detached_status(host, unit)
     except KeyboardInterrupt:
         console.print(
             f"[yellow]Ctrl-C does not stop the remote build[/] - it keeps running as {escape(unit)} on {escape(host)}.",
@@ -1471,8 +1491,9 @@ def _report_detached(
         for line in hint_lines(unit, run_id, host):
             console.print(line, markup=False, highlight=False, soft_wrap=True)
     if unconfirmed:
+        reason = f"; last failure: {failure}" if failure else ""
         print(
-            f"could not confirm the remote build started; check with bakar status {unit} --on {host}",
+            f"could not confirm the remote build started; check with bakar status {unit} --on {host}{reason}",
             file=sys.stderr,
         )
         return _DETACH_UNCONFIRMED_EXIT

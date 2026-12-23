@@ -2545,7 +2545,7 @@ def test_detached_dispatch_without_markers_never_prints_a_handle(
 
 
 def _report(monkeypatch, record):
-    monkeypatch.setattr(rd, "_poll_detached_status", lambda host, unit: record)
+    monkeypatch.setattr(rd, "_poll_detached_status", lambda host, unit: rd.DetachedPoll(record, None))
     return rd._report_detached(
         HOST,
         [f"BAKAR_DISPATCH_UNIT={_DETACH_UNIT}\n", f"BAKAR_DISPATCH_LOG=/run/user/1000/{_DETACH_UNIT}.log\n"],
@@ -2583,12 +2583,70 @@ def test_poll_detached_status_stops_at_the_deadline_when_every_capture_fails(
         return subprocess.CompletedProcess(["ssh"], 255, stdout='{"state": "succeeded"}', stderr="down")
 
     monkeypatch.setattr(rd, "_ssh_bash_capture", capture)
-    record = rd._poll_detached_status(
+    poll = rd._poll_detached_status(
         HOST, _DETACH_UNIT, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)
     )
-    assert record == {}
+    assert poll == rd.DetachedPoll({}, "ssh exit 255: down")
     assert max(timeouts) <= 15.0
     assert now[0] <= 60.0 + 1.0
+
+
+def _report_polled(monkeypatch: pytest.MonkeyPatch, answers: list) -> int:
+    """Run the real status poll over ``answers`` (the last one repeats) on a fake clock."""
+    now = [0.0]
+
+    def capture(host, script, **kwargs):
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if isinstance(answer, BaseException):
+            raise answer
+        rc, stdout, stderr = answer
+        return subprocess.CompletedProcess(["ssh"], rc, stdout=stdout, stderr=stderr)
+
+    monkeypatch.setattr(rd, "_ssh_bash_capture", capture)
+    monkeypatch.setattr(rd.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(rd.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    return rd._report_detached(HOST, [f"BAKAR_DISPATCH_UNIT={_DETACH_UNIT}\n"], None)
+
+
+@pytest.mark.parametrize(
+    ("answer", "failure"),
+    [
+        (
+            (255, "", "Warning: added host key\n\x1b[31mConnection to pc2\x1b[0m closed.\n\n"),
+            "ssh exit 255: Connection to pc2 closed.",
+        ),
+        ((255, "", ""), "ssh exit 255"),
+        ((0, "Welcome to pc2\n", ""), "the answer could not be read"),
+        ((0, "[1]", ""), "the answer could not be read"),
+        (OSError("no ssh\x1b[2J\nbinary"), "OSError: no ssh binary"),
+    ],
+)
+def test_unconfirmed_detached_start_names_the_last_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: object, failure: str
+) -> None:
+    import json
+
+    assert _report_polled(monkeypatch, [answer]) == 3
+    cap = capsys.readouterr()
+    assert json.loads(cap.out)["unit"] == _DETACH_UNIT
+    assert f"bakar status {_DETACH_UNIT} --on {HOST}; last failure: {failure}\n" in cap.err
+    assert "\x1b" not in cap.err
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [(0, '{"state": "unknown"}', "")],
+        [(255, "", "down"), (0, '{"state": "unknown"}', "")],
+    ],
+)
+def test_unconfirmed_detached_start_with_readable_records_names_no_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answers: list
+) -> None:
+    assert _report_polled(monkeypatch, answers) == 3
+    err = capsys.readouterr().err
+    assert "could not confirm the remote build started" in err
+    assert "last failure" not in err
 
 
 def test_report_detached_ctrl_c_during_the_poll_exits_130(
