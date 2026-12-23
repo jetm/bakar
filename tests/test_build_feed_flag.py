@@ -477,7 +477,7 @@ def test_an_unreadable_pair_keeps_the_build_successful(monkeypatch, finish, rele
 
     assert done.pairs == []
     assert "the feed was not updated: unreadable testdata" in done.printed
-    assert f"`bakar feed sync {options}--workspace " in done.printed
+    assert f"bakar feed sync {options}--workspace " in done.printed
     assert " m.yml`" in done.printed
 
 
@@ -503,6 +503,36 @@ def test_the_repeat_hint_names_the_built_workspace_quoted_for_a_shell(cfg, finis
     words = shlex.split(hint.split("`")[1])
     assert words[words.index("--workspace") + 1] == str(cfg.workspace)
     assert words[-1] == str(kas_yaml)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("machine: qemux86-64\n", "qemux86-64", None, ""),
+        ("machine: qemux86-64\n", "qemux86-64", "qemuarm64", "KAS_MACHINE=qemuarm64 "),
+        # A stacked overlay or --machine: the configured machine is not the file's.
+        ("machine: qemux86-64\n", "qemuarm64", None, "KAS_MACHINE=qemuarm64 "),
+        ("machine: qemuarm64\n", "qemux86-64", "qemuarm64", ""),
+        ("header: {}\n", "qemux86-64", None, "KAS_MACHINE=qemux86-64 "),
+        ("machine: qemux86-64\n", "qemux86-64", "odd machine;x", "KAS_MACHINE='odd machine;x' "),
+    ],
+)
+def test_the_repeat_hint_carries_a_machine_its_kas_file_does_not_name(
+    monkeypatch: pytest.MonkeyPatch, cfg, finish, case
+) -> None:
+    """The hint names one kas file, so ``feed sync`` would otherwise publish that file's machine."""
+    file_text, configured, exported, prefix = case
+    monkeypatch.delenv("KAS_MACHINE", raising=False)
+    if exported is not None:
+        monkeypatch.setenv("KAS_MACHINE", exported)
+    cfg.machine = configured
+    cfg.kas_yaml.write_text(file_text)
+    unreadable = create_autospec(feed_ops.default_release_channel, side_effect=PermissionError("unreadable testdata"))
+    monkeypatch.setattr(feed_ops, "default_release_channel", unreadable)
+
+    done = finish(build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release=None, channel=None))
+
+    assert f"Re-run `{prefix}bakar feed sync --workspace " in done.printed
 
 
 @pytest.mark.parametrize("sboms", [None, [], [Path("image.spdx.json")]])

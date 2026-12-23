@@ -16,6 +16,7 @@ from typing import cast
 import typer
 
 from bakar import cve_report, feed_ops, feed_preflight, sbom_publish
+from bakar.bsp_detect import machine_from_yaml
 from bakar.commands._app import console
 from bakar.diagnostics import Status, markup_safe
 from bakar.fmt import neutralize
@@ -389,9 +390,14 @@ def _sync_feed(cfg, log, request: _FeedRequest, *, sboms: list[Path] | None = No
             for word in (flag, shlex.quote(str(value)))
         ]
         words.append(shlex.quote(str(request.kas_yaml)))
+        command = f"bakar feed sync {' '.join(words)}"
+        # The command takes one kas file, so a machine that file does not name (an exported
+        # KAS_MACHINE, a stacked overlay) has to travel in the environment.
+        machine = feed_ops.built_machine(cfg)
+        if machine != machine_from_yaml(request.kas_yaml):
+            command = f"KAS_MACHINE={shlex.quote(machine)} {command}"
         console.print(
-            f"Re-run `bakar feed sync {neutralize(' '.join(words))}` once the cause is fixed; "
-            "the build output is untouched.",
+            f"Re-run `{neutralize(command)}` once the cause is fixed; the build output is untouched.",
             highlight=False,
             soft_wrap=True,
         )
