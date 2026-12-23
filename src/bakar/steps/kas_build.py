@@ -22,6 +22,7 @@ recipe-log paths.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 from rich.markup import escape
 
 from bakar import (
+    bsp_detect,
     build_scope,
     build_stop,
     cache_mounts,
@@ -187,6 +189,20 @@ def _record_build_paths(cfg: BuildConfig, log: RunLogger) -> None:
         log.warn(f"could not record build paths: {neutralize(str(exc))}")
 
 
+def _built_machine(cfg: BuildConfig) -> str:
+    """Return the machine this launch builds: ``KAS_MACHINE`` wins over the kas files.
+
+    Qualcomm runs bitbake with its own ``MACHINE``, so it keeps the configured one.
+    """
+    if cfg.bsp_family == "qcom":
+        return cfg.machine
+    machine = os.environ.get("KAS_MACHINE")
+    if not machine and cfg.bsp_family == "bbsetup":
+        # cfg.machine is a placeholder here; the generated kas file names the machine.
+        machine = bsp_detect.machine_from_yaml(getattr(cfg, "kas_yaml", Path()))
+    return machine or cfg.machine
+
+
 def _record_build_config(cfg: BuildConfig, log: RunLogger) -> None:
     """Record the build's family, machine, mode and work mount for ``bakar ps`` and ``bakar triage``.
 
@@ -196,7 +212,7 @@ def _record_build_config(cfg: BuildConfig, log: RunLogger) -> None:
         family = cfg.bsp_family if cfg.bsp_family in ("nxp", "ti") else "generic"
         log.build_config(
             family,
-            cfg.machine,
+            _built_machine(cfg),
             "host",
             None,
         )
@@ -395,7 +411,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
             raise
         rc, stall_tasks = outcome.rc, outcome.stall_tasks
         if rc == 0:
-            deploy = cfg.resolved_tmpdir / "deploy" / "images" / cfg.machine
+            deploy = cfg.resolved_tmpdir / "deploy" / "images" / _built_machine(cfg)
             log.step_ok(step, deploy_dir=str(deploy), exit_code=rc)
             _autocalibrate_psi(cfg, psi_peaks, log)
         else:
@@ -458,7 +474,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
             # a terminal event anyway so events.jsonl never dead-ends at
             # step_start and `bakar triage` has something to find.
             if rc == 0:
-                deploy = cfg.resolved_tmpdir / "deploy" / "images" / cfg.machine
+                deploy = cfg.resolved_tmpdir / "deploy" / "images" / _built_machine(cfg)
                 log.step_ok(step, deploy_dir=str(deploy), exit_code=rc)
             else:
                 _report_opaque_failure(log, ui)

@@ -22,7 +22,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import bounded_probe, lock_gate
+from bakar import bounded_probe, feed_ops, lock_gate
 from bakar.bsp_detect import machine_from_stack
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
@@ -230,7 +230,8 @@ def _run_bbsetup_build(
             extra_overlays=_tuning_extra_overlays(cfg),
             show_layers=effective_show_layers,
         )
-        _finish_build(cfg, log, rc, translated["machine"])
+        # KAS_MACHINE overrides the machine written into kas-bbsetup.yml.
+        _finish_build(cfg, log, rc, os.environ.get("KAS_MACHINE") or translated["machine"])
 
 
 @dataclass(frozen=True)
@@ -309,7 +310,7 @@ def _run_byo_build(
         cfg,
         log,
         rc,
-        cfg.machine,
+        feed_ops.built_machine(cfg),
         feed=ctx.feed,
         # The same overlays this build ran with, not the context's own field -
         # see _CveRequest.
@@ -336,6 +337,8 @@ def _run_manifest_build(
 
     assert ctx.bsp is not None
     state = detect(cfg)
+    # Read now: after the sync the manifest matches again.
+    reinit = state.needs_full_reinit and not ctx.skip_sync
     if state.needs_repo_sync and not ctx.skip_sync:
         reasons: list[str] = []
         if state.repo_broken:
@@ -356,7 +359,7 @@ def _run_manifest_build(
         )
 
     state = detect(cfg)
-    if state.needs_setup_env:
+    if state.needs_setup_env or reinit:
         ctx.bsp.setup_env_step(cfg, log)
     else:
         log.step_skip("setup_env", reason="bblayers.conf present")
@@ -383,7 +386,19 @@ def _run_manifest_build(
             extra_overlays=_tuning_extra_overlays(cfg),
             show_layers=ctx.effective_show_layers and not ctx.dry_run,
         )
-    _finish_build(cfg, log, rc, cfg.machine)
+    # Qualcomm runs bitbake with its own MACHINE, so KAS_MACHINE does not reach it.
+    _finish_build(cfg, log, rc, cfg.machine if ctx.family == "qcom" else feed_ops.built_machine(cfg))
+
+
+def _apply_machine_flag(machine: str) -> None:
+    """Make ``--machine`` the machine of a kas file build.
+
+    kas takes the machine from its files or from ``KAS_MACHINE``, never from
+    bakar's flag, so without this the flag would name a machine that is not built.
+    """
+    if os.environ.get("KAS_MACHINE") != machine:
+        console.print(f"--machine: building {neutralize(machine)}, passed to kas as KAS_MACHINE", highlight=False)
+    os.environ["KAS_MACHINE"] = machine
 
 
 def _is_multi_release(preset: object) -> bool:
@@ -462,6 +477,8 @@ def _run_single_preset_release(
     if spec.kas_yaml is not None:
         main_yaml, user_extras = split_kas_yaml_arg(spec.kas_yaml)
         family, bsp = _dispatch_from_yaml(main_yaml)
+        if ctx.machine:
+            _apply_machine_flag(ctx.machine)
     else:
         family, bsp = _dispatch_bsp(spec.manifest)
         main_yaml = None
