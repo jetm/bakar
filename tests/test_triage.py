@@ -110,6 +110,13 @@ def test_match_suggestions_returns_list_on_plain_text() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("line", ["HTTP Error 429: Too Many Requests", "API rate limit exceeded for 192.0.2.1"])
+def test_rate_limit_suggestion_only_says_to_wait(line: str) -> None:
+    """bitbake has no token setting for GitHub, so the hint must not name one."""
+    assert _match_suggestions(line) == ["GitHub rate-limit hit. Wait for the limit to reset, then retry."]
+
+
+@pytest.mark.unit
 def test_match_suggestions_does_not_raise_on_fork_race_shape() -> None:
     # Shape adapted from the fork-race signatures; exact content does not
     # matter - the test asserts the helper tolerates the input and returns

@@ -357,8 +357,7 @@ _SUGGESTIONS: list[tuple[re.Pattern[str], str]] = [
     ),
     (
         re.compile(r"HTTP Error 429|API rate limit exceeded"),
-        "GitHub rate-limit hit. Wait a few minutes and retry, or authenticate by setting "
-        "BB_GIT_SHALLOW_FETCH_EXTRA_OPTIONS with a personal access token to reduce unauthenticated API calls.",
+        "GitHub rate-limit hit. Wait for the limit to reset, then retry.",
     ),
     (
         re.compile(r"Name or service not known|Temporary failure in name resolution|Connection timed out"),
