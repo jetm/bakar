@@ -13,6 +13,7 @@ from bakar.cli import app
 from bakar.commands import _remote_query
 from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
+from bakar.steps.host_copy_script import HOST_OWN
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -26,7 +27,7 @@ def _proc(code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedPr
 
 @pytest.fixture
 def capture(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: None)
+    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: HOST_OWN)
     mock = MagicMock(return_value=_proc(0, '{"state": "succeeded"}\n'))
     monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     return mock
@@ -143,7 +144,7 @@ def test_missing_bakar_is_a_refusal_for_both_commands(
     for cmd in ("status", "wait"):
         result = runner.invoke(app, [cmd, "run1", "--on", "pc2"])
         assert result.exit_code == 2
-        assert "install a matching bakar" in result.output
+        assert "update the host's own bakar" in result.output
     assert mock.call_count == 2
 
 

@@ -15,6 +15,7 @@ from bakar.cli import app
 from bakar.commands import _remote_query
 from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
+from bakar.steps.host_copy_script import HOST_OWN
 from tests.conftest import SAMPLE_EVENTS_JSONL
 
 if TYPE_CHECKING:
@@ -70,7 +71,7 @@ def _proc(code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedPr
 
 @pytest.fixture
 def capture(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: None)
+    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: HOST_OWN)
     mock = MagicMock(return_value=_proc(0, '{"run_id": "r"}\n'))
     monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     return mock

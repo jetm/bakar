@@ -15,6 +15,7 @@ from bakar.commands import _remote_query
 from bakar.commands._app import app
 from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
+from bakar.steps.host_copy_script import HOST_OWN
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -103,7 +104,7 @@ def _proc(code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedPr
 
 
 def test_on_host_sends_detail_and_fills_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: None)
+    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: HOST_OWN)
     mock = MagicMock(return_value=_proc(0, '{"state": "running", "host": null}\n'))
     monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     result = CliRunner().invoke(app, ["status", "run1", "--json", "--detail", "--on", "pc2"])

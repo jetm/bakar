@@ -11,6 +11,7 @@ import pytest
 
 from bakar.commands import _remote_query
 from bakar.steps import dispatch_ssh
+from bakar.steps.host_copy_script import HOST_OWN
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -108,7 +109,7 @@ def popen(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[FakePopen]]:
 
 @pytest.fixture
 def no_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: None)
+    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: HOST_OWN)
 
 
 def test_argv_is_bash_s_over_batch_ssh(popen: type[FakePopen], no_preflight: None) -> None:

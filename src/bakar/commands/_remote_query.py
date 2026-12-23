@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from bakar.steps.host_copy_script import HostBakar
+
 SSH_TRANSPORT_FAILURE = 255
 REMOTE_STATUS_TIMEOUT = 30.0
 EXIT_REFUSED = 2
@@ -30,8 +32,8 @@ def _report_transport(host: str, proc: subprocess.CompletedProcess[str]) -> None
     print(f"ssh to {host} failed (ssh exit status {proc.returncode})", file=sys.stderr)
 
 
-def _preflight(host: str, *, transport_exit: int) -> int | None:
-    """None when ``host`` can be queried, else the exit status to return.
+def _preflight(host: str, *, transport_exit: int) -> HostBakar | int:
+    """The bakar that answers on ``host``, else the exit status to return.
 
     An unreachable host (ssh exit 255) is a transport failure and returns
     ``transport_exit``; a bakar that is missing or differs from the local one is
@@ -39,6 +41,7 @@ def _preflight(host: str, *, transport_exit: int) -> int | None:
     """
     from bakar.steps import dispatch_ssh
     from bakar.steps import remote_dispatch as rd
+    from bakar.steps.host_copy_script import HOST_OWN
 
     try:
         require_ssh_host(host)
@@ -60,7 +63,8 @@ def _preflight(host: str, *, transport_exit: int) -> int | None:
             print(proc.stderr.strip(), file=sys.stderr)
         return EXIT_REFUSED
     version = proc.stdout.strip() or proc.stderr.strip() or None
-    return _check_remote_version(host, version, local=rd._local_bakar_version())
+    refused = _check_remote_version(host, version, local=rd._local_bakar_version())
+    return HOST_OWN if refused is None else refused
 
 
 def _version_base(version: str) -> str:
@@ -172,13 +176,13 @@ def run_on_host(
     if workspace is not None:
         print(f"bakar {command}: -w/--workspace cannot be combined with --on", file=sys.stderr)
         return EXIT_REFUSED
-    refused = _preflight(host, transport_exit=transport_exit)
-    if refused is not None:
-        return refused
+    host_bakar = _preflight(host, transport_exit=transport_exit)
+    if isinstance(host_bakar, int):
+        return host_bakar
     words = ["bakar", *_typed_global_flags(command), command, *options]
     if handle is not None:
         words += ["--", handle]
-    proc = dispatch_ssh._ssh_bash_capture(host, shlex.join(words) + "\n", timeout=capture_timeout)
+    proc = dispatch_ssh._ssh_bash_capture(host, host_bakar.script(shlex.join(words)), timeout=capture_timeout)
     if isinstance(proc, dispatch_ssh.CaptureTimedOut):
         print(f"bakar {command}: {host} did not finish within {proc.timeout:g}s", file=sys.stderr)
         return transport_exit
@@ -218,10 +222,10 @@ def stream_on_host(host: str, command: str, options: list[str], *, transport_exi
     """
     from bakar.steps import dispatch_ssh
 
-    refused = _preflight(host, transport_exit=transport_exit)
-    if refused is not None:
-        return refused
-    code = dispatch_ssh.stream_bash_script(host, shlex.join(["bakar", command, *options]) + "\n")
+    host_bakar = _preflight(host, transport_exit=transport_exit)
+    if isinstance(host_bakar, int):
+        return host_bakar
+    code = dispatch_ssh.stream_bash_script(host, host_bakar.script(shlex.join(["bakar", command, *options])))
     if code == SSH_TRANSPORT_FAILURE:
         print(f"bakar {command}: ssh to {host} failed (exit {SSH_TRANSPORT_FAILURE})", file=sys.stderr)
         return transport_exit
