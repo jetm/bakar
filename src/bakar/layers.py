@@ -84,7 +84,7 @@ def _resolve_bblayers_paths(bblayers_conf: Path) -> dict[str, Path]:
     """Resolve TOPDIR-relative paths in bblayers.conf to {repo_name: git_root}.
 
     Used for generic BYO builds where BBLAYERS uses ``${TOPDIR}/../layers/``
-    rather than the ``/work/sources/`` convention of NXP/TI builds.
+    rather than the ``/sources/<repo>`` convention of NXP/TI builds.
     Deduplicates by git root so multiple sublayers from one repo produce a
     single entry keyed on the repo directory basename.
     """
@@ -185,8 +185,8 @@ def collect_layer_hashes(cfg: BuildConfig) -> list[LayerHash]:
 
     - bitbake-setup workspaces: ``${TOPDIR}/../layers/<repo>/...`` paths where
       the repo's host path is ``cfg.bsp_root/layers/<repo>``.
-    - NXP/TI builds: ``/work/sources/<repo>/...`` paths where the
-      repo's host path is ``cfg.bsp_root/sources/<repo>``.
+    - NXP/TI builds: absolute paths containing ``/sources/<repo>/...``,
+      where the repo's host path is ``cfg.bsp_root/sources/<repo>``.
     - Generic BYO builds: ``${TOPDIR}/../layers/<repo>/...`` paths resolved
       from the build directory via git root discovery.
     """

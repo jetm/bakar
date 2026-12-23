@@ -171,7 +171,7 @@ def layers_inspect(
     overlay_source = _overlay_for(bsp)
 
     # Build the per-layer data from local layer.conf files
-    # bblayers.conf lists paths like /work/sources/<repo>/meta-<layer>
+    # bblayers.conf lists paths like <abs-dir>/sources/<repo>/meta-<layer>
     # or ${TOPDIR}/../layers/<repo>/<layer>. We parse them to find layer.conf.
     layer_records: list[dict] = []
 
@@ -447,7 +447,7 @@ def _merge_show_layers(text: str, records: list[dict]) -> None:
 
         layer                 path                                      priority
         =======================================================================
-        meta                  /work/sources/poky/meta                   5
+        meta                  /home/me/nxp/sources/poky/meta            5
         ...
 
     Matches by layer name and fills in ``priority`` (bitbake-authoritative)

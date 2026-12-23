@@ -602,7 +602,7 @@ class BuildConfig:
 
     @property
     def effective_ccache_dir(self) -> Path:
-        """Host directory bind-mounted to ``/work/ccache``.
+        """Host directory used as the build's ccache directory.
 
         Per-workspace by default (``<workspace>/ccache``), so each BSP keeps an
         isolated cache. An explicit ``ccache_dir`` is honored verbatim (a shared
