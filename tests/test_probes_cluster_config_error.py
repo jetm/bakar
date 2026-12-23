@@ -40,6 +40,27 @@ def test_a_config_load_error_keeps_only_its_position(
     assert "run `SCCACHE_CONF='/home/u/my conf' sccache --show-stats` to read it" in error
 
 
+@pytest.mark.parametrize("returncode", [2, 0])
+def test_a_server_startup_failure_shows_nothing_of_its_reason(monkeypatch: pytest.MonkeyPatch, returncode: int) -> None:
+    """The reason quotes the cache endpoint, which can have no scheme to mask by."""
+    stderr = (
+        "sccache: error: Server startup failed: create redis cache failed: ConfigInvalid (permanent) at , "
+        "context: { service: redis, endpoint: user:s3 cret@h:bad } => endpoint is invalid\n\n"
+        "Caused by:\n    invalid uri character\n"
+    )
+    status = subprocess.CompletedProcess([], returncode, stdout="", stderr=stderr)
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_k: status)
+
+    error = probes.probe_cluster("http://sched.example:10600").error
+
+    assert error is not None
+    assert "cret" not in error
+    assert "user" not in error
+    assert "h:bad" not in error
+    assert "sccache could not start its server" in error
+    assert "run `sccache --start-server`" in error
+
+
 def test_any_other_error_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     status = subprocess.CompletedProcess([], 2, stdout="", stderr="connection refused")
     monkeypatch.setattr(subprocess, "run", lambda *_a, **_k: status)

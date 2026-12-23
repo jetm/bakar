@@ -324,10 +324,17 @@ sccache_dist_summary[eventmask] = "bb.event.BuildStarted bb.event.BuildCompleted
 # URL up to its last '@', less a leading scheme://. Those of `urls` are masked
 # wherever they appear, since a tool may quote one without its scheme; any other
 # URL in the text is masked by pattern. bakar has the same URL masking in fmt.py,
-# but a class cannot import bakar. A config load error is withheld whole.
+# but a class cannot import bakar. A config load error or a server startup
+# failure is withheld whole.
 def sccache_mask_credentials(text, urls):
     import re
     import shlex
+    # A server startup failure quotes the cache endpoint, which can have no scheme
+    # to mask by. Not --show-stats or --dist-status in the hint: a server that
+    # already runs answers those.
+    if 'Server startup failed' in text:
+        return ('sccache could not start its server. Its error can quote the cache endpoint, so it '
+                'is not shown here; run `sccache --start-server` with the same sccache settings to read it.')
     # A config sccache cannot load comes back quoted, in the line it names and
     # again in the reason, with whatever password or token sits there. Which part
     # is secret cannot be told from the text, so keep only the position.

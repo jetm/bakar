@@ -88,12 +88,20 @@ def _parse_cluster_capacity(stdout: str) -> str | None:
 
 
 def _withhold_config_error(detail: str) -> str:
-    """``detail``, or only its position when sccache failed to load its config file.
+    """``detail``, less the reason when sccache rejected its config file or could not start its server.
 
-    Such an error quotes the file, in the line it names and again in the reason,
-    with whatever password or token sits there. The sccache build-start guard has
-    the same rule; a BitBake class cannot import bakar.
+    A config load error quotes the file, in the line it names and again in the
+    reason, with whatever password or token sits there; only its position is kept.
+    A server startup failure quotes the cache endpoint, which can have no scheme
+    to mask by. The sccache build-start guard has the same rule; a BitBake class
+    cannot import bakar.
     """
+    if "Server startup failed" in detail:
+        # Not --show-stats or --dist-status: a server that already runs answers those.
+        return (
+            "sccache could not start its server. Its error can quote the cache endpoint, so it "
+            "is not shown here; run `sccache --start-server` with the same sccache settings to read it."
+        )
     if "Failed to load config file" not in detail:
         return detail
     at = re.search(r"at line \d+,? column \d+", detail)

@@ -1840,3 +1840,26 @@ def test_sccache_guard_shows_nothing_from_a_config_sccache_cannot_load(
     assert "h:1" not in out
     assert "sccache could not load its config file (at line 2, column 17)" in out
     assert "run `SCCACHE_CONF=/home/u/.config/sccache/config sccache --show-stats` to read it" in out
+
+
+@pytest.mark.unit
+def test_sccache_guard_shows_nothing_of_a_server_startup_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reason quotes the cache endpoint, in the status check and in the probe compile."""
+    failed = _completed(
+        rc=2,
+        stderr=(
+            "sccache: error: Server startup failed: create redis cache failed: ConfigInvalid (permanent) at , "
+            "context: { service: redis, endpoint: user:s3 cret@h:bad } => endpoint is invalid"
+        ),
+    )
+    variables = {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example"}
+
+    unreachable = _run_sccache_guard(monkeypatch, variables, status=failed)
+    warned = _run_sccache_guard(monkeypatch, variables, status=_REACHABLE, probe=failed)
+
+    for out in (unreachable, warned):
+        assert "cret" not in out
+        assert "user" not in out
+        assert "h:bad" not in out
+        assert "sccache could not start its server" in out
+        assert "run `sccache --start-server`" in out
