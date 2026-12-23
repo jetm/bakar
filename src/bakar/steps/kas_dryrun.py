@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from bakar.fmt import mask_url_userinfo
 from bakar.steps import kas_env
 from bakar.steps import kas_yaml as step_yaml
 from bakar.steps.kas_overlay import _OVERLAY_DIR_RELPATH
@@ -62,6 +63,21 @@ def friendly_overlay_lines(overlays: list[Path], root: Path) -> str:
     return "\n".join(f"    - {_friendly_overlay_path(p, root)}" for p in overlays)
 
 
+_SECRET_NAME_PARTS = ("PASSWORD", "PASSWD", "TOKEN", "SECRET", "CREDENTIAL")
+
+
+def _shown_value(name: str, value: str) -> str:
+    """Return what output may show of the environment variable ``name``.
+
+    ``***`` for the whole value when the name says it holds a credential, else
+    ``value`` with the userinfo of every URL masked. A result that differs from
+    ``value`` therefore means the value holds a credential.
+    """
+    if any(part in name.upper() for part in _SECRET_NAME_PARTS):
+        return "***"
+    return mask_url_userinfo(value)
+
+
 def dry_run_preview_lines(cfg: BuildConfig, args: KasBuildArgs) -> list[str]:
     """Return structured ``key: value`` preview lines for a dry-run invocation.
 
@@ -79,7 +95,7 @@ def dry_run_preview_lines(cfg: BuildConfig, args: KasBuildArgs) -> list[str]:
     lines: list[str] = [f"command: {' '.join(cmd)}", f"overlay: {kas_arg}"]
     for key, value in kas_env._build_env(cfg, ensure_hashserv=False).items():
         if value is not None:
-            lines.append(f"env.{key}: {value}")
+            lines.append(f"env.{key}: {_shown_value(key, value)}")
     return lines
 
 

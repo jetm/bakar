@@ -257,6 +257,56 @@ def test_dry_run_preview_lines_target_before_separator(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# (d3) the preview shows no credential
+# ---------------------------------------------------------------------------
+
+
+def _preview_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> dict[str, str]:
+    """Export ``env`` and return the preview's ``env.`` lines as a name to value map."""
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    cfg, kas_yaml, overlay = _prepare_workspace(tmp_path)
+    lines = dry_run_preview_lines(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay))
+    return dict(ln.removeprefix("env.").split(": ", 1) for ln in lines if ln.startswith("env."))
+
+
+def test_dry_run_preview_masks_mirror_url_userinfo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    shown = _preview_env(tmp_path, monkeypatch, {"BAKAR_DL_MIRROR_URL": "https://user:pw@mirror.example/sstate"})
+
+    assert shown["BAKAR_DL_MIRROR_URL"] == "https://***@mirror.example/sstate"
+
+
+def test_dry_run_preview_masks_every_url_in_one_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mirrors = r"file://.* https://alice:first@one.example/PATH \n file://.* https://bob:second@two.example/PATH"
+
+    shown = _preview_env(tmp_path, monkeypatch, {"SSTATE_MIRRORS": mirrors})
+
+    assert shown["SSTATE_MIRRORS"] == (
+        r"file://.* https://***@one.example/PATH \n file://.* https://***@two.example/PATH"
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["BB_HASHSERVE_PASSWORD", "BB_PASSWD", "BB_TOKEN", "BB_CLIENT_SECRET", "BB_CREDENTIALS"],
+)
+def test_dry_run_preview_hides_whole_value_of_a_secret_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    shown = _preview_env(tmp_path, monkeypatch, {name: "hunter2"})
+
+    assert shown[name] == "***"
+
+
+def test_dry_run_preview_leaves_an_ordinary_value_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = {"DL_DIR": "/srv/yocto/downloads@main", "BAKAR_DL_MIRROR_URL": "https://mirror.example/sstate"}
+
+    shown = _preview_env(tmp_path, monkeypatch, env)
+
+    assert {name: shown[name] for name in env} == env
+
+
+# ---------------------------------------------------------------------------
 # (e) sync and gen-kas --help each expose --dry-run and -n
 # ---------------------------------------------------------------------------
 
