@@ -10,6 +10,7 @@ module holds that shared logic; each caller keeps its own module-level
 
 from __future__ import annotations
 
+import os
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
@@ -24,6 +25,20 @@ STATE_DIR = Path.home() / ".local" / "state" / "bakar"
 def stderr_log_path(binary: str, state_dir: Path) -> Path:
     """State-dir stderr log path for a central ``binary`` daemon."""
     return state_dir / f"{Path(binary).name}-central.stderr"
+
+
+def _make_owner_only(log_path: Path) -> None:
+    """Create ``log_path`` if missing and let only its owner read it. Raises OSError.
+
+    A daemon's error can quote its config, with the passwords and tokens in it.
+    The mode given to ``os.open`` does not change a log an earlier bakar left
+    world-readable, so it is also set on the descriptor.
+    """
+    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
 
 
 @contextmanager
@@ -44,6 +59,7 @@ def stderr_target(binary: str, state_dir: Path, log_path: Path | None = None) ->
     try:
         target = log_path if log_path is not None else stderr_log_path(binary, state_dir)
         target.parent.mkdir(parents=True, exist_ok=True)
+        _make_owner_only(target)
         stderr_fh = target.open("wb")
     except OSError:
         stderr_fh = None
@@ -68,6 +84,7 @@ def record_refusal(log_path: Path, state_dir: Path, text: str, *, append: bool =
     if append:
         with suppress(OSError):
             log_path.parent.mkdir(parents=True, exist_ok=True)
+            _make_owner_only(log_path)
             with log_path.open("ab") as fh:
                 fh.write(line)
         return
