@@ -108,8 +108,13 @@ def _dry_run_kas_arg(
     return ":".join(parts)
 
 
-# ssh://git@host names a login. Elsewhere a lone user name can be a token.
-_SSH_LOGIN = re.compile(r"(\b(?:[A-Za-z0-9.-]+\+)?ssh://)[^/\s:@]+@")
+# Over SSH a lone user name is a login; elsewhere it can be a token. BitBake's
+# git and gitsm URLs use SSH when they say ;protocol=ssh.
+_SSH_LOGIN = re.compile(
+    r"(\b(?:(?:[A-Za-z0-9.-]+\+)?ssh://|ssh\+git://|sftp://"
+    r"|git(?:sm)?://(?=[^/\s:@]+@(?:(?!://)\S)*;protocol=ssh(?![^;\s]))))"
+    r"[^/\s:@]+@"
+)
 
 
 def _script_leaves_out(name: str, value: str) -> bool:
