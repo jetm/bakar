@@ -95,4 +95,7 @@ def setup(
         console.print("[yellow]Dry run[/] - nothing was applied.")
         return
 
-    setup_runner.apply_plan(plan, assume_yes=yes, console=console)
+    try:
+        setup_runner.apply_plan(plan, assume_yes=yes, confirm=typer.confirm, console=console)
+    except setup_runner.SetupApplyError as exc:
+        raise typer.Exit(1) from exc

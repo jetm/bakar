@@ -201,8 +201,11 @@ def test_yes_with_failing_passwordless_sudo_exits_1(env: SimpleNamespace) -> Non
     env.sudo_ok = False
     result = _run("-w", str(env.ws), "--feature", "ccache", "--yes")
     assert result.exit_code == 1
-    assert "sudo" in result.output
+    # CliRunner reports an uncaught exception as exit 1 too.
+    assert isinstance(result.exception, SystemExit)
+    assert "Passwordless sudo unavailable" in result.output
     assert env.privileged == []
+    assert env.unprivileged == []
     assert not _user_config_path().exists()
 
 

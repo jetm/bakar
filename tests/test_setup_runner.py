@@ -2,12 +2,13 @@
 
 The bare ``sudo`` / ``subprocess.run`` invocation lines in
 :mod:`bakar.setup.runner` are ``# pragma: no cover``; the routing logic around
-them is exercised here by monkeypatching ``subprocess.run`` and
-``typer.confirm``. Covered:
+them is exercised here by monkeypatching ``subprocess.run`` and passing a
+``confirm`` callable. Covered:
 
 - declining at the interactive confirm runs no privileged op, no unprivileged
   op, and no config-write ``apply()``;
-- ``assume_yes`` with a failing ``sudo -n`` precheck exits non-zero and applies
+- a needed confirmation with no callable is refused and applies nothing;
+- ``assume_yes`` with a failing ``sudo -n`` precheck raises and applies
   nothing, without blocking on a password;
 - unprivileged operations run without sudo, and the config-write ``apply()`` is
   invoked last when the run was not declined.
@@ -107,13 +108,11 @@ def test_decline_at_confirm_applies_nothing(monkeypatch) -> None:
     """Declining the interactive confirm runs no op and no config-write apply."""
     recorder = _Recorder()
     monkeypatch.setattr(runner.subprocess, "run", recorder)
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
-
     priv = _FakeAction("sysctl", needs_root=True, ops=[RunCommand(argv=["sysctl", "--system"], needs_root=True)])
     cfg = _FakeConfigWrite()
     plan = SetupPlan(actions=[priv, cfg])
 
-    runner.apply_plan(plan, assume_yes=False)
+    runner.apply_plan(plan, assume_yes=False, confirm=lambda *a, **k: False)
 
     assert recorder.calls == []
     assert cfg.applied == 0
@@ -128,14 +127,51 @@ def test_yes_with_failing_sudo_n_exits_nonzero(monkeypatch) -> None:
     cfg = _FakeConfigWrite()
     plan = SetupPlan(actions=[priv, cfg])
 
-    with pytest.raises(typer.Exit) as excinfo:
-        runner.apply_plan(plan, assume_yes=True)
+    buffer = io.StringIO()
+    with pytest.raises(runner.SetupApplyError):
+        runner.apply_plan(plan, assume_yes=True, console=Console(file=buffer, width=400))
 
-    assert excinfo.value.exit_code == 1
+    assert buffer.getvalue() == (
+        "Passwordless sudo unavailable: --yes needs `sudo -n true` to succeed so the privileged setup script "
+        "can run without prompting. Re-run without --yes to confirm interactively, or configure passwordless sudo.\n"
+    )
     # The only subprocess call was the non-blocking ``sudo -n true`` precheck;
     # no privileged script ran and the config-write apply() never fired.
     assert recorder.calls == [["sudo", "-n", "true"]]
     assert cfg.applied == 0
+
+
+def test_needed_confirmation_without_a_callable_applies_nothing(monkeypatch) -> None:
+    """With no consent and nobody to ask, the plan is refused before any operation."""
+    recorder = _Recorder()
+    monkeypatch.setattr(runner.subprocess, "run", recorder)
+    cfg = _FakeConfigWrite()
+    plan = _ordered_plan()
+    plan.actions.append(cfg)
+    buffer = io.StringIO()
+
+    with pytest.raises(runner.SetupApplyError, match="no confirmation"):
+        runner.apply_plan(plan, console=Console(file=buffer, width=400))
+
+    assert "no confirmation" in buffer.getvalue()
+    assert recorder.calls == []
+    assert cfg.applied == 0
+
+
+def test_accepted_confirmation_runs_the_plan_once(monkeypatch) -> None:
+    asked: list[tuple[str, dict]] = []
+    order: list[str] = []
+    monkeypatch.setattr(runner, "_run_unprivileged", lambda op: order.append(" ".join(op.argv)))
+    monkeypatch.setattr(runner, "_run_privileged_script", lambda ops: order.append("script"))
+
+    def _accept(question: str, **kwargs) -> bool:
+        asked.append((question, kwargs))
+        return True
+
+    runner.apply_plan(_ordered_plan(), confirm=_accept)
+
+    assert asked == [("Apply 1 privileged operation(s) via one sudo script?", {"err": True})]
+    assert order == ["prep", "script", "after"]
 
 
 def test_yes_with_passing_sudo_n_runs_script_and_persists(monkeypatch) -> None:
@@ -185,7 +221,6 @@ def test_unprivileged_writefile_writes_inline_with_backup(monkeypatch, tmp_path)
     """An unprivileged WriteFile op writes inline and backs up a pre-existing file."""
     recorder = _Recorder()
     monkeypatch.setattr(runner.subprocess, "run", recorder)
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: True)
 
     target = tmp_path / "user.conf"
     target.write_text("old\n", encoding="utf-8")
@@ -208,8 +243,6 @@ def test_no_privileged_ops_skips_confirm(monkeypatch) -> None:
     def _fail_confirm(*_a, **_k):
         raise AssertionError("confirm must not be called when no privileged ops exist")
 
-    monkeypatch.setattr(typer, "confirm", _fail_confirm)
-
     unpriv = _FakeAction(
         "cache-dirs",
         needs_root=False,
@@ -217,7 +250,8 @@ def test_no_privileged_ops_skips_confirm(monkeypatch) -> None:
     )
     plan = SetupPlan(actions=[unpriv])
 
-    runner.apply_plan(plan, assume_yes=True)
+    runner.apply_plan(plan, assume_yes=True, confirm=_fail_confirm)
+    runner.apply_plan(plan, confirm=_fail_confirm)
 
     assert recorder.sudo_calls == []
 
@@ -374,9 +408,8 @@ def test_declined_plan_runs_no_before_privileged_op(monkeypatch) -> None:
     order: list[str] = []
     monkeypatch.setattr(runner, "_run_unprivileged", lambda op: order.append(" ".join(op.argv)))
     monkeypatch.setattr(runner, "_run_privileged_script", lambda ops: order.append("script"))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
 
-    runner.apply_plan(_ordered_plan(), assume_yes=False)
+    runner.apply_plan(_ordered_plan(), assume_yes=False, confirm=lambda *a, **k: False)
 
     assert order == []
 
@@ -391,7 +424,7 @@ def test_declined_plan_without_console_leaves_stdout_empty(monkeypatch, capsys) 
     monkeypatch.setattr(runner.subprocess, "run", _Recorder())
     monkeypatch.setattr("sys.stdin", io.StringIO("n\n"))
 
-    runner.apply_plan(_declinable_plan())
+    runner.apply_plan(_declinable_plan(), confirm=typer.confirm)
 
     captured = capsys.readouterr()
     assert "Declined - no changes made." in captured.err
@@ -400,10 +433,9 @@ def test_declined_plan_without_console_leaves_stdout_empty(monkeypatch, capsys) 
 
 
 def test_declined_plan_uses_the_caller_console(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
     buffer = io.StringIO()
 
-    runner.apply_plan(_declinable_plan(), console=Console(file=buffer))
+    runner.apply_plan(_declinable_plan(), confirm=lambda *a, **k: False, console=Console(file=buffer))
 
     assert "Declined - no changes made." in buffer.getvalue()
     assert capsys.readouterr().err == ""

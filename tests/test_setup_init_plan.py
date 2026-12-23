@@ -108,12 +108,11 @@ def test_init_plan_appends_extra_actions_after_host_actions(monkeypatch: pytest.
 @pytest.mark.unit
 def test_apply_plan_confirmed_skips_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     def _boom(*_a: Any, **_k: Any) -> bool:
-        raise AssertionError("typer.confirm must not be called")
+        raise AssertionError("confirm must not be called")
 
     ran: list[int] = []
-    monkeypatch.setattr(runner.typer, "confirm", _boom)
     monkeypatch.setattr(runner, "_run_privileged_script", lambda ops: ran.append(len(ops)))
-    runner.apply_plan(plan_mod.SetupPlan(actions=[_RootAction()], advisories=[]), confirmed=True)
+    runner.apply_plan(plan_mod.SetupPlan(actions=[_RootAction()], advisories=[]), confirmed=True, confirm=_boom)
     assert ran == [1]
 
 
@@ -126,8 +125,7 @@ def test_apply_plan_default_still_prompts(monkeypatch: pytest.MonkeyPatch) -> No
         return False
 
     ran: list[int] = []
-    monkeypatch.setattr(runner.typer, "confirm", _decline)
     monkeypatch.setattr(runner, "_run_privileged_script", lambda ops: ran.append(len(ops)))
-    runner.apply_plan(plan_mod.SetupPlan(actions=[_RootAction()], advisories=[]))
+    runner.apply_plan(plan_mod.SetupPlan(actions=[_RootAction()], advisories=[]), confirm=_decline)
     assert len(asked) == 1
     assert ran == []

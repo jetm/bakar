@@ -382,7 +382,10 @@ def run_noninteractive(
     if privileged and not yes:
         steps = "; ".join(_describe_op(op) for op in privileged)
         raise _fail(f"the plan needs root for: {steps}. Re-run with --yes (needs passwordless sudo) to apply it.")
-    runner.apply_plan(plan, assume_yes=yes)
+    try:
+        runner.apply_plan(plan, assume_yes=yes, confirm=typer.confirm)
+    except runner.SetupApplyError as exc:
+        raise typer.Exit(1) from exc
 
 
 def _describe_op(op: RunCommand | WriteFile) -> str:

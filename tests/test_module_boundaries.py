@@ -1371,6 +1371,23 @@ def test_feed_refresh_split_outs_stay_below_the_command_layer(module: str) -> No
     assert result.returncode == 0, result.stderr
 
 
+def test_setup_runner_does_not_load_the_command_framework() -> None:
+    """The caller passes the prompt in; a ``runner.typer`` patch must raise, not miss."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, bakar.setup.runner\nassert not {'typer', 'bakar.commands'} & set(sys.modules)",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not hasattr(import_module("bakar.setup.runner"), "typer")
+
+
 def _registered_checks() -> set[str]:
     """Assemble the check surface ``run_all`` walks, mirroring how it builds it.
 

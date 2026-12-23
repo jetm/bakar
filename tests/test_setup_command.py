@@ -185,6 +185,43 @@ def test_no_yes_forwards_assume_yes_false(runner: _CliRunner, monkeypatch: pytes
     assert apply_kwargs[0]["assume_yes"] is False
 
 
+def _stub_apply_steps(monkeypatch: pytest.MonkeyPatch, *, sudo_ok: bool) -> list[str]:
+    """Replace every step of the real ``apply_plan`` that would touch the host."""
+    ran: list[str] = []
+    monkeypatch.setattr(setup_cmd.setup_runner, "_has_passwordless_sudo", lambda: sudo_ok)
+    monkeypatch.setattr(setup_cmd.setup_runner, "_run_privileged_script", lambda _ops: ran.append("script"))
+    monkeypatch.setattr(setup_cmd.setup_runner, "_run_unprivileged", lambda _op: ran.append("user"))
+    monkeypatch.setattr(setup_cmd.HostProfile, "detect", staticmethod(make_host_profile))
+    _stub_plan(monkeypatch)
+    return ran
+
+
+def test_yes_without_passwordless_sudo_exits_1(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = _stub_apply_steps(monkeypatch, sudo_ok=False)
+
+    result = runner.invoke(app, ["setup", "--yes"])
+
+    assert result.exit_code == 1
+    # CliRunner reports an uncaught exception as exit 1 too.
+    assert isinstance(result.exception, SystemExit)
+    assert "Passwordless sudo unavailable" in result.stderr
+    assert ran == []
+
+
+@pytest.mark.parametrize(("answer", "expected"), [("n\n", []), ("y\n", ["script", "user"])])
+def test_setup_asks_on_stderr_before_applying(
+    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, answer: str, expected: list[str]
+) -> None:
+    ran = _stub_apply_steps(monkeypatch, sudo_ok=True)
+
+    result = runner.invoke(app, ["setup"], input=answer)
+
+    assert result.exit_code == 0
+    assert "Apply 1 privileged operation(s) via one sudo script?" in result.stderr
+    assert "privileged operation(s)" not in result.stdout
+    assert ran == expected
+
+
 def test_dry_run_with_yes_never_reaches_apply(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
     """--dry-run skips the apply step even when --yes is given."""
     build_kwargs, apply_kwargs = _record_setup(monkeypatch)

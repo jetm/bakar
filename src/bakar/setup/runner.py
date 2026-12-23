@@ -7,12 +7,13 @@ the plan is built and shown. It enforces the change's escalation model:
   rendered to a bash script, and piped to exactly one ``sudo bash -s`` via stdin
   - never a per-action ``sudo``, never written to disk.
 - **Confirm before escalating (interactive).** When privileged operations exist
-  and ``assume_yes`` is False, the user is asked to confirm; declining applies
-  *nothing* (no privileged script, no unprivileged op, no config persist) and
-  returns without error.
+  and ``assume_yes`` is False, the caller's ``confirm`` callable asks the user;
+  declining applies *nothing* (no privileged script, no unprivileged op, no
+  config persist) and returns without error. Without a callable the plan is
+  refused, never applied.
 - **Passwordless precheck (non-interactive).** With ``assume_yes`` True the
   runner runs ``sudo -n true`` first; if passwordless sudo is unavailable it
-  exits non-zero with a clear message rather than blocking on a password prompt.
+  raises after a clear message rather than blocking on a password prompt.
 
 Unprivileged operations (``needs_root=False`` :class:`RunCommand` / :class:`WriteFile`)
 run inline in the current user context - plain ``subprocess.run`` / file write,
@@ -34,15 +35,20 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import typer
 from rich.console import Console
 
 from bakar.setup.actions.base import RunCommand
 from bakar.setup.script import render_script
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from bakar.setup.actions.base import Action, WriteFile
     from bakar.setup.plan import SetupPlan
+
+
+class SetupApplyError(RuntimeError):
+    """The plan was refused before any change; the reason is already printed."""
 
 
 def _has_passwordless_sudo() -> bool:
@@ -92,6 +98,7 @@ def apply_plan(
     *,
     assume_yes: bool = False,
     confirmed: bool = False,
+    confirm: Callable[..., bool] | None = None,
     console: Console | None = None,
 ) -> None:
     """Apply ``plan`` to the host, escalating privileges exactly once.
@@ -110,8 +117,12 @@ def apply_plan(
     ``confirmed=True`` means the caller already obtained the user's consent, so
     the prompt is skipped (sudo still asks for its own password).
 
-    Raises :class:`typer.Exit` with a non-zero code when ``assume_yes`` is set
-    but passwordless sudo is not available.
+    ``confirm`` asks the interactive question. It is called like
+    ``typer.confirm``: the question, plus ``err`` telling it to prompt on stderr.
+
+    Raises :class:`SetupApplyError`, after printing why, when ``assume_yes`` is
+    set but passwordless sudo is not available, or when a confirmation is needed
+    and no ``confirm`` was given. Nothing has been applied in either case.
     """
     _con = console or Console(stderr=True)  # stdout is reserved for payloads
     privileged_ops: list[RunCommand | WriteFile] = []
@@ -126,10 +137,14 @@ def apply_plan(
                     "succeed so the privileged setup script can run without prompting. "
                     "Re-run without --yes to confirm interactively, or configure passwordless sudo."
                 )
-                raise typer.Exit(code=1)
+                raise SetupApplyError("passwordless sudo unavailable")
         elif not confirmed:
+            if confirm is None:
+                message = "Refusing to apply privileged operations: no confirmation was given and none can be asked."
+                _con.print(message)
+                raise SetupApplyError(message)
             question = f"Apply {len(privileged_ops)} privileged operation(s) via one sudo script?"
-            accepted = typer.confirm(question, err=_con.stderr)
+            accepted = confirm(question, err=_con.stderr)
             if not accepted:
                 _con.print("Declined - no changes made.")
                 return
