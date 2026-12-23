@@ -1,0 +1,122 @@
+"""Damaged, moved or foreign parts of a channel must neither shorten a list nor block every later sync."""
+
+from __future__ import annotations
+
+import errno
+import shutil
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from bakar import feed_merge
+from bakar.feed_merge import FeedMergeError
+from tests._feed_sync_fakes import listed
+from tests.test_feed_sync_safety import KERNEL, NEW_SDK, OLD_SDK, SDK, TARGET, World, second, world
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+__all__ = ["second", "world"]
+
+pytestmark = pytest.mark.unit
+
+
+def test_a_shortened_published_package_is_not_listed_again(world: World, second: Path) -> None:
+    pooled = world.pooled(SDK, OLD_SDK)
+    pooled.write_bytes(pooled.read_bytes()[:3])
+    before = world.live()
+
+    with pytest.raises(FeedMergeError, match="damaged"):
+        world.sync(second, "S2")
+
+    assert world.live() == before
+
+
+def test_lost_metadata_of_an_announced_repository_is_refused(world: World, second: Path) -> None:
+    shutil.rmtree(world.channel / TARGET / "repodata")
+
+    with pytest.raises(FeedMergeError, match="its metadata is gone"):
+        world.sync(second, "S2")
+
+
+def test_a_reset_by_deleting_the_repository_still_works(world: World, second: Path) -> None:
+    shutil.rmtree(world.channel / SDK)
+
+    world.sync(second, "S2")
+
+    assert listed(world.channel / SDK) == [NEW_SDK]
+
+
+def test_a_repository_with_packages_is_never_called_safe_to_delete(world: World, second: Path) -> None:
+    shutil.rmtree(world.channel / "snapshots")
+    world.pooled(SDK, OLD_SDK).unlink()
+
+    with pytest.raises(FeedMergeError, match="do not delete it"):
+        world.sync(second, "S2")
+
+
+def test_a_channel_link_that_points_nowhere_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "lab").symlink_to(tmp_path / "unmounted")
+
+    with pytest.raises(FeedMergeError, match="cannot follow the link"):
+        feed_merge.read_published(tmp_path / "lab", SDK)
+
+
+def _other_disk(monkeypatch: pytest.MonkeyPatch, inside: Path) -> None:
+    """Make every rename from outside ``inside`` into it fail the way another file system does."""
+    for method in ("rename", "replace"):
+        real: Callable[[Path, Path], Path] = getattr(Path, method)
+
+        def crossing(self: Path, target: Path, real: Callable[[Path, Path], Path] = real) -> Path:
+            if Path(target).is_relative_to(inside) and not self.is_relative_to(inside):
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return real(self, target)
+
+        monkeypatch.setattr(Path, method, crossing)
+
+
+def test_a_repository_on_another_disk_is_published(world: World, second: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _other_disk(monkeypatch, world.channel / TARGET)
+
+    world.sync(second, "S2")
+
+    assert listed(world.channel / TARGET) == [KERNEL]
+    assert world.announced() == "S2"
+    assert not list((world.channel / TARGET).rglob("*.part"))
+
+
+def test_a_linked_pool_is_synced(world: World, second: Path, tmp_path: Path) -> None:
+    pool = world.channel / "_pkgs"
+    elsewhere = tmp_path / "larger-disk"
+    pool.rename(elsewhere)
+    pool.symlink_to(elsewhere)
+
+    world.sync(second, "S2")
+
+    assert listed(world.channel / SDK) == [NEW_SDK, OLD_SDK]
+
+
+def test_a_half_written_extension_does_not_block_later_syncs(world: World, second: Path) -> None:
+    ext = world.channel / "target" / "ma-ext"
+    shutil.rmtree(ext)
+    (ext / "repodata").mkdir(parents=True)
+    (ext / "repodata" / "leftover.xml.gz").write_bytes(b"half")
+
+    first = world.sync(second, "S2")
+    again = world.sync(second, "S3")
+
+    assert any("no index" in w for w in [*first["warnings"], *again["warnings"]])
+    assert world.announced() == "S3"
+
+
+def test_an_extension_that_cannot_be_created_is_only_a_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing(repo_dir: Path) -> None:
+        raise FeedMergeError(f"cannot create the empty repository {repo_dir}: denied")
+
+    monkeypatch.setattr(feed_merge, "create_empty_repository", failing)
+
+    warning = feed_merge.ensure_extension(tmp_path / "target" / "mb-ext")
+
+    assert warning is not None
+    assert "denied" in warning

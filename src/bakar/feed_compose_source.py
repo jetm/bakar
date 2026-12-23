@@ -68,6 +68,7 @@ class PrimaryEntry:
     checksum: str
     href: str
     base: str | None
+    size: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +107,10 @@ def _entry(package: Element, index: int) -> PrimaryEntry:
         raise ComposeError(f"{label} has no checksum")
     if not href:
         raise ComposeError(f"{label} has no location href")
+    size = package.find(f"{{{_COMMON_NS}}}size")
+    declared = size.get("package", "") if size is not None else ""
     return PrimaryEntry(
+        size=int(declared) if declared.isascii() and declared.isdigit() else None,
         name=name,
         epoch=(version.get("epoch", "0") if version is not None else "0") or "0",
         version=ver,
@@ -242,10 +246,11 @@ def primary_entries(repo_dir: Path, repo: str) -> list[PrimaryEntry]:
         raise ComposeError(f"repository {repo!r}: {exc}") from None
 
 
-def package_path(channel_dir: Path, entry: PrimaryEntry, repo: str) -> Path:
+def package_path(channel_dir: Path, entry: PrimaryEntry, repo: str, *, linked_pool: bool = False) -> Path:
     """Return the regular file ``entry`` names, never through a link.
 
-    The file is confined to its repository or the channel's pool.
+    The file is confined to its repository or the channel's pool. ``linked_pool``
+    accepts a channel whose pool directory itself is a link, say to a larger disk.
     """
     label = f"package {entry.name!r} in repository {repo!r}"
     try:
@@ -255,7 +260,7 @@ def package_path(channel_dir: Path, entry: PrimaryEntry, repo: str) -> Path:
     current = channel_dir
     for part in relative.parts:
         current = current / part
-        if _is_link(current):
+        if _is_link(current) and not (linked_pool and current == channel_dir / _POOL):
             raise ComposeError(f"{label}: {current} is a symlink; refusing to follow it")
     try:
         mode = current.lstat().st_mode

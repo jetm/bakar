@@ -59,7 +59,15 @@ def _sha256(path: Path) -> str:
 def _pkg(rpm: Path, href: str) -> Pkg:
     stem, arch = rpm.name.removesuffix(".rpm").rsplit(".", 1)
     name, version, release = stem.rsplit("-", 2)
-    return Pkg(name=name, version=version, release=release, arch=arch, checksum=_sha256(rpm), href=href)
+    return Pkg(
+        name=name,
+        version=version,
+        release=release,
+        arch=arch,
+        checksum=_sha256(rpm),
+        href=href,
+        size=rpm.stat().st_size,
+    )
 
 
 def _rpms(root: Path) -> list[Path]:

@@ -501,7 +501,10 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
     # directories are all absent from this build stages nothing.
     built = [root for root in declared if (staged_base / root).is_dir()]
     kept = [root for root in declared if root in built or published[root].exists]
-    expected = {root: feed_merge.carry_over(published[root].packages, staged_base / root) for root in kept}
+    expected = {
+        root: feed_merge.carry_over(published[root].packages, staged_base / root, published[root].sizes)
+        for root in kept
+    }
 
     for root in kept:
         subpath = f"{_SNAPSHOTS_DIR}/{snap}/{root}"
@@ -518,7 +521,7 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
         subpath = f"{_SNAPSHOTS_DIR}/{snap}/{_TARGET_DIR}/{machine}{_EXT_SUFFIX}"
         # A directory of its own: no map line stages here.
         staged = staged_base / "_extensions" / machine
-        names = feed_merge.carry_over(extensions[machine].packages, staged)
+        names = feed_merge.carry_over(extensions[machine].packages, staged, extensions[machine].sizes)
         if names:
             render_repo(scripts=scripts, staged=staged, channel_root=channel_dir, subpath=subpath)
             feed_merge.check_rendered(channel_dir, subpath, names)

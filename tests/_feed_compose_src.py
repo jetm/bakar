@@ -35,6 +35,7 @@ class Pkg:
     base: str | None = None
     store: bool = True
     checksum: str | None = None
+    size: int | None = None
 
     @property
     def filename(self) -> str:
@@ -55,11 +56,12 @@ def _primary(packages: Sequence[Pkg], *, pooled_depth: int | None) -> bytes:
         else:
             href = f"Packages/{pkg.filename}"
         base = f' xml:base="{pkg.base}"' if pkg.base else ""
+        size = f'<size package="{pkg.size}"/>' if pkg.size is not None else ""
         lines.append(
             f'<package type="rpm"><name>{pkg.name}</name><arch>{pkg.arch}</arch>'
             f'<version epoch="{pkg.epoch}" ver="{pkg.version}" rel="{pkg.release}"/>'
             f'<checksum type="sha256" pkgid="YES">{pkg.digest}</checksum>'
-            f'<location href="{href}"{base}/></package>'
+            f'<location href="{href}"{base}/>{size}</package>'
         )
     lines.append("</metadata>")
     return "\n".join(lines).encode()
