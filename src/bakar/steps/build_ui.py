@@ -38,7 +38,6 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from bakar import log_text, task_timings
@@ -53,22 +52,13 @@ from bakar.eventlog import (
     _stat,
     _task_key,
 )
-from bakar.fmt import fmt_duration
+from bakar.steps.build_ui_phase import _fmt_stall, _Phase
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
     from bakar.eventlog import _EventStub
-
-
-class _Phase(Enum):
-    SETUP = "setup"
-    BUILD = "build"
-
-
-def _fmt_stall(seconds: int) -> str:
-    return fmt_duration(seconds)
 
 
 # bitbake event class names (the decoded line's ``class`` field) the live feed
@@ -166,8 +156,8 @@ class BuildUIState:
         self._start_monotonic = start_monotonic if start_monotonic is not None else time.monotonic()
 
         if progress_factory is None:
-            # Lazy import: the renderer imports this module at module level, and
-            # only the renderer may import rich, so the default is resolved here.
+            # Lazy import: only the renderer may import rich, so the default is
+            # resolved here.
             from bakar.steps.build_ui_render import default_progress_factory
 
             progress_factory = default_progress_factory
@@ -546,7 +536,7 @@ class BuildUIState:
             # it from whatever follows (resumed live region or the runner's
             # exit lines). The failures append is deduped against the
             # TASK_FAIL_HEAD knotty line that usually precedes this event.
-            # Lazy import: the renderer imports this module, and only it may import rich.
+            # Lazy import: only the renderer may import rich.
             from bakar.steps.build_ui_render import failure_alert
 
             alert = failure_alert(recipe, taskname, logfile, tail)

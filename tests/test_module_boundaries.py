@@ -297,6 +297,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/kas_lock.py",
     "src/bakar/steps/kas_overlay.py",
     "src/bakar/steps/kas_pty.py",
+    "src/bakar/steps/build_ui_phase.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -635,6 +636,22 @@ def test_extracted_module_imports_first_in_a_fresh_interpreter(module_path: str)
     """
     result = subprocess.run(
         [sys.executable, "-c", f"import {_dotted(module_path)}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_build_ui_renderer_does_not_import_the_state_module() -> None:
+    """``build_ui`` imports the renderer, so the renderer must not import it back."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, bakar.steps.build_ui_render\nassert 'bakar.steps.build_ui' not in sys.modules",
+        ],
         capture_output=True,
         text=True,
         check=False,

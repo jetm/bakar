@@ -44,8 +44,8 @@ from bakar.cache_render import (
     render_sccache_cache,
 )
 
-# ``BuildConfig`` and ``RunLogger`` are imported at runtime, not under
-# TYPE_CHECKING, because they annotate fields of ``_PtyCtx`` and a guarded
+# ``BuildConfig``, ``RunLogger`` and ``BuildUIState`` are imported at runtime, not
+# under TYPE_CHECKING, because they annotate fields of ``_PtyCtx`` and a guarded
 # import leaves ``get_type_hints`` on that dataclass raising ``NameError``
 # (see ``test_pty_ctx_carries_every_field_unchanged`` /
 # ``test_arity_boundaries.py``, which introspects every packed-context
@@ -56,7 +56,8 @@ from bakar.observability import RunLogger  # noqa: TC001 - runtime-required, see
 from bakar.output_mode import OutputMode
 from bakar.probes import probe_build_daemon, probe_ccache, probe_cluster
 from bakar.steps import repo_reuse
-from bakar.steps.build_ui import BuildUIState, _fmt_stall
+from bakar.steps.build_ui import BuildUIState  # noqa: TC001 - runtime-required, see the comment above
+from bakar.steps.build_ui_phase import _fmt_stall
 from bakar.steps.build_ui_render import make_renderable, plain_status_line
 
 if TYPE_CHECKING:

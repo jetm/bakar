@@ -6,8 +6,8 @@ the Rich objects the state holds (``default_progress_factory``,
 ``failure_alert``). The functions hold no state of their own, so the build UI
 state machine in ``build_ui`` stays independent of how it is drawn.
 
-This module imports ``build_ui`` at module level for the rich-free ``_Phase`` and
-``_fmt_stall``; ``build_ui`` therefore imports this module only inside functions.
+``build_ui`` imports this module only inside functions, since only the renderer
+may load rich.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from rich.table import Table
 from rich.text import Text
 
 from bakar import cache_render
-from bakar.steps.build_ui import _fmt_stall, _Phase
+from bakar.steps.build_ui_phase import _fmt_stall, _Phase
 
 if TYPE_CHECKING:
     from bakar.steps.build_ui import BuildUIState

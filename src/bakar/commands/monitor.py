@@ -62,7 +62,8 @@ from bakar.eventlog import IncrementalEventLog, running_from_rows
 from bakar.observability import frontend_alive, last_record_at, run_ended_at
 from bakar.output_mode import OutputMode, resolve_output_mode
 from bakar.probes import probe_build_daemon, probe_ccache, probe_cluster
-from bakar.steps.build_ui import SEVERITY_PASSTHROUGH, _fmt_stall
+from bakar.steps.build_ui import SEVERITY_PASSTHROUGH
+from bakar.steps.build_ui_phase import _fmt_stall
 from bakar.steps.build_ui_render import _task_style
 
 if TYPE_CHECKING:
