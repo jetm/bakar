@@ -166,6 +166,7 @@ def _refuse_if_build_live(
     *,
     action: str = "remove the build directory",
     doing: str = "removing the build directory",
+    warn: bool = True,
 ) -> None:
     """Exit 1 before any removal when a build still holds this build directory.
 
@@ -175,6 +176,10 @@ def _refuse_if_build_live(
     ``unattributable`` and ``shared-inaction`` with no local holder only warn
     (``clean`` is the recovery path from an unreadable lock), after one
     re-read of the marker so a single failed read cannot pass for "no owner".
+
+    ``warn=False`` keeps the refusal and drops the warning, for a gate that a
+    later one repeats: the warning then prints once, next to the removal, and
+    never ahead of a refusal.
     """
     from bakar.commands import console
     from bakar.steps import kas_lock
@@ -183,7 +188,7 @@ def _refuse_if_build_live(
     if verdict.refuses:
         _print_gate_refusal(verdict, action)
         raise typer.Exit(1)
-    if verdict.kind == "warn":
+    if warn and verdict.kind == "warn":
         console.print(
             f"[yellow]warning: {markup_safe(verdict.warning)}; {doing} anyway[/]",
             highlight=False,

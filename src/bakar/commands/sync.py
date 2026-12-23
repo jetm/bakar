@@ -318,7 +318,7 @@ def _sync_impl(ctx: _SyncCtx) -> None:
 
     if ctx.clean:
         # The full pre-flight runs after the removal, so judge what it can first.
-        _refuse_if_build_live(cfg)
+        _refuse_if_build_live(cfg, warn=False)
         _refuse_clean_if_blocked(cfg, bsp)
         # Not ``gated``: the checks take long enough for a build to start.
         _clean_build_dir(cfg)

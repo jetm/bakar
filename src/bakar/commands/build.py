@@ -670,7 +670,7 @@ def build(
     sbom_request = _resolve_sbom_request(cfg, sbom=sbom, dry_run=dry_run)
 
     if clean and not dry_run:
-        _refuse_if_build_live(cfg)
+        _refuse_if_build_live(cfg, warn=False)
         _refuse_clean_if_blocked(cfg, bsp)
         # Not ``gated``: the checks can take minutes and a build may have started meanwhile.
         _clean_build_dir(cfg)

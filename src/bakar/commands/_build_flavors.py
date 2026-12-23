@@ -144,7 +144,7 @@ def _run_bbsetup_build(
     if ctx.clean and not (ctx.dry_run or ctx.dry_run_script is not None):
         # This branch removes the TMPDIR itself and never reaches
         # _clean_build_dir, so it takes the same live-build gate here.
-        _refuse_if_build_live(cfg)
+        _refuse_if_build_live(cfg, warn=False)
         _refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
         # The live-build gate only warns here, and the full pre-flight, which blocks on it,
         # runs after the removal.
@@ -491,7 +491,7 @@ def _run_single_preset_release(
     try:
         # Inside the try: a refused or incomplete clean fails this release only.
         if ctx.clean and not ctx.dry_run:
-            _refuse_if_build_live(cfg)
+            _refuse_if_build_live(cfg, warn=False)
             _refuse_clean_if_blocked(cfg, bsp)
             # Not ``gated``: the checks can take minutes and a build may have started meanwhile.
             _clean_build_dir(cfg)

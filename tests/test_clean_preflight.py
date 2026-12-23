@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 _NOTHING_REMOVED = "refusing --clean: a pre-flight check blocks; nothing was removed"
+_WARNED_REMOVAL = "removing the build directory anyway"
 _AFTER_CLEAN = ["disk-free", "bitbake-locks", "override-syntax", "dl-mirror-links", "uninative-dldir-links"]
 
 
@@ -303,6 +304,7 @@ def test_bbsetup_unattributable_lock_keeps_the_tmpdir(
     assert result.exit_code == 2, result.output
     assert "no reliable owner" in result.output
     assert "nothing was removed" in result.output
+    assert _WARNED_REMOVAL not in " ".join(result.output.split())
     assert (bbsetup_ws / "build" / "tmp" / "keep.txt").read_text() == "keep"
     assert lock.exists()
 
@@ -460,3 +462,71 @@ def test_sync_build_that_starts_during_the_early_pass_keeps_its_directory(
     assert result.exit_code == 1, result.output
     assert sync_ws.read_text() == "keep"
     assert synced == []
+
+
+def _plant_warn_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The removal gate finds a lock it cannot attribute and no local build."""
+    verdict = kas_lock.GateVerdict(kind="warn", warning="planted")
+    monkeypatch.setattr(kas_lock, "removal_gate_verdict", lambda _cfg: verdict)
+
+
+def _assert_warned_once_before_removal(output: str, *, releases: int) -> None:
+    flat = " ".join(output.split())
+    assert flat.count(_WARNED_REMOVAL) == releases, output
+    assert flat.index(_WARNED_REMOVAL) < flat.index("removed "), output
+
+
+def _two_release_preset(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    yamls: list[str] = []
+    for name in ("one", "two"):
+        yaml = workspace / name / f"{name}.yml"
+        yaml.parent.mkdir()
+        yaml.write_text("header:\n  version: 14\nmachine: qemux86-64\n")
+        (yaml.parent / "build").mkdir()
+        yamls.append(str(yaml))
+    preset = PresetEntry(name="two", family="generic", kas_yamls=yamls)
+    monkeypatch.setattr(_state, "_load_presets_safe", lambda: None)
+    monkeypatch.setattr(_state, "_PRESETS", [preset])
+    monkeypatch.setattr(_flavors, "_run_byo_build", lambda *_a: None)
+
+
+@pytest.mark.parametrize("path", ["build", "preset", "sync", "bbsetup"])
+def test_unattributable_lock_warns_once_before_the_removal(
+    runner: CliRunner, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    args = ["build", "--clean"]
+    if path == "sync":
+        request.getfixturevalue("sync_ws")
+        request.getfixturevalue("synced")
+        args = _SYNC_CLEAN
+    elif path == "bbsetup":
+        request.getfixturevalue("bbsetup_ws")
+    else:
+        request.getfixturevalue("sentinel")
+        workspace = request.getfixturevalue("tmp_path")
+        if path == "preset":
+            _two_release_preset(workspace, monkeypatch)
+            args = ["build", "--preset", "two", "--clean"]
+        else:
+            args = ["build", "my.yml", "--clean"]
+            monkeypatch.setattr(build_cmd, "_run_byo_build", lambda *_a: None)
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", ())
+    _plant_warn_verdict(monkeypatch)
+
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 0, result.output
+    _assert_warned_once_before_removal(result.output, releases=2 if path == "preset" else 1)
+
+
+def test_refused_clean_prints_no_removal_warning(
+    runner: CliRunner, sync_ws: Path, synced: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _only_check(monkeypatch, "host-preflight")
+    _plant_warn_verdict(monkeypatch)
+
+    result = runner.invoke(app, _SYNC_CLEAN)
+
+    assert result.exit_code == 2, result.output
+    assert _WARNED_REMOVAL not in " ".join(result.output.split())
+    assert sync_ws.read_text() == "keep"
