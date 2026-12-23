@@ -18,7 +18,7 @@ import json
 import os
 import subprocess
 from contextlib import ExitStack, contextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -241,7 +241,7 @@ def patched_layers_cli(cfg, fake_capture, *, family="nxp", bsp=_UNSET, bblayer_p
     omit it for status (which does not) - that is the one-patch difference
     between the two subcommands.
     """
-    bsp_val = MagicMock() if bsp is _UNSET else bsp
+    bsp_val: Any = MagicMock() if bsp is _UNSET else bsp
     with ExitStack() as es:
         target = QueryTarget(family, bsp_val, cfg, MagicMock(), [])
         es.enter_context(patch("bakar.commands.layers.resolve_query_target", return_value=target))

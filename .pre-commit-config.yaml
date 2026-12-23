@@ -50,11 +50,7 @@ repos:
     hooks:
       - id: ty
         name: ty type check
-        # --exit-zero-on-warning gates on ERRORS only. Bare `ty check` exits 1
-        # on a warnings-only tree, and this project is gradually typed, so
-        # without the flag any new advisory diagnostic blocks every Python
-        # commit. Errors still fail the hook.
-        entry: uv run ty check --exit-zero-on-warning
+        entry: uv run ty check
         language: system
         types: [python]
         pass_filenames: false
