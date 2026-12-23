@@ -18,7 +18,7 @@ import json
 import os
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -289,6 +289,19 @@ def _repair(pooled: Path, staged: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _pooled_path(channel_dir: Path, entry: PrimaryEntry, subpath: str) -> Path:
+    """Return the pool file ``entry`` of the repository at ``subpath`` names, also for a repository in a snapshot."""
+    top, _, rest = subpath.partition("/")
+    if top == _SNAPSHOTS:
+        # package_path accepts no path below snapshots/. Two levels up, the same
+        # repository in the channel names the same pool file with two fewer "../".
+        if not entry.href.startswith("../../"):
+            raise ComposeError(f"package {entry.name!r} in repository {subpath!r} is not in the channel's pool")
+        entry = replace(entry, href=entry.href.removeprefix("../../"))
+        subpath = rest.partition("/")[2]
+    return package_path(channel_dir, entry, subpath)
+
+
 def check_rendered(channel_dir: Path, subpath: str, expected: Mapping[str, Path]) -> None:
     """Fail unless the repository at ``subpath`` lists every file of ``expected``, then repair short pool files.
 
@@ -311,7 +324,7 @@ def check_rendered(channel_dir: Path, subpath: str, expected: Mapping[str, Path]
         )
     try:
         for name, staged in expected.items():
-            pooled = package_path(channel_dir, listed[name], subpath)
+            pooled = _pooled_path(channel_dir, listed[name], subpath)
             if pooled.stat().st_size != staged.stat().st_size:
                 _repair(pooled, staged)
     except (OSError, ComposeError) as exc:

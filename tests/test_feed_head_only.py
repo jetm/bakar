@@ -9,7 +9,7 @@ import pytest
 
 from bakar import feed as feed_mod
 from bakar import feed_selfcontained
-from tests._feed_sync_fakes import fake_createrepo
+from tests._feed_sync_fakes import fake_createrepo, listed
 
 pytestmark = pytest.mark.unit
 
@@ -67,11 +67,13 @@ def test_head_only_skips_sbom_publication(tmp_path, calls, monkeypatch) -> None:
     sbom.assert_not_called()
 
 
-def test_default_still_renders_snapshot_and_pointer(tmp_path, calls) -> None:
+def test_default_still_writes_snapshot_and_pointer(tmp_path, calls) -> None:
     result = feed_mod.sync_paths(roots=_roots(tmp_path), publish=_publish(tmp_path, snapshot="20260101T000000Z"))
 
     assert result["snapshot"] == "20260101T000000Z"
-    assert sorted(calls) == ["snapshots/20260101T000000Z/target/qemux86-64", "target/qemux86-64"]
+    channel = tmp_path / "feed" / "dev" / "local"
+    assert listed(channel / "target" / "qemux86-64") == []
+    assert listed(channel / "snapshots" / "20260101T000000Z" / "target" / "qemux86-64") == []
     assert result["pointers"]
 
 

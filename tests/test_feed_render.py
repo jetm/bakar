@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import UTC, datetime
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -26,6 +26,9 @@ from bakar.feed import (
 )
 from tests._feed_sync_fakes import install, listed, make_rpm
 from tests.conftest import make_build_config
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -61,8 +64,8 @@ def _scripts(tmp_path: Path) -> Path:
 
 
 def _subpaths(calls: list[list[str]]) -> list[str]:
-    """The ``--subpath`` value of every render call."""
-    return [argv[argv.index("--subpath") + 1] for argv in calls if "--subpath" in argv]
+    """The repository every render call is for; a published one is rendered beside its place first."""
+    return [argv[argv.index("--subpath") + 1].removeprefix(".next-") for argv in calls if "--subpath" in argv]
 
 
 def test_snapshot_id_is_a_utc_stamp() -> None:
@@ -124,12 +127,12 @@ def test_the_stubbed_staging_call_creates_what_is_rendered(tmp_path, monkeypatch
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
     assert not (tmp_path / "feed-stage").exists()
+    staged: list[bool] = []
+    fake.before_render = lambda _subpath, directory: staged.append(directory.is_dir())
 
     sync(cfg, publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"))
 
-    renders = [argv for argv in fake.calls if "--subpath" in argv]
-    assert renders
-    assert all(Path(argv[argv.index("--staged") + 1]).is_dir() for argv in renders)
+    assert staged == [True] * 4
     channel = tmp_path / "feed" / "2026" / "edge"
     for base in (channel, channel / "snapshots" / "SNAP"):
         assert listed(base / "sdk" / "all") == _SDK_RPMS
@@ -378,7 +381,7 @@ def test_sync_points_each_render_at_that_repos_staged_subtree(tmp_path, monkeypa
     renders = [argv for argv in fake.calls if "--subpath" in argv]
     assert len(renders) == 4
     for argv in renders:
-        subpath = argv[argv.index("--subpath") + 1].removeprefix("snapshots/SNAP/")
+        subpath = argv[argv.index("--subpath") + 1].removeprefix("snapshots/SNAP/").removeprefix(".next-")
         assert argv[argv.index("--staged") + 1] == str(staged_base / subpath)
     channel = tmp_path / "feed" / "2026" / "edge"
     assert listed(channel / "sdk" / "all") == _SDK_RPMS

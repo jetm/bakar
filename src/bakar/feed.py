@@ -24,14 +24,15 @@ Two roots, deliberately separate:
   *outside* it, because serving a staged tree would advertise packages that no
   repository indexes.
 
-The stage root is shared, and that is the single most load-bearing property in
-this module. ``sdk/all`` is release-global, and the renderer runs
-``createrepo_c`` over whatever staged tree it is handed - so a stage root
-partitioned any more finely than the feed makes each render of that repository
-REPLACE the previous one instead of unioning with it. The shared toolchain
-repository then quietly shrinks to whatever was staged last, and nothing errors.
-Deriving the stage root from the feed root is what keeps the two partitioned
-identically no matter how the feed is configured.
+A channel keeps its packages in its own published lists, not in the stage. The
+renderer publishes exactly the staged tree it is handed, and ``sdk/all`` is
+release-global, so a tree holding only one build would shrink the shared
+toolchain repository to whatever was synced last, and nothing would error. A
+sync therefore reads what each repository lists now, links those packages into
+the stage beside the new build's, and compares every rendered list with that
+union before a client can see it. The stage lives only as long as the sync: it
+is emptied before and after, and deleting it loses nothing. Only a delta publish
+(``accumulate=False``) lists just what is staged and leaves the stage alone.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from bakar import feed_sbom
+from bakar import feed_merge, feed_sbom
 from bakar.atomic_write import atomic_write_text
 from bakar.bsp_detect import detect_kas_workspace
 from bakar.config import FEED_STAGE_SUFFIX
@@ -65,7 +66,7 @@ DEFAULT_CHANNEL = "edge"
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class FeedRoots:
-    """The feed root a sync renders into and the stage root its packages union in."""
+    """The feed root a sync renders into and the stage root it copies a build below."""
 
     feed_root: Path
     stage_root: Path
@@ -85,9 +86,9 @@ class FeedPublish:
     # A first-build loop wants packages resolvable at the live head without
     # minting a snapshot a client could pin against.
     head_only: bool = False
-    # Will select merging into the channel: keep the packages it publishes,
-    # publish the extension repositories and empty the stage afterwards. On by
-    # default because a caller that forgets it must not publish a shortened list.
+    # Merge into the channel: keep the packages it publishes, check each rendered
+    # list, and empty the stage before and after. On by default because a caller
+    # that forgets it must not publish a shortened list.
     accumulate: bool = True
 
 
@@ -175,11 +176,9 @@ def resolve_feed_root(cfg: BuildConfig) -> Path:
 def resolve_stage_root(cfg: BuildConfig) -> Path:
     """Return the staging root RPMs are copied into before rendering.
 
-    Derived from the feed root as a sibling, so the two are always partitioned
-    the same way: a per-workspace feed gets a per-workspace stage root, and a
-    feed shared across workspaces gets a stage root shared with it. That
-    equivalence is what makes the release-global repository accumulate rather
-    than being overwritten - see the module docstring.
+    Derived from the feed root as a sibling, so each feed has a stage root of its
+    own. An ordinary sync leaves nothing in it: the packages a channel keeps are
+    the ones its published repositories list - see the module docstring.
 
     Never a subdirectory of the feed root, because the feed root is served.
     """
@@ -393,11 +392,16 @@ def sync(
     stage_root: Path | None = None,
     snapshot: str | None = None,
 ) -> dict[str, object]:
-    """Stage a build and render every repository it declares, head and snapshot.
+    """Publish a build together with the packages its channel already lists.
 
-    Ordering is the contract. Each repository is rendered twice - once at its
-    head subpath and once under ``snapshots/<id>/`` - and the pointer naming the
-    snapshot is written LAST, after every repository has rendered.
+    The channel's own lists are the record of what it holds. The stage is emptied
+    before and after, so neither its content nor its absence changes the result.
+    A publish with ``accumulate`` off lists only the staged packages instead.
+
+    Ordering is the contract. Every published list is read before anything is
+    written. The snapshot's repositories are rendered and read back before the
+    first published one is replaced, so a short list never reaches a client. The
+    pointer naming the snapshot is written LAST, after every repository.
 
     That ordering is what makes an interrupted sync safe. The pointer is what a
     client pins against, so announcing a snapshot whose repositories are still
@@ -426,24 +430,102 @@ def sync_paths(*, roots: FeedRoots, publish: FeedPublish) -> dict[str, object]:
     stage roots directly. :func:`sync` is the thin wrapper that derives both
     from a config for the ordinary in-workspace case.
     """
-    feed_root, stage_root = roots.feed_root, roots.stage_root
-    deploy_dir, scripts = publish.deploy_dir, publish.scripts
-    release, channel = publish.release, publish.channel
-    head_only = publish.head_only
-    if publish.accumulate and head_only:
+    if publish.accumulate and publish.head_only:
         raise ValueError(
             "accumulate cannot be combined with head_only: a head-only publish has no snapshot to check "
             "before the published list changes"
         )
-    snap = None if head_only else (publish.snapshot or snapshot_id())
-    channel_dir = channel_root(feed_root, release=release, channel=channel)
+    if publish.accumulate:
+        for what, value in (("release", publish.release), ("channel", publish.channel)):
+            if not is_directory_name(value):
+                raise feed_merge.FeedMergeError(f"{what} {value!r} is not a single directory name; nothing was written")
+    channel_dir = channel_root(roots.feed_root, release=publish.release, channel=publish.channel)
     _refuse_mirrored_channel(channel_dir)
+    if publish.accumulate:
+        return _sync_merged(roots, publish, channel_dir)
+    return _sync_staged(roots, publish, channel_dir)
+
+
+def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> dict[str, object]:
+    """Publish what the channel lists now plus the build, checking each list before a client can see it."""
+    release, channel, scripts = publish.release, publish.channel, publish.scripts
+    snap = publish.snapshot or snapshot_id()
+    declared = parse_repo_map(publish.deploy_dir / "avocado-repo.map")
+    published = {root: feed_merge.read_published(channel_dir, root) for root in declared}
+    warnings = [p.warning for p in published.values() if p.warning]
+
+    feed_merge.clear_side(channel_dir)
+    feed_merge.empty_stage(roots.stage_root, release, channel)
     staged_base = stage_build(
-        deploy_dir=deploy_dir,
-        stage_root=stage_root,
+        deploy_dir=publish.deploy_dir,
+        stage_root=roots.stage_root,
         scripts=scripts,
         release=release,
         channel=channel,
+    )
+    # A map declares every repository the machine COULD publish; one whose arch
+    # directories are all absent from this build stages nothing.
+    built = [root for root in declared if (staged_base / root).is_dir()]
+    kept = [root for root in declared if root in built or published[root].exists]
+    expected = {root: feed_merge.carry_over(published[root].packages, staged_base / root) for root in kept}
+
+    for root in kept:
+        subpath = f"{_SNAPSHOTS_DIR}/{snap}/{root}"
+        if expected[root]:
+            render_repo(scripts=scripts, staged=staged_base / root, channel_root=channel_dir, subpath=subpath)
+            feed_merge.check_rendered(channel_dir, subpath, expected[root])
+        else:
+            # The renderer writes nothing for a tree without packages.
+            feed_merge.create_empty_repository(channel_dir / subpath)
+
+    for root in built:
+        if not expected[root] and published[root].exists:
+            continue
+        side = feed_merge.side_path(root)
+        try:
+            if expected[root]:
+                render_repo(scripts=scripts, staged=staged_base / root, channel_root=channel_dir, subpath=side)
+                feed_merge.check_rendered(channel_dir, side, expected[root])
+            else:
+                # Beside its place too: creating it there would replace the whole
+                # directory, and a machine's holds its snapshot pointer.
+                feed_merge.create_empty_repository(channel_dir / side)
+            feed_merge.publish(channel_dir, root)
+        finally:
+            feed_merge.clear_side(channel_dir)
+
+    # Inventory before pointer, for the reason given in `_sync_staged`.
+    machines = pointer_machines(kept)
+    published_sboms = feed_sbom.publish_sbom(channel_dir, snap, list(publish.sboms or []))
+    pointers = write_latest_pointer(channel_dir, snap, machines=machines)
+    try:
+        feed_merge.empty_stage(roots.stage_root, release, channel)
+    except feed_merge.FeedMergeError as exc:
+        # Everything is published, and the next sync empties the stage before it uses it.
+        warnings.append(str(exc))
+    return {
+        "snapshot": snap,
+        "channel_root": channel_dir,
+        "repos": kept,
+        "declared": declared,
+        "unstaged": [root for root in declared if root not in kept],
+        "machines": machines,
+        "pointers": pointers,
+        "sboms": published_sboms,
+        "warnings": warnings,
+    }
+
+
+def _sync_staged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> dict[str, object]:
+    """Publish exactly what is staged, in place, and leave the stage alone."""
+    deploy_dir, scripts = publish.deploy_dir, publish.scripts
+    snap = None if publish.head_only else (publish.snapshot or snapshot_id())
+    staged_base = stage_build(
+        deploy_dir=deploy_dir,
+        stage_root=roots.stage_root,
+        scripts=scripts,
+        release=publish.release,
+        channel=publish.channel,
     )
 
     declared = parse_repo_map(deploy_dir / "avocado-repo.map")
@@ -492,4 +574,5 @@ def sync_paths(*, roots: FeedRoots, publish: FeedPublish) -> dict[str, object]:
         "machines": machines,
         "pointers": pointers,
         "sboms": published_sboms,
+        "warnings": [],
     }
