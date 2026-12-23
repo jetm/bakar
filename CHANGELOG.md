@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar feed refresh` now excludes a refresh running on another host over NFS, puts back a delta that an interrupted swap set aside, and refuses to render into a leftover tree it cannot remove
 - `bakar init` writes its setup prompts and messages to stderr, keeping stdout for payloads
 - The age prune of `bakar clean-cache` no longer deletes the hash equivalence and PR databases, or the pid and port files, under `SSTATE_DIR/.bakar/`. The native signature ledger and provenance records there still expire with the sstate they explain
+- `bakar build --clean` with `--dry-run` or `--dry-run-script` no longer deletes the build directory
 - A second Ctrl-C while a build shuts down no longer removes the launch record while the build still runs, so `bakar stop` can find it
 - The linker timing wrapper no longer prints a shell error when its log cannot be written
 - An `--on` host that prints bytes that are not UTF-8 no longer ends the command with `UnicodeDecodeError`; they show as replacement characters

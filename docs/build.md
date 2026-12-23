@@ -55,7 +55,7 @@ bakar build -m imx8mp-var-dart    # machine override in bbsetup workspace
 | `--keep-going` | `-k` | Pass `-k` to bitbake: continue building other targets when one fails |
 | `--dry-run` | `-n` | Regenerate YAML and exit before invoking kas. With `--on` it previews a meta-avocado dispatch and creates nothing; see [Remote dry run](#remote-dry-run) |
 | `--dry-run-script` | | Write a runnable bash script to PATH instead of building; use `-` for stdout. Distinct from `--dry-run`: this produces an executable script, not a preview. |
-| `--clean` | | Remove `<bsp>/build/` before running (forces from-scratch build). Refuses, deletes nothing and exits 1 while a peer node's marker or a live local build holds the lock; the message names the holder and the marker, and the marker can be deleted by hand if no build runs on any node. An unreadable lock only warns and proceeds. |
+| `--clean` | | Remove `<bsp>/build/` before running (forces from-scratch build). Refuses, deletes nothing and exits 1 while a peer node's marker or a live local build holds the lock; the message names the holder and the marker, and the marker can be deleted by hand if no build runs on any node. An unreadable lock only warns and proceeds. With `--dry-run` or `--dry-run-script` nothing is removed. |
 | `--show-layers` | | Print layer git hashes before the build starts |
 | `--sstate-mirror` | | HTTP sstate/downloads mirror URL; activates `bakar-tuning-shared-cache.yml` for this build |
 | `--preset` | | Named preset from `config.toml`; additive with explicit flags (explicit flags win) |

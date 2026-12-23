@@ -247,3 +247,18 @@ def test_bbsetup_clean_sweeps_dead_pid_trash_inside_the_build_dir(
     assert not dead.exists()
     assert live.is_dir()
     assert run_build.call_count == 1
+
+
+def test_bbsetup_clean_dry_run_keeps_the_tmpdir(runner: CliRunner, tmp_path: Path) -> None:
+    """``--clean --dry-run`` on the bbsetup path deletes nothing."""
+    sentinel = tmp_path / "ws" / "build" / "tmp" / "keep.txt"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("keep")
+
+    exit_code, _print_layer_hashes, run_build, output = _invoke_bbsetup_build(
+        runner, tmp_path, show_layers=False, show_hashes=False, dry_run=True, clean=True
+    )
+
+    assert exit_code == 0, output
+    assert sentinel.read_text() == "keep"
+    assert run_build.call_count == 0

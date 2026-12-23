@@ -661,7 +661,7 @@ def build(
             Path(dry_run_script).write_text(script)
         raise typer.Exit(code=0)
 
-    if clean:
+    if clean and not dry_run:
         _clean_build_dir(cfg)
 
     ctx = _BuildCtx(

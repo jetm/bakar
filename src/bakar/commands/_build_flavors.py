@@ -138,7 +138,7 @@ def _run_bbsetup_build(
 
     console.print(f"[bold]::[/] bakar build \\[bbsetup] {escape(str(setup_dir))}")
 
-    if ctx.clean:
+    if ctx.clean and not (ctx.dry_run or ctx.dry_run_script is not None):
         # This branch removes the TMPDIR itself and never reaches
         # _clean_build_dir, so it takes the same live-build gate here.
         _refuse_if_build_live(cfg)
@@ -470,7 +470,7 @@ def _run_single_preset_release(
         target=ctx.target,
     )
 
-    if ctx.clean:
+    if ctx.clean and not ctx.dry_run:
         _clean_build_dir(cfg)
 
     cfg.runs_dir.mkdir(parents=True, exist_ok=True)

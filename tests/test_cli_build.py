@@ -1327,3 +1327,49 @@ def test_build_clean_refuses_when_a_peer_holds_the_marker(
     assert "byhand" in flat
     assert sentinel.read_text() == "keep"
     assert started == []
+
+
+@pytest.mark.parametrize("flags", [["--dry-run"], ["--dry-run-script", "-"]])
+def test_build_clean_dry_run_keeps_the_build_dir(
+    runner: _CliRunner,
+    workspace: Path,
+    generic_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+) -> None:
+    """A preview with ``--clean`` deletes nothing."""
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    _stub_generate_script(monkeypatch)
+    monkeypatch.setattr(kas_dryrun, "dry_run_preview_lines", lambda *a, **kw: [])
+
+    sentinel = generic_yaml.parent / "build" / "keep.txt"
+    sentinel.parent.mkdir()
+    sentinel.write_text("keep")
+
+    result = runner.invoke(app, ["build", str(generic_yaml), "--clean", *flags])
+
+    assert result.exit_code == 0, result.output
+    assert sentinel.read_text() == "keep"
+
+
+def test_multi_release_clean_dry_run_deletes_nothing(
+    runner: _CliRunner,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The preset fan-out honours ``--dry-run`` before it honours ``--clean``."""
+    import bakar.commands._build_flavors as flavors_cmd
+
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    _stub_preset_loader(monkeypatch, [_make_multi_release_bbsetup_preset(tmp_path)])
+    cleaned: list[object] = []
+    monkeypatch.setattr(flavors_cmd, "_clean_build_dir", cleaned.append)
+    ran: list[object] = []
+    monkeypatch.setattr(flavors_cmd, "_run_byo_build", lambda cfg, *a, **kw: ran.append(cfg))
+
+    result = runner.invoke(app, ["build", "--preset", "avocado-all-machines", "--clean", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert len(ran) == 2, result.output
+    assert cleaned == []
