@@ -42,6 +42,7 @@ from bakar import feed as feed_mod
 from bakar import feed_ops
 from bakar.commands import build as build_mod
 from bakar.diagnostics import CheckResult, Severity, Status
+from bakar.feed_merge import FeedMergeError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -397,21 +398,27 @@ class _Finished:
 
 
 @pytest.fixture
-def finish(monkeypatch, capsys, cfg, log_stub) -> Callable[[build_mod._FeedRequest | None], _Finished]:
+def publish(monkeypatch):
+    """The stand-in for the publishing step; ``finish`` gives it its default result."""
+    spec = create_autospec(feed_ops.sync_then_index, spec_set=True)
+    monkeypatch.setattr(feed_ops, "sync_then_index", spec)
+    return spec
+
+
+@pytest.fixture
+def finish(publish, capsys, cfg, log_stub) -> Callable[[build_mod._FeedRequest | None], _Finished]:
     """Finish a successful build; only the publishing itself is replaced.
 
     Returning normally is the exit status of a successful build, so each test
     that calls this also checks that no feed problem changes it.
     """
     done = _Finished()
-    spec = create_autospec(feed_ops.sync_then_index, spec_set=True)
 
     def record(_cfg, _yaml, *, release, channel, sboms=None):
         done.pairs.append((release, channel))
         return {"snapshot": "20260101T000000Z", "machines": ["qemux86-64"], "unstaged": []}
 
-    spec.side_effect = record
-    monkeypatch.setattr(feed_ops, "sync_then_index", spec)
+    publish.side_effect = record
     log_stub.step_fail = lambda _step, *, reason: done.failures.append(reason)
 
     def run(request: build_mod._FeedRequest | None) -> _Finished:
@@ -546,6 +553,33 @@ def test_the_repeat_hint_says_when_it_does_not_publish_the_inventory(monkeypatch
 
     printed = " ".join(_plain(capsys.readouterr().err).split())
     assert ("will not publish the SBOM inventory" in printed) is bool(sboms)
+
+
+def test_a_sync_warning_is_printed(publish, finish) -> None:
+    """A warning names something the sync left wrong, and no other output repeats it."""
+    publish.side_effect = None
+    publish.return_value = {
+        "snapshot": "20260101T000000Z",
+        "machines": ["qemux86-64"],
+        "unstaged": [],
+        "warnings": ["first \x1b]0;x\x07[red] warning", "second warning"],
+    }
+
+    done = finish(build_mod._FeedRequest(kas_yaml=Path("m.yml"), release="dev", channel="local"))
+
+    assert "warning: first ]0;x[red] warning" in done.printed
+    assert "warning: second warning" in done.printed
+    assert "\x1b]0;" not in done.raw
+
+
+def test_a_refused_sync_keeps_the_build_successful(publish, finish) -> None:
+    reason = "target/qemux86-64: package list is unreadable; nothing was staged"
+    publish.side_effect = FeedMergeError(reason)
+
+    done = finish(build_mod._FeedRequest(kas_yaml=Path("m.yml"), release="dev", channel="local"))
+
+    assert f"build succeeded but the feed was not updated: {reason}" in done.printed
+    assert done.failures == [reason]
 
 
 def test_the_refusal_before_the_build_names_flags_of_build(capsys, ready_host, cfg) -> None:

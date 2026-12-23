@@ -432,3 +432,5 @@ def _sync_feed(cfg, log, request: _FeedRequest, *, sboms: list[Path] | None = No
     )
     if result["unstaged"]:
         console.print(f"declared but not built: {', '.join(cast('list[str]', result['unstaged']))}")
+    for warning in cast("list[str]", result.get("warnings", [])):
+        console.print(f"warning: {neutralize(warning)}", highlight=False, soft_wrap=True)
