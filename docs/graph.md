@@ -28,10 +28,16 @@ The reported insights are:
 
 When a buildhistory `depends.dot` exists under `cfg.bsp_root/build/buildhistory/`,
 an additional top-runtime-packages-by-fan-in section is appended; it is omitted
-without error when absent.
+without error when absent. When that file cannot be parsed, the command warns on
+stderr, naming the file, leaves the section out and still prints the rest of the
+report.
 
 For an unknown recipe or a failing `bitbake -g`, the command exits non-zero and
 surfaces the bitbake error rather than printing empty graph data as success.
+
+A `task-depends.dot` that cannot be parsed makes `--format text` and
+`--format json` name the file and exit 1. `--format dot` does not parse the graph
+and prints the file as it is.
 
 ## kas-container requirement
 
@@ -117,7 +123,8 @@ longest_chain         array    task names (<recipe>.<task>) forming the longest 
 cycle                 array    task names (<recipe>.<task>) forming a cycle, empty when acyclic
 critical              array    [name, in-degree] pairs, most depended-on first
 top_runtime_packages  array    [name, fan-in] pairs; present only when a
-                              buildhistory depends.dot was found
+                              buildhistory depends.dot was found, parsed and
+                              named at least one package
 ```
 
 ## Exit codes
@@ -125,6 +132,7 @@ top_runtime_packages  array    [name, fan-in] pairs; present only when a
 | Code | Meaning |
 |------|---------|
 | 0 | Report printed successfully |
+| 1 | `task-depends.dot` could not be parsed (`text` and `json`), or `TOPDIR` could not be resolved |
 | 2 | No workspace found from the current directory and no `--workspace` given |
 | other | bitbake exited non-zero (unknown recipe, `bitbake -g` failure, or container failure) |
 

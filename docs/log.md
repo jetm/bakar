@@ -25,7 +25,7 @@ bakar log [KAS_YAML] [OPTIONS]
 | `--which` | File | Content |
 |-----------|------|---------|
 | `kas` | `kas.log` | stdout+stderr from kas-container (raw knotty output); falls back to `console.log` if build hasn't reached kas_build yet |
-| `console` | `console.log` | Human-readable step progress lines, and the error that ended the run when it ended on an uncaught exception with a message, under a `run_error` header |
+| `console` | `console.log` | Human-readable step progress lines and, under a `run_error` header, the error that ended the run. An unexpected exception is written as its full traceback; see [Run errors in the console log](#run-errors-in-the-console-log) |
 | `events` | `events.jsonl` | Structured JSON events (step_start, step_ok, step_fail) |
 
 ## Examples
@@ -82,6 +82,16 @@ bakar log --on pc3
 # Follow a specific run's console log on pc3
 bakar log --on pc3 --which console --run 20260601-143022-48213
 ```
+
+## Run errors in the console log
+
+When an exception ends a run with a non-zero exit code, bakar appends it to `console.log` under a `run_error` header.
+
+- An unexpected exception, meaning one whose type neither bakar nor its CLI framework (click, typer) defines, is written as the full traceback. This applies when its message is empty too.
+- An error that bakar, click or typer defines is written as one `Type: message` line, and only when it has a message.
+- A deliberate exit or a Ctrl+C adds no error text.
+
+The traceback goes to `console.log` only. The `run_error` record in `events.jsonl` carries the error type, the message and the exit code.
 
 ## Notes
 

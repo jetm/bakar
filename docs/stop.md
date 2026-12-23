@@ -195,12 +195,16 @@ request.
 
 ## What it does
 
-`bakar build` records the run's execution mode the moment the build starts:
-`build.pid` holds the kas-container wrapper's process-group id, and
-`build.meta.json` captures the mode (`host` or `container`), the container
-runtime, and the `bakar.run_id=<run_id>` label injected into the container.
-`bakar stop` reads that record for the latest run
-(`<bsp_root>/build/runs/<run_id>/`) and dispatches on mode.
+`bakar build` writes a launch record into the run directory when it starts the
+build process: `build.pid` holds the build's process-group id, and
+`build.meta.json` records that id, the launch mode (`host`) and which program
+leads the group. `bakar stop` reads the record of the run it targets and signals
+that group. NXP, TI and kas YAML builds keep their run directories under
+`<bsp_root>/build/runs/<run_id>/`. `bakar stop` also covers Qualcomm builds,
+which keep them under `qcom/build-<distro>/runs/<run_id>/` and hold the record
+only while the build is running. A record with any other launch mode, left by an
+older bakar, cannot be targeted: `bakar stop` says so and you stop that build by
+hand.
 
 Before it signals a live build, `bakar stop` records a stop request in the run
 directory. The record is best effort and never prevents or delays the stop: if
@@ -314,12 +318,16 @@ cleansstate.
 ## Unclean-stop detection
 
 If a build was killed without `bakar stop` (a raw `kill -9`, a power loss, an OOM
-kill), the `build.pid` is left behind with a dead PGID. The next `bakar build`
+kill), the `build.pid` is left behind with a dead PGID. A later `bakar build`
 detects this at startup and prints a warning naming the interrupted step and
 pointing you at `kas.log` in that run directory for the recipe that was building.
-The warning is advisory - it never blocks or auto-repairs the build. If the named
-recipe fails to rebuild with non-self-healing errors, run
-`bitbake -c cleansstate <recipe>` (via `bakar shell` or `bakar rebuild <recipe>`).
+Each interrupted run is reported once: bakar marks its run directory with an
+`unclean-stop-reported` file and later builds skip it. If the directory cannot be
+written, the warning repeats. The check reads only `<bsp_root>/build/runs/`, so
+it does not look at Qualcomm run directories. The warning is advisory - it never
+blocks or auto-repairs the build. If the named recipe fails to rebuild with
+non-self-healing errors, run `bitbake -c cleansstate <recipe>` (via `bakar shell`
+or `bakar rebuild <recipe>`).
 
 ## Scope and safety
 
