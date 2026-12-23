@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar.fmt import mask_url_userinfo
+from bakar.fmt import shown_value
 from bakar.steps import kas_env
 from bakar.steps import kas_yaml as step_yaml
 from bakar.steps.kas_overlay import _OVERLAY_DIR_RELPATH
@@ -64,21 +64,6 @@ def friendly_overlay_lines(overlays: list[Path], root: Path) -> str:
     return "\n".join(f"    - {_friendly_overlay_path(p, root)}" for p in overlays)
 
 
-_SECRET_NAME_PARTS = ("PASSWORD", "PASSWD", "PASSPHRASE", "TOKEN", "SECRET", "CREDENTIAL")
-
-
-def _shown_value(name: str, value: str) -> str:
-    """Return what output may show of the environment variable ``name``.
-
-    ``***`` for the whole value when the name says it holds a credential, else
-    ``value`` with the userinfo of every URL masked. A result that differs from
-    ``value`` therefore means the value holds a credential.
-    """
-    if any(part in name.upper() for part in _SECRET_NAME_PARTS):
-        return "***"
-    return mask_url_userinfo(value)
-
-
 def dry_run_preview_lines(cfg: BuildConfig, args: KasBuildArgs) -> list[str]:
     """Return structured ``key: value`` preview lines for a dry-run invocation.
 
@@ -96,7 +81,7 @@ def dry_run_preview_lines(cfg: BuildConfig, args: KasBuildArgs) -> list[str]:
     lines: list[str] = [f"command: {' '.join(cmd)}", f"overlay: {kas_arg}"]
     for key, value in kas_env._build_env(cfg, ensure_hashserv=False).items():
         if value is not None:
-            lines.append(f"env.{key}: {_shown_value(key, value)}")
+            lines.append(f"env.{key}: {shown_value(key, value)}")
     return lines
 
 
@@ -130,11 +115,11 @@ _SSH_LOGIN = re.compile(r"(\b(?:[A-Za-z0-9.-]+\+)?ssh://)[^/\s:@]+@")
 def _script_leaves_out(name: str, value: str) -> bool:
     """Whether a generated script must demand ``value`` instead of writing it.
 
-    As :func:`_shown_value`, except that an SSH login without a password stays:
+    As :func:`bakar.fmt.shown_value`, except that an SSH login without a password stays:
     it is no secret, and a script that demands it does not run by itself.
     """
     without_logins = _SSH_LOGIN.sub(r"\1", value)
-    return _shown_value(name, without_logins) != without_logins
+    return shown_value(name, without_logins) != without_logins
 
 
 def _demanded(name: str) -> str:
@@ -159,7 +144,7 @@ def _shell_export_lines(cfg: BuildConfig) -> list[str]:
     lines: list[str] = []
     left_out: list[str] = []
     for key, value in kas_env._build_env(cfg, ensure_hashserv=False).items():
-        if value and _script_leaves_out(key, value):
+        if _script_leaves_out(key, value):
             left_out.append(key)
             lines.append(f"export {key}={_demanded(key)}")
         else:

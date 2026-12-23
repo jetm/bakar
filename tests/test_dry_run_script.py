@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bakar import fmt
 from bakar.config import BuildConfig
 from bakar.steps.kas_dryrun import KasBuildArgs, generate_dry_run_script
 
@@ -356,3 +357,64 @@ def test_nxp_repo_url_credential_is_left_out_and_demanded(tmp_path: Path) -> Non
     )
     assert code == 0, output
     assert "repo init -u https://caller.example/m.git -b walnascar" in output
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("npm://reg.example/p;user=bob;pswd=hunter2", "npm://reg.example/p;user=bob;pswd=***"),
+        ("https://h/p;pswd=hun/t@er2;name=x", "https://h/p;pswd=***;name=x"),
+        ("https://h;pswd=hun@ter2", "https://h;pswd=***"),
+        ("svn://h/a;pswd=hunter2 svn://u:hunter2@h/b", "svn://h/a;pswd=*** svn://***@h/b"),
+        ("Authorization: Bearer hunter2", "Authorization: ***"),
+        ("http.extraHeader=authorization:hunter2", "http.extraHeader=authorization:***"),
+        ("Authorization: ApiKey hunter2\nAccept: text/html", "Authorization: ***\nAccept: text/html"),
+        ('Proxy-Authorization: Digest username="bob", response="hunter2"', "Proxy-Authorization: ***"),
+    ],
+)
+def test_mask_covers_password_parameters_and_authorization_headers(value: str, shown: str) -> None:
+    assert fmt.mask_url_userinfo(value) == shown
+    assert fmt.mask_url_userinfo(shown) == shown
+    assert fmt.shown_value("SRC_MIRROR", value) == shown
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "/srv/downloads@main",
+        "git://h/r;protocol=ssh;branch=main",
+        "https://h/p;pswd=;name=x",
+        "Authorization:",
+        "Authorization:\nAccept: text/html",
+        "authorization is off",
+    ],
+)
+def test_value_without_a_credential_is_shown_unchanged(value: str) -> None:
+    assert fmt.mask_url_userinfo(value) == value
+    assert fmt.shown_value("SRC_MIRROR", value) == value
+
+
+def test_shown_value_hides_the_whole_value_of_a_secret_name() -> None:
+    assert fmt.shown_value("BB_GIT_SHALLOW_FETCH_EXTRA_OPTIONS", "--depth 1 hunter2") == "***"
+    assert fmt.shown_value("BB_HASHSERVE_PASSWORD", "hunter2") == "***"
+    assert fmt.shown_value("BB_HASHSERVE_PASSWORD", "") == ""
+
+
+def test_shown_value_masks_a_bare_ssh_login() -> None:
+    """Only the generated script keeps such a login."""
+    assert fmt.shown_value("BAKAR_REPO_URL", "ssh://git@h/r") == "ssh://***@h/r"
+
+
+@pytest.mark.parametrize(
+    "value", ["npm://reg.example/p;pswd=hunter2", "http.extraHeader=Authorization: Bearer hunter2"]
+)
+def test_script_demands_a_value_with_a_password_parameter_or_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("BAKAR_DL_MIRROR_URL", value)
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
+    script = _script(cfg, kas_yaml, overlay)
+
+    assert "hunter2" not in script
+    assert f"export BAKAR_DL_MIRROR_URL={_placeholder('BAKAR_DL_MIRROR_URL')}" in script.splitlines()

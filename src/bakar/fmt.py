@@ -28,6 +28,20 @@ _CONTROL_RE = re.compile(
 _NEUTRALIZE_LIMIT = 1024
 _ELISION = "..."
 _URL_USERINFO = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
+_URL_PASSWORD_PARAM = re.compile(r"(;pswd=)[^;\s]+", re.IGNORECASE)
+# To the end of the line: the scheme word is optional and a Digest credential
+# holds spaces, so no shorter match is sure to cover the credential.
+_AUTH_HEADER = re.compile(r"(Authorization:[ \t]*)[^\s].*", re.IGNORECASE)
+
+_SECRET_NAME_PARTS = (
+    "PASSWORD",
+    "PASSWD",
+    "PASSPHRASE",
+    "TOKEN",
+    "SECRET",
+    "CREDENTIAL",
+    "BB_GIT_SHALLOW_FETCH_EXTRA_OPTIONS",
+)
 
 
 def neutralize(value: object) -> str:
@@ -51,12 +65,30 @@ def neutralize(value: object) -> str:
 
 
 def mask_url_userinfo(value: str) -> str:
-    """Replace the userinfo of every URL in ``value`` with ``***``.
+    """Replace every credential in ``value`` with ``***``.
 
-    ``http://u:p@host/x`` becomes ``http://***@host/x``; a value with no URL
-    is returned unchanged.
+    Covers the userinfo of a URL (``http://u:p@host/x`` becomes
+    ``http://***@host/x``), the BitBake URL parameter ``;pswd=`` and the rest
+    of the line after ``Authorization:``. A value with none of these is
+    returned unchanged.
     """
-    return _URL_USERINFO.sub(r"\1***@", value)
+    # The parameter goes first: an ``@`` inside it would read as the end of a userinfo.
+    value = _URL_PASSWORD_PARAM.sub(r"\1***", value)
+    value = _URL_USERINFO.sub(r"\1***@", value)
+    return _AUTH_HEADER.sub(r"\1***", value)
+
+
+def shown_value(name: str, value: str) -> str:
+    """Return what output may show of the environment variable ``name``.
+
+    ``***`` for the whole value when the name says it holds a credential, else
+    ``value`` through :func:`mask_url_userinfo`. An empty value holds none and
+    stays empty. A result that differs from ``value`` therefore means the value
+    holds a credential.
+    """
+    if value and any(part in name.upper() for part in _SECRET_NAME_PARTS):
+        return "***"
+    return mask_url_userinfo(value)
 
 
 def fmt_duration(seconds: float) -> str:
