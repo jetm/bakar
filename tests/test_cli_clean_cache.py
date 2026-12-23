@@ -88,7 +88,7 @@ def sstate_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     d = tmp_path / "sstate-cache"
     d.mkdir()
     monkeypatch.setenv("SSTATE_DIR", str(d))
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: True)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: True)
     return d
 
 
@@ -243,7 +243,7 @@ def test_sstate_dir_cli_flag_overrides_env(tmp_path: Path, monkeypatch: pytest.M
     env_path = tmp_path / "env-sstate"
     env_path.mkdir()
     monkeypatch.setenv("SSTATE_DIR", str(env_path))
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: True)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: True)
 
     cli_path = tmp_path / "cli-sstate"
     cli_path.mkdir()
@@ -266,7 +266,7 @@ def test_noatime_mount_emits_warning_and_uses_mtime(tmp_path: Path, monkeypatch:
     d = tmp_path / "sstate-cache"
     d.mkdir()
     monkeypatch.setenv("SSTATE_DIR", str(d))
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: False)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: False)
 
     old, new = _make_sstate(d, old_files=2, new_files=1, old_days=60.0)
 
@@ -293,7 +293,7 @@ def test_atime_tracked_by_mount_option(tmp_path: Path, atime_opt: str, expected:
     """``_atime_tracked`` trusts atime only on strictatime mounts; relatime and
     noatime both fall back to mtime (relatime atime is clobbered by any full-tree
     read, so it is not a dependable last-read signal)."""
-    from bakar.commands.clean_cache import _atime_tracked
+    from bakar.commands._cache_prune import _atime_tracked
 
     target = tmp_path / "build" / "sstate"
     target.mkdir(parents=True)
@@ -307,7 +307,7 @@ def test_atime_tracked_by_mount_option(tmp_path: Path, atime_opt: str, expected:
             return fake_mounts
         return real_read_text(self, *args, **kwargs)
 
-    with patch("bakar.commands.clean_cache.Path.read_text", fake_read_text):
+    with patch("bakar.commands._cache_prune.Path.read_text", fake_read_text):
         assert _atime_tracked(target) is expected
 
 
@@ -316,7 +316,7 @@ def test_atime_tracked_prefers_last_listed_mount_at_tied_mountpoint(tmp_path: Pa
     must not shadow it: ``/proc/mounts`` lists mounts in kernel-apply order, so
     the last-listed entry at a tied mountpoint is the one the kernel currently
     resolves the path through, per ``bakar.mounts._mount_entry_in``."""
-    from bakar.commands.clean_cache import _atime_tracked
+    from bakar.commands._cache_prune import _atime_tracked
 
     target = tmp_path / "build" / "sstate"
     target.mkdir(parents=True)
@@ -330,13 +330,13 @@ def test_atime_tracked_prefers_last_listed_mount_at_tied_mountpoint(tmp_path: Pa
             return fake_mounts
         return real_read_text(self, *args, **kwargs)
 
-    with patch("bakar.commands.clean_cache.Path.read_text", fake_read_text):
+    with patch("bakar.commands._cache_prune.Path.read_text", fake_read_text):
         assert _atime_tracked(target) is True
 
 
 def test_atime_tracked_returns_false_on_oserror(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """``_atime_tracked`` defensively returns False when /proc/mounts is unreadable."""
-    from bakar.commands.clean_cache import _atime_tracked
+    from bakar.commands._cache_prune import _atime_tracked
 
     target = tmp_path / "x"
     target.mkdir()
@@ -346,7 +346,7 @@ def test_atime_tracked_returns_false_on_oserror(monkeypatch: pytest.MonkeyPatch,
             raise OSError("no proc")
         return ""
 
-    monkeypatch.setattr("bakar.commands.clean_cache.Path.read_text", boom)
+    monkeypatch.setattr("bakar.commands._cache_prune.Path.read_text", boom)
 
     assert _atime_tracked(target) is False
 
@@ -373,7 +373,7 @@ def test_ccache_only_evicts_via_ccache(tmp_path: Path, monkeypatch: pytest.Monke
     cc = tmp_path / "cc"
     cc.mkdir()
     calls: list[list[str]] = []
-    monkeypatch.setattr("bakar.commands.clean_cache.subprocess.run", _fake_ccache_run(calls))
+    monkeypatch.setattr("bakar.commands._cache_prune.subprocess.run", _fake_ccache_run(calls))
     monkeypatch.setattr("bakar.commands.clean_cache.shutil.which", lambda _n: "/usr/bin/ccache")
 
     result = runner.invoke(app, ["clean-cache", "--no-sstate", "--ccache-dir", str(cc), "--yes"])
@@ -389,7 +389,7 @@ def test_ccache_custom_age_passed_through(tmp_path: Path, monkeypatch: pytest.Mo
     cc = tmp_path / "cc"
     cc.mkdir()
     calls: list[list[str]] = []
-    monkeypatch.setattr("bakar.commands.clean_cache.subprocess.run", _fake_ccache_run(calls))
+    monkeypatch.setattr("bakar.commands._cache_prune.subprocess.run", _fake_ccache_run(calls))
     monkeypatch.setattr("bakar.commands.clean_cache.shutil.which", lambda _n: "/usr/bin/ccache")
 
     result = runner.invoke(app, ["clean-cache", "--no-sstate", "--ccache-dir", str(cc), "--older-than", "7", "--yes"])
@@ -403,7 +403,7 @@ def test_ccache_dry_run_does_not_evict(tmp_path: Path, monkeypatch: pytest.Monke
     cc = tmp_path / "cc"
     cc.mkdir()
     calls: list[list[str]] = []
-    monkeypatch.setattr("bakar.commands.clean_cache.subprocess.run", _fake_ccache_run(calls))
+    monkeypatch.setattr("bakar.commands._cache_prune.subprocess.run", _fake_ccache_run(calls))
     monkeypatch.setattr("bakar.commands.clean_cache.shutil.which", lambda _n: "/usr/bin/ccache")
 
     result = runner.invoke(app, ["clean-cache", "--no-sstate", "--ccache-dir", str(cc), "--dry-run"])
@@ -457,7 +457,7 @@ def _stub_ccache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evict: object 
             raise evict
         return evict
 
-    monkeypatch.setattr("bakar.commands.clean_cache.subprocess.run", fake_run)
+    monkeypatch.setattr("bakar.commands._cache_prune.subprocess.run", fake_run)
     monkeypatch.setattr("bakar.commands.clean_cache.shutil.which", lambda _n: "/usr/bin/ccache")
     return cc, calls
 
@@ -527,8 +527,8 @@ def test_prune_refuses_unsafe_sstate_dir_before_any_scan(
         touched.append("atime")
         return True
 
-    monkeypatch.setattr("bakar.commands.clean_cache._scan_stale_files", fake_scan)
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", fake_atime)
+    monkeypatch.setattr("bakar.commands._cache_prune._scan_stale_files", fake_scan)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", fake_atime)
 
     result = runner.invoke(app, ["clean-cache", "--no-ccache", "--sstate-dir", target, mode])
 
@@ -544,7 +544,7 @@ def test_prune_accepts_cache_nested_in_the_workspace(tmp_path: Path, monkeypatch
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(ws)
     monkeypatch.setenv("SSTATE_DIR", str(ws / "sstate-cache"))
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: True)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: True)
     old, new = _make_sstate(ws / "sstate-cache")
 
     result = runner.invoke(app, ["clean-cache", "--no-ccache", "--yes"])
@@ -572,7 +572,7 @@ def test_prune_reports_staged_file_it_cannot_delete(
             raise PermissionError(1, "Operation not permitted", str(path))
         real_unlink(path, *args, **kwargs)
 
-    monkeypatch.setattr("bakar.commands.clean_cache.os.unlink", stubborn_unlink)
+    monkeypatch.setattr("bakar.commands._cache_prune.os.unlink", stubborn_unlink)
     result = runner.invoke(app, ["clean-cache", "--yes", "--ccache-dir", str(cc)])
     monkeypatch.undo()
 
@@ -594,7 +594,7 @@ def test_prune_reports_files_it_cannot_stage(sstate_dir: Path, monkeypatch: pyte
             raise PermissionError(13, "Permission denied", str(src))
         real_rename(src, dst, **kwargs)
 
-    monkeypatch.setattr("bakar.commands.clean_cache.os.rename", stubborn_rename)
+    monkeypatch.setattr("bakar.commands._cache_prune.os.rename", stubborn_rename)
 
     result = runner.invoke(app, ["clean-cache", "--no-ccache", "--yes"])
 
@@ -637,7 +637,7 @@ def test_prune_ignores_file_another_process_removed(
             raise FileNotFoundError(2, "No such file or directory", str(src))
         real_rename(src, dst, **kwargs)
 
-    monkeypatch.setattr("bakar.commands.clean_cache.os.rename", racing_rename)
+    monkeypatch.setattr("bakar.commands._cache_prune.os.rename", racing_rename)
 
     result = runner.invoke(app, ["clean-cache", "--no-ccache", "--yes"])
 
@@ -696,7 +696,7 @@ def test_empty_sstate_dir_option_is_refused_before_anything_runs(
         touched.append("scan")
         return [], 0
 
-    monkeypatch.setattr("bakar.commands.clean_cache._scan_stale_files", fake_scan)
+    monkeypatch.setattr("bakar.commands._cache_prune._scan_stale_files", fake_scan)
 
     result = runner.invoke(app, ["clean-cache", "--no-ccache", "--sstate-dir", "", *flags])
 
@@ -711,7 +711,7 @@ def test_dot_sstate_dir_option_means_the_current_directory(tmp_path: Path, monke
     old, _new = _make_sstate(cache, old_files=1, new_files=0)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.chdir(cache)
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: True)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: True)
 
     result = runner.invoke(app, ["clean-cache", "--no-ccache", "--sstate-dir", ".", "--yes"])
 

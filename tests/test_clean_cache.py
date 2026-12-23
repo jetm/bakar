@@ -22,7 +22,7 @@ import pytest
 from typer.testing import CliRunner
 
 from bakar.cli import app
-from bakar.commands.clean_cache import _delete_stale, _stage_and_delete
+from bakar.commands._cache_prune import _delete_stale, _stage_and_delete
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -101,7 +101,7 @@ def test_stage_and_delete_staging_dir_is_inside_sstate_root(tmp_path: Path) -> N
         staging_parents.append(_Path(dst).parent)
         original_rename(src, dst)
 
-    import bakar.commands.clean_cache as cc_mod
+    import bakar.commands._cache_prune as cc_mod
 
     original = cc_mod.os.rename
     # Patches a library attribute by assignment.
@@ -179,7 +179,7 @@ def test_stage_and_delete_counts_only_files_that_are_gone(tmp_path: Path, monkey
             raise PermissionError(1, "Operation not permitted", str(path))
         real_unlink(path, *args, **kwargs)
 
-    monkeypatch.setattr("bakar.commands.clean_cache.os.unlink", stubborn_unlink)
+    monkeypatch.setattr("bakar.commands._cache_prune.os.unlink", stubborn_unlink)
     result = _stage_and_delete(files, sstate)
     monkeypatch.undo()
 
@@ -201,7 +201,7 @@ def test_stage_and_delete_counts_file_freed_by_the_rmtree_fallback(
             raise OSError(16, "Device or resource busy", str(path))
         real_unlink(path, *args, **kwargs)
 
-    monkeypatch.setattr("bakar.commands.clean_cache.os.unlink", flaky_unlink)
+    monkeypatch.setattr("bakar.commands._cache_prune.os.unlink", flaky_unlink)
 
     assert _stage_and_delete(files, sstate) == (2, 8)
     assert failed
@@ -315,7 +315,7 @@ def test_clean_cache_prunes_aged_ledger_entries_and_records(
     """Ledger entries and revision records age out with the sstate objects."""
     sstate = tmp_path / "sstate-cache"
     paths = _make_native_tree(sstate)
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: atime_tracked)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: atime_tracked)
 
     result = CliRunner().invoke(
         app, ["clean-cache", "--sstate-dir", str(sstate), "--older-than", "30", "--no-ccache", "--yes"]
@@ -338,7 +338,7 @@ def test_clean_cache_dry_run_keeps_ledger_entries_and_records(
     """``--dry-run`` leaves every ledger entry and record in place."""
     sstate = tmp_path / "sstate-cache"
     paths = _make_native_tree(sstate)
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: atime_tracked)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: atime_tracked)
 
     result = CliRunner().invoke(
         app, ["clean-cache", "--sstate-dir", str(sstate), "--older-than", "30", "--no-ccache", "--dry-run"]
@@ -381,7 +381,7 @@ def test_clean_cache_leaves_daemon_state(tmp_path: Path, monkeypatch: pytest.Mon
     state = _make_old_files(sstate / ".bakar", _DAEMON_STATE)
     # Only the top-level .bakar is daemon state.
     others = _make_old_files(sstate, ("ab/obj.tar.zst", "ab/.bakar/nested.sqlite"))
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: atime_tracked)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: atime_tracked)
 
     assert "2 files older than" in _prune(sstate, "--dry-run")
     _prune(sstate, "--yes")

@@ -26,7 +26,7 @@ import pytest
 from typer.testing import CliRunner
 
 from bakar.cli import app
-from bakar.commands.clean_cache import _stage_and_delete
+from bakar.commands._cache_prune import _stage_and_delete
 
 pytestmark = pytest.mark.unit
 
@@ -83,7 +83,7 @@ def test_stage_and_delete_staging_dir_is_inside_sstate_root(tmp_path: Path, monk
     p.write_bytes(b"data")
 
     # Intercept os.rename to capture where staging/ was created before rmtree
-    import bakar.commands.clean_cache as _cc
+    import bakar.commands._cache_prune as _cc
 
     original_rename = _cc.os.rename
     staging_parents: list[Path] = []
@@ -149,7 +149,7 @@ def test_dry_run_does_not_move_or_delete_files(tmp_path: Path, monkeypatch: pyte
         stale_files.append(p)
 
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: True)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: True)
 
     result = runner.invoke(app, ["clean-cache", "--no-ccache", "--dry-run"])
 
@@ -186,7 +186,7 @@ def test_clean_cache_yes_reports_freed_bytes_and_no_staging_dir(
     fresh.write_bytes(b"F" * 512)
 
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
-    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: True)
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: True)
 
     result = runner.invoke(app, ["clean-cache", "--no-ccache", "--yes"])
 

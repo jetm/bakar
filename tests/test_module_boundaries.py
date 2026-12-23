@@ -524,6 +524,70 @@ RELOCATED_HELPER_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.commands.clean_cache``, the command that deletes
+# data. It reads them as ``_cache_prune.name`` and ``_cache_reset.name``, so a stale
+# patch raises instead of letting a test scan the host or delete for real.
+RELOCATED_CLEAN_CACHE_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.commands.clean_cache", name)
+    for name in (
+        # _cache_prune
+        "_atime_tracked",
+        "_DAEMON_STATE_DIR",
+        "_AGING_STATE_SUBDIRS",
+        "_is_daemon_state_dir",
+        "_scan_stale_files",
+        "_ccache_size_kib",
+        "_CCACHE_EVICT_TIMEOUT",
+        "_ccache_evict",
+        "_delete_stale",
+        "_staging_dir",
+        "_stage_and_delete",
+        "_still_stale",
+        # _cache_reset
+        "_DIST_VERIFY_RETRIES",
+        "_DIST_VERIFY_INTERVAL",
+        "_BITBAKE_PROC_TOKENS",
+        "_log",
+        "_bitbake_build_running",
+        "_verify_distribution",
+        "_resolve_build_dirs",
+        "_remove_child",
+        "_empty_dir_in_place",
+        "_link_desc",
+        "_is_reset_workspace_root",
+        "_reset_workspace_from_cwd",
+        "_refused_wipe_target",
+        "_lacks_bitbake_conf",
+        "_sstate_setting",
+        "_build_dir_setting",
+        "_full_reset_refusal",
+        "_wipe_local_dir",
+        "_run_full_reset",
+        # imports that left with them
+        "_state",
+        "errno",
+        "os",
+        "stat",
+        "subprocess",
+        "parallel_apply",
+        "require_ssh_host",
+        "_find_workspace_from_cwd",
+        "_is_workspace_root",
+        "_mount_entry_in",
+        "_parse_dist_status_servers",
+        "_print_leftover",
+        "_remote_reset_cmd",
+        "_remove_tree_report",
+        "_reset_dist_server_cmd",
+        "_resolve_secondaries",
+        "_sccache_client_cache_dirs",
+        "_sweep_dead_trash",
+        "_with_residue",
+        "markup_safe",
+        "shared_ccache_dir",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -585,6 +649,8 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/commands/_tree_removal.py",
     "src/bakar/commands/_run_roots.py",
     "src/bakar/commands/_global_flags.py",
+    "src/bakar/commands/_cache_prune.py",
+    "src/bakar/commands/_cache_reset.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -731,6 +797,15 @@ def test_relocated_helper_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_HELPER_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_clean_cache_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_CLEAN_CACHE_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1025,6 +1100,23 @@ def test_kas_split_outs_do_not_import_kas_build(module: str) -> None:
             sys.executable,
             "-c",
             f"import sys, bakar.steps.{module}\nassert 'bakar.steps.kas_build' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("module", ["_cache_prune", "_cache_reset"])
+def test_cache_split_outs_do_not_import_clean_cache(module: str) -> None:
+    """``clean_cache`` imports both, so neither may load it."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import sys, bakar.commands.{module}\nassert 'bakar.commands.clean_cache' not in sys.modules",
         ],
         capture_output=True,
         text=True,
