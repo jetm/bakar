@@ -347,11 +347,15 @@ def _refuse_clean_if_blocked(cfg: BuildConfig, bsp: BspModel | None, *, tmpdir_o
 
     ``tmpdir_only`` is for a removal that keeps the layer list, which
     ``override-syntax`` can then judge up front.
+
+    The checks get the tree to remove, so a link that goes with it neither
+    causes a refusal nor hides one the full gate would raise after the removal.
     """
     from bakar.commands import console
 
     exclude = _AFTER_CLEAN_CHECKS - {"override-syntax"} if tmpdir_only else _AFTER_CLEAN_CHECKS
-    blocking = blocking_failures(run_all(cfg, bsp, exclude=exclude))
+    removed_tree = cfg.resolved_tmpdir if tmpdir_only else cfg.bsp_root / cfg.build_dir_name
+    blocking = blocking_failures(run_all(cfg, bsp, exclude=exclude, removed_tree=removed_tree))
     if blocking:
         _print_diagnosis(blocking)
         console.print("[red]refusing --clean: a pre-flight check blocks; nothing was removed[/]")

@@ -29,7 +29,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -2887,7 +2887,24 @@ def _undetermined_fs_reason(entry: tuple[str, str, str, str] | None) -> str | No
     return None
 
 
-def check_workspace_filesystem(cfg: BuildConfig) -> CheckResult:
+def _resolve_after_removal(paths: Sequence[Path], removed_tree: Path | None) -> dict[Path, Path | None]:
+    """:func:`_resolve_bounded` for the layout left once ``removed_tree`` is gone.
+
+    A link at or below ``removed_tree`` goes with it and the next build creates
+    a plain directory there, so only the links above it are followed.
+    """
+    if removed_tree is None:
+        return _resolve_bounded(paths)
+    gone = {path for path in paths if path.is_relative_to(removed_tree)}
+    parent = removed_tree.parent
+    resolved = _resolve_bounded([*(path for path in paths if path not in gone), parent])
+    base = resolved[parent]
+    for path in gone:
+        resolved[path] = None if base is None else base / path.relative_to(parent)
+    return resolved
+
+
+def check_workspace_filesystem(cfg: BuildConfig, *, removed_tree: Path | None = None) -> CheckResult:
     """Judge the workspace-root, TOPDIR and resolved-``TMPDIR`` fstypes.
 
     - A workspace or TOPDIR (``bsp_root/build_dir_name``) on nfs/nfs4 is
@@ -2910,6 +2927,9 @@ def check_workspace_filesystem(cfg: BuildConfig) -> CheckResult:
       This is a ``Severity.WARN`` FAIL.
 
     All-local or unrecognized fstypes PASS exactly as before.
+
+    ``removed_tree`` is a directory the caller is about to remove: the paths are
+    then judged where the next build creates them (:func:`_resolve_after_removal`).
     """
     name = "workspace-filesystem"
     try:
@@ -2926,7 +2946,7 @@ def check_workspace_filesystem(cfg: BuildConfig) -> CheckResult:
     ws_raw = cfg.workspace
     top_raw = cfg.bsp_root / cfg.build_dir_name
     tmp_raw = cfg.resolved_tmpdir
-    resolved = _resolve_bounded([ws_raw, top_raw, tmp_raw])
+    resolved = _resolve_after_removal([ws_raw, top_raw, tmp_raw], removed_tree)
     workspace = resolved[ws_raw] or ws_raw
     topdir = resolved[top_raw] or top_raw
     tmpdir = resolved[tmp_raw] or tmp_raw
@@ -4031,6 +4051,7 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     only: Collection[str] | None = None,
     exclude: Collection[str] | None = None,
     deadline: float | None = None,
+    removed_tree: Path | None = None,
 ) -> list[CheckResult]:
     """Run every applicable check, return results in order.
 
@@ -4039,6 +4060,9 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     name is in it, after ``only``. ``deadline`` replaces
     ``_CHECK_DEADLINE_SECONDS`` for every per-check join and the cache-mount
     pre-phase join; post-build checks still run with no deadline.
+
+    ``removed_tree`` names the directory a ``--clean`` removes after this run,
+    so ``workspace-filesystem`` judges the layout that removal leaves.
 
     When ``bsp`` is provided, the assembled list is
     ``SHARED_CHECKS + bsp.doctor_extras``. ``bsp=None`` runs only
@@ -4214,7 +4238,10 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
 
         def _run(check: CheckFunc = check, slot: dict[str, Any] = slot) -> None:
             try:
-                slot["result"] = check(cfg)
+                if check is check_workspace_filesystem:
+                    slot["result"] = check_workspace_filesystem(cfg, removed_tree=removed_tree)
+                else:
+                    slot["result"] = check(cfg)
             except Exception as exc:  # noqa: BLE001 - one check's bug must not abort the doctor run
                 slot["exc"] = exc
 

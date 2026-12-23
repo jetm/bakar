@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -21,7 +24,7 @@ from bakar.steps import kas_lock
 from bakar.user_config import UserConfig
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Callable, Sequence
 
     from typer.testing import CliRunner
 
@@ -530,3 +533,165 @@ def test_refused_clean_prints_no_removal_warning(
     assert result.exit_code == 2, result.output
     assert _WARNED_REMOVAL not in " ".join(result.output.split())
     assert sync_ws.read_text() == "keep"
+
+
+@pytest.fixture
+def mount_table(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Run only the file-system check, over an ext4 table with the given directories on NFS."""
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (diagnostics.check_workspace_filesystem,))
+    real_read_text = Path.read_text
+
+    def plant(*nfs: Path) -> None:
+        table = "none / ext4 rw 0 0\n" + "".join(f"server:/x {path.resolve()} nfs4 rw 0 0\n" for path in nfs)
+
+        def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+            return table if str(self) == "/proc/mounts" else real_read_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", read_text)
+
+    return plant
+
+
+def _nfs_dir(tmp_path: Path) -> Path:
+    path = tmp_path / "nfs"
+    (path / "tmp").mkdir(parents=True)
+    (path / "tmp" / "kept.txt").write_text("kept")
+    return path
+
+
+@pytest.mark.parametrize("dangling", [False, True], ids=["target", "dangling"])
+def test_build_linked_onto_nfs_does_not_refuse_its_own_removal(
+    runner: CliRunner,
+    kas_yaml: Path,
+    reached: list[Any],
+    mount_table: Callable[..., None],
+    dangling: bool,
+) -> None:
+    nfs = _nfs_dir(kas_yaml.parent)
+    build = kas_yaml.parent / "build"
+    build.symlink_to(nfs / "gone" if dangling else nfs)
+    mount_table(nfs)
+
+    result = runner.invoke(app, ["build", str(kas_yaml), "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert not build.is_symlink()
+    assert (nfs / "tmp" / "kept.txt").read_text() == "kept"
+    assert len(reached) == 1
+
+
+def test_tmp_linked_onto_nfs_does_not_refuse_the_removal_of_a_local_build(
+    runner: CliRunner, kas_yaml: Path, sentinel: Path, reached: list[Any], mount_table: Callable[..., None]
+) -> None:
+    nfs = _nfs_dir(kas_yaml.parent)
+    (sentinel.parent / "tmp").symlink_to(nfs / "tmp")
+    mount_table(nfs)
+
+    result = runner.invoke(app, ["build", str(kas_yaml), "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert not sentinel.exists()
+    assert (nfs / "tmp" / "kept.txt").read_text() == "kept"
+    assert len(reached) == 1
+
+
+@pytest.mark.parametrize("linked", ["build", "build/tmp"])
+def test_nfs_workspace_with_a_link_to_local_storage_still_refuses(
+    runner: CliRunner, kas_yaml: Path, reached: list[Any], mount_table: Callable[..., None], linked: str
+) -> None:
+    """The next build writes where the link was, which is on NFS."""
+    workspace = kas_yaml.parent
+    local = workspace.parent / f"{workspace.name}-local"
+    local.mkdir()
+    (local / "keep.txt").write_text("keep")
+    link = workspace / linked
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(local)
+    mount_table(workspace)
+
+    result = runner.invoke(app, ["build", str(kas_yaml), "--clean"])
+
+    assert result.exit_code == 2, result.output
+    assert _NOTHING_REMOVED in " ".join(result.output.split())
+    assert (link / "keep.txt").read_text() == "keep"
+    assert reached == []
+
+
+def test_link_above_the_removed_tree_is_followed(tmp_path: Path, mount_table: Callable[..., None]) -> None:
+    """The kas file's directory is reached through a link onto NFS; ``build`` in it is a link to local storage."""
+    nfs = _nfs_dir(tmp_path)
+    local = tmp_path / "local"
+    local.mkdir()
+    (nfs / "build").symlink_to(local)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "bsp").symlink_to(nfs)
+    cfg = replace(_cfg(workspace), kas_yaml_override=workspace / "bsp" / "my.yml")
+    assert cfg.bsp_root == workspace / "bsp"
+    mount_table(nfs)
+
+    with pytest.raises(typer.Exit) as exc:
+        _helpers._refuse_clean_if_blocked(cfg, None)
+
+    assert exc.value.exit_code == 2
+
+
+def test_bbsetup_tmp_linked_onto_nfs_does_not_refuse_its_own_removal(
+    runner: CliRunner, bbsetup_ws: Path, tmp_path: Path, mount_table: Callable[..., None]
+) -> None:
+    nfs = _nfs_dir(tmp_path)
+    tmp = bbsetup_ws / "build" / "tmp"
+    tmp.rename(bbsetup_ws / "old-tmp")
+    tmp.symlink_to(nfs / "tmp")
+    mount_table(nfs)
+
+    result = runner.invoke(app, ["build", "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert not tmp.is_symlink()
+    assert (nfs / "tmp" / "kept.txt").read_text() == "kept"
+
+
+def test_bbsetup_build_linked_onto_nfs_refuses_the_tmpdir_removal(
+    runner: CliRunner, bbsetup_ws: Path, tmp_path: Path, mount_table: Callable[..., None]
+) -> None:
+    """The TMPDIR-only removal keeps ``build``, so its link still decides where the next build writes."""
+    nfs = _nfs_dir(tmp_path)
+    (bbsetup_ws / "build").rename(bbsetup_ws / "old-build")
+    (bbsetup_ws / "build").symlink_to(nfs)
+    mount_table(nfs)
+
+    result = runner.invoke(app, ["build", "--clean"])
+
+    assert result.exit_code == 2, result.output
+    assert _NOTHING_REMOVED in " ".join(result.output.split())
+    assert (nfs / "tmp" / "kept.txt").read_text() == "kept"
+
+
+def test_filesystem_check_keeps_its_deadline_in_the_early_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mount_table: Callable[..., None]
+) -> None:
+    mount_table()
+    release = threading.Event()
+
+    def wedged(paths: Sequence[Path], **_kw: object) -> dict[Path, Path | None]:
+        release.wait(30)
+        return dict.fromkeys(paths)
+
+    monkeypatch.setattr(diagnostics, "_resolve_bounded", wedged)
+    try:
+        (result,) = diagnostics.run_all(_cfg(tmp_path), None, deadline=0.1, removed_tree=tmp_path / "build")
+    finally:
+        release.set()
+
+    assert result.status is Status.FAIL
+    assert "did not finish within" in result.message
+
+
+def test_full_gate_still_follows_a_build_link_onto_nfs(tmp_path: Path, mount_table: Callable[..., None]) -> None:
+    nfs = _nfs_dir(tmp_path)
+    cfg = _cfg(tmp_path)
+    (tmp_path / "build").symlink_to(nfs)
+    mount_table(nfs)
+
+    assert _blocking_names(cfg, frozenset()) == {"workspace-filesystem"}
