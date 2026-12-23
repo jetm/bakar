@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 from rich.markup import escape
 
-from bakar import detach_records
+from bakar import detach_records, version_string
 from bakar.buildtools import parse_layerseries_corenames
 from bakar.config import WORKSPACE_FEED_DIRNAME, WORKSPACE_FEED_STAGE_DIRNAME
 from bakar.ssh_host import require_ssh_host
@@ -294,15 +294,13 @@ def preflight_remote(host: str) -> tuple[bool, str | None]:
     return True, (result.stdout.strip() or result.stderr.strip() or None)
 
 
-def _local_bakar_version() -> str | None:
-    """Return the local ``bakar --version`` string, or None when it cannot run.
+def _local_bakar_version() -> str:
+    """Return the line ``bakar --version`` prints for the running package.
 
-    Read from stderr when stdout is empty, for the reason :func:`preflight_remote` gives.
+    Read in-process: the first ``bakar`` on PATH can be another install, and
+    comparing that one with the host let a real mismatch pass.
     """
-    result = subprocess.run(["bakar", "--version"], capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        return None
-    return result.stdout.strip() or result.stderr.strip() or None
+    return version_string()
 
 
 @dataclass

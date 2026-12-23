@@ -24,6 +24,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import bakar
 from bakar import build_scope, observability
 from bakar.detach import escape_for_systemd_run
 from bakar.steps.dispatch_script import RemoteScriptSpec, build_remote_script, remote_log_expr
@@ -693,8 +694,6 @@ class FakeSubprocess:
             if stdin_script and stdin_script.lstrip().startswith("find "):
                 return _Result(0, stdout=self.find_stdout)
             return _Result(self.reachable_rc, stdout=self.remote_version, stderr=self.reachable_stderr)
-        if argv[0] == "bakar" and "--version" in argv:
-            return _Result(0, stdout=self.local_version)
         if argv[0] == "rsync":
             return _Result(self.rsync_rc)
         return _Result(0)
@@ -719,9 +718,14 @@ _DISPATCH_MODULES = (rd, dispatch_ssh, dispatch_script, dispatch_follow, dispatc
 
 
 def _patch_subprocess(monkeypatch: pytest.MonkeyPatch, fake: FakeSubprocess) -> None:
-    """Install ``fake`` in every dispatch module that starts a process, so none reaches a real ssh."""
+    """Install ``fake`` in every dispatch module that starts a process, so none reaches a real ssh.
+
+    The local version is the running package's own and starts no process, so it
+    is patched from the fake's ``local_version``.
+    """
     for module in (rd, dispatch_ssh, dispatch_stop):
         monkeypatch.setattr(module, "subprocess", fake)
+    monkeypatch.setattr(rd, "_local_bakar_version", lambda: fake.local_version)
 
 
 @pytest.fixture(autouse=True)
@@ -1351,19 +1355,15 @@ def test_dispatch_proceeds_on_mismatch_with_yes(fake_sp: FakeSubprocess, capsys:
 
 
 class _StderrVersionSubprocess(FakeSubprocess):
-    """``bakar --version`` writes to stderr, as the real console does, on both hosts."""
+    """The remote ``bakar --version`` writes to stderr, as the real console does."""
 
     def __init__(self, local: str, remote: str) -> None:
         super().__init__()
-        self._local = local
+        self.local_version = local
         self._remote = remote
 
     def run(self, argv, **kwargs) -> _Result:
         argv = list(argv)
-        if argv[0] == "bakar" and "--version" in argv:
-            self.calls.append(("run", argv))
-            self.run_inputs.append(kwargs.get("input"))
-            return _Result(0, stdout="", stderr=self._local)
         if argv[0] == "ssh" and "bakar --version" in (kwargs.get("input") or ""):
             self.calls.append(("run", argv))
             self.run_inputs.append(kwargs.get("input"))
@@ -1372,17 +1372,37 @@ class _StderrVersionSubprocess(FakeSubprocess):
 
 
 def test_versions_printed_on_stderr_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = _StderrVersionSubprocess("bakar 1.0 (aaaa)\n", "bakar 1.0 (bbbb)\n")
+    fake = _StderrVersionSubprocess("bakar 1.0 (aaaa)", "bakar 1.0 (bbbb)\n")
     _patch_subprocess(monkeypatch, fake)
-    assert rd._local_bakar_version() == "bakar 1.0 (aaaa)"
     assert rd.preflight_remote(HOST) == (True, "bakar 1.0 (bbbb)")
+
+
+def test_local_version_is_the_running_package_not_the_first_bakar_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = tmp_path / "bakar"
+    other.write_text("#!/bin/sh\necho 'bakar 9.9.9 (ffffffffffff)'\n")
+    other.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    # Pinned so an edit to the package tree during the run cannot move the hash.
+    monkeypatch.setattr(bakar, "package_identity", lambda: "0123456789ab")
+    started: list[object] = []
+    real_popen = subprocess.Popen
+
+    def _recording_popen(*args, **kwargs):
+        started.append(args)
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", _recording_popen)
+    assert rd._local_bakar_version() == f"bakar {bakar.__version__} (0123456789ab)"
+    assert started == []
 
 
 def test_stderr_version_mismatch_refuses_the_dispatch(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Reading stdout alone saw None on both sides, so this mismatch used to pass.
-    fake = _StderrVersionSubprocess("bakar 1.0 (aaaa)\n", "bakar 0.9 (bbbb)\n")
+    fake = _StderrVersionSubprocess("bakar 1.0 (aaaa)", "bakar 0.9 (bbbb)\n")
     _patch_subprocess(monkeypatch, fake)
     rc = rd.dispatch_remote_build(
         HOST,
