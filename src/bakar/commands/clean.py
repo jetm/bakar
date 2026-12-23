@@ -19,7 +19,7 @@ from bakar.commands._helpers import (
     resolve_global_config,
     split_kas_yaml_arg,
 )
-from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
+from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live, _refuse_if_cache_inside
 from bakar.config import ResolveRequest
 
 if TYPE_CHECKING:
@@ -103,8 +103,9 @@ def clean(
         ws = workspace or _workspace_from_cwd()
         family = _resolve_family(bsp, manifest, ws)
         cfg = resolve_global_config(ResolveRequest(workspace=ws, bsp_family=family, user_config=_state._USER_CONFIG))
-    # Consult the gate before anything is stopped: hashserv.stop below would
-    # disrupt a peer's build before _clean_build_dir's own gate could refuse.
+    # Refuse before anything is stopped: hashserv.stop below would disrupt a
+    # peer's build before _clean_build_dir's own checks could refuse.
+    _refuse_if_cache_inside(cfg, cfg.bsp_root / cfg.build_dir_name)
     _refuse_if_build_live(cfg)
     if all and cfg.hashserv_state_key == cfg.bsp_root:
         # Stop the hashserv daemon before wiping, but only when it is keyed to

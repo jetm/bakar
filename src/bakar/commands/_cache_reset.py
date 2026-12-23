@@ -19,7 +19,7 @@ import typer
 import bakar.commands._app as _state
 from bakar.commands._app import console
 from bakar.commands._helpers import _find_workspace_from_cwd
-from bakar.commands._tree_removal import _print_leftover, _remove_tree_report, _sweep_dead_trash
+from bakar.commands._tree_removal import _cache_inside_reason, _print_leftover, _remove_tree_report, _sweep_dead_trash
 from bakar.commands._workspace import _is_workspace_root
 from bakar.config import shared_ccache_dir
 from bakar.diagnostics import markup_safe
@@ -314,7 +314,7 @@ def _build_dir_setting(override: Path | None) -> str:
 def _full_reset_refusal(
     *, sstate: tuple[str, Path], build: tuple[str, list[Path]], ccache: tuple[str, Path | None]
 ) -> str | None:
-    """``<setting> <path> is <reason>`` for the first unsafe directory, or None.
+    """Why the first unsafe directory is refused, or None.
 
     Each argument pairs the setting's name with what it resolved to. A ccache
     root that is a symlink is left to :func:`_wipe_local_dir`, which refuses it
@@ -342,7 +342,9 @@ def _full_reset_refusal(
                     f"{build_setting} {_link_desc(b)} is not empty and is not a BitBake build directory "
                     "(name it with --build-dir to remove it anyway)"
                 )
-    return None
+    # The sstate directory is emptied anyway; the downloads are not the reset's to delete.
+    user_cfg = _state._USER_CONFIG
+    return _cache_inside_reason(build_dirs, {"DL_DIR": user_cfg.dl_dir if user_cfg is not None else None})
 
 
 def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
@@ -757,10 +759,14 @@ def _run_full_reset(
 
     leftovers = 0
     stopped = False
+    server_reset = True
     for i, (desc, thunk) in enumerate(actions):
-        # The first step was checked just above, and each secondary looks for a build itself.
-        if not force and not stopped and i > 0 and thunk is not _reset_secondaries:
+        # The first step was checked just above. The secondaries are scanned for too:
+        # a node sees only its own processes, not a build started on this host.
+        if not force and not stopped and i > 0:
             stopped = _build_started_here()
+            # The server restart is the last local step, so only an earlier stop misses it.
+            server_reset = not stopped or thunk is _reset_secondaries
         if stopped:
             _log(f"skipped: {neutralize(desc)}")
             leftovers += 1
@@ -773,8 +779,7 @@ def _run_full_reset(
             console.print(f"[red]cold-reset step failed[/] ({shown_step}): {shown_exc}", highlight=False)
             leftovers += 1
 
-    # A stopped reset never reached the server restart, the last local step.
-    if not stopped:
+    if server_reset:
         _verify_distribution()
     if leftovers:
         console.print(f"[red]cold-reset finished with {leftovers} leftover(s); see above[/]", highlight=False)

@@ -26,6 +26,7 @@ import bakar.commands._cache_reset as cache_reset
 from bakar.cli import app
 from bakar.commands._cache_reset import _empty_dir_in_place
 from bakar.sccache_cluster import _parse_dist_status_servers, _resolve_secondaries
+from bakar.user_config import UserConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1329,6 +1330,34 @@ def test_full_refuses_sstate_dir_containing_the_workspace(tmp_path: Path, monkey
     assert (ws / "sentinel").exists()
 
 
+@pytest.mark.parametrize("source", ["env", "config"])
+@pytest.mark.parametrize("linked", [False, True])
+def test_full_refuses_a_download_dir_inside_a_build_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, *, linked: bool
+) -> None:
+    """The reset never means to delete downloads, so a build directory holding them is not wiped."""
+    sstate, calls = _guard_env(tmp_path, monkeypatch)
+    build = tmp_path / "build-qemuarm64"
+    downloads = build / "downloads"
+    downloads.mkdir(parents=True)
+    (downloads / "keep").write_text("keep")
+    value = downloads
+    if linked:
+        value = tmp_path / "alias"
+        value.symlink_to(downloads)
+    if source == "env":
+        monkeypatch.setenv("DL_DIR", str(value))
+    else:
+        monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(dl_dir=str(value)))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
+
+    setting = "DL_DIR" if source == "env" else "dl_dir"
+    _assert_refused(result, calls, f"{setting} {value} is inside {build}")
+    assert (downloads / "keep").exists()
+    assert sstate.is_dir()
+
+
 def test_full_refuses_dir_containing_a_qcom_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A directory holding ``qcom/`` counts as the current workspace for the ancestor rule."""
     _sstate, calls = _guard_env(tmp_path, monkeypatch)
@@ -1905,8 +1934,8 @@ def test_full_second_round_refuses_a_node_that_stopped_answering(
 @pytest.mark.parametrize(
     ("option", "rounds", "scans"),
     # One scan before the nodes are asked, then one before each local step: the daemons, sstate,
-    # the build dir, the two client cache dirs, the sccache client and the server.
-    [("--yes", 1, 8), ("--force", 0, 0)],
+    # the build dir, the two client cache dirs, the sccache client, the server and the secondaries.
+    [("--yes", 1, 9), ("--force", 0, 0)],
     ids=["yes", "forced"],
 )
 def test_full_without_a_checked_question_has_no_second_round(
@@ -2081,3 +2110,32 @@ def test_full_with_distribution_disabled_exits_zero(tmp_path: Path, monkeypatch:
     assert result.exit_code == 0, result.output
     assert "reset PC1 only" in result.output
     assert not any(c[:1] == ["ssh"] for c in calls), calls
+
+
+def test_parse_dist_status_takes_the_brackets_off_an_ipv6_server() -> None:
+    status = json.dumps({"SchedulerStatus": [None, {"servers": [{"id": "[fd00::1]:1"}, {"id": "[fd00::2]:1"}]}]})
+
+    assert _parse_dist_status_servers(status, {"fd00::1"}) == ["fd00::2"]
+
+
+def test_a_build_starting_after_the_last_local_step_skips_the_secondaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A node sees only its own processes, so this host is scanned again before the nodes are reset."""
+    monkeypatch.chdir(tmp_path)
+    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
+    scans: list[None] = []
+
+    def _started() -> bool:
+        scans.append(None)
+        return len(scans) == 9
+
+    _scan_finds_a_build_when(monkeypatch, _started)
+    verified: list[None] = []
+    monkeypatch.setattr("bakar.commands._cache_reset._verify_distribution", lambda: verified.append(None))
+
+    result = _invoke_full(build, "--yes", answer="y\n")
+
+    assert result.exit_code == 1, result.output
+    assert _reset_nodes(calls) == []
+    assert verified == [None], "the server was restarted before the build was found"

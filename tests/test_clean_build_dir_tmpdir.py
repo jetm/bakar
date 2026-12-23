@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import socket
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -814,3 +815,183 @@ def test_build_clean_with_a_dangling_build_link_removes_it_and_builds(
     assert built
     assert not link.is_symlink()
     assert f"removedthelink{link}" in "".join(result.output.split())
+
+
+# ---------------------------------------------------------------------------
+# A configured cache directory inside the tree refuses the removal
+# ---------------------------------------------------------------------------
+
+
+def _refused_clean(cfg: BuildConfig) -> str:
+    from bakar.commands import console
+
+    with console.capture() as cap, pytest.raises(typer.Exit) as excinfo:
+        _clean_build_dir(cfg)
+    assert excinfo.value.exit_code == 2
+    out = " ".join(cap.get().split())
+    assert "nothing was removed" in out
+    assert "anyway" not in out
+    return out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["SSTATE_DIR", "DL_DIR"])
+@pytest.mark.parametrize("source", ["env", "config"])
+@pytest.mark.parametrize("where", ["inside", "same", "link-into", "link-out", "dotdot"])
+def test_clean_refuses_a_cache_directory_inside_the_build_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, source: str, where: str
+) -> None:
+    """By written or by resolved path, and before the trash of a killed run is swept."""
+    cfg, build_dir, _tmpdir = _tree_cfg(tmp_path)
+    cache = build_dir / "cache"
+    cache.mkdir()
+    (cache / "keep").write_text("keep")
+    value = cache
+    if where == "same":
+        value = build_dir
+    elif where == "link-into":
+        value = tmp_path / "alias"
+        value.symlink_to(cache)
+    elif where == "link-out":
+        value = build_dir / "alias"
+        value.symlink_to(tmp_path)
+    elif where == "dotdot":
+        value = build_dir.parent / "other" / ".." / build_dir.name / "cache"
+    trash = build_dir.with_name(".bakar-trash-99999999999-build")
+    trash.mkdir()
+    if source == "env":
+        monkeypatch.setenv(name, str(value))
+    else:
+        cfg = replace(cfg, **{name.lower(): str(value)})
+
+    out = _refused_clean(cfg)
+
+    assert (name if source == "env" else name.lower()) in out
+    assert (cache / "keep").read_text() == "keep"
+    assert trash.is_dir()
+
+
+@pytest.mark.unit
+def test_clean_refuses_a_cache_inside_a_build_dir_reached_through_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The workspace path goes through a link and the setting names the real directory."""
+    cfg, build_dir, _tmpdir = _tree_cfg(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(cfg.workspace)
+    monkeypatch.setenv("DL_DIR", str(build_dir / "downloads"))
+
+    _refused_clean(replace(cfg, workspace=alias))
+
+    assert build_dir.is_dir()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case", ["unset", "empty", "sibling", "parent", "env-wins"])
+def test_clean_proceeds_when_no_configured_cache_is_inside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """bitbake's default ``build/downloads`` stays cleanable, and the environment wins over the config."""
+    cfg, build_dir, _tmpdir = _tree_cfg(tmp_path)
+    (build_dir / "downloads").mkdir()
+    if case == "empty":
+        monkeypatch.setenv("DL_DIR", "")
+    elif case == "sibling":
+        monkeypatch.setenv("DL_DIR", f"{build_dir}-downloads")
+    elif case == "parent":
+        monkeypatch.setenv("DL_DIR", str(build_dir.parent))
+    elif case == "env-wins":
+        cfg = replace(cfg, dl_dir=str(build_dir / "downloads"))
+        monkeypatch.setenv("DL_DIR", str(tmp_path / "downloads"))
+
+    _clean_build_dir(cfg)
+
+    assert not build_dir.exists()
+
+
+@pytest.mark.unit
+def test_clean_of_a_linked_build_dir_ignores_a_cache_in_the_kept_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the link goes, so a cache named by its real path is safe; named through the link it is refused."""
+    cfg = _cfg(tmp_path / "ws")
+    build_dir = cfg.bsp_root / cfg.build_dir_name
+    downloads = tmp_path / "outside" / "downloads"
+    downloads.mkdir(parents=True)
+    build_dir.parent.mkdir(parents=True)
+    build_dir.symlink_to(downloads.parent)
+
+    monkeypatch.setenv("DL_DIR", str(build_dir / "downloads"))
+    _refused_clean(cfg)
+    assert build_dir.is_symlink()
+
+    monkeypatch.setenv("DL_DIR", str(downloads))
+    _clean_build_dir(cfg)
+    assert not os.path.lexists(build_dir)
+    assert downloads.is_dir()
+
+
+@pytest.mark.unit
+def test_clean_refuses_when_the_cache_path_cannot_be_resolved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dead mount gives no resolved path, so nothing says that the cache lies outside."""
+    cfg, build_dir, _tmpdir = _tree_cfg(tmp_path)
+    monkeypatch.setattr("bakar.bounded_probe._resolve_bounded", dict.fromkeys)
+
+    monkeypatch.setenv("SSTATE_DIR", "/mnt/dead/sstate")
+
+    assert "cannot tell whether SSTATE_DIR /mnt/dead/sstate" in _refused_clean(cfg)
+    assert build_dir.is_dir()
+
+
+@pytest.mark.unit
+def test_clean_all_refuses_an_inside_cache_before_stopping_hashserv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> None:
+    from bakar import hashserv
+    from bakar.cli import app
+    from bakar.user_config import UserConfig
+
+    (tmp_path / ".bakar.toml").write_text("")
+    downloads = tmp_path / "nxp" / "build" / "downloads"
+    downloads.mkdir(parents=True)
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(dl_dir=str(downloads)))
+    monkeypatch.chdir(tmp_path)
+    stopped: list[object] = []
+    monkeypatch.setattr(hashserv, "stop", stopped.append)
+
+    result = runner.invoke(app, ["clean", "--all", "--bsp", "nxp"])
+
+    assert result.exit_code == 2, result.output
+    assert "dl_dir" in result.output
+    assert downloads.is_dir()
+    assert stopped == []
+
+
+@pytest.mark.unit
+def test_bbsetup_clean_refuses_a_cache_directory_inside_the_tmpdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> None:
+    """Only the TMPDIR goes there, so a cache beside it in ``build/`` does not refuse."""
+    from bakar.cli import app
+
+    _no_gate(monkeypatch)
+    setup_dir = _bbsetup_workspace(tmp_path, monkeypatch)
+    tmpdir = setup_dir / "build" / "tmp"
+    (tmpdir / "sstate").mkdir(parents=True)
+    trash = tmpdir.with_name(".bakar-trash-99999999999-tmp")
+    trash.mkdir()
+
+    monkeypatch.setenv("SSTATE_DIR", str(tmpdir / "sstate"))
+    refused = runner.invoke(app, ["build", "--clean"])
+    assert refused.exit_code == 2, refused.output
+    assert "SSTATE_DIR" in refused.output
+    assert (tmpdir / "sstate").is_dir()
+    assert trash.is_dir()
+
+    beside = setup_dir / "build" / "sstate"
+    beside.mkdir()
+    monkeypatch.setenv("SSTATE_DIR", str(beside))
+    cleaned = runner.invoke(app, ["build", "--clean"])
+    assert cleaned.exit_code == 0, cleaned.output
+    assert not tmpdir.exists()
+    assert beside.is_dir()

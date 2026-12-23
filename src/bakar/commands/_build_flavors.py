@@ -47,6 +47,7 @@ from bakar.commands._post_build import _CveRequest, _FeedRequest, _SbomRequest
 from bakar.commands._tree_removal import (
     _clean_build_dir,
     _refuse_if_build_live,
+    _refuse_if_cache_inside,
     _remove_tree_or_exit,
     _sweep_dead_trash,
 )
@@ -146,6 +147,10 @@ def _run_bbsetup_build(
         # This branch removes the TMPDIR itself and never reaches
         # _clean_build_dir, so it takes the same live-build gate here.
         _refuse_if_build_live(cfg, warn=False)
+        # resolved_tmpdir is the single source of truth for the build TMPDIR,
+        # so this clean deletes the tree the build writes.
+        tmp_dir = cfg.resolved_tmpdir
+        _refuse_if_cache_inside(cfg, tmp_dir)
         _refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
         # The live-build gate only warns here, and the full pre-flight, which blocks on it,
         # runs after the removal.
@@ -161,9 +166,6 @@ def _run_bbsetup_build(
             raise typer.Exit(code=2)
         # Again: the checks can take minutes and a build may have started meanwhile.
         _refuse_if_build_live(cfg)
-        # resolved_tmpdir is the single source of truth for the build TMPDIR,
-        # so this clean deletes the tree the build writes.
-        tmp_dir = cfg.resolved_tmpdir
         _sweep_dead_trash(tmp_dir.parent)
         if os.path.lexists(tmp_dir):
             # Shared helper: a partial removal is reported and exits 1 instead

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import typer
 
+from bakar import bounded_probe
 from bakar.diagnostics import markup_safe
 from bakar.fmt import neutralize
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from bakar.config import BuildConfig
     from bakar.steps.kas_lock import GateVerdict
 
@@ -178,6 +178,71 @@ def _sweep_dead_trash(*parents: Path) -> None:
                 console.print(f"[yellow]stale trash remains at {neutralize(entry)}[/]", highlight=False)
 
 
+def _cache_inside_reason(trees: list[Path], configured: dict[str, str | None]) -> str | None:
+    """Why removing ``trees`` would take a configured cache directory along, or None.
+
+    ``configured`` maps ``SSTATE_DIR``/``DL_DIR`` to the config value; a
+    non-empty environment variable wins over it, as it does for the build. An
+    unset directory is never judged: BitBake's default lies in the build
+    directory and goes with it.
+
+    Both the written and the resolved path of the cache count. Of a tree only
+    the parent is resolved: a tree that is a link loses the link, not its target.
+    A path that cannot be resolved (a dead mount) is a reason too, because
+    nothing then says where the files are.
+    """
+    caches: list[tuple[str, Path]] = []
+    for name, value in configured.items():
+        env = os.environ.get(name)
+        if env:
+            caches.append((name, Path(env)))
+        elif value:
+            caches.append((name.lower(), Path(value)))
+    if not caches or not trees:
+        return None
+
+    def inside(setting: str, cache: Path, tree: Path) -> str:
+        return f"{setting} {cache} is {'the directory' if cache == tree else 'inside'} {tree}"
+
+    # BitBake expands ${TOPDIR} and resolves from the build directory, not from here.
+    for setting, cache in caches:
+        if not cache.is_absolute() or "${" in str(cache):
+            return f"cannot tell where {setting} {cache} points; set it to an absolute path without variables"
+
+    for setting, cache in caches:
+        for tree in trees:
+            written = bounded_probe._lexical_normalize(cache)
+            if written.is_relative_to(bounded_probe._lexical_normalize(tree)):
+                return inside(setting, cache, tree)
+
+    # Bounded: a cache on a dead mount must not hang the clean.
+    resolved = bounded_probe._resolve_bounded([*(c for _, c in caches), *(t.parent for t in trees)])
+    for setting, cache in caches:
+        for tree in trees:
+            real_cache, real_parent = resolved[cache], resolved[tree.parent]
+            if real_cache is None or real_parent is None:
+                return f"cannot tell whether {setting} {cache} is inside {tree}: the path could not be resolved"
+            if real_cache.is_relative_to(bounded_probe._lexical_normalize(real_parent / tree.name)):
+                return inside(setting, cache, tree)
+    return None
+
+
+def _refuse_if_cache_inside(cfg: BuildConfig, tree: Path) -> None:
+    """Exit 2 before any removal when the configured sstate or download directory goes with ``tree``."""
+    from bakar.commands import console
+
+    reason = _cache_inside_reason([tree], {"SSTATE_DIR": cfg.sstate_dir, "DL_DIR": cfg.dl_dir})
+    if reason is None:
+        return
+    console.print(
+        f"[red]refusing to remove {neutralize(tree)}:[/] {neutralize(reason)}; nothing was removed. "
+        "Move the cache directory out and point the setting to its new place.",
+        highlight=False,
+        soft_wrap=True,
+    )
+    raise typer.Exit(code=2)
+
+
 def _refuse_if_build_live(
     cfg: BuildConfig,
     *,
@@ -236,11 +301,14 @@ def _clean_build_dir(cfg: BuildConfig, *, gated: bool = False) -> None:
 
     ``gated=True`` means the caller already ran :func:`_refuse_if_build_live`
     and the check is not repeated (a second run would print the unattributable
-    warning twice).
+    warning twice). A configured cache directory inside ``build/`` refuses with
+    exit 2 either way, see :func:`_refuse_if_cache_inside`.
     """
+    build_dir = cfg.bsp_root / cfg.build_dir_name
+    # Before the gate, whose warning announces a removal.
+    _refuse_if_cache_inside(cfg, build_dir)
     if not gated:
         _refuse_if_build_live(cfg)
-    build_dir = cfg.bsp_root / cfg.build_dir_name
     tmpdir = cfg.resolved_tmpdir
     # tmpdir.parent is build_dir, where the bitbake-setup clean strands the trash of a killed tmp-only removal.
     _sweep_dead_trash(build_dir.parent, tmpdir.parent)
