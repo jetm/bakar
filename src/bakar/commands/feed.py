@@ -365,7 +365,7 @@ RefreshYesOption = Annotated[
     typer.Option(
         "--yes",
         "-y",
-        help="Proceed despite a local/remote bakar version mismatch for --from (needs --from)",
+        help="Run the host's own, different bakar when no copy of this one can be used (needs --from)",
     ),
 ]
 
@@ -380,7 +380,7 @@ def _remote_usage_error(
         if allow_pin_mismatch:
             return "--allow-pin-mismatch needs --from HOST: a local refresh has no remote pins to compare"
         if yes:
-            return "--yes needs --from HOST: it only confirms a remote bakar version mismatch"
+            return "--yes needs --from HOST: it only lets the host's own, different bakar run"
         return None
     if from_host.startswith("-"):
         return f"--from takes an ssh host, not an option: {from_host}"

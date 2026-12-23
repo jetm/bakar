@@ -66,6 +66,30 @@ def test_legacy_config_migration_persists_version_to_disk(tmp_path: Path) -> Non
     assert on_disk["build"]["dl_dir"] == "/data/dl"
 
 
+def test_a_dispatch_copy_migrates_in_memory_and_leaves_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host's own, possibly older bakar reads the same file and would refuse a newer version."""
+    copy = tmp_path / "dispatch" / "0123456789abcdef"
+    (copy / "tools" / "bakar").mkdir(parents=True)
+    (copy / "bakar-copy.json").write_text("{}\n")
+    monkeypatch.setattr("sys.prefix", str(copy / "tools" / "bakar"))
+    config_file = _write(
+        tmp_path / "config.toml",
+        """\
+        [build]
+        doctor = false
+        """,
+    )
+    before = config_file.read_bytes()
+
+    cfg = load_user_config(config_file)
+
+    assert cfg.config_version == CURRENT_CONFIG_VERSION
+    assert cfg.show_doctor_report is False
+    assert config_file.read_bytes() == before
+
+
 def test_v1_to_v2_migrates_doctor_false_to_show_doctor_report(tmp_path: Path) -> None:
     config_file = _write(
         tmp_path / "config.toml",

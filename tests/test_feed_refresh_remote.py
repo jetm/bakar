@@ -21,8 +21,9 @@ from bakar.feed_delta import RecipeEntry
 from bakar.feed_describe import BuildDescription, DescribedFile, LayerCommit
 from bakar.feed_pins import DeliveredVerdict
 from bakar.feed_refresh import RefreshFailedError, RefreshRefusedError
-from bakar.steps import remote_dispatch
+from bakar.steps import host_copy, remote_dispatch
 from bakar.steps.dispatch_ssh import CaptureTimedOut
+from bakar.steps.host_copy_script import EXIT_COPY_GONE, HostBakar
 from bakar.steps.remote_pull import PullRefused
 from tests._feed_world import World, make_rpm
 
@@ -374,6 +375,7 @@ class Host:
         self.describe_args: list[tuple[str, str, tuple[str, ...]]] = []
         self.staging_seen: list[Path] = []
         self.preflight_ok = True
+        self.found = host_copy.CopyProbe(host=HOST, state="unavailable", reason="pc2 has no uv")
         self.desc = self._build_desc()
 
     def _build_desc(self, **over: Any) -> BuildDescription:
@@ -425,6 +427,10 @@ class Host:
         self.describe_args.append((host, run_id, tuple(recipes)))
         return self.desc
 
+    def probe(self, _host: str) -> host_copy.CopyProbe:
+        self.calls.append("probe")
+        return self.found
+
     def preflight(self, host: str, *, assume_yes: bool) -> bool:
         self.calls.append("preflight")
         return self.preflight_ok
@@ -444,6 +450,7 @@ class Host:
 def host(world: World, monkeypatch: pytest.MonkeyPatch) -> Host:
     h = Host(world.tmp)
     monkeypatch.setattr(remote_mod, "preflight_or_report", h.preflight)
+    monkeypatch.setattr(host_copy, "probe", h.probe)
     monkeypatch.setattr(remote_mod, "meta_avocado_checkout", lambda _y: world.tmp / "checkout")
     monkeypatch.setattr(remote_mod.kas_pins, "probe_pins", lambda _y, _c: ("2026", {"meta-x": {"commit": HOST_PIN}}))
     monkeypatch.setattr(
@@ -506,9 +513,9 @@ def test_success_publishes_pulled_package_and_records_source(world: World, host:
     assert entry["task_hash"] == "f" * 64
 
 
-def test_call_order_preflight_describe_pull_describe_again(world: World, host: Host) -> None:
+def test_call_order_probe_preflight_describe_pull_describe_again(world: World, host: Host) -> None:
     _go(world, host)
-    assert host.calls == ["preflight", "describe", "pull", "describe", "describe_again_ok"]
+    assert host.calls == ["probe", "preflight", "describe", "pull", "describe", "describe_again_ok"]
     assert host.describe_args == [(HOST, RUN, ("htop",)), (HOST, RUN, ("htop",))]
 
 
@@ -681,7 +688,7 @@ def test_preflight_refusal_stops_before_describe(world: World, host: Host) -> No
     with pytest.raises(RefreshFailedError, match=rf"{HOST} was refused") as info:
         _go(world, host)
     assert str(info.value).endswith(TAIL)
-    assert host.calls == ["preflight"]
+    assert host.calls == ["probe", "preflight"]
     assert not _delta_files(world)
 
 
@@ -719,7 +726,7 @@ def test_plan_refusal_copies_nothing(world: World, host: Host) -> None:
     host.desc = host._build_desc(state="failed", exit_code=1)
     with pytest.raises(RefreshFailedError, match=f"run {RUN} is in state failed"):
         _go(world, host)
-    assert host.calls == ["preflight", "describe"]
+    assert host.calls == ["probe", "preflight", "describe"]
     assert _no_staging(world)
 
 
@@ -834,17 +841,19 @@ def test_default_describe_timeout_refuses_naming_host(
     assert "pull" not in host.calls
 
 
-def test_default_describe_nonzero_exit_names_host_and_first_stderr_line(
+def test_default_describe_nonzero_exit_names_host_and_reason_past_the_warnings(
     world: World, host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _ssh(monkeypatch, _completed(stderr="run 123 not found\nsecond line\n", code=1))
+    warning = "bakar: warning: config.toml: unknown key 'x'\n"
+    _ssh(monkeypatch, _completed(stderr=f"{warning}run 123 not found\ntwo\nthree\nfour\n", code=1))
     with pytest.raises(RefreshFailedError) as info:
         _go(world, host, describe=None)
     text = str(info.value)
     assert HOST in text
     assert "exit 1" in text
-    assert "run 123 not found" in text
-    assert "second line" not in text
+    assert "run 123 not found two three" in text
+    assert "unknown key" not in text
+    assert "four" not in text
 
 
 @pytest.mark.parametrize("assume_yes", [False, True])
@@ -858,7 +867,148 @@ def test_host_without_the_verb_is_refused_whatever_assume_yes_says(
     assert HOST in text
     assert "bakar feed describe" in text
     assert "lacks" in text
-    assert host.calls == ["preflight"]
+    assert "install `uv`" in text
+    assert "update the host's own bakar" in text
+    assert host.calls == ["probe", "preflight"]
+
+
+# -- which bakar describes the run --------------------------------------------
+
+COPY_DIR = "/home/u/.local/share/bakar/dispatch/0.40.0-abc"
+COPY = HostBakar(COPY_DIR)
+
+
+def _offer(host: Host, state: Any, **over: Any) -> None:
+    host.found = host_copy.CopyProbe(host=HOST, state=state, **over)
+
+
+def _install(host: Host, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
+    def install(_found: host_copy.CopyProbe) -> str | None:
+        host.calls.append("install")
+        return failure
+
+    monkeypatch.setattr(host_copy, "install", install)
+
+
+def test_a_ready_copy_runs_both_describes_and_skips_the_version_check(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _offer(host, "ready", copy_dir=COPY_DIR)
+    fake = _ssh(monkeypatch, _completed(feed_describe.encode(host.desc)))
+    _go(world, host, describe=None, requested_release="2026")
+    script = COPY.script(f"bakar feed describe {RUN} --recipe htop --release 2026")
+    assert [call[1] for call in fake.calls] == [script, script]
+    assert host.calls == ["probe", "pull", "describe_again_ok"]
+    assert "runs its own bakar" not in capsys.readouterr().err
+
+
+def test_a_missing_copy_is_installed_once_before_the_first_describe(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _offer(host, "installable", copy_dir=COPY_DIR)
+    _install(host, monkeypatch, None)
+    fake = _ssh(monkeypatch, _completed(feed_describe.encode(host.desc)))
+    _go(world, host, describe=None)
+    script = COPY.script(f"bakar feed describe {RUN} --recipe htop")
+    assert [call[1] for call in fake.calls] == [script, script]
+    assert host.calls == ["probe", "install", "pull", "describe_again_ok"]
+
+
+@pytest.mark.parametrize("state", ["unavailable", "installable"])
+def test_without_a_copy_both_describes_run_the_hosts_own_bakar_and_the_reason_is_printed_once(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str
+) -> None:
+    reason = "pc2 has no uv [/x]"
+    if state == "unavailable":
+        _offer(host, state, reason=reason)
+    else:
+        _offer(host, state, copy_dir=COPY_DIR)
+        _install(host, monkeypatch, reason)
+    fake = _ssh(monkeypatch, _completed(feed_describe.encode(host.desc)))
+    _go(world, host, describe=None)
+    script = f"bakar feed describe {RUN} --recipe htop\n"
+    assert [call[1] for call in fake.calls] == [script, script]
+    assert capsys.readouterr().err.count(f"bakar: {HOST} runs its own bakar, because {reason}\n") == 1
+
+
+@pytest.mark.parametrize("state", ["unavailable", "installable"])
+def test_a_refused_own_bakar_says_why_no_copy_was_possible_and_keeps_the_delta(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str
+) -> None:
+    _go(world, host)
+    before = _delta_files(world)
+    assert before
+    capsys.readouterr()
+    reason = "pc2 has no uv [/x]"
+    if state == "unavailable":
+        _offer(host, state, reason=reason)
+    else:
+        _offer(host, state, copy_dir=COPY_DIR)
+        _install(host, monkeypatch, reason)
+    host.preflight_ok = False
+    host.calls.clear()
+    with pytest.raises(RefreshFailedError, match=rf"{HOST} was refused"):
+        _go(world, host)
+    assert host.calls[-1] == "preflight"
+    err = capsys.readouterr().err
+    assert f"bakar could not use a copy of itself on {HOST}: {reason}\n" in err
+    assert "runs its own bakar" not in err
+    assert _delta_files(world) == before
+
+
+def test_assume_yes_reaches_the_check_of_the_hosts_own_bakar(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[bool] = []
+
+    def preflight(_host: str, *, assume_yes: bool) -> bool:
+        seen.append(assume_yes)
+        return True
+
+    monkeypatch.setattr(remote_mod, "preflight_or_report", preflight)
+    _go(world, host, assume_yes=True)
+    _go(world, host)
+    assert seen == [True, False]
+
+
+def test_an_unreachable_host_is_reported_and_refused_without_a_version_check(
+    world: World, host: Host, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _offer(host, "unreachable", reason="ssh: no route [/x]")
+    with pytest.raises(RefreshFailedError, match=rf"{HOST} was refused") as info:
+        _go(world, host)
+    assert str(info.value).endswith(TAIL)
+    assert host.calls == ["probe"]
+    err = capsys.readouterr().err
+    assert f"remote preflight failed for {HOST}" in err
+    assert "ssh: no route [/x]" in err
+    assert not _delta_files(world)
+
+
+@pytest.mark.parametrize("gone_at", [1, 2])
+def test_a_copy_that_went_away_refuses_with_its_message_and_keeps_the_delta(
+    world: World, host: Host, monkeypatch: pytest.MonkeyPatch, gone_at: int
+) -> None:
+    _go(world, host)
+    before = _delta_files(world)
+    assert before
+    _offer(host, "ready", copy_dir=COPY_DIR)
+    message = f"bakar: the copy {COPY_DIR} is gone; run the command again"
+    scripts: list[str] = []
+
+    def capture(_host: str, script: str, **_kw: Any) -> subprocess.CompletedProcess[str]:
+        scripts.append(script)
+        if len(scripts) == gone_at:
+            return _completed(stderr=f"motd\n{message}\n", code=EXIT_COPY_GONE)
+        return _completed(feed_describe.encode(host.desc))
+
+    monkeypatch.setattr(remote_mod.dispatch_ssh, "_ssh_bash_capture", capture)
+    with pytest.raises(RefreshFailedError) as info:
+        _go(world, host, describe=None)
+    assert str(info.value) == f"{message}; {TAIL}"
+    assert len(scripts) == gone_at
+    assert _delta_files(world) == before
+    assert _no_staging(world)
 
 
 def test_default_describe_unparseable_answer_refuses(world: World, host: Host, monkeypatch: pytest.MonkeyPatch) -> None:

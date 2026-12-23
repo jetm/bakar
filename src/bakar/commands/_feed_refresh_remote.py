@@ -50,9 +50,10 @@ from bakar.feed_refresh import (
 from bakar.feed_refresh_recipes import rpm_files, split_multiconfig
 from bakar.gitutil import run_git
 from bakar.release_workspace import ReleaseRoutingError
-from bakar.steps import dispatch_ssh, kas_pins
+from bakar.steps import dispatch_ssh, host_copy, kas_pins
 from bakar.steps.dispatch_ssh import CaptureTimedOut
-from bakar.steps.remote_dispatch import preflight_or_report
+from bakar.steps.host_copy_script import HOST_OWN
+from bakar.steps.remote_dispatch import preflight_or_report, report_unreachable
 from bakar.steps.remote_pull import PullRefused, make_staging, pull_files, validate_description
 from bakar.worktree import meta_avocado_checkout
 
@@ -61,6 +62,7 @@ if TYPE_CHECKING:
 
     from bakar.feed_delta import RecipeEntry
     from bakar.feed_describe import BuildDescription
+    from bakar.steps.host_copy_script import HostBakar
 
     type Describe = Callable[[str, str, Sequence[str]], BuildDescription]
 
@@ -177,14 +179,29 @@ def plan_remote_refresh(
     )
 
 
-def _first_line(text: str) -> str:
-    return next((line.strip() for line in text.splitlines() if line.strip()), "no output")
+def _failure_lines(text: str) -> str:
+    """The first three lines of a failed command's stderr that are not bakar's own warnings.
+
+    A host config written for another bakar version warns on every start, ahead of
+    the reason, and some reasons span more than one line.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    reason = [line for line in lines if not line.startswith("bakar: warning:")]
+    return " ".join((reason or lines)[:3]) or "no output"
 
 
-def _ssh_describe(host: str, run_id: str, recipes: Sequence[str], release: str | None = None) -> BuildDescription:
+def _ssh_describe(
+    host: str,
+    run_id: str,
+    recipes: Sequence[str],
+    release: str | None = None,
+    *,
+    host_bakar: HostBakar = HOST_OWN,
+) -> BuildDescription:
     """Run ``bakar feed describe`` on ``host`` and parse its answer, or refuse naming the host.
 
     ``release`` is the caller's typed release, used by the host only when the build declares none.
+    ``host_bakar`` is the bakar that runs there.
     """
     argv = ["bakar", "feed", "describe", run_id]
     for recipe in recipes:
@@ -192,20 +209,25 @@ def _ssh_describe(host: str, run_id: str, recipes: Sequence[str], release: str |
     if release:
         argv += ["--release", release]
     try:
-        result = dispatch_ssh._ssh_bash_capture(host, shlex.join(argv) + "\n", timeout=DESCRIBE_TIMEOUT_SECONDS)
+        result = dispatch_ssh._ssh_bash_capture(
+            host, host_bakar.script(shlex.join(argv)), timeout=DESCRIBE_TIMEOUT_SECONDS
+        )
     except ValueError as exc:
         raise _refuse(str(exc)) from exc
     if isinstance(result, CaptureTimedOut):
         raise _refuse(f"describing run {run_id} on {host} timed out after {result.timeout:g}s")
+    stopped = host_copy.stopped_before_start(result, host_bakar)
+    if stopped is not None:
+        raise _refuse(stopped)
     stderr = result.stderr or ""
     if result.returncode != 0:
         # An older bakar has no such verb; no --yes overrides that, so it is named apart.
         if "no such command" in stderr.lower():
             raise _refuse(
-                f"{host} runs a bakar that lacks `bakar feed describe`; install the same bakar on {host} "
-                "as on this node"
+                f"{host} runs a bakar that lacks `bakar feed describe`; install `uv` on {host}, so that a copy "
+                "of this bakar can run there, or update the host's own bakar"
             )
-        raise _refuse(f"describing run {run_id} on {host} failed (exit {result.returncode}): {_first_line(stderr)}")
+        raise _refuse(f"describing run {run_id} on {host} failed (exit {result.returncode}): {_failure_lines(stderr)}")
     try:
         return feed_describe.parse(result.stdout)
     except feed_describe.DescriptionError as exc:
@@ -263,6 +285,31 @@ def _declared_pins(kas_yaml: Path, checkout: Path) -> Mapping[str, object]:
         raise _refuse(f"cannot read the pins {kas_yaml} declares: {exc}") from exc
 
 
+def _host_bakar(host: str, *, assume_yes: bool) -> HostBakar:
+    """Return the bakar that describes the run on ``host``, installing a missing copy, or refuse."""
+
+    def own_ok(reason: str) -> bool:
+        if preflight_or_report(host, assume_yes=assume_yes):
+            return True
+        dispatch_ssh.console.print(
+            f"bakar could not use a copy of itself on {host}: {reason}", markup=False, soft_wrap=True
+        )
+        return False
+
+    found = host_copy.probe(host)
+    if found.state == "unreachable":
+        report_unreachable(host, found.reason)
+    host_bakar = host_copy.settle(found, own_ok)
+    if host_bakar is None:
+        raise _refuse(f"the host {host} was refused by the preflight")
+    if found.state == "unavailable":
+        # A refresh prints no plan that would say it; after a failed install ``settle`` has said it.
+        dispatch_ssh.console.print(
+            f"bakar: {host} runs its own bakar, because {found.reason}", markup=False, soft_wrap=True
+        )
+    return host_bakar
+
+
 def run_refresh_remote(
     req: RefreshRequest,
     *,
@@ -295,7 +342,6 @@ def run_refresh_remote(
         feed_lock.validate_timeout()
     except ValueError as exc:
         raise RefreshFailedError(f"{exc}; nothing was pulled") from exc
-    describe_host = describe or functools.partial(_ssh_describe, release=requested_release)
     with refresh_lock(req.feed_root):
         # No live-build check: a remote refresh reads no local build output.
         for root in (req.delta_root, req.work_root):
@@ -310,8 +356,9 @@ def run_refresh_remote(
         if checkout is None:
             raise _refuse(f"no meta-avocado checkout holds {req.kas_yaml}, so its pins cannot be read")
         declared = _declared_pins(req.kas_yaml, checkout)
-        if not preflight_or_report(host, assume_yes=assume_yes):
-            raise _refuse(f"the host {host} was refused by the preflight")
+        host_bakar = _host_bakar(host, assume_yes=assume_yes)
+        # Bound once, so that the second describe runs the same bakar as the first.
+        describe_host = describe or functools.partial(_ssh_describe, release=requested_release, host_bakar=host_bakar)
         desc = describe_host(host, run_id, recipes)
         plan = plan_remote_refresh(
             desc,

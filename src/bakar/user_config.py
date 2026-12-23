@@ -10,7 +10,7 @@ from typing import Any
 
 import tomli_w
 
-from bakar import release_workspace
+from bakar import release_workspace, running_from_dispatch_copy
 
 # Bumped whenever a forward migration is added below. A config.toml without a
 # config_version field is treated as version 0 and migrated to this version.
@@ -680,10 +680,12 @@ def load_user_config(path: Path | None = None) -> UserConfig:
 
     values["config_version"] = CURRENT_CONFIG_VERSION
     config = UserConfig(**values)
-    if migrated:
+    if migrated and not running_from_dispatch_copy():
         # Persist only a config that validated: a file that fails validation must
         # not be left rewritten at the new version, where an older bakar would
-        # refuse it as too new while the real error stays unfixed.
+        # refuse it as too new while the real error stays unfixed. A dispatch copy
+        # never persists: the host's own bakar reads the same file and must go on
+        # understanding it.
         _persist_migrated(path, data)
     return config
 
