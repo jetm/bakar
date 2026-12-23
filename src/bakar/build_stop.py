@@ -750,16 +750,6 @@ def read_marker_owner(cfg: BuildConfig) -> str | None:
     return read_marker(cfg)[1]
 
 
-def read_marker_state(cfg: BuildConfig) -> Literal["absent", "unreadable", "empty", "garbled", "owner"]:
-    """The state half of :func:`read_marker`.
-
-    The lock-acquire path needs to tell "could not read it" (``unreadable``, or
-    ``empty``) apart from "read it and it is nonsense" (``garbled``), because
-    only the former may belong to a live peer.
-    """
-    return read_marker(cfg)[0]
-
-
 def lock_mutation_guard(cfg: BuildConfig) -> LockRefusal | None:
     """Return why ``cfg``'s lock/socket state must not be touched, or ``None``.
 

@@ -418,9 +418,9 @@ def test_marker_readable_on_reread_is_honoured(
 )
 def test_read_marker_state(env: tuple[BuildConfig, Path, RunLogger], content: str, state: str) -> None:
     cfg, _build, _log = env
-    assert build_stop.read_marker_state(cfg) == "absent"
+    assert build_stop.read_marker(cfg)[0] == "absent"
     build_stop.lock_marker_path(cfg).write_text(content)
-    assert build_stop.read_marker_state(cfg) == state
+    assert build_stop.read_marker(cfg)[0] == state
 
 
 def test_read_marker_state_unreadable(
@@ -430,7 +430,7 @@ def test_read_marker_state_unreadable(
     marker = build_stop.lock_marker_path(cfg)
     marker.write_text("peer")
     _break_read(monkeypatch, marker)
-    assert build_stop.read_marker_state(cfg) == "unreadable"
+    assert build_stop.read_marker(cfg)[0] == "unreadable"
     assert build_stop.read_marker_owner(cfg) is None
 
 

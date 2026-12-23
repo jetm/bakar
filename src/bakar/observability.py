@@ -674,11 +674,6 @@ def read_stop_request(run_dir: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def run_has_ended(run_dir: Path) -> bool:
-    """True when the run's event log already holds a ``run_end`` or ``run_error`` event."""
-    return last_run_event(run_dir / "events.jsonl", lambda r: r.get("event") in ("run_end", "run_error")) is not None
-
-
 def terminal_exit_code(run_dir: Path) -> int | None:
     """The exit code of the run's last ``run_end`` or ``run_error`` event.
 
