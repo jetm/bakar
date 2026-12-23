@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 from rich.text import Text
 
+from bakar.fmt import mask_url_userinfo
+
 if TYPE_CHECKING:
     from bakar.probes import BuildDaemonReport, CcacheReport, ClusterReport
 
@@ -22,8 +24,8 @@ def cluster_doc(report: ClusterReport, url: str | None) -> dict[str, Any]:
     cap = report.capacity
     return {
         "reachable": report.reachable,
-        "scheduler_url": url,
-        "error": report.error,
+        "scheduler_url": None if url is None else mask_url_userinfo(url),
+        "error": None if report.error is None else mask_url_userinfo(report.error),
         "capacity": (
             {
                 "num_servers": cap.num_servers,
@@ -46,7 +48,7 @@ def daemon_doc(report: BuildDaemonReport) -> dict[str, Any] | None:
         "cache_misses": report.cache_misses,
         "distributed": report.distributed,
         "dist_errors": report.dist_errors,
-        "cache_location": report.cache_location,
+        "cache_location": None if report.cache_location is None else mask_url_userinfo(report.cache_location),
         "per_node": dict(report.per_node),
         "hits_by_lang": dict(report.cache_hits_by_lang),
         "misses_by_lang": dict(report.cache_misses_by_lang),

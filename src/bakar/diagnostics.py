@@ -69,7 +69,7 @@ from bakar.elfscan import (
     _unchecked_note,
     _version_tuple,
 )
-from bakar.fmt import neutralize
+from bakar.fmt import mask_url_userinfo, neutralize
 from bakar.kas import parse_bblayers
 from bakar.kas_wrapper import meta_avocado_wrapper_text
 from bakar.log_text import join_bounded, one_line
@@ -1569,13 +1569,15 @@ def check_uninative_checksum(cfg: BuildConfig) -> CheckResult:
     url = fragment.url or ""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "file" or not parsed.path:
-        return _skip(name, Severity.INFO, f"UNINATIVE_URL {url!r} is not a local mirror; nothing to hash here")
+        return _skip(
+            name, Severity.INFO, f"UNINATIVE_URL {mask_url_userinfo(url)!r} is not a local mirror; nothing to hash here"
+        )
     payload = Path(parsed.path) / f"x86_64-nativesdk-libc-{fragment.version}.tar.xz"
     if not payload.is_file():
         return _fail(
             name,
             Severity.BLOCK,
-            f"the fragment points UNINATIVE_URL at {url} but {payload} is absent, so uninative "
+            f"the fragment points UNINATIVE_URL at {mask_url_userinfo(url)} but {payload} is absent, so uninative "
             "would fall back to a network fetch of a tarball this host's glibc was never "
             "validated against",
             fix_hint="Reinstall yocto-uninative-tarball to restore its mirrored payload.",
@@ -1797,7 +1799,9 @@ def check_uninative_mirror_hit(cfg: BuildConfig) -> CheckResult:
 
     parsed = urllib.parse.urlparse(fragment.url or "")
     if parsed.scheme != "file" or not parsed.path:
-        return _skip(name, Severity.INFO, f"UNINATIVE_URL {fragment.url!r} is not a local mirror")
+        return _skip(
+            name, Severity.INFO, f"UNINATIVE_URL {mask_url_userinfo(fragment.url or '')!r} is not a local mirror"
+        )
     mirror_root = Path(parsed.path)
 
     dldir = _uninative_dldir(cfg)
@@ -2585,7 +2589,8 @@ def check_sstate_mirror_shared_mount(cfg: BuildConfig) -> CheckResult:
         return _fail(
             name,
             Severity.BLOCK,
-            f"SSTATE_MIRRORS names an http(s) mirror ({mirrors.strip()}) while sstate directory {sstate} is on NFS",
+            f"SSTATE_MIRRORS names an http(s) mirror ({mask_url_userinfo(mirrors.strip())}) "
+            f"while sstate directory {sstate} is on NFS",
             fix_hint="use a file:// mirror or move the sstate directory off NFS",
         )
     return _ok(name, Severity.INFO, f"http(s) sstate mirror with local sstate directory {sstate}")
@@ -3188,10 +3193,14 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
     host = parsed.hostname
     port = parsed.port
     if host is None or port is None:
+        shown = mask_url_userinfo(url)
+        # ``user:pw@host`` without a scheme is no URL to the masking rule.
+        if "://" not in url and "@" in url:
+            shown = "***@" + url.rsplit("@", 1)[1]
         return _fail(
             name,
             Severity.BLOCK,
-            f"scheduler URL `{url}` has no host:port to probe",
+            f"scheduler URL `{shown}` has no host:port to probe",
             fix_hint="Use a URL like http://localhost:10600 with an explicit port.",
         )
 

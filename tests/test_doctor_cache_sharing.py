@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from bakar import detach_records, diagnostics, mounts
+from bakar.cache_render import cluster_doc, daemon_doc
+from bakar.commands import cluster_info
+from bakar.commands._app import app
 from bakar.diagnostics import (
     Severity,
     Status,
@@ -17,6 +22,7 @@ from bakar.diagnostics import (
     check_sstate_mirror_shared_mount,
     check_store_stale_tarballs,
 )
+from bakar.probes import BuildDaemonReport, ClusterCapacity, ClusterReport
 from bakar.steps import cache_queue
 from tests.conftest import make_build_config
 
@@ -280,3 +286,93 @@ def test_explicit_file_mirror_beats_overlay_url(monkeypatch: pytest.MonkeyPatch)
         )
     )
     assert r.status == Status.PASS
+
+
+# --- credentials stay out of messages and output ----------------------------
+
+_SECRET_URL = "http://user:hunter2@hub:10600"
+
+
+def test_sstate_mirror_block_masks_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mounts, "is_path_on_nfs", lambda p: True)
+    r = check_sstate_mirror_shared_mount(_cfg(sstate_mirrors=f"file://.* {_SECRET_URL}/PATH", sstate_dir="/srv/sstate"))
+    assert r.status == Status.FAIL
+    assert "hunter2" not in r.message
+    assert "http://***@hub:10600/PATH" in r.message
+
+
+def test_sccache_dist_unprobeable_url_masks_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/sccache")
+    r = diagnostics.check_sccache_dist(_cfg(sccache_dist=True, sccache_scheduler_url="http://user:hunter2@hub"))
+    assert r.status == Status.FAIL
+    assert "hunter2" not in r.message
+    assert "http://***@hub" in r.message
+
+
+def test_sccache_dist_schemeless_url_masks_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/sccache")
+    r = diagnostics.check_sccache_dist(_cfg(sccache_dist=True, sccache_scheduler_url="user:hunter2@hub:10600"))
+    assert r.status == Status.FAIL
+    assert "hunter2" not in r.message
+    assert "***@hub:10600" in r.message
+
+
+@pytest.mark.parametrize(
+    ("check", "url"),
+    [
+        (diagnostics.check_uninative_checksum, _SECRET_URL),
+        (diagnostics.check_uninative_checksum, "file://user:hunter2@host/nonexistent-mirror"),
+        (diagnostics.check_uninative_mirror_hit, _SECRET_URL),
+    ],
+)
+def test_uninative_url_messages_mask_password(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, check: Any, url: str
+) -> None:
+    fragment = tmp_path / "uninative.inc"
+    fragment.write_text(
+        'UNINATIVE_VERSION = "2.44"\nUNINATIVE_MAXGLIBCVERSION = "2.44"\n'
+        f'UNINATIVE_CHECKSUM[x86_64] = "abc"\nUNINATIVE_URL = "{url}"\n'
+    )
+    monkeypatch.setattr(diagnostics, "_UNINATIVE_FRAGMENT", fragment)
+    monkeypatch.setattr(diagnostics, "_uninative_gate", lambda cfg: None)
+    r = check(_cfg())
+    assert "UNINATIVE_URL" in r.message
+    assert "hunter2" not in r.message
+    assert "***@" in r.message
+
+
+def _leaky_reports() -> tuple[ClusterReport, BuildDaemonReport]:
+    cluster = ClusterReport(reachable=True, capacity=ClusterCapacity(num_servers=1, num_cpus=4, in_progress=0))
+    daemon = BuildDaemonReport(running=True, cache_location="redis: redis://user:hunter2@cache:6379")
+    return cluster, daemon
+
+
+def test_cache_docs_mask_urls() -> None:
+    _, daemon = _leaky_reports()
+    down = ClusterReport(reachable=False, error=f"sccache failed: {_SECRET_URL}")
+    doc = cluster_doc(down, _SECRET_URL)
+    assert doc["scheduler_url"] == "http://***@hub:10600"
+    assert "hunter2" not in doc["error"]
+    local = daemon_doc(daemon)
+    assert local is not None
+    assert "hunter2" not in local["cache_location"]
+
+
+@pytest.mark.parametrize("args", [[], ["--json"]])
+def test_cluster_info_output_masks_urls(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+    cluster, daemon = _leaky_reports()
+    monkeypatch.setattr(cluster_info, "probe_cluster", lambda url: cluster)
+    monkeypatch.setattr(cluster_info, "probe_build_daemon", lambda: daemon)
+    result = CliRunner().invoke(app, ["cluster-info", "--scheduler", _SECRET_URL, *args])
+    assert result.exit_code == 0, result.output
+    assert "hunter2" not in result.output
+    assert "***@hub:10600" in result.output
+
+
+def test_cluster_info_unreachable_error_is_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    down = ClusterReport(reachable=False, error=f"sccache failed: {_SECRET_URL}")
+    monkeypatch.setattr(cluster_info, "probe_cluster", lambda url: down)
+    monkeypatch.setattr(cluster_info, "probe_build_daemon", lambda: BuildDaemonReport(running=False))
+    result = CliRunner().invoke(app, ["cluster-info", "--scheduler", _SECRET_URL])
+    assert result.exit_code == 1
+    assert "hunter2" not in result.output

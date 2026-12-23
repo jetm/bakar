@@ -12,6 +12,7 @@ import bakar.commands._app as _state
 from bakar.cache_render import daemon_doc
 from bakar.commands._app import app, console
 from bakar.commands._global_flags import global_sccache_scheduler
+from bakar.fmt import mask_url_userinfo
 from bakar.probes import probe_build_daemon, probe_cluster
 
 
@@ -46,12 +47,15 @@ def cluster_info(
     report = probe_cluster(url)
     cap = report.capacity
     daemon = probe_build_daemon()
+    # The probe above takes the real URL; everything printed below takes these.
+    shown_url = None if url is None else mask_url_userinfo(url)
+    error = None if report.error is None else mask_url_userinfo(report.error)
 
     if output_json:
         doc = {
             "reachable": report.reachable,
-            "scheduler_url": url,
-            "error": report.error,
+            "scheduler_url": shown_url,
+            "error": error,
             "capacity": (
                 {
                     "num_servers": cap.num_servers,
@@ -70,11 +74,11 @@ def cluster_info(
         return
 
     if not report.reachable or cap is None:
-        console.print(f"[red]cluster unreachable:[/] {escape(str(report.error))}", highlight=False)
+        console.print(f"[red]cluster unreachable:[/] {escape(str(error))}", highlight=False)
         raise typer.Exit(1)
 
     console.print("sccache-dist cluster:", highlight=False)
-    console.print(f"  scheduler: {escape(url) if url else '(from sccache config)'}", highlight=False)
+    console.print(f"  scheduler: {escape(shown_url) if shown_url else '(from sccache config)'}", highlight=False)
     console.print(f"  build servers: {cap.num_servers}", highlight=False)
     console.print(f"  cpus: {cap.num_cpus}", highlight=False)
     console.print(f"  jobs in progress: {cap.in_progress}", highlight=False)
@@ -92,7 +96,9 @@ def cluster_info(
     if daemon.running:
         console.print("  build daemon:", highlight=False)
         if daemon.error:
-            console.print(f"    [yellow]stats unavailable:[/] {escape(str(daemon.error))}", highlight=False)
+            console.print(
+                f"    [yellow]stats unavailable:[/] {escape(mask_url_userinfo(str(daemon.error)))}", highlight=False
+            )
         else:
             local = max(daemon.cache_misses - daemon.distributed, 0)
             console.print(f"    cache: {daemon.cache_hits} hits / {daemon.cache_misses} misses", highlight=False)
@@ -112,6 +118,8 @@ def cluster_info(
             for addr, n in daemon.per_node:
                 console.print(f"      dist\\[{escape(str(addr))}]: {n}", highlight=False)
             if daemon.cache_location:
-                console.print(f"    cache location: {escape(str(daemon.cache_location))}", highlight=False)
+                console.print(
+                    f"    cache location: {escape(mask_url_userinfo(str(daemon.cache_location)))}", highlight=False
+                )
             colour = {"DISTRIBUTING": "green", "LOCAL-ONLY": "red"}.get(daemon.verdict, "yellow")
             console.print(f"    [{colour}]verdict: {daemon.verdict}[/]", highlight=False)
