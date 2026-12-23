@@ -17,6 +17,7 @@ same assembled list via :func:`run_all`.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -2043,6 +2044,45 @@ def _uninative_ceiling_root(cfg: BuildConfig) -> Path | None:
     return None
 
 
+def _ensure_ceiling_dir(root: Path) -> None:
+    """Create the record directory group-writable and sticky, or widen one this user owns.
+
+    Peers under other uids create their own records here, and the sticky bit stops
+    them replacing each other's. Not world-writable: a fake record from any local
+    user would block every node's build. Raises OSError only when it cannot be
+    created; a refused mode change is left for the record write to judge.
+    """
+    try:
+        os.mkdir(root, 0o775)
+        created = True
+    except FileExistsError:
+        created = False
+    with contextlib.suppress(OSError):
+        # Through a descriptor that refuses a symlink, so the directory whose owner
+        # was checked is the one changed, never something a link points at.
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            # A uid-mapping export can show a directory created here as another uid's.
+            if created or info.st_uid == os.geteuid():
+                # Setgid is kept: it hands new records to the export's shared group.
+                mode = 0o1775 | (info.st_mode & stat.S_ISGID)
+                if stat.S_IMODE(info.st_mode) != mode:
+                    # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
+                    os.fchmod(fd, mode)
+        finally:
+            os.close(fd)
+
+
+def _record_states_ceiling(record: Path, ceiling: str) -> bool:
+    """True when ``record`` is readable and already states ``ceiling``."""
+    try:
+        parsed = json.loads(record.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return False
+    return isinstance(parsed, dict) and parsed.get("ceiling") == ceiling
+
+
 def _publish_ceiling(record: Path, node: str, ceiling: str) -> None:
     """Write this node's ceiling to ``record``, creating its directory. Raises OSError."""
     root = record.parent
@@ -2054,13 +2094,9 @@ def _publish_ceiling(record: Path, node: str, ceiling: str) -> None:
         {"node": node, "ceiling": ceiling, "written": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
         indent=2,
     )
-    root.mkdir(parents=True, exist_ok=True)
-    # Widened past the umask default for the same reason the record is: a
-    # peer running under a different uid has to create its own record here.
-    # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
-    os.chmod(root, 0o755)
-    # The peer scan globs "*.json", and pathlib's glob does NOT skip
-    # dotfiles - so a ".json" suffix here would make an orphaned temp file
+    _ensure_ceiling_dir(root)
+    # The peer scan reads every "*.json" name and does NOT skip dotfiles -
+    # so a ".json" suffix here would make an orphaned temp file
     # (left by a kill between the write and the replace) read back as a peer
     # carrying this node's own hostname and a stale ceiling, which is a
     # permanent self-disagreement BLOCK no package install can clear.
@@ -2113,10 +2149,13 @@ def check_uninative_cluster_consistency(cfg: BuildConfig, *, read_only: bool = F
     record is a WARN naming it, never silent agreement - an unparsed record is
     indistinguishable from one that disagrees.
 
+    A failed publish never hides a disagreement: the peers are compared first, and
+    only without a mismatch does the failure become a WARN. A record of this node
+    that already states the same ceiling counts as published.
+
     ``read_only`` publishes nothing and compares the peers against the value this
     node would publish: the pass before a ``--clean`` must refuse on a mismatch,
-    and the full run after the removal publishes. It refuses also where the full
-    run could not publish, which errs toward removing nothing.
+    and the full run after the removal publishes.
     """
     name = "uninative-cluster-ceiling"
     skip_reason = _uninative_gate(cfg)
@@ -2142,24 +2181,30 @@ def check_uninative_cluster_consistency(cfg: BuildConfig, *, read_only: bool = F
 
     node = socket.gethostname()
     record = root / f"{node}.json"
+    publish_error: OSError | None = None
     try:
         # Read-only compares without guessing whether a write would work: on a
-        # uid-mapping export only the server knows, and a wrong guess skips the comparison.
+        # uid-mapping export only the server knows, and a wrong guess would mislead.
         if not read_only:
             _publish_ceiling(record, node, ceiling)
     except OSError as exc:
-        return _fail(
-            name,
-            Severity.WARN,
-            f"cannot publish this node's uninative ceiling {ceiling} to {root}: {exc}; peers have nothing "
-            "to compare against, so a ceiling mismatch across the cluster would go undetected",
-            fix_hint=f"Make {root.parent} writable from this node (see shared-mounts).",
-        )
+        # In a sticky directory a record another user wrote for this node cannot be
+        # replaced, but when it states the same ceiling the peers already have it.
+        if not _record_states_ceiling(record, ceiling):
+            publish_error = exc
 
     disagreements: list[str] = []
     unreadable: list[str] = []
     peers: list[str] = []
-    for entry in sorted(root.glob("*.json")):
+    try:
+        # Not glob: it swallows a listing error, which would read as "no peers".
+        entries = sorted(p for p in root.iterdir() if p.name.endswith(".json"))
+    except FileNotFoundError:
+        entries = []
+    except OSError as exc:
+        entries = []
+        unreadable.append(f"cannot list {root}: {exc}")
+    for entry in entries:
         if entry.name == record.name:
             continue
         try:
@@ -2177,15 +2222,29 @@ def check_uninative_cluster_consistency(cfg: BuildConfig, *, read_only: bool = F
             disagreements.append(f"{peer_node} reports {peer_ceiling}, this node ({node}) resolved {ceiling}")
 
     if disagreements:
+        unpublished = f"; this node also could not publish its ceiling: {publish_error}" if publish_error else ""
         return _fail(
             name,
             Severity.BLOCK,
             "uninative ceiling disagrees across the cluster: "
             + "; ".join(disagreements)
-            + f"; the value feeds native task hashes, so building would mix incompatible artifacts into {root.parent}",
+            + f"; the value feeds native task hashes, so building would mix incompatible artifacts into {root.parent}"
+            + unpublished,
             fix_hint=(
                 "Install the same yocto-uninative-tarball build on every node, then re-run doctor on each so "
                 "their records agree before any of them builds."
+            ),
+        )
+    if publish_error is not None:
+        also = f"; a peer record could not be read either: {'; '.join(unreadable)}" if unreadable else ""
+        return _fail(
+            name,
+            Severity.WARN,
+            f"cannot publish this node's uninative ceiling {ceiling} to {record}: {publish_error}; the peers "
+            f"cannot compare against it, so a ceiling mismatch could go undetected on them{also}",
+            fix_hint=(
+                f"Make {root} (or {root.parent}, if it does not exist yet) writable from this node through its "
+                f"owner or a shared group, and remove {record} if another user owns it."
             ),
         )
     if unreadable:

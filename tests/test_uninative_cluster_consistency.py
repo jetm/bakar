@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import stat
 from pathlib import Path
 
 import pytest
@@ -266,6 +267,173 @@ def test_read_only_compares_even_when_the_directory_belongs_to_another_uid(
     early = check_uninative_cluster_consistency(_cfg(), read_only=True)
 
     assert (early.status, early.severity) == (Status.FAIL, Severity.BLOCK)
+
+
+def _refuse_replace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the record replace the way a sticky directory does for another user's record."""
+
+    def refuse(_src: object, _dst: object) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "replace", refuse)
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("peer", "own", "expected"),
+    [
+        ("2.41", None, (Status.FAIL, Severity.BLOCK)),
+        ("2.41", _CEILING, (Status.FAIL, Severity.BLOCK)),
+        (_CEILING, None, (Status.FAIL, Severity.WARN)),
+        (None, None, (Status.FAIL, Severity.WARN)),
+        (_CEILING, "2.41", (Status.FAIL, Severity.WARN)),
+        (_CEILING, _CEILING, (Status.PASS, Severity.BLOCK)),
+        (None, _CEILING, (Status.PASS, Severity.BLOCK)),
+    ],
+)
+def test_failed_publish_still_compares_the_peers(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    peer: str | None,
+    own: str | None,
+    expected: tuple[Status, Severity],
+) -> None:
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    if peer is not None:
+        _peer_record(ceilings, "peer-node", peer)
+    if own is not None:
+        _peer_record(ceilings, socket.gethostname(), own)
+    _refuse_replace(monkeypatch)
+
+    result = check_uninative_cluster_consistency(_cfg())
+
+    assert (result.status, result.severity) == expected
+    assert not list(ceilings.glob("*.tmp"))
+
+
+@pytest.mark.unit
+def test_failed_publish_warning_also_names_an_unreadable_peer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    _peer_record(ceilings, "broken-node", _CEILING).write_text("{not json", encoding="utf-8")
+    _refuse_replace(monkeypatch)
+
+    result = check_uninative_cluster_consistency(_cfg())
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.WARN)
+    assert "cannot publish" in result.message
+    assert "broken-node.json" in result.message
+
+
+@pytest.mark.unit
+def test_unlistable_directory_is_not_read_as_no_peers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    _peer_record(ceilings, "peer-node", "2.41")
+
+    def refuse(_self: Path) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+
+    result = check_uninative_cluster_consistency(_cfg())
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.WARN)
+    assert "cannot list" in result.message
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("umask", [0o000, 0o022, 0o077])
+def test_new_directory_is_group_writable_and_sticky(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, umask: int
+) -> None:
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    previous = os.umask(umask)
+    try:
+        result = check_uninative_cluster_consistency(_cfg())
+    finally:
+        os.umask(previous)
+
+    assert result.status == Status.PASS
+    assert _mode(ceilings) == 0o1775
+    assert _mode(ceilings / f"{socket.gethostname()}.json") == 0o644
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("before", "after"), [(0o755, 0o1775), (0o777, 0o1775), (0o2755, 0o3775)])
+def test_existing_owned_directory_gets_the_shared_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, before: int, after: int
+) -> None:
+    """The setgid bit is kept, because it gives new records the shared group."""
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    ceilings.mkdir()
+    ceilings.chmod(before)
+
+    check_uninative_cluster_consistency(_cfg(), read_only=True)
+    assert _mode(ceilings) == before
+
+    assert check_uninative_cluster_consistency(_cfg()).status == Status.PASS
+    assert _mode(ceilings) == after
+
+
+@pytest.mark.unit
+def test_directory_of_another_user_is_published_to_without_a_mode_change(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    ceilings.mkdir()
+    ceilings.chmod(0o775)
+    other = ceilings.stat().st_uid + 1
+    monkeypatch.setattr(os, "geteuid", lambda: other)
+
+    result = check_uninative_cluster_consistency(_cfg())
+
+    assert result.status == Status.PASS
+    assert _mode(ceilings) == 0o775
+    assert (ceilings / f"{socket.gethostname()}.json").is_file()
+
+
+@pytest.mark.unit
+def test_refused_mode_change_does_not_fail_the_publish(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    real_chmod = os.chmod
+
+    def refuse(_fd: int, _mode: int) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    def refuse_directory(path: str | Path, mode: int) -> None:
+        if Path(path) == ceilings:
+            raise PermissionError(1, "Operation not permitted")
+        real_chmod(path, mode)
+
+    monkeypatch.setattr(os, "fchmod", refuse)
+    monkeypatch.setattr(os, "chmod", refuse_directory)
+
+    assert check_uninative_cluster_consistency(_cfg()).status == Status.PASS
+    assert (ceilings / f"{socket.gethostname()}.json").is_file()
+
+
+@pytest.mark.unit
+def test_symlinked_ceiling_directory_does_not_widen_its_target(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    private = tmp_path / "private"
+    private.mkdir()
+    private.chmod(0o700)
+    ceilings.symlink_to(private)
+
+    check_uninative_cluster_consistency(_cfg())
+
+    assert _mode(private) == 0o700
 
 
 def _workspace(tmp_path: Path) -> Path:
