@@ -213,9 +213,16 @@ feed sync failed: cannot read what repository 'sdk/all' publishes at <repository
 Look at the reason first. A mount that is down or a missing permission needs no
 repair, only the mount or the permission.
 
-**No announced snapshot has it.** The message ends with `no announced snapshot
-holds it, so deleting <repository> loses nothing that was announced`. Delete the
-directory and repeat the sync.
+**No announced snapshot has it.** When the repository has neither an index nor a
+package file of its own, the message ends with `no announced snapshot holds it,
+so deleting <repository> loses nothing that was announced`. Delete the directory
+and repeat the sync. Otherwise it says that the directory may be the only copy of
+its packages: fix the cause the message names and do not delete it.
+
+**A published package file is damaged.** A sync also refuses when a package the
+channel lists is not the size the list declares, because rendering it again would
+give the short file a checksum that verifies. The message names the file. Restore
+it, or build that package again and sync.
 
 **A snapshot has it.** Render the repository again from the packages the snapshot
 lists. Use the snapshot the message names: the newest one that a
@@ -1015,16 +1022,26 @@ bakar feed check --project . --target qemux86-64 --release 2026 --channel edge
 **Load the project's environment first.** The command runs `avocado config show`
 in the project directory, so `avocado` has to be on `PATH`, and the variables that
 `avocado.yaml` uses have to be set as they are for an install. The query has a
-limit of 60 seconds. Release, channel and machine come from the project;
-`--release`, `--channel` and `--target` override them. The feed root comes from
-`--workspace`/`-w` or the usual walk up from the current directory.
+limit of 60 seconds. Release, channel and machine are the ones an install would
+use: `AVOCADO_RELEASEVER` or `distro.repo.releasever` first for release and
+channel, then `AVOCADO_DISTRO_RELEASE`, `AVOCADO_DISTRO_CHANNEL` and
+`AVOCADO_TARGET`, then the project file. `--release`, `--channel` and `--target`
+override all of them. The feed root comes from `--workspace`/`-w` or the usual
+walk up from the current directory.
 
 **What it compares.** The package lists of runtimes, extensions and the SDK come
 from avocado, which composes them. The packages of the root file systems, the SDK
-compile sections and an extension's own SDK part are not in avocado's report, so
-the check reads them from `avocado.yaml`. A package that the project builds itself
-is left out. A request counts as provided when a package name, a provided name or
-a listed file matches it in one of these repositories:
+compile sections, an extension's own SDK part and a runtime's kernel are not in
+avocado's report, so the check reads them from `avocado.yaml`. It asks for what an
+install would ask for:
+
+- runtimes scoped to another machine, and extensions only they use, are left out
+- of several `rootfs` or `initramfs` images, the one named `default` or the only one
+- a compile section only when a package, a runtime or its kernel names it
+
+A package that the project builds itself is left out. A request counts as provided
+when a package name, a provided name or a listed file matches it in one of these
+repositories:
 
 | Asked for by | Looked up in |
 |--------------|--------------|
@@ -1055,6 +1072,11 @@ project the command could not judge:
   for packages
 - what differs for the machine, when `--target` is not the project's default
   machine, because avocado composed the lists for the default one
+- a package the channel lacks that an extension kept elsewhere asks for, because
+  that extension's own file may build it
+- a `rootfs` or `initramfs` taken from another directory, and an extension from a
+  git or package source for which avocado listed no package
+- a runtime's kernel that the project file does not define
 
 Some things are never checked, and every run says so: package versions, packages
 avocado itself adds to the root file systems, extensions fetched as packages,
