@@ -144,8 +144,8 @@ the user opted in via their own overlay.
 
 `--on HOST` runs `bakar report RUN_ID` on the host over ssh and mirrors its stdout
 and exit status; remote stderr is printed locally. It reaches the run through the
-host's detach registry, not through a delivered snapshot, so nothing is pushed
-and nothing is written on the host.
+host's detach registry, not through a delivered snapshot, so none of your files
+are pushed to the host.
 
 ```bash
 bakar report 20260601-143022-48213 --on pc2 --json
@@ -153,13 +153,16 @@ bakar report 20260601-143022-48213 --on pc2 --json
 
 - **Run id required.** `--on` without a `RUN_ID` is refused with exit 2, as are
   `--workspace` and `--manifest` with `--on`.
-- **Bound.** The remote command is bounded at 30 s.
-- **Exit codes.** A transport failure (ssh exit 255, a timeout, or a bakar on the
-  host that is missing or of a different base version) exits 2 and names the
-  host. Otherwise the exit status is the remote command's own, passed through.
-  A same-version build with a different content hash prints a warning and
-  continues.
-- **Side effects on the host.** None. The command only reads the run.
+- **Bound.** The remote command is bounded at 30 s. A first-use install of the [copy](dispatch.md) happens before it and can add up to 600 s.
+- **Exit codes.** A transport failure (ssh exit 255 or a timeout) exits 2 and
+  names the host. Otherwise the exit status is the remote command's own, passed
+  through.
+- **The bakar on the host.** The host answers with a copy of your own bakar,
+  installed on first use (see [dispatch.md](dispatch.md)). When no copy can be
+  used, the host's own bakar answers: a different version, or none, exits 2, and
+  a different content hash prints a warning and continues.
+- **Side effects on the host.** The command only reads the run. The one thing it
+  can add on the host is the bakar copy, on first use.
 - **Only registered runs are reachable.** A run is registered when it was started
   with `--detach` (`bakar build --on HOST --detach`). An id the host has not
   registered exits 1; when the host says so, the local side adds a line naming the

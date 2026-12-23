@@ -70,7 +70,7 @@ The read window starts small and grows up to 8 MiB until it holds the lines you 
 
 - `--run` takes a run id or a detached unit name that the host registered. Without `--run` it follows the newest unit's latest run.
 - `--which` is forwarded. A positional kas YAML, `-w` and `-f` each name a local path, so `--on` refuses them with exit 2 and starts no ssh.
-- With `--on`, `--lines` is forwarded only when it differs from 40 and `--no-follow` only when given, so a plain follow still works against a host on an older bakar. A host on an older bakar rejects `--lines` and `--no-follow` with a usage error, so the host needs this bakar for them. Like every other `--on` command, it is refused when its version differs from the local one.
+- With `--on`, `--lines` is forwarded only when it differs from 40 and `--no-follow` only when given, so a plain follow still works against a host on an older bakar. The command runs from a copy of your local bakar on the host, so both flags work whatever the host has installed. Where no copy is possible, a host on an older bakar rejects them, and a different version is refused; see [dispatch.md](dispatch.md).
 - Ctrl+C ends the stream and exits 0. An ssh transport failure exits 2 with the failure named on stderr.
 - The ssh link is bounded by the keepalive options, so a dead link ends the stream.
 - A follower stops within about 3 s once its reader is gone, whether the reader was local or the stream is read from the host: the local command ends its ssh child, and the host's follower sees its stdout close. The remaining limit is a network partition with no TCP close, which lasts until sshd's keepalive fires.

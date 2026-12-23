@@ -21,7 +21,7 @@ bakar workspace.
 | Flag | Description |
 |------|-------------|
 | `--json` | Emit a JSON array to stdout instead of plain text |
-| `--on HOST` | List the builds on `HOST` over ssh instead of locally. The host runs its own `bakar ps` and its stdout and exit status are mirrored; a failed ssh transport exits 2. There is no `-w`, since `ps` takes no workspace |
+| `--on HOST` | List the builds on `HOST` over ssh instead of locally. A copy of your local bakar runs `ps` on the host ([dispatch.md](dispatch.md)) and its stdout and exit status are mirrored; a failed ssh transport exits 2. The first use on a host installs that copy, which can take up to 600 seconds. There is no `-w`, since `ps` takes no workspace |
 
 ## What it finds
 
