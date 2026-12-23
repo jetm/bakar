@@ -274,7 +274,7 @@ def _install_argv() -> list[str]:
 
 
 def test_failed_install_surfaces_and_leaves_buildtools_dir_unset(monkeypatch) -> None:
-    """A non-zero install exit raises (naming buildtools) and never persists the dir."""
+    """A non-zero install exit is reported (naming buildtools) and never persists the dir."""
     install_argv = _install_argv()
 
     def _run(argv, *_a, **_k):
@@ -306,11 +306,15 @@ def test_failed_install_surfaces_and_leaves_buildtools_dir_unset(monkeypatch) ->
     persist = BuildtoolsConfigPersistAction(install_dir=Path(install_argv[2]))
     plan = SetupPlan(actions=[install, persist])
 
-    with pytest.raises(subprocess.CalledProcessError) as excinfo:
-        runner.apply_plan(plan, assume_yes=True)
+    buffer = io.StringIO()
+    with pytest.raises(runner.SetupApplyError) as excinfo:
+        runner.apply_plan(plan, assume_yes=True, console=Console(file=buffer, width=40))
 
     # The failure names the buildtools-extended installer, so the user sees what broke.
-    assert "buildtools" in " ".join(excinfo.value.cmd)
+    assert buffer.getvalue() == (
+        f"Setup failed at command `{' '.join(install_argv)}`: exit status 1. The steps before it stay applied.\n"
+    )
+    assert isinstance(excinfo.value.__cause__, subprocess.CalledProcessError)
     # The plan aborted before persistence: no dead config path recorded.
     assert persisted == []
 
@@ -333,8 +337,12 @@ def test_install_exit_zero_but_still_absent_persists_nothing(monkeypatch, tmp_pa
     persist = BuildtoolsConfigPersistAction(install_dir=empty_dir)
     plan = SetupPlan(actions=[install, persist])
 
-    with pytest.raises(RuntimeError, match="buildtools-extended"):
-        runner.apply_plan(plan, assume_yes=True)
+    buffer = io.StringIO()
+    with pytest.raises(runner.SetupApplyError, match="buildtools-extended"):
+        runner.apply_plan(plan, assume_yes=True, console=Console(file=buffer, width=40))
+
+    assert "buildtools-extended install left no" in buffer.getvalue()
+    assert buffer.getvalue().count("\n") == 1
 
     # The install op ran, but the persist guard found no env-setup script and
     # raised to surface the still-missing toolchain - never recording a dead path.
@@ -412,6 +420,109 @@ def test_declined_plan_runs_no_before_privileged_op(monkeypatch) -> None:
     runner.apply_plan(_ordered_plan(), assume_yes=False, confirm=lambda *a, **k: False)
 
     assert order == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        (subprocess.CalledProcessError(returncode=3, cmd=["x"]), "exit status 3"),
+        (FileNotFoundError(2, "No such file or directory", "prog"), "[Errno 2] No such file or directory: 'prog'"),
+        (PermissionError(13, "Permission denied", "prog"), "[Errno 13] Permission denied: 'prog'"),
+    ],
+)
+@pytest.mark.parametrize(
+    "step",
+    [
+        (["prep"], "command `prep`", [["prep"]]),
+        (["sudo", "bash", "-s"], "the privileged script", [["prep"], ["sudo", "bash", "-s"]]),
+        (["after"], "command `after`", [["prep"], ["sudo", "bash", "-s"], ["after"]]),
+    ],
+)
+def test_failed_step_is_one_line_and_ends_the_plan(monkeypatch, step, error) -> None:
+    failing, named, ran = step
+    failure, reason = error
+    calls: list[list[str]] = []
+
+    def _run(argv, *_a, **_k):
+        calls.append(list(argv))
+        if argv == failing:
+            raise failure
+
+    monkeypatch.setattr(runner.subprocess, "run", _run)
+    cfg = _FakeConfigWrite()
+    plan = _ordered_plan()
+    plan.actions.append(cfg)
+    buffer = io.StringIO()
+
+    with pytest.raises(runner.SetupApplyError) as excinfo:
+        runner.apply_plan(plan, confirmed=True, console=Console(file=buffer, width=40))
+
+    assert buffer.getvalue() == f"Setup failed at {named}: {reason}. The steps before it stay applied.\n"
+    assert excinfo.value.__cause__ is failure
+    assert calls == ran
+    assert cfg.applied == 0
+
+
+def test_failed_file_write_names_the_file_without_markup(tmp_path) -> None:
+    target = tmp_path / "[red]x" / "user.conf"  # the parent does not exist
+    write_op = WriteFile(path=str(target), content="new", needs_root=False, backup=False)
+    later = _FakeConfigWrite()
+    plan = SetupPlan(actions=[_FakeAction("conf", needs_root=False, ops=[write_op]), later])
+    buffer = io.StringIO()
+
+    with pytest.raises(runner.SetupApplyError):
+        runner.apply_plan(plan, console=Console(file=buffer, width=40))
+
+    assert buffer.getvalue().startswith(f"Setup failed at file {target}: [Errno 2]")
+    assert buffer.getvalue().count("\n") == 1
+    assert later.applied == 0
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("boom"), OSError("boom"), ValueError("boom")])
+def test_failed_config_write_stops_the_later_ones(failure) -> None:
+    class _Failing(_FakeConfigWrite):
+        def apply(self, path=None) -> None:
+            raise failure
+
+    later = _FakeConfigWrite()
+    buffer = io.StringIO()
+
+    with pytest.raises(runner.SetupApplyError) as excinfo:
+        runner.apply_plan(SetupPlan(actions=[_Failing(), later]), console=Console(file=buffer, width=400))
+
+    assert buffer.getvalue() == "Setup failed at host-config-persist: boom. The steps before it stay applied.\n"
+    assert excinfo.value.__cause__ is failure
+    assert later.applied == 0
+
+
+def test_setup_apply_error_from_a_step_passes_unchanged() -> None:
+    error = runner.SetupApplyError("already reported")
+
+    class _Failing(_FakeConfigWrite):
+        def apply(self, path=None) -> None:
+            raise error
+
+    buffer = io.StringIO()
+
+    with pytest.raises(runner.SetupApplyError) as excinfo:
+        runner.apply_plan(SetupPlan(actions=[_Failing()]), console=Console(file=buffer))
+
+    assert excinfo.value is error
+    assert buffer.getvalue() == ""
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError(2, "sudo"), PermissionError(13, "sudo")])
+def test_yes_without_a_startable_sudo_reports_no_passwordless_sudo(monkeypatch, failure) -> None:
+    def _run(*_a, **_k):
+        raise failure
+
+    monkeypatch.setattr(runner.subprocess, "run", _run)
+    buffer = io.StringIO()
+
+    with pytest.raises(runner.SetupApplyError, match="passwordless sudo unavailable"):
+        runner.apply_plan(_declinable_plan(), assume_yes=True, console=Console(file=buffer, width=400))
+
+    assert buffer.getvalue().startswith("Passwordless sudo unavailable:")
 
 
 def _declinable_plan() -> SetupPlan:

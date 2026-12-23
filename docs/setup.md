@@ -92,6 +92,23 @@ These are reported in the plan but never auto-applied:
 - An unsupported workspace filesystem.
 - The container's Python version.
 
+## A step that fails
+
+A failed step ends `setup` with exit status 1 and one line that names it (the
+privileged script, or the command, file or config write) and gives its exit
+status or the reason:
+
+```text
+Setup failed at the privileged script: exit status 1. The steps before it stay applied.
+```
+
+No later step runs. Nothing is rolled back, so what ran before stays applied.
+The config records are written last: a failed command or script leaves all of
+them unwritten. Fix the cause and run `bakar setup` again.
+
+On a host where `sudo` cannot be started, `--yes` reports that passwordless sudo
+is unavailable.
+
 ## Idempotency
 
 Run `setup` again on a prepared host and every action reports as already

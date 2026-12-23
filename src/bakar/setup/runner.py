@@ -31,38 +31,69 @@ is exercised by monkeypatching ``subprocess.run``.
 
 from __future__ import annotations
 
+import shlex
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from rich.console import Console
 
+from bakar.fmt import neutralize
 from bakar.setup.actions.base import RunCommand
 from bakar.setup.script import render_script
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from bakar.setup.actions.base import Action, WriteFile
     from bakar.setup.plan import SetupPlan
 
 
 class SetupApplyError(RuntimeError):
-    """The plan was refused before any change; the reason is already printed."""
+    """The plan was refused or one of its steps failed; the reason is already printed.
+
+    A refusal happens before any change. After a failed step, the steps before
+    it stay applied.
+    """
 
 
 def _has_passwordless_sudo() -> bool:
     """Whether ``sudo`` can run without prompting for a password.
 
     Runs ``sudo -n true``: ``-n`` makes sudo fail immediately instead of
-    prompting, so this never blocks. Returns True only on a clean exit.
+    prompting, so this never blocks. Returns True only on a clean exit, and
+    False when ``sudo`` cannot be started at all.
     """
-    result = subprocess.run(  # pragma: no cover - bare sudo invocation
-        ["sudo", "-n", "true"],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(  # pragma: no cover - bare sudo invocation
+            ["sudo", "-n", "true"],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return False
     return result.returncode == 0
+
+
+@contextmanager
+def _step(what: str, console: Console, *, also: tuple[type[Exception], ...] = ()) -> Generator[None]:
+    """Report a failure of the enclosed step as one line and raise :class:`SetupApplyError`.
+
+    ``also`` names further exception types this particular step fails with.
+    """
+    try:
+        yield
+    except SetupApplyError:
+        raise
+    except (subprocess.CalledProcessError, OSError, RuntimeError, *also) as exc:
+        if isinstance(exc, subprocess.CalledProcessError):
+            reason = f"exit status {exc.returncode}"
+        else:
+            reason = str(exc).removesuffix(".")
+        message = f"Setup failed at {what}: {reason}. The steps before it stay applied."
+        console.print(neutralize(message), highlight=False, soft_wrap=True)
+        raise SetupApplyError(message) from exc
 
 
 def _run_unprivileged(op: RunCommand | WriteFile) -> None:
@@ -122,7 +153,10 @@ def apply_plan(
 
     Raises :class:`SetupApplyError`, after printing why, when ``assume_yes`` is
     set but passwordless sudo is not available, or when a confirmation is needed
-    and no ``confirm`` was given. Nothing has been applied in either case.
+    and no ``confirm`` was given; nothing has been applied in either case. It is
+    also raised when a step fails (the privileged script, a command, a file
+    write or a config write): no later step runs, and the steps before it stay
+    applied.
     """
     _con = console or Console(stderr=True)  # stdout is reserved for payloads
     privileged_ops: list[RunCommand | WriteFile] = []
@@ -152,8 +186,9 @@ def apply_plan(
         for action in plan.actions:
             for op in action.operations():
                 if not op.needs_root and getattr(op, "before_privileged", False):
-                    _run_unprivileged(op)
-        _run_privileged_script(privileged_ops)
+                    _run_step(op, _con)
+        with _step("the privileged script", _con):
+            _run_privileged_script(privileged_ops)
 
     for action in plan.actions:
         for op in action.operations():
@@ -161,13 +196,20 @@ def apply_plan(
                 continue
             if privileged_ops and getattr(op, "before_privileged", False):
                 continue  # already ran ahead of the privileged script
-            _run_unprivileged(op)
+            _run_step(op, _con)
 
     for action in plan.actions:
-        _apply_config_write(action)
+        _apply_config_write(action, _con)
 
 
-def _apply_config_write(action: Action) -> None:
+def _run_step(op: RunCommand | WriteFile, console: Console) -> None:
+    """Run one unprivileged operation, naming its command or file if it fails."""
+    what = f"command `{shlex.join(op.argv)}`" if isinstance(op, RunCommand) else f"file {op.path}"
+    with _step(what, console):
+        _run_unprivileged(op)
+
+
+def _apply_config_write(action: Action, console: Console) -> None:
     """Invoke a config-write action's ``apply()`` to persist host knobs.
 
     The :class:`~bakar.setup.actions.config_write.ConfigWriteAction` yields no
@@ -176,4 +218,6 @@ def _apply_config_write(action: Action) -> None:
     """
     apply = getattr(action, "apply", None)
     if callable(apply):
-        apply()
+        # ValueError: an existing config file that does not parse.
+        with _step(action.describe(), console, also=(ValueError,)):
+            apply()

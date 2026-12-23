@@ -84,7 +84,8 @@ def test_settings_not_written_when_privileged_script_fails(tmp_path, monkeypatch
     monkeypatch.setattr(runner, "_run_privileged_script", _boom)
     plan = SetupPlan(actions=[_PrivilegedAction(), FeatureConfigAction(SETS, [], config_path)])
 
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(runner.SetupApplyError) as excinfo:
         runner.apply_plan(plan, confirmed=True)
 
+    assert isinstance(excinfo.value.__cause__, subprocess.CalledProcessError)
     assert not config_path.exists()
