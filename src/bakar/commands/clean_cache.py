@@ -116,6 +116,21 @@ def _fmt_size(n_bytes: int) -> str:
     return fmt_bytes_iec(n_bytes)
 
 
+# bakar's daemon state directory at the top of SSTATE_DIR (hash and PR databases,
+# pid and port files). Only the native ledger and revision records below it age out
+# with the sstate objects they explain.
+_DAEMON_STATE_DIR = ".bakar"
+_AGING_STATE_SUBDIRS = ("native-sigdata", "native-provenance")
+
+
+def _is_daemon_state_dir(path: Path, effective_dir: Path) -> bool:
+    """True when *path* is the daemon state directory, also as a symlinked ``.bakar``'s target."""
+    try:
+        return path.samefile(effective_dir / _DAEMON_STATE_DIR)
+    except OSError:
+        return False
+
+
 def _scan_stale_files(effective_dir: Path, stat_attr: str, cutoff_ts: float) -> tuple[list[Path], int]:
     """Return (stale_files, total_stale_bytes) for entries older than cutoff_ts.
 
@@ -123,17 +138,22 @@ def _scan_stale_files(effective_dir: Path, stat_attr: str, cutoff_ts: float) -> 
     """
     stale: list[Path] = []
     total = 0
-    for f in effective_dir.rglob("*"):
-        if not f.is_file(follow_symlinks=False):
+    for root, dirs, files in effective_dir.walk():
+        if _is_daemon_state_dir(root, effective_dir):
+            dirs[:] = [d for d in dirs if d in _AGING_STATE_SUBDIRS]
             continue
-        try:
-            st = f.stat()
-            ts = getattr(st, stat_attr)
-        except OSError:
-            continue
-        if ts < cutoff_ts:
-            stale.append(f)
-            total += st.st_size
+        for name in files:
+            f = root / name
+            if not f.is_file(follow_symlinks=False):
+                continue
+            try:
+                st = f.stat()
+                ts = getattr(st, stat_attr)
+            except OSError:
+                continue
+            if ts < cutoff_ts:
+                stale.append(f)
+                total += st.st_size
     return stale, total
 
 
@@ -206,7 +226,7 @@ def _delete_stale(stale: list[Path], effective_dir: Path) -> tuple[int, int, int
     pending = sorted(candidate_dirs, key=lambda p: len(p.parts), reverse=True)
     while pending:
         d = pending.pop(0)
-        if d == effective_dir or d == effective_dir.parent:
+        if d == effective_dir or d == effective_dir.parent or _is_daemon_state_dir(d, effective_dir):
             continue
         try:
             d.rmdir()

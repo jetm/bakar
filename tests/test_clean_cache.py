@@ -347,3 +347,72 @@ def test_clean_cache_dry_run_keeps_ledger_entries_and_records(
     assert result.exit_code == 0, result.output
     for key, p in paths.items():
         assert p.exists(), f"{key} was deleted on a dry-run"
+
+
+# ---------------------------------------------------------------------------
+# The daemon state directory (<sstate_dir>/.bakar) is never pruned
+# ---------------------------------------------------------------------------
+
+_DAEMON_STATE = ("bakar-hashserv.sqlite", "bakar-prserv.sqlite", "hashserv.pid", "hashserv.port", "other/state")
+
+
+def _make_old_files(root: Path, names: tuple[str, ...]) -> list[Path]:
+    files = []
+    for name in names:
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"payload")
+        _age_file(p, 40.0)
+        files.append(p)
+    return files
+
+
+def _prune(sstate: Path, *extra: str) -> str:
+    args = ["clean-cache", "--sstate-dir", str(sstate), "--older-than", "30", "--no-ccache", *extra]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    return result.output
+
+
+@pytest.mark.parametrize("atime_tracked", [True, False], ids=["atime", "mtime"])
+def test_clean_cache_leaves_daemon_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, atime_tracked: bool) -> None:
+    """Old databases, pid and port files are neither counted nor deleted."""
+    sstate = tmp_path / "sstate-cache"
+    state = _make_old_files(sstate / ".bakar", _DAEMON_STATE)
+    # Only the top-level .bakar is daemon state.
+    others = _make_old_files(sstate, ("ab/obj.tar.zst", "ab/.bakar/nested.sqlite"))
+    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: atime_tracked)
+
+    assert "2 files older than" in _prune(sstate, "--dry-run")
+    _prune(sstate, "--yes")
+
+    assert all(p.exists() for p in state)
+    assert not any(p.exists() for p in others)
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["target-inside", "target-outside"])
+def test_clean_cache_leaves_symlinked_daemon_state(tmp_path: Path, inside: bool) -> None:
+    """A symlinked ``.bakar`` protects its target, also when that lies in the sstate tree."""
+    sstate = tmp_path / "sstate-cache"
+    target = (sstate if inside else tmp_path) / "daemon-state"
+    state = _make_old_files(target, _DAEMON_STATE)
+    (obj,) = _make_old_files(sstate, ("ab/obj.tar.zst",))
+    (sstate / ".bakar").symlink_to(target)
+
+    assert "1 files older than" in _prune(sstate, "--dry-run")
+    _prune(sstate, "--yes")
+
+    assert all(p.exists() for p in state)
+    assert (sstate / ".bakar").is_symlink()
+    assert not obj.exists()
+
+
+def test_clean_cache_keeps_emptied_daemon_state_dir(tmp_path: Path) -> None:
+    """``.bakar`` stays even when every ledger entry below it ages out."""
+    sstate = tmp_path / "sstate-cache"
+    (entry,) = _make_old_files(sstate / ".bakar", (f"native-sigdata/quilt-native/do_configure.{_HEX_OLD}.sigdata",))
+
+    _prune(sstate, "--yes")
+
+    assert not entry.exists()
+    assert (sstate / ".bakar").is_dir()
