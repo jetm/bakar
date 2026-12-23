@@ -672,6 +672,54 @@ def test_ccache_eviction_failure_prints_reason_and_exits_1(
 
 
 # ---------------------------------------------------------------------------
+# Empty --sstate-dir
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [["--yes"], ["--dry-run"], ["--no-sstate", "--yes"]],
+    ids=["prune", "dry-run", "no-sstate"],
+)
+def test_empty_sstate_dir_option_is_refused_before_anything_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str]
+) -> None:
+    """An empty value would become ``Path(".")``, so it is refused as typed.
+
+    ``--full`` is covered by ``test_full_refuses_an_empty_directory_flag``.
+    """
+    monkeypatch.chdir(tmp_path)
+    touched: list[str] = []
+
+    # Stubbed: a missing refusal must fail this test without scanning or wiping anything.
+    def fake_scan(*_a: object) -> tuple[list[Path], int]:
+        touched.append("scan")
+        return [], 0
+
+    monkeypatch.setattr("bakar.commands.clean_cache._scan_stale_files", fake_scan)
+
+    result = runner.invoke(app, ["clean-cache", "--no-ccache", "--sstate-dir", "", *flags])
+
+    assert result.exit_code == 2, result.output
+    assert "--sstate-dir" in result.output
+    assert touched == []
+
+
+def test_dot_sstate_dir_option_means_the_current_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A typed ``.`` is a real request and is not mistaken for an empty value."""
+    cache = tmp_path / "cache"
+    old, _new = _make_sstate(cache, old_files=1, new_files=0)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(cache)
+    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: True)
+
+    result = runner.invoke(app, ["clean-cache", "--no-ccache", "--sstate-dir", ".", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert not old[0].exists()
+
+
+# ---------------------------------------------------------------------------
 # Format helper
 # ---------------------------------------------------------------------------
 

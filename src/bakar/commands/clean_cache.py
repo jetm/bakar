@@ -881,8 +881,8 @@ def clean_cache(
         typer.Option("--older-than", help="Age threshold in days (default: 30)", min=1),
     ] = 30,
     sstate_dir: Annotated[
-        Path | None,
-        typer.Option("--sstate-dir", help="Override SSTATE_DIR path"),
+        str | None,
+        typer.Option("--sstate-dir", help="Override SSTATE_DIR path", metavar="PATH"),
     ] = None,
     ccache_dir: Annotated[
         Path | None,
@@ -943,10 +943,18 @@ def clean_cache(
     it) unless --force is given, and verifies the sccache-dist server is serving
     again before returning.
     """
+    # Checked as typed: ``Path("")`` is ``Path(".")``. --full has its own refusal.
+    if sstate_dir == "" and not full:
+        console.print(
+            "[red]refusing to prune:[/] --sstate-dir is empty; name the directory; nothing was removed",
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=2)
     _clean_cache_impl(
         _CleanCacheCtx(
             older_than=older_than,
-            sstate_dir=sstate_dir,
+            sstate_dir=None if sstate_dir is None else Path(sstate_dir),
             ccache_dir=ccache_dir,
             build_dir=build_dir,
             full=full,
