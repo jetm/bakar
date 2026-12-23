@@ -1004,6 +1004,41 @@ def test_check_unclean_stop_reports_a_live_build_at_every_call(tmp_path: Path, m
     assert "build already running" in _unclean_stop_output(tmp_path)
 
 
+@pytest.mark.parametrize("build_dir", ["build", "build-qcom-wayland"])
+def test_check_unclean_stop_scans_every_build_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build_dir: str
+) -> None:
+    """A Qualcomm run lives in ``build-<distro>/runs`` and is reported like any other, once."""
+    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    run_dir = tmp_path / build_dir / "runs" / "20260618-120000"
+    run_dir.mkdir(parents=True)
+    build_stop.write_pid(run_dir, 9999999)
+
+    first = _unclean_stop_output(tmp_path)
+
+    assert first.count("previous build interrupted uncleanly") == 1
+    assert f"{build_dir}/runs/20260618-120000" in first.replace("\n", "")
+    assert _unclean_stop_output(tmp_path).strip() == ""
+
+
+def test_check_unclean_stop_reports_runs_of_two_build_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build directory without ``runs`` does not end the scan of the others."""
+    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    (tmp_path / "build-a").mkdir()
+    for build_dir in ("build-b", "build-c", "builder"):
+        run_dir = tmp_path / build_dir / "runs" / "20260618-120000"
+        run_dir.mkdir(parents=True)
+        build_stop.write_pid(run_dir, 9999999)
+
+    output = _unclean_stop_output(tmp_path)
+
+    assert "build-b/runs" in output
+    assert "build-c/runs" in output
+    assert "builder/runs" not in output
+
+
 # --- _graceful_wait (unbounded task-aware wait) ----------------------------
 
 

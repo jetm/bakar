@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from rich.console import Console
 
 from bakar import build_scope, build_stop
 from bakar.commands.build import _BuildCtx, _run_manifest_build
@@ -424,6 +425,39 @@ def test_qcom_build_dry_run_takes_no_gate_or_marker(tmp_path: Path, monkeypatch:
     assert rc == 0
     gate.assert_not_called()
     assert not build_stop.lock_marker_path(cfg).exists()
+
+
+# ---------------------------------------------------------------------------
+# qcom_build.run - warning about an interrupted run
+# ---------------------------------------------------------------------------
+
+
+def test_qcom_build_warns_about_an_interrupted_run_but_not_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next start names the interrupted run once; its own run is never named."""
+    _no_buildtools(monkeypatch)
+    cfg = _qcom_cfg(tmp_path)
+    interrupted = cfg.runs_dir / "20260618-120000"
+    interrupted.mkdir(parents=True)
+    build_stop.write_pid(interrupted, _FakePopen.pid)
+    own = cfg.runs_dir / "20260618-130000"
+    own.mkdir()
+    log = _FakeLogger(own)
+    log.render_console = Console(record=True, width=300)
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", _PopenRecorder(returncode=0))
+
+    assert qcom_build_step.run(cfg, log, target="qcom-multimedia-image", dry_run=True) == 0
+    assert log.render_console.export_text().strip() == ""
+
+    assert qcom_build_step.run(cfg, log, target="qcom-multimedia-image") == 0
+    first = log.render_console.export_text()
+    assert first.count("previous build interrupted uncleanly") == 1
+    assert "build-qcom-wayland/runs/20260618-120000" in first
+    assert "20260618-130000" not in first
+
+    assert qcom_build_step.run(cfg, log, target="qcom-multimedia-image") == 0
+    assert log.render_console.export_text().strip() == ""
 
 
 # ---------------------------------------------------------------------------

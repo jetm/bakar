@@ -187,6 +187,8 @@ def run(
         if lock_outcome.refusal is not None:
             log.step_fail("qcom_build", reason=_lock_refusal_message(lock_outcome.refusal), target=target)
             return 1
+        # Before the stream writes this run's own launch record.
+        build_stop.check_unclean_stop(cfg.bsp_root, log.console)
         with lock_owner_marker(cfg, log):
             rc = _stream_build(argv, cwd=qcom, env=env, log_path=log.run_dir / "kas.log")
     except LockHeldByPeerError as exc:

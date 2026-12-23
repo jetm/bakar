@@ -1152,7 +1152,9 @@ def _interrupted_step(run_dir: Path) -> str | None:
 def check_unclean_stop(bsp_root: Path, console: Console) -> None:
     """Warn at build start about a build already running or interrupted uncleanly.
 
-    Scans every run dir under ``bsp_root/build/runs`` for a ``build.pid``. If a
+    Scans every run dir under ``bsp_root/build/runs`` and
+    ``bsp_root/build-*/runs`` (a Qualcomm build directory is
+    ``build-<distro>``) for a ``build.pid``. If a
     live build is found (PGID alive and cmdline verified), prints a warning that
     a build is already running and returns. Otherwise, for each stale pidfile
     (dead PGID) not reported before, prints a warning naming the interrupted step
@@ -1164,11 +1166,10 @@ def check_unclean_stop(bsp_root: Path, console: Console) -> None:
     bug cannot block a build. Returns ``None`` in all cases.
     """
     try:
-        runs_dir = bsp_root / "build" / "runs"
-        try:
-            run_dirs = sorted(runs_dir.iterdir())
-        except OSError:
-            return
+        run_dirs: list[Path] = []
+        for build_dir in (bsp_root / "build", *sorted(bsp_root.glob("build-*"))):
+            with contextlib.suppress(OSError):
+                run_dirs.extend(sorted((build_dir / "runs").iterdir()))
 
         for run_dir in run_dirs:
             if not (run_dir / _PID_FILENAME).exists():
