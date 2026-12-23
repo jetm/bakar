@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from bakar import build_stop
-from bakar.config import ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest, resolve
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,14 +36,15 @@ _logger = logging.getLogger("bakar.run_discovery")
 class RunRoot:
     """One family/build root scanned for workspace-wide live-build discovery.
 
-    ``bsp_root`` is where ``build/runs`` actually lives on disk.
+    ``bsp_root`` is the directory that holds ``build_dir``, whose ``runs``
+    subdirectory is where the run directories live.
     ``resolve_workspace``/``resolve_family`` are the two :func:`bakar.config.resolve`
-    inputs that reproduce it: the nxp/ti roots pass the top-level workspace
-    with their own family (``resolve()`` computes ``bsp_root = workspace /
-    bsp_family`` for those), while the plain ``build/runs`` root and every
-    ``build-*`` root pass the root itself with ``bsp_family="bbsetup"``,
-    whose :attr:`BuildConfig.bsp_root` is unconditionally its own
-    ``workspace`` input - mirroring
+    inputs that reproduce it: the nxp/ti/qcom roots pass the top-level
+    workspace with their own family (``resolve()`` computes ``bsp_root =
+    workspace / bsp_family`` for those), while the plain ``build/runs`` root
+    and every ``build-*`` root pass the root itself with
+    ``bsp_family="bbsetup"``, whose :attr:`BuildConfig.bsp_root` is
+    unconditionally its own ``workspace`` input - mirroring
     ``resolve_run_config`` in ``commands/_helpers.py`` (not reused directly,
     because this module must not import ``bakar.commands.*``).
 
@@ -54,20 +55,20 @@ class RunRoot:
     """
 
     bsp_root: Path
-    family: Literal["nxp", "ti", "generic"]
+    family: Literal["nxp", "ti", "qcom", "generic"]
     resolve_workspace: Path
-    resolve_family: Literal["nxp", "ti", "bbsetup"]
+    resolve_family: Literal["nxp", "ti", "qcom", "bbsetup"]
+    build_dir: str = "build"
 
     @property
     def runs_dir(self) -> Path:
-        """``bsp_root/build/runs``.
+        """``bsp_root/build_dir/runs``.
 
-        Always literally ``"build"``, never ``build_dir_name`` off the
-        resolved config: ``resolve_family`` is never ``"qcom"`` here (the only
-        family whose ``build_dir_name`` differs), so the two agree by
-        construction.
+        ``build_dir`` is ``build-<distro>`` for a qcom root and ``build``
+        for every other, matching :attr:`BuildConfig.build_dir_name` for the
+        configuration the root resolves to.
         """
-        return self.bsp_root / "build" / "runs"
+        return self.bsp_root / self.build_dir / "runs"
 
 
 @dataclass(frozen=True)
@@ -95,42 +96,61 @@ class RunScan:
     skipped: list[SkippedRoot]
 
 
+def _qcom_root(qcom_dir: Path, build_dir: str) -> RunRoot:
+    """The root for one ``<ws>/qcom/build-<distro>`` directory."""
+    return RunRoot(
+        bsp_root=qcom_dir,
+        family="qcom",
+        resolve_workspace=qcom_dir.parent,
+        resolve_family="qcom",
+        build_dir=build_dir,
+    )
+
+
+def _build_star_dirs(parent: Path) -> list[Path]:
+    """Every ``parent/build-*`` directory, or nothing when ``parent`` is unreadable."""
+    try:
+        return sorted(p for p in parent.glob("build-*") if p.is_dir())
+    except OSError:
+        return []
+
+
 def _workspace_roots(workspace: Path) -> list[RunRoot]:
-    """The four literal family/build roots this change covers for ``workspace``.
+    """The family/build roots scanned for ``workspace``.
 
     ``<workspace>/nxp``, ``<workspace>/ti``, ``<workspace>`` itself (plain
-    ``build/runs``), and every ``<workspace>/build-*`` (meta-avocado/generic
-    fanout). Does not cover preset-fanout archival subdirectories or a
-    non-``"build"`` TOPDIR name - out of scope per design.md's Non-Goals.
-    This list is this module's own literal (Assumption A5): it is defined
-    directly here, never imported from ``bakar.commands.*``.
+    ``build/runs``), every ``<workspace>/build-*`` (meta-avocado/generic
+    fanout), and one per ``<workspace>/qcom/build-*`` (one per distro). Does
+    not cover preset-fanout archival subdirectories or any other TOPDIR name -
+    out of scope per design.md's Non-Goals. This list is this module's own
+    literal (Assumption A5): it is defined directly here, never imported from
+    ``bakar.commands.*``.
     """
     roots = [
         RunRoot(bsp_root=workspace / "nxp", family="nxp", resolve_workspace=workspace, resolve_family="nxp"),
         RunRoot(bsp_root=workspace / "ti", family="ti", resolve_workspace=workspace, resolve_family="ti"),
         RunRoot(bsp_root=workspace, family="generic", resolve_workspace=workspace, resolve_family="bbsetup"),
     ]
-    try:
-        build_dirs = sorted(p for p in workspace.glob("build-*") if p.is_dir())
-    except OSError:
-        build_dirs = []
     roots.extend(
-        RunRoot(bsp_root=p, family="generic", resolve_workspace=p, resolve_family="bbsetup") for p in build_dirs
+        RunRoot(bsp_root=p, family="generic", resolve_workspace=p, resolve_family="bbsetup")
+        for p in _build_star_dirs(workspace)
     )
+    qcom_dir = workspace / "qcom"
+    roots.extend(_qcom_root(qcom_dir, p.name) for p in _build_star_dirs(qcom_dir))
     return roots
 
 
 def enumerate_workspace_runs(path: Path, *, user_config: UserConfig | None = None) -> RunScan:
     """Enumerate every candidate run directory across accessible roots.
 
-    ``path`` is either a full workspace (scanned for the four
+    ``path`` is either a full workspace (scanned for the
     :func:`_workspace_roots` family/build roots) or a bare runs directory -
     e.g. ``<topdir>/build/runs``, the shape a host-mode ``/proc`` scan
     discovers without ever resolving a workspace. bakar always names this
     directory literally ``"runs"`` (:attr:`BuildConfig.runs_dir`), so a
     ``path`` whose final component is ``"runs"`` is treated as one
     pre-resolved root instead of being probed for ``nxp``/``ti``/``build``/
-    ``build-*`` subdirectories.
+    ``build-*``/``qcom`` subdirectories.
 
     For each candidate root, :func:`bakar.config.resolve` is called directly
     - only the workspace path is a required input; ``workspace_config`` (the
@@ -161,12 +181,15 @@ def enumerate_workspace_runs(path: Path, *, user_config: UserConfig | None = Non
         # Mirror _workspace_roots' own per-root convention: an nxp/ti root is
         # identified by its directory name and resolved against its PARENT
         # workspace with the matching family, exactly as _workspace_roots
-        # builds `workspace / "nxp"` and `workspace / "ti"`. Anything else
+        # builds `workspace / "nxp"` and `workspace / "ti"`. A qcom topdir is
+        # `qcom/build-<distro>`, so both names identify it. Anything else
         # (a bare `build/runs` root, or a `build-*` fanout root) falls back
         # to the generic/bbsetup resolution the previous unconditional
         # assignment always used - a host-mode /proc scan has no workspace
         # in hand, so the directory name is the only signal available here.
-        if bsp_root.name in ("nxp", "ti"):
+        if bsp_root.name == "qcom" and path.parent.name.startswith("build-"):
+            roots = [_qcom_root(bsp_root, path.parent.name)]
+        elif bsp_root.name in ("nxp", "ti"):
             roots = [
                 RunRoot(
                     bsp_root=bsp_root,
@@ -185,10 +208,18 @@ def enumerate_workspace_runs(path: Path, *, user_config: UserConfig | None = Non
     for root in roots:
         if not root.bsp_root.is_dir():
             continue
+        # The distro of a qcom build is encoded in its directory name, and the
+        # default would name another distro's build directory.
+        spec = None
+        if root.resolve_family == "qcom":
+            spec = BSPSpec(distro=root.build_dir.removeprefix("build-") or None)
         try:
             cfg = resolve(
                 ResolveRequest(
-                    workspace=root.resolve_workspace, bsp_family=root.resolve_family, user_config=user_config
+                    workspace=root.resolve_workspace,
+                    bsp_family=root.resolve_family,
+                    spec=spec,
+                    user_config=user_config,
                 )
             )
         except Exception as exc:  # noqa: BLE001 - one broken root's config must not crash the scan

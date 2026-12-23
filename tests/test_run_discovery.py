@@ -401,3 +401,59 @@ def test_live_workspace_runs_timing_20_candidates_across_4_roots(
 
     assert live == []
     assert elapsed < 1.0, f"live_workspace_runs took {elapsed:.3f}s for 20 candidates across 4 roots"
+
+
+# --- Qualcomm roots: <ws>/qcom/build-<distro>/runs --------------------------
+
+
+def _make_qcom_run_dir(ws: Path, distro: str, run_id: str) -> Path:
+    """Create ``ws/qcom/build-<distro>/runs/<run_id>`` and return it."""
+    run_dir = ws / "qcom" / f"build-{distro}" / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    return run_dir
+
+
+def test_enumerate_workspace_runs_finds_each_qcom_distro_with_its_own_config(
+    tmp_path: Path,
+    nfs_probe: Callable[[bool | None], None],
+) -> None:
+    """Every ``<ws>/qcom/build-<distro>`` is a root of its own, resolved for that
+    distro, while the other family roots are unaffected."""
+    nfs_probe(False)
+    ws = tmp_path
+    wayland = _make_qcom_run_dir(ws, "qcom-wayland", "20260618-120000-111")
+    x11 = _make_qcom_run_dir(ws, "qcom-x11", "20260618-130000-222")
+    nxp_run = _make_run_dir(ws / "nxp", "20260618-140000-333")
+    ti_run = _make_run_dir(ws / "ti", "20260618-150000-444")
+    fanout_run = _make_run_dir(ws / "build-qemux86-64", "20260618-160000-555")
+
+    scan = run_discovery.enumerate_workspace_runs(ws)
+
+    by_dir = {c.run_dir: c for c in scan.candidates}
+    assert set(by_dir) == {wayland, x11, nxp_run, ti_run, fanout_run}
+    for run_dir in (wayland, x11):
+        candidate = by_dir[run_dir]
+        assert candidate.root.family == "qcom"
+        assert candidate.root.bsp_root == ws / "qcom"
+        assert candidate.root.resolve_workspace == ws
+        assert candidate.cfg.runs_dir == run_dir.parent
+        assert candidate.root.runs_dir == run_dir.parent
+    assert [by_dir[d].root.build_dir for d in (nxp_run, ti_run, fanout_run)] == ["build"] * 3
+    assert [by_dir[d].root.family for d in (nxp_run, ti_run, fanout_run)] == ["nxp", "ti", "generic"]
+
+
+def test_enumerate_workspace_runs_bare_qcom_runs_dir_gives_same_candidate(
+    tmp_path: Path,
+    nfs_probe: Callable[[bool | None], None],
+) -> None:
+    """The bare ``<ws>/qcom/build-<distro>/runs`` path a host-mode /proc scan
+    yields maps to the same root and config as the workspace scan."""
+    nfs_probe(False)
+    run_dir = _make_qcom_run_dir(tmp_path, "qcom-x11", "20260618-120000-111")
+
+    (from_workspace,) = run_discovery.enumerate_workspace_runs(tmp_path).candidates
+    (from_bare,) = run_discovery.enumerate_workspace_runs(run_dir.parent).candidates
+
+    assert from_bare.run_dir == run_dir
+    assert from_bare.root == from_workspace.root
+    assert from_bare.cfg.runs_dir == run_dir.parent
