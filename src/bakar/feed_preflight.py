@@ -12,9 +12,9 @@ problem would send someone round the loop once per missing prerequisite, and the
 set is large enough that this matters: an interpreter, a native binary, two
 shell tools, a layer checkout, and a finished build.
 
-The checks are deliberately cheap and read-only - a ``which`` and a few stats -
-so ``feed sync`` can run them every time rather than asking the user to remember
-a separate command.
+The checks are deliberately cheap and read-only - a ``which``, a few stats and one
+time-limited file system query per root - so ``feed sync`` can run them every time
+rather than asking the user to remember a separate command.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from bakar import bounded_probe
 from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.feed_filter import map_writers_hint
 
@@ -196,9 +197,35 @@ def check_writable(feed_root: Path, stage_root: Path) -> list[CheckResult]:
     The stage root is checked as well as the feed, because it is a SIBLING of the
     feed rather than inside it - so a writable feed says nothing about it, and a
     read-only stage root fails at the first tar pipe.
+
+    The file system of both roots is queried first, under a time limit.
+    ``os.access`` answers for the placeholder of a sleeping automount, which
+    belongs to root, and does not wake it; the query does. A root whose query
+    hangs or errors fails without being touched again. If the query cannot run at
+    all, the roots are judged without it.
     """
+    try:
+        states = bounded_probe.probe_statfs([feed_root, stage_root], deadline_s=bounded_probe.CACHE_PROBE_DEADLINE_S)
+    except OSError, ValueError:  # the stat program is missing or cannot be spawned
+        states = {}
+
     results = []
     for label, root in (("feed root", feed_root), ("stage root", stage_root)):
+        state, detail = states.get(root, ("ready", ""))
+        if state == "unresponsive":
+            limit = int(bounded_probe.CACHE_PROBE_DEADLINE_S)
+            results.append(
+                _fail(
+                    label,
+                    f"{root}: the file system did not answer within {limit}s",
+                    "look at the mount and its server",
+                )
+            )
+            continue
+        if state == "error":
+            results.append(_fail(label, f"{root}: {detail}", "look at the mount and its server"))
+            continue
+
         existing = root
         while not existing.exists() and existing != existing.parent:
             existing = existing.parent

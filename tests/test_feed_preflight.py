@@ -9,16 +9,13 @@ from __future__ import annotations
 
 import json
 import os
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
-from bakar import feed_preflight
+from bakar import bounded_probe, feed_preflight
 from bakar.diagnostics import Severity, Status
 from bakar.feed import FeedRoots
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -207,6 +204,86 @@ def test_writability_walks_up_to_an_existing_parent(tmp_path: Path) -> None:
     results = feed_preflight.check_writable(tmp_path / "a" / "b" / "c" / "feed", tmp_path / "a" / "b" / "c" / "stage")
 
     assert all(r.status is Status.PASS for r in results)
+
+
+def test_the_file_system_is_queried_before_write_access(monkeypatch, roots) -> None:
+    """`os.access` answers for the placeholder of a sleeping automount and does
+    not wake it, so the query that does has to come first."""
+    calls: list[str] = []
+    queried: list[tuple[list[Path], float]] = []
+    real_exists, real_access = Path.exists, os.access
+
+    def probe(paths, *, deadline_s):
+        calls.append("query")
+        queried.append((list(paths), deadline_s))
+        return dict.fromkeys(paths, ("missing", "No such file or directory"))
+
+    def exists(self, **kwargs):
+        calls.append("exists")
+        return real_exists(self, **kwargs)
+
+    def access(path, mode):
+        calls.append("access")
+        return real_access(path, mode)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bounded_probe, "probe_statfs", probe)
+        patch.setattr(Path, "exists", exists)
+        patch.setattr(feed_preflight.os, "access", access)
+        results = feed_preflight.check_writable(*roots)
+
+    assert calls[0] == "query"
+    assert calls.count("query") == 1
+    assert "access" in calls
+    assert queried == [(list(roots), bounded_probe.CACHE_PROBE_DEADLINE_S)]
+    assert [r.status for r in results] == [Status.PASS, Status.PASS]
+
+
+@pytest.mark.parametrize(
+    ("state", "detail", "said"),
+    [
+        ("unresponsive", "", "did not answer within"),
+        ("error", "stat: cannot read file system information: Stale file handle", "Stale file handle"),
+    ],
+)
+def test_a_root_that_cannot_be_queried_fails_and_is_not_touched_again(monkeypatch, roots, state, detail, said) -> None:
+    feed_root, stage_root = roots
+    touched: list[Path] = []
+    real_exists, real_access = Path.exists, os.access
+
+    def probe(paths, *, deadline_s):
+        return {feed_root: (state, detail), stage_root: ("missing", "")}
+
+    def exists(self, **kwargs):
+        touched.append(self)
+        return real_exists(self, **kwargs)
+
+    def access(path, mode):
+        touched.append(path)
+        return real_access(path, mode)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bounded_probe, "probe_statfs", probe)
+        patch.setattr(Path, "exists", exists)
+        patch.setattr(feed_preflight.os, "access", access)
+        results = feed_preflight.check_writable(feed_root, stage_root)
+
+    failed = _by_name(results, "feed root")
+    assert failed.status is Status.FAIL
+    assert said in failed.message
+    assert "server" in (failed.fix_hint or "")
+    assert feed_preflight.blocking(results) == [failed]
+    assert feed_root not in touched
+
+
+def test_a_machine_without_stat_still_decides_writability(monkeypatch, roots, tmp_path: Path) -> None:
+    empty = tmp_path / "no-tools"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+
+    results = feed_preflight.check_writable(*roots)
+
+    assert [r.status for r in results] == [Status.PASS, Status.PASS]
 
 
 # --- platform and composition ---------------------------------------------
