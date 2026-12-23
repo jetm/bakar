@@ -56,7 +56,7 @@ from bakar.commands import _feed_check, _feed_refresh, _feed_refresh_output, _fe
 from bakar.commands._app import app, console
 from bakar.commands._feed_describe import DescribeError, describe_build
 from bakar.commands._helpers import WorkspaceOption, resolve_global_config
-from bakar.commands._workspace import _normalize_dispatch, _resolve_daemon_cfg, _resolve_workspace
+from bakar.commands._workspace import _normalize_dispatch, _resolve_daemon_cfg, _resolve_workspace, invoking_cwd
 from bakar.diagnostics import Status, markup_safe
 from bakar.fmt import fmt_bytes_iec
 
@@ -884,6 +884,8 @@ def check(
     to be loaded. Exits 1 when a package is missing, else 2 when something was
     not checked or the check could not run, else 0.
     """
+    # -w has already changed into the workspace; a relative --project is meant from where the user stands.
+    project = invoking_cwd() / project.expanduser()
     cfg = _resolve_daemon_cfg(workspace, None)
     code = _feed_check.run_check(
         project, feed_mod.resolve_feed_root(cfg), release=release, channel=channel, target=target

@@ -242,6 +242,19 @@ def test_a_channel_without_the_machine_is_an_error(project: Path, bin_dir: Path)
     assert "no index for target/other" in _one_line_error(_check(project, "--target", "other"))
 
 
+def test_a_relative_project_is_read_from_where_the_user_stands(
+    project: Path, bin_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _answers(bin_dir, _config(runtime=["a"]))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.chdir(project)
+
+    result = CliRunner().invoke(app, ["feed", "check", "--project", ".", "-w", str(workspace)])
+
+    assert result.exit_code == 0, result.output
+
+
 def test_project_is_required() -> None:
     result = CliRunner().invoke(app, ["feed", "check"])
 
