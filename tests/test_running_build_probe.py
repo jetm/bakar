@@ -39,6 +39,13 @@ CASES: list[tuple[str, list[bytes], bool]] = [
     ("newline and marker", [b"python3", b"/ws/bitbake/bin/bitbake", b"x\nbakar-build: idle"], True),
     ("interpreter alone", [b"python3"], False),
     ("interpreter with options only", [b"python3", b"-X/ws/bitbake"], False),
+    ("warning filter", [b"python3", b"-W", b"ignore", b"/ws/bitbake/bin/bitbake", b"x"], True),
+    ("implementation option", [b"python3", b"-X", b"dev", b"/ws/bitbake/bin/bitbake-server"], True),
+    ("pyc check mode", [b"python3", b"--check-hash-based-pycs", b"always", b"/ws/bitbake/bin/bitbake"], True),
+    ("several option values", [b"python3", b"-W", b"error", b"-u", b"-X", b"dev", b"/ws/bitbake"], True),
+    ("attached option value", [b"python3", b"-Wignore", b"/ws/bitbake/bin/bitbake"], True),
+    ("option value named bitbake", [b"python3", b"-W", b"bitbake", b"/usr/bin/pytest"], False),
+    ("option without its value", [b"python3", b"-W"], False),
 ]
 BY_CASE = pytest.mark.parametrize(("argv", "expected"), [c[1:] for c in CASES], ids=[c[0] for c in CASES])
 
@@ -132,6 +139,16 @@ def test_script_as_login_shell_argument(
 
     assert out.stderr == ""
     assert sc.parse_build_probe(out.stdout)[0] == ("running" if expected else "idle"), out.stdout
+
+
+def test_script_forgets_a_pending_option_value_at_the_next_process(tmp_path: Path) -> None:
+    proc = _fake_proc(tmp_path / "proc", BUSY)
+    (proc / "70").mkdir()
+    (proc / "70" / "cmdline").write_bytes(b"python3\0-W\0")
+
+    out = _run(["bash", "-s"], tmp_path, stdin=sc.build_probe_script(str(proc)))
+
+    assert sc.parse_build_probe(out.stdout)[0] == "running", out.stdout
 
 
 def test_script_has_no_backslash_and_no_single_quote() -> None:

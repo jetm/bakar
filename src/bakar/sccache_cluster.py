@@ -37,6 +37,9 @@ RESET_UNKNOWN = 76
 _BUILD_PROGRAMS = ("bitbake", "bitbake-worker", "bitbake-server")
 _MARKER = "bakar-build:"
 
+# Python options whose value is the next word, which is then not the script.
+_PYTHON_VALUE_OPTIONS = ("-W", "-X", "--check-hash-based-pycs")
+
 # The rule of ``is_build_process`` in bash, for a node that need not have bakar.
 # No backslash and no single quote: fish reads both differently inside single quotes.
 _SCAN = """n=0
@@ -48,10 +51,20 @@ for d in "{proc}"/[0-9]*; do
   case $p in
     python*)
       p=
+      skip=
       for s in "${{a[@]:1}}"; do
-        case $s in -*) continue ;; esac
-        p=${{s##*/}}
-        break
+        if [ -n "$skip" ]; then
+          skip=
+          continue
+        fi
+        case $s in
+          {value_options}) skip=1 ;;
+          -*) ;;
+          *)
+            p=${{s##*/}}
+            break
+            ;;
+        esac
       done
       ;;
   esac
@@ -128,7 +141,8 @@ def _parse_dist_status_servers(status_json: str, local_ips: set[str]) -> list[st
     for srv in servers:
         if not isinstance(srv, dict):
             continue
-        host = (srv.get("id") or "").rsplit(":", 1)[0]
+        # An IPv6 id is ``[addr]:port``; neither ssh nor the local address list takes the brackets.
+        host = (srv.get("id") or "").rsplit(":", 1)[0].removeprefix("[").removesuffix("]")
         if host and host not in local_ips and host not in seen:
             seen.add(host)
             hosts.append(host)
@@ -146,12 +160,12 @@ def _resolve_secondaries() -> list[str] | None:
     is no node to reset (no sccache, a ``Disabled`` client, or only this host) and
     None when the status gives no server list, so the nodes are unknown.
     """
-    override = os.environ.get("SECONDARY_NODES")
-    # A word, not an empty value: that is usually an unset shell variable.
-    if override and override.strip() == "none":
+    # A blank value is usually an unset shell variable, so "no node" takes a word.
+    override = os.environ.get("SECONDARY_NODES", "").split()
+    if override == ["none"]:
         return []
     if override:
-        return override.split()
+        return override
     if shutil.which("sccache") is None:
         return []
     status_json = ""
@@ -167,7 +181,8 @@ def _resolve_secondaries() -> list[str] | None:
         except FileNotFoundError:
             return []
         except subprocess.TimeoutExpired:
-            return None
+            # The call that starts the client daemon can be slow.
+            continue
         status_json = out.stdout
         if '"servers"' in status_json:
             break
@@ -211,12 +226,27 @@ def is_build_process(argv: Sequence[bytes]) -> bool:
         return False
     program = argv[0].rsplit(b"/", 1)[-1]
     if program.startswith(b"python"):
-        program = next((arg for arg in argv[1:] if not arg.startswith(b"-")), b"").rsplit(b"/", 1)[-1]
+        program = _python_script(argv[1:]).rsplit(b"/", 1)[-1]
     return program.decode(errors="replace") in _BUILD_PROGRAMS
 
 
+def _python_script(args: Sequence[bytes]) -> bytes:
+    """Return the first word of an interpreter's *args* that is no option or option value."""
+    words = iter(args)
+    for word in words:
+        if word.decode(errors="replace") in _PYTHON_VALUE_OPTIONS:
+            next(words, None)
+        elif not word.startswith(b"-"):
+            return word
+    return b""
+
+
 def _scan_script(proc: str) -> str:
-    return _SCAN.format(proc=proc, programs=" | ".join(_BUILD_PROGRAMS))
+    return _SCAN.format(
+        proc=proc,
+        programs=" | ".join(_BUILD_PROGRAMS),
+        value_options=" | ".join(_PYTHON_VALUE_OPTIONS),
+    )
 
 
 def build_probe_script(proc: str = "/proc") -> str:

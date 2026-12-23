@@ -172,6 +172,40 @@ def test_resolve_secondaries_tells_no_list_from_no_node(
     assert _resolve_secondaries() == expected
 
 
+@pytest.mark.parametrize(("timeouts", "expected"), [(1, ["10.42.0.2"]), (2, ["10.42.0.2"]), (3, None)])
+def test_resolve_secondaries_asks_again_after_a_timeout(
+    monkeypatch: pytest.MonkeyPatch, timeouts: int, expected: list[str] | None
+) -> None:
+    """The first call starts the client daemon, so one slow answer is not yet an unknown cluster."""
+    calls: list[list[str]] = []
+    _fake_status(monkeypatch, "")
+    fallback = subprocess.run
+
+    def _run(cmd, **kwargs):
+        if cmd[:2] != ["sccache", "--dist-status"]:
+            return fallback(cmd, **kwargs)
+        calls.append(cmd)
+        if len(calls) <= timeouts:
+            raise subprocess.TimeoutExpired(cmd, 15)
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout='{"SchedulerStatus":["ok",{"servers":[{"id":"10.42.0.2:1"}]}]}'
+        )
+
+    monkeypatch.setattr("bakar.sccache_cluster.subprocess.run", _run)
+
+    assert _resolve_secondaries() == expected
+    assert len(calls) == min(timeouts + 1, 3)
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_resolve_secondaries_blank_override_is_unset(monkeypatch: pytest.MonkeyPatch, blank: str) -> None:
+    """A blank value is usually an unset shell variable, so the scheduler is asked."""
+    _fake_status(monkeypatch, '{"SchedulerStatus":["ok",{"servers":[{"id":"10.42.0.2:10501"}]}]}')
+    monkeypatch.setenv("SECONDARY_NODES", blank)
+
+    assert _resolve_secondaries() == ["10.42.0.2"]
+
+
 # ---------------------------------------------------------------------------
 # _empty_dir_in_place (NFS-safe wipe)
 # ---------------------------------------------------------------------------
