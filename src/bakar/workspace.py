@@ -35,10 +35,11 @@ import subprocess
 import xml.dom.minidom
 import xml.parsers.expat
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from bakar.config import BuildConfig
 
 # -- helpers (used by detect()) ------------------------------------------------
@@ -159,17 +160,18 @@ class WorkspaceState:
     bsp_family: Literal["nxp", "ti"]
     repo_initialized: bool
     sources_populated: bool
-    build_dir_exists: bool
     bblayers_present: bool
-    kas_yaml_present: bool
-    forks_linux_imx: bool
-    cache_dirs_ok: bool
     # Manifest/branch consistency (NXP only; ``None`` on TI)
     repo_manifest_include: str | None
     repo_manifests_branch: str | None
     requested_manifest: str
     requested_branch: str
     sha_drift: tuple[tuple[str, str, str], ...] = field(default_factory=tuple)
+    # Nothing reads these four and detect() leaves them unset.
+    build_dir_exists: bool = False
+    kas_yaml_present: bool = False
+    forks_linux_imx: bool = False
+    cache_dirs_ok: bool = False
 
     @property
     def repo_broken(self) -> bool:
@@ -250,11 +252,7 @@ def _detect_nxp(cfg: BuildConfig) -> WorkspaceState:
         bsp_family="nxp",
         repo_initialized=repo_dir.is_dir(),
         sources_populated=sources_populated,
-        build_dir_exists=(nxp / "build").is_dir(),
         bblayers_present=cfg.bblayers_conf.is_file(),
-        kas_yaml_present=cfg.kas_yaml.is_file() and cfg.kas_yaml.stat().st_size > 200,
-        forks_linux_imx=(nxp / "forks" / "linux-imx").is_dir(),
-        cache_dirs_ok=_cache_dirs_ok(),
         repo_manifest_include=include,
         repo_manifests_branch=branch,
         requested_manifest=cfg.manifest,
@@ -282,27 +280,10 @@ def _detect_ti(cfg: BuildConfig) -> WorkspaceState:
         bsp_family="ti",
         repo_initialized=layertool_script.is_file(),
         sources_populated=sources_populated,
-        build_dir_exists=(ti / "build").is_dir(),
         bblayers_present=cfg.bblayers_conf.is_file(),
-        kas_yaml_present=cfg.kas_yaml.is_file() and cfg.kas_yaml.stat().st_size > 200,
-        forks_linux_imx=False,  # NXP-only; always False on TI
-        cache_dirs_ok=_cache_dirs_ok(),
         repo_manifest_include=None,
         repo_manifests_branch=None,
         requested_manifest=cfg.manifest,
         requested_branch=cfg.repo_branch,
         sha_drift=(),
     )
-
-
-def _cache_dirs_ok() -> bool:
-    """All three tiered cache paths exist and are writable."""
-    import os
-
-    sstate = os.environ.get("SSTATE_DIR", "")
-    dl = os.environ.get("DL_DIR", "")
-    paths = [Path(p) for p in (sstate, dl) if p]
-    for p in paths:
-        if not p.is_dir() or not os.access(p, os.W_OK):
-            return False
-    return True

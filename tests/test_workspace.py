@@ -7,14 +7,14 @@ race on a global stdlib patch.
 
 Covers: ``parse_manifest_pins`` (happy path, empty manifest, non-SHA
 revision filtering), ``read_repo_manifest_include`` (present and absent),
-``find_sha_drift`` (drift and no-drift), ``_cache_dirs_ok``,
-and ``_detect_nxp`` on a ``fake_workspace``.
+``find_sha_drift`` (drift and no-drift), and ``_detect_nxp``
+on a ``fake_workspace``.
 """
 
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from unittest.mock import patch
 
 import pytest
@@ -22,8 +22,9 @@ import pytest
 from bakar import workspace
 from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.workspace import (
-    _cache_dirs_ok,
+    WorkspaceState,
     _detect_nxp,
+    detect,
     find_sha_drift,
     parse_manifest_pins,
     read_repo_manifest_include,
@@ -190,28 +191,47 @@ def test_find_sha_drift_skips_uncloned_layers(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# _cache_dirs_ok
+# fields nothing reads
 # ---------------------------------------------------------------------------
 
 
-def test_cache_dirs_ok_returns_bool() -> None:
-    """The helper must return a ``bool`` regardless of the host environment."""
-    result = _cache_dirs_ok()
-    assert isinstance(result, bool)
+def test_workspace_state_unread_fields_default_to_false() -> None:
+    """The four values nothing reads are optional and default to False."""
+    state = WorkspaceState(
+        bsp_family="nxp",
+        repo_initialized=False,
+        sources_populated=False,
+        bblayers_present=False,
+        repo_manifest_include=None,
+        repo_manifests_branch=None,
+        requested_manifest="imx.xml",
+        requested_branch="scarthgap",
+    )
+
+    assert (state.build_dir_exists, state.kas_yaml_present, state.forks_linux_imx, state.cache_dirs_ok) == (
+        False,
+        False,
+        False,
+        False,
+    )
 
 
-def test_cache_dirs_ok_true_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With SSTATE_DIR and DL_DIR unset, the helper has no paths to check -> True."""
-    monkeypatch.delenv("SSTATE_DIR", raising=False)
-    monkeypatch.delenv("DL_DIR", raising=False)
-    assert _cache_dirs_ok() is True
+@pytest.mark.parametrize("family", ["nxp", "ti"])
+def test_detect_does_not_probe_unread_values(fake_workspace: Path, family: Literal["nxp", "ti"]) -> None:
+    """``detect()`` leaves the four unread values at False even when the paths exist."""
+    spec = BSPSpec(manifest="imx-6.1.55-2.2.0.xml") if family == "nxp" else BSPSpec()
+    cfg = resolve(ResolveRequest(workspace=fake_workspace, bsp_family=family, spec=spec))
+    (fake_workspace / family / "build").mkdir(parents=True, exist_ok=True)
+    (fake_workspace / family / "forks" / "linux-imx").mkdir(parents=True, exist_ok=True)
+    cfg.kas_yaml.parent.mkdir(parents=True, exist_ok=True)
+    cfg.kas_yaml.write_text("#" * 300)
 
+    state = detect(cfg)
 
-def test_cache_dirs_ok_false_when_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A SSTATE_DIR pointing at a missing path returns False."""
-    monkeypatch.setenv("SSTATE_DIR", str(tmp_path / "does-not-exist"))
-    monkeypatch.delenv("DL_DIR", raising=False)
-    assert _cache_dirs_ok() is False
+    assert state.build_dir_exists is False
+    assert state.kas_yaml_present is False
+    assert state.forks_linux_imx is False
+    assert state.cache_dirs_ok is False
 
 
 # ---------------------------------------------------------------------------
