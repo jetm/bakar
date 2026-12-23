@@ -1549,9 +1549,12 @@ def _nodes_env(
     monkeypatch.setattr("bakar.prserv.stop", lambda _key, **_k: calls.append(["prserv.stop"]))
     asked: list[str] = []
 
-    def _capture(host: str, script: str, *, batch_mode: bool = True) -> subprocess.CompletedProcess[str]:
+    def _capture(
+        host: str, script: str, *, batch_mode: bool = True, timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
         assert script == build_probe_script()
         assert batch_mode is False, "the reset itself may ask for a password, so the question may too"
+        assert timeout == 300, "a password prompt and a slow /proc scan need more than a short probe's bound"
         asked.append(host)
         answer = answers[host]
         if isinstance(answer, OSError):
@@ -1623,60 +1626,66 @@ def test_full_refuses_when_ssh_fails_after_the_node_said_it_builds(
     ],
     ids=["unreachable", "idle-but-failed", "unknown", "empty", "garbled", "no-ssh"],
 )
-def test_full_leaves_out_a_node_without_a_clear_answer(
+def test_full_refuses_a_node_without_a_clear_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: tuple[int, str, str] | OSError, reason: str
 ) -> None:
-    """The node is named before the question, everything else is reset, and the exit status is 1."""
-    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": answer, "node-b": (0, _IDLE, "")})
+    """The node is named, nothing is removed on any host, and ``--force`` is offered."""
+    build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": answer, "node-b": (0, _IDLE, "")})
 
     result = _invoke_full(build, answer="y\n")
 
     assert result.exit_code == 1, result.output
-    before = _flat(result.output.partition("Proceed with")[0])
-    assert "node-awillnotbereset" in before, result.output
-    assert _flat(reason) in before, result.output
-    assert _reset_nodes(calls) == ["node-b"], calls
-    assert not build.exists()
-    assert not (tmp_path / "sstate" / "sentinel").exists()
-    assert "finishedwith1leftover(s)" in _flat(result.output)
+    assert asked == ["node-a", "node-b"]
+    _assert_nothing_done(tmp_path, build, calls)
+    flat = _flat(result.output)
+    assert "couldnottellwhetherabuildrunsonnode-a" in flat, result.output
+    assert _flat(reason) in flat, result.output
+    assert "nothingwasremoved" in flat and "SECONDARY_NODES" in flat and "--force" in flat, result.output
+    assert "Proceedwiththecoldreset?" not in flat
 
 
-def test_full_says_so_when_every_node_was_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A cluster whose only node is off is not reported as having no secondary at all."""
-    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (255, "", "")})
+def test_full_forced_with_only_a_bad_node_name_is_not_a_missing_cluster(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cluster whose only node is left out is not reported as having no secondary at all."""
+    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"-oProxyCommand=x": (0, _IDLE, "")})
 
-    result = _invoke_full(build, "-y")
+    result = _invoke_full(build, "-y", "--force")
 
     assert result.exit_code == 1, result.output
     assert _reset_nodes(calls) == []
     assert "no secondary build servers detected" not in result.output
+    assert "--force" not in result.output
 
 
-@pytest.mark.parametrize("options", [("-y",), ("-y", "--force")], ids=["asked", "forced"])
-def test_full_bad_node_name_does_not_stop_the_others(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...]
-) -> None:
+def test_full_forced_bad_node_name_does_not_stop_the_others(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An option-shaped name is one failure; the valid node after it is still reset."""
     build, calls, asked = _nodes_env(
         tmp_path, monkeypatch, {"-oProxyCommand=x": (0, _IDLE, ""), "node-b": (0, _IDLE, "")}
     )
 
-    result = _invoke_full(build, *options)
+    result = _invoke_full(build, "-y", "--force")
 
     assert result.exit_code == 1, result.output
-    assert "-oProxyCommand=x" not in asked
+    assert asked == []
     assert _reset_nodes(calls) == ["node-b"], calls
     assert "finishedwith1leftover(s)" in _flat(result.output)
 
 
-def test_full_bad_node_name_is_named_before_the_question(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The user sees which node is left out before answering."""
-    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"-oProxyCommand=x": (0, _IDLE, "")})
+def test_full_bad_node_name_is_refused_before_the_question(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A node that cannot be asked stops the reset."""
+    build, calls, asked = _nodes_env(
+        tmp_path, monkeypatch, {"-oProxyCommand=x": (0, _IDLE, ""), "node-b": (0, _IDLE, "")}
+    )
 
-    result = _invoke_full(build, answer="n\n")
+    result = _invoke_full(build, answer="y\n")
 
-    assert result.exit_code == 0, result.output
-    assert "mustnotbeginwith" in _flat(result.output.partition("Proceed with")[0]), result.output
+    assert result.exit_code == 1, result.output
+    assert asked == ["node-b"]
+    flat = _flat(result.output)
+    assert "mustnotbeginwith" in flat, result.output
+    assert "-oProxyCommand=x" in flat and "SECONDARY_NODES" in flat and "--force" in flat, result.output
+    assert "Proceedwiththecoldreset?" not in flat
     _assert_nothing_done(tmp_path, build, calls)
 
 
@@ -1877,26 +1886,20 @@ def test_full_refuses_a_node_build_started_while_the_question_was_open(
     _assert_nothing_done(tmp_path, build, calls)
 
 
-def test_full_second_round_can_only_shrink_the_set_of_nodes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A node left out stays out; one that stops answering is left out; each counts once."""
-    answers: dict[str, tuple[int, str, str] | OSError] = {
-        "node-a": (255, "", ""),
-        "node-b": (0, _IDLE, ""),
-        "node-c": (0, _IDLE, ""),
-    }
+def test_full_second_round_refuses_a_node_that_stopped_answering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A node that answered before the question and not after it stops the whole reset."""
+    answers: dict[str, tuple[int, str, str] | OSError] = {"node-a": (0, _IDLE, ""), "node-b": (0, _IDLE, "")}
     build, calls, asked = _nodes_env(tmp_path, monkeypatch, answers)
-    _while_the_question_is_open(
-        monkeypatch, lambda: answers.update({"node-a": (0, _IDLE, ""), "node-b": (255, "", "")})
-    )
+    _while_the_question_is_open(monkeypatch, lambda: answers.update({"node-b": (255, "", "")}))
 
     result = _invoke_full(build)
 
     assert result.exit_code == 1, result.output
-    assert asked == ["node-a", "node-b", "node-c", "node-b", "node-c"]
-    assert _reset_nodes(calls) == ["node-c"], calls
-    assert "node-bwillnotbereset" in _flat(result.output), result.output
-    assert "finishedwith2leftover(s)" in _flat(result.output)
-    assert not build.exists()
+    assert asked == ["node-a", "node-b", "node-a", "node-b"]
+    assert "couldnottellwhetherabuildrunsonnode-b" in _flat(result.output), result.output
+    _assert_nothing_done(tmp_path, build, calls)
 
 
 @pytest.mark.parametrize(("option", "rounds"), [("--yes", 1), ("--force", 0)], ids=["yes", "forced"])
@@ -1935,10 +1938,27 @@ def _unlisted_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str |
     return sstate, build, calls
 
 
-@pytest.mark.parametrize(
-    "options", [("-y",), ("--force", "-y"), (), ("--force",)], ids=["yes", "forced-yes", "ask", "f"]
-)
-def test_full_status_timeout_says_no_node_is_reset_and_exits_one(
+@pytest.mark.parametrize("options", [("-y",), ()], ids=["yes", "ask"])
+def test_full_refuses_when_the_nodes_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...]
+) -> None:
+    """An unknown node list leaves the shared sstate to whoever may be building from it."""
+    sstate, build, calls = _unlisted_env(tmp_path, monkeypatch, subprocess.TimeoutExpired("sccache", 15))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), *options], input="y\n")
+
+    assert result.exit_code == 1, result.output
+    out = _flat(result.output)
+    assert "couldnotlistthesecondarybuildservers" in out, result.output
+    assert "nothingwasremoved" in out and "SECONDARY_NODES" in out and "--force" in out, result.output
+    assert "Proceedwiththecoldreset?" not in out
+    assert calls == []
+    assert (sstate / "old.zst").exists()
+    assert build.is_dir()
+
+
+@pytest.mark.parametrize("options", [("--force", "-y"), ("--force",)], ids=["yes", "ask"])
+def test_full_forced_with_an_unknown_node_list_resets_this_host_and_exits_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...]
 ) -> None:
     sstate, build, calls = _unlisted_env(tmp_path, monkeypatch, subprocess.TimeoutExpired("sccache", 15))
@@ -1949,11 +1969,9 @@ def test_full_status_timeout_says_no_node_is_reset_and_exits_one(
     out = _flat(result.output)
     assert out.count("couldnotlistthesecondarybuildservers") == 1, result.output
     assert "nonewillbereset" in out
+    assert "--force" not in out, "the option that was given must not be offered"
     assert "nosecondarybuildserversdetected" not in out
     assert "finishedwith1leftover(s)" in out
-    # Before the question; with --force at the step itself, after the question.
-    if "-y" not in options:
-        assert (out.index("couldnotlist") < out.index("Proceedwiththecoldreset?")) == ("--force" not in options)
     assert not any(c[:1] == ["ssh"] for c in calls), calls
     assert any(c[:2] == ["bash", "-c"] for c in calls), calls
     assert not (sstate / "old.zst").exists()

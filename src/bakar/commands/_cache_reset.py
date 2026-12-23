@@ -81,6 +81,9 @@ _DIST_VERIFY_INTERVAL = 2.0  # seconds between dist-status polls
 
 _PROC = Path("/proc")
 
+# Seconds for a node's answer: its ssh may wait for a typed password, and a loaded /proc scans slowly.
+_NODE_ANSWER_TIMEOUT = 300
+
 
 def _log(msg: str) -> None:
     """Print one cold-reset progress line, mirroring the script's ``log`` output."""
@@ -417,22 +420,23 @@ def _valid_nodes(nodes: list[str]) -> list[str]:
 
 
 def _ask_nodes(nodes: list[str]) -> list[str]:
-    """Ask each node for a running bitbake build; return the ones that answered there is none.
+    """Ask each node for a running bitbake build; return them when every one answered there is none.
 
-    Exits 1, after asking all of them, when a build runs on any node: the reset
-    of the shared sstate and of this host's server hurts that build too. A node
-    without a clear answer is named and left out.
+    Exits 1, after asking all of them, when a build runs on any node or when one
+    could not be asked or gave no clear answer: the reset of the shared sstate
+    hurts a build there too.
     """
     from bakar.steps import dispatch_ssh
 
-    idle: list[str] = []
+    valid = _valid_nodes(nodes)
+    unanswered = [n for n in nodes if n not in valid]
     building: list[tuple[str, str]] = []
     script = build_probe_script()
-    for node in nodes:
+    for node in valid:
         _log(f"asking {neutralize(node)} for a running bitbake build ...")
         try:
             # The reset's own ssh may ask for a password, so this one may too.
-            proc = dispatch_ssh._ssh_bash_capture(node, script, batch_mode=False)
+            proc = dispatch_ssh._ssh_bash_capture(node, script, batch_mode=False, timeout=_NODE_ANSWER_TIMEOUT)
         except OSError as exc:
             why = str(exc)
         else:
@@ -442,16 +446,15 @@ def _ask_nodes(nodes: list[str]) -> list[str]:
                 building.append((node, evidence))
                 continue
             if proc.returncode == 0 and state == "idle":
-                idle.append(node)
                 continue
             if proc.returncode == 0:
                 why = "it gave no clear answer"
             else:
                 detail = proc.stderr.strip().splitlines()
                 why = f"ssh exit {proc.returncode}" + (f": {detail[-1]}" if detail else "")
+        unanswered.append(node)
         console.print(
-            f"[yellow]{neutralize(node)} will not be reset:[/] "
-            f"could not tell whether a build runs there ({neutralize(why)})",
+            f"[yellow]could not tell whether a build runs on {neutralize(node)}[/] ({neutralize(why)})",
             highlight=False,
             soft_wrap=True,
         )
@@ -467,11 +470,36 @@ def _ask_nodes(nodes: list[str]) -> list[str]:
             highlight=False,
         )
         raise typer.Exit(code=1)
-    return idle
+    if unanswered:
+        names = ", ".join(neutralize(n) for n in unanswered)
+        console.print(
+            f"[red]Refusing --full: no answer from secondary node(s) {names}[/]; nothing was removed. "
+            "Make them reachable, or set SECONDARY_NODES to the nodes to reset (`none` for no node), "
+            "or pass --force to reset without asking.",
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1)
+    return valid
+
+
+def _listed_nodes() -> list[str]:
+    """The secondary nodes to ask; exits 1 when they cannot be listed."""
+    nodes = _resolve_secondaries()
+    if nodes is None:
+        console.print(
+            "[red]Refusing --full: could not list the secondary build servers[/] "
+            "(sccache --dist-status gave no server list); nothing was removed. Set SECONDARY_NODES to name them, "
+            "or to `none` when there are none, or pass --force to reset without asking them.",
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1)
+    return nodes
 
 
 def _check_for_builds(list_nodes: Callable[[], list[str]]) -> list[str]:
-    """Refuse when a build runs here or on a node; return the nodes that answered there is none.
+    """Refuse when a build runs here or a node does not answer that none runs; return the nodes.
 
     *list_nodes* is called only after this host passed, so a refusal here lists and asks nothing.
     """
@@ -497,12 +525,12 @@ def _run_full_reset(
     description without calling any thunk; a real run calls each thunk in order.
     Sharing one list between the two modes keeps the printed plan and the actual
     execution from drifting apart. A real run without ``force`` first looks for a
-    running build on this host and asks every secondary node; only the nodes that
-    answered that none runs are reset. When the confirmation was asked, both are
-    checked again after the answer, asking only those nodes. Resolving the nodes
-    requires a live ``sccache --dist-status`` call, so a ``--dry-run`` returns
-    before it. When that call gives no server list, no node is reset and the
-    reset counts one failure.
+    running build on this host and asks every secondary node, and removes nothing
+    unless the nodes could be listed and each one answered that none runs. When
+    the confirmation was asked, both are checked again after the answer. Resolving
+    the nodes requires a live ``sccache --dist-status`` call, so a ``--dry-run``
+    returns before it. With ``force``, when that call gives no server list, no
+    node is reset and the reset counts one failure.
     """
     # An empty value, usually an unset shell variable, parses as "." and would
     # make the current directory the one to delete, here and on every secondary.
@@ -598,16 +626,6 @@ def _run_full_reset(
 
     # Set by the checks before the question; None with --force, which asks no node.
     idle_nodes: list[str] | None = None
-    left_out = 0
-    unlisted = False
-
-    def _say_unlisted() -> None:
-        console.print(
-            "[red]could not list the secondary build servers[/] (sccache --dist-status gave no server list); "
-            "none will be reset. Set SECONDARY_NODES to name them, or to `none` when there are none.",
-            highlight=False,
-            soft_wrap=True,
-        )
 
     def _reset_secondaries() -> int:
         guarded = idle_nodes is not None
@@ -616,12 +634,17 @@ def _run_full_reset(
         else:
             nodes = _resolve_secondaries()
             if nodes is None:
-                _say_unlisted()
+                console.print(
+                    "[red]could not list the secondary build servers[/] (sccache --dist-status gave no server list); "
+                    "none will be reset. Set SECONDARY_NODES to name them, or to `none` when there are none.",
+                    highlight=False,
+                    soft_wrap=True,
+                )
                 return 1
             targets = _valid_nodes(nodes)
             failed = len(nodes) - len(targets)
         if not targets:
-            if failed or left_out:
+            if failed:
                 _log("no secondary build server left to reset; see above.")
             else:
                 _log("no secondary build servers detected; reset PC1 only.")
@@ -690,20 +713,8 @@ def _run_full_reset(
         _print_plan()
         return
 
-    listed: list[str] = []
-
-    def _list_nodes() -> list[str]:
-        nonlocal unlisted
-        nodes = _resolve_secondaries()
-        if nodes is None:
-            unlisted = True
-            _say_unlisted()
-            return []
-        listed.extend(nodes)
-        return _valid_nodes(listed)
-
     if not force:
-        idle_nodes = _check_for_builds(_list_nodes)
+        idle_nodes = _check_for_builds(_listed_nodes)
 
     if not yes:
         console.print()
@@ -718,11 +729,7 @@ def _run_full_reset(
             answered = idle_nodes
             idle_nodes = _check_for_builds(lambda: answered)
 
-    if idle_nodes is not None:
-        left_out = len(listed) - len(idle_nodes) + unlisted
-
-    # A node that was left out is a failure of the reset, like a step that failed.
-    leftovers = left_out
+    leftovers = 0
     for desc, thunk in actions:
         # One failing step must not skip the rest of the reset.
         try:

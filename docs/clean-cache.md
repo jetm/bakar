@@ -19,7 +19,7 @@ bakar clean-cache [OPTIONS]
 | `--ccache` / `--no-ccache` | on | Evict (or skip) the ccache |
 | `--full` | - | Total cold-reset of the cluster and caches (ignores the age-based options) |
 | `--build-dir` | - | Override the per-node build dir wiped by `--full` |
-| `--force` | - | With `--full`, reset even when a bitbake build is running |
+| `--force` | - | With `--full`, reset without checking for a running bitbake build |
 | `--yes`, `-y` | - | Skip the confirmation prompt (for scripting) |
 | `--dry-run`, `-n` | - | Scan and report without prompting or deleting |
 
@@ -113,21 +113,29 @@ Stop the build with `bakar stop` on the host it runs on, or pass `--force`, whic
 skips the checks for a running build: no node is asked and all of them are reset.
 
 When you answer yes to the confirmation, both checks run again before the first
-step, with the same outcomes, and only the nodes that answered idle the first
-time are asked (with `--yes` there is no question and no second check).
+step, with the same outcomes (with `--yes` there is no question and no second
+check).
 
-A secondary node that gives no clear answer (ssh fails, the node cannot read its
-own processes, or its name is not a valid ssh destination) is named before the
-confirmation and is not reset. The other nodes and this host are, and the command
-exits 1 at the end.
+Without `--force`, `--full` also refuses with exit 1, before anything is removed
+or stopped on any host, when it cannot ask every node:
+
+- the secondary nodes cannot be listed,
+- a node gives no clear answer (ssh fails, the node cannot read its own
+  processes, or nothing comes back within 300 s),
+- a node name is not a valid ssh destination.
+
+The message names the node and `SECONDARY_NODES`. Make the node reachable, set
+`SECONDARY_NODES` to the nodes to reset, or pass `--force`. With `--force`, a
+name that is not a valid ssh destination is left out, as is every node when they
+cannot be listed; this host and the other nodes are reset and the command exits
+1.
 
 The secondary nodes come from `SECONDARY_NODES` (space-separated) when it is set,
-else from `sccache --dist-status`. When sccache is installed and that status gives
-no server list (it times out, is unreadable or says `NotConnected`), the command
-says that no secondary node will be reset, runs every other step and exits 1.
-An upstream `sccache-dist` scheduler reports counts and no server list, so on
-such a cluster set `SECONDARY_NODES`: to the nodes, or to `none` when this host
-is the only server.
+else from `sccache --dist-status`. A blank value counts as unset. The list is
+unknown when sccache is installed and that status gives no server list (it times
+out, is unreadable or says `NotConnected`). An upstream `sccache-dist` scheduler
+reports counts and no server list, so on such a cluster set `SECONDARY_NODES`: to
+the nodes, or to `none` when this host is the only server.
 A `/proc` mounted with `hidepid` hides other users' builds, so a scan that cannot
 read process 1 counts as no answer.
 
