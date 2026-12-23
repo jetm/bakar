@@ -204,7 +204,6 @@ def generate_dry_run_script(
     The script starts with a ``#!/usr/bin/env bash`` shebang, ``set -euo
     pipefail``, and provenance comments (the generating command and the
     resolved ``cfg.bsp_family``). It exports the same env vars
-    resolved ``cfg.bsp_family``). It exports the same env vars
     :func:`_build_env` produces, runs the family-correct sync step
     (``repo`` for nxp, oe-layertool for ti, ``kas checkout`` for
     bbsetup/generic) unless ``args.sync`` is False, then the family-agnostic
