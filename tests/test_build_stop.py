@@ -936,6 +936,74 @@ def test_check_unclean_stop_no_pidfile_silent(tmp_path: Path) -> None:
     assert console.export_text().strip() == ""
 
 
+def _unclean_stop_output(bsp_root: Path) -> str:
+    """What one ``check_unclean_stop`` call prints."""
+    console = Console(record=True, width=300)
+    build_stop.check_unclean_stop(bsp_root, console)
+    return console.export_text()
+
+
+def _interrupted_run(bsp_root: Path, run_id: str = "20260618-120000") -> Path:
+    """A run dir holding the pidfile of a build that left no live group behind."""
+    run_dir = _make_run_dir(bsp_root, run_id)
+    build_stop.write_pid(run_dir, 9999999)
+    return run_dir
+
+
+def test_check_unclean_stop_warns_once_and_keeps_the_pidfile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second build start is quiet about a run already reported."""
+    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    run_dir = _interrupted_run(tmp_path)
+
+    first = _unclean_stop_output(tmp_path)
+    second = _unclean_stop_output(tmp_path)
+
+    assert first.count("previous build interrupted uncleanly") == 1
+    assert second.strip() == ""
+    assert (run_dir / "build.pid").read_text() == "9999999\n"
+    assert (run_dir / "unclean-stop-reported").read_bytes() == b""
+
+
+def test_check_unclean_stop_reports_a_run_interrupted_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reported run does not hide one interrupted since."""
+    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    _interrupted_run(tmp_path, "20260618-120000")
+    _unclean_stop_output(tmp_path)
+    _interrupted_run(tmp_path, "20260618-130000")
+
+    output = _unclean_stop_output(tmp_path)
+
+    assert "20260618-130000" in output
+    assert "20260618-120000" not in output
+
+
+def test_check_unclean_stop_failing_marker_write_still_warns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A read-only run dir neither hides a warning nor ends the scan."""
+    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    _interrupted_run(tmp_path, "20260618-120000")
+    _interrupted_run(tmp_path, "20260618-130000")
+
+    def refuse(self: Path, *_args: object, **_kwargs: object) -> None:
+        raise PermissionError(self)
+
+    monkeypatch.setattr(Path, "touch", refuse)
+
+    output = _unclean_stop_output(tmp_path)
+
+    assert "20260618-120000" in output
+    assert "20260618-130000" in output
+
+
+def test_check_unclean_stop_reports_a_live_build_at_every_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The marker never hides a build that is still running."""
+    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    run_dir = _interrupted_run(tmp_path)
+    (run_dir / "unclean-stop-reported").touch()
+
+    assert "build already running" in _unclean_stop_output(tmp_path)
+    assert "build already running" in _unclean_stop_output(tmp_path)
+
+
 # --- _graceful_wait (unbounded task-aware wait) ----------------------------
 
 

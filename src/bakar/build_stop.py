@@ -13,6 +13,7 @@ the launch record's ``leader`` picks.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -52,6 +53,8 @@ _PID_FILENAME = "build.pid"
 _META_FILENAME = "build.meta.json"
 _STOP_TERM_SECONDS = 5
 _EVENTS_FILENAME = "events.jsonl"
+# Empty file in a run dir: its unclean stop was already reported at a build start.
+_UNCLEAN_REPORTED_FILENAME = "unclean-stop-reported"
 
 # Liveness tri-state read by ``_graceful_wait`` and the host liveness probe.
 _ALIVE = "alive"
@@ -1158,8 +1161,10 @@ def check_unclean_stop(bsp_root: Path, console: Console) -> None:
     Scans every run dir under ``bsp_root/build/runs`` for a ``build.pid``. If a
     live build is found (PGID alive and cmdline verified), prints a warning that
     a build is already running and returns. Otherwise, for each stale pidfile
-    (dead PGID), prints a warning naming the interrupted step (from
-    ``events.jsonl``) and pointing at ``kas.log`` for the in-flight recipe.
+    (dead PGID) not reported before, prints a warning naming the interrupted step
+    (from ``events.jsonl``) and pointing at ``kas.log`` for the in-flight recipe,
+    then marks the run dir so later builds skip it. The pidfile stays:
+    ``bakar stop`` and the lock checks still read it.
 
     Never raises: the entire body is wrapped in ``try/except`` so a detection
     bug cannot block a build. Returns ``None`` in all cases.
@@ -1188,7 +1193,7 @@ def check_unclean_stop(bsp_root: Path, console: Console) -> None:
                 )
                 return
 
-            if live:
+            if live or (run_dir / _UNCLEAN_REPORTED_FILENAME).exists():
                 continue
 
             step = _interrupted_step(run_dir)
@@ -1206,5 +1211,8 @@ def check_unclean_stop(bsp_root: Path, console: Console) -> None:
                     border_style="yellow",
                 )
             )
+            # A run dir that cannot be written warns again next time.
+            with contextlib.suppress(OSError):
+                (run_dir / _UNCLEAN_REPORTED_FILENAME).touch()
     except Exception:  # noqa: BLE001 - safety guard; detection bug must never block a build
         return
