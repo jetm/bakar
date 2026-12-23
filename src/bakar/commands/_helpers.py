@@ -329,11 +329,9 @@ def _run_doctor_gate(cfg: BuildConfig, log, bsp: BspModel | None, *, dry_run: bo
 # Checks the early pass of ``--clean`` leaves to the full gate that runs after the removal.
 _AFTER_CLEAN_CHECKS: frozenset[str] = frozenset(
     {
-        "disk-free",  # cleaning is what frees the space
         "bitbake-locks",  # deletes stale locks; the live-build gate judges the lock before a clean
         "override-syntax",  # reads the layer list inside the build directory
         "dl-mirror-links",  # creates links
-        "uninative-dldir-links",  # deletes broken cache entries and reports that only once
     }
 )
 
@@ -350,6 +348,8 @@ def _refuse_clean_if_blocked(cfg: BuildConfig, bsp: BspModel | None, *, tmpdir_o
 
     The checks get the tree to remove, so a link that goes with it neither
     causes a refusal nor hides one the full gate would raise after the removal.
+    Given that tree, the disk check skips only the device the removal frees and
+    the uninative check deletes no cache entry.
     """
     from bakar.commands import console
 

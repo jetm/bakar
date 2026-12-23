@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -32,7 +34,7 @@ pytestmark = pytest.mark.unit
 
 _NOTHING_REMOVED = "refusing --clean: a pre-flight check blocks; nothing was removed"
 _WARNED_REMOVAL = "removing the build directory anyway"
-_AFTER_CLEAN = ["disk-free", "bitbake-locks", "override-syntax", "dl-mirror-links", "uninative-dldir-links"]
+_AFTER_CLEAN = ["bitbake-locks", "override-syntax", "dl-mirror-links"]
 
 
 def _cfg(workspace: Path) -> BuildConfig:
@@ -695,3 +697,165 @@ def test_full_gate_still_follows_a_build_link_onto_nfs(tmp_path: Path, mount_tab
     mount_table(nfs)
 
     assert _blocking_names(cfg, frozenset()) == {"workspace-filesystem"}
+
+
+_GIB = 1024**3
+
+
+@pytest.fixture
+def full_mounts(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Run only the disk check, with no free space on the mounts of the given paths."""
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (diagnostics.check_disk_free,))
+    monkeypatch.delenv("SSTATE_DIR", raising=False)
+    monkeypatch.delenv("DL_DIR", raising=False)
+
+    def plant(*full: Path) -> None:
+        def usage(path: Path) -> SimpleNamespace:
+            return SimpleNamespace(free=0 if path in full else 1000 * _GIB)
+
+        monkeypatch.setattr(diagnostics.shutil, "disk_usage", usage)
+
+    return plant
+
+
+def _sstate_on_its_own_device(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    sstate = workspace / "sstate"
+    sstate.mkdir()
+    monkeypatch.setenv("SSTATE_DIR", str(sstate))
+    real_stat = os.stat
+
+    def stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        st = real_stat(path, *args, **kwargs)
+        if path != sstate:
+            return st
+        return os.stat_result((*tuple(st)[:2], st.st_dev + 1, *tuple(st)[3:]))
+
+    monkeypatch.setattr(os, "stat", stat)
+    return sstate
+
+
+def test_full_sstate_mount_refuses_the_clean(
+    runner: CliRunner,
+    sentinel: Path,
+    reached: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    full_mounts: Callable[..., None],
+) -> None:
+    """Removing the build directory frees nothing on another mount."""
+    workspace = sentinel.parents[1]
+    sstate = _sstate_on_its_own_device(workspace, monkeypatch)
+    full_mounts(sstate)
+
+    result = runner.invoke(app, ["build", str(workspace / "my.yml"), "--clean"])
+
+    assert result.exit_code == 2, result.output
+    assert "disk-free" in result.output
+    assert _NOTHING_REMOVED in " ".join(result.output.split())
+    assert sentinel.read_text() == "keep"
+    assert reached == []
+
+
+def test_full_device_of_the_removed_tree_does_not_refuse_the_clean(
+    runner: CliRunner, kas_yaml: Path, sentinel: Path, reached: list[Any], full_mounts: Callable[..., None]
+) -> None:
+    full_mounts(kas_yaml.parent)
+
+    result = runner.invoke(app, ["build", str(kas_yaml), "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert not sentinel.exists()
+    assert len(reached) == 1
+
+
+@pytest.mark.parametrize("build", ["link", "dangling", "absent"])
+def test_full_device_refuses_when_the_removal_frees_nothing(
+    tmp_path: Path, full_mounts: Callable[..., None], build: str
+) -> None:
+    """Removing a link keeps its target, and an absent directory holds no space."""
+    outside = tmp_path / "outside"
+    if build != "absent":
+        (tmp_path / "build").symlink_to(outside)
+    if build == "link":
+        outside.mkdir()
+    full_mounts(tmp_path)
+
+    with pytest.raises(typer.Exit) as exc:
+        _helpers._refuse_clean_if_blocked(_cfg(tmp_path), None)
+
+    assert exc.value.exit_code == 2
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["real", "link"])
+def test_tmpdir_removal_skips_the_device_only_for_a_real_tmpdir(
+    tmp_path: Path, full_mounts: Callable[..., None], linked: bool
+) -> None:
+    cfg = _cfg(tmp_path)
+    (tmp_path / "build").mkdir()
+    if linked:
+        cfg.resolved_tmpdir.symlink_to(tmp_path)
+    else:
+        cfg.resolved_tmpdir.mkdir()
+    full_mounts(tmp_path)
+
+    if not linked:
+        _helpers._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
+        return
+    with pytest.raises(typer.Exit):
+        _helpers._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
+
+
+@pytest.fixture
+def broken_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An uninative cache entry whose payload link is dangling; only its check runs."""
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (diagnostics.check_uninative_dldir_links,))
+    monkeypatch.setattr(diagnostics, "_uninative_gate", lambda _cfg: None)
+    monkeypatch.setenv("DL_DIR", str(tmp_path / "downloads"))
+    entry = tmp_path / "downloads" / "uninative" / "abcd"
+    entry.mkdir(parents=True)
+    (entry / "payload.tar.xz").symlink_to(tmp_path / "gone")
+    (entry / "payload.tar.xz.done").touch()
+    return entry
+
+
+def test_early_pass_reports_a_broken_cache_entry_and_keeps_it(tmp_path: Path, broken_entry: Path) -> None:
+    cfg = _cfg(tmp_path)
+
+    (early,) = diagnostics.run_all(
+        cfg, None, exclude=_helpers._AFTER_CLEAN_CHECKS, removed_tree=cfg.bsp_root / cfg.build_dir_name
+    )
+    _helpers._refuse_clean_if_blocked(cfg, None)
+
+    assert (early.status, early.severity) == (Status.FAIL, Severity.WARN)
+    assert str(broken_entry) in early.message
+    assert "removed" not in early.message
+    assert (broken_entry / "payload.tar.xz").is_symlink()
+    assert (broken_entry / "payload.tar.xz.done").exists()
+    # The full gate after the clean repairs it.
+    diagnostics.run_all(cfg, None)
+    assert not broken_entry.exists()
+
+
+def test_broken_shared_cache_entry_refuses_the_clean(tmp_path: Path, broken_entry: Path) -> None:
+    """A cluster node never repairs a peer's entry, so the full gate would block too."""
+    with pytest.raises(typer.Exit) as exc:
+        _helpers._refuse_clean_if_blocked(replace(_cfg(tmp_path), cluster=True), None)
+
+    assert exc.value.exit_code == 2
+    assert broken_entry.is_dir()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.parametrize("locked", ["cache", "entry", "unlistable"])
+def test_broken_cache_entry_the_gate_cannot_remove_refuses_the_clean(
+    tmp_path: Path, broken_entry: Path, locked: str
+) -> None:
+    path = broken_entry if locked == "entry" else broken_entry.parent
+    path.chmod(0o000 if locked == "unlistable" else 0o500)
+    try:
+        with pytest.raises(typer.Exit) as exc:
+            _helpers._refuse_clean_if_blocked(_cfg(tmp_path), None)
+    finally:
+        path.chmod(0o700)
+
+    assert exc.value.exit_code == 2
+    assert broken_entry.is_dir()

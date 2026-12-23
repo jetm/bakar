@@ -504,7 +504,18 @@ def check_userns(cfg: BuildConfig) -> CheckResult:
     return _ok("userns", Severity.WARN, "unprivileged user namespaces are not restricted")
 
 
-def check_disk_free(cfg: BuildConfig) -> CheckResult:
+def _device_freed_by_removing(tree: Path | None) -> int | None:
+    """Device whose space the removal of ``tree`` frees: none for a link, which keeps its target."""
+    if tree is None:
+        return None
+    try:
+        st = tree.lstat()
+    except OSError:
+        return None
+    return st.st_dev if stat.S_ISDIR(st.st_mode) else None
+
+
+def check_disk_free(cfg: BuildConfig, *, removed_tree: Path | None = None) -> CheckResult:
     """Each checked mount needs at least ``cfg.disk_free_threshold_gb`` free.
 
     sstate and downloads paths are sourced from ``cfg.sstate_dir`` /
@@ -514,6 +525,9 @@ def check_disk_free(cfg: BuildConfig) -> CheckResult:
     not exist are skipped, and candidates that resolve to a filesystem
     device already checked (by ``os.stat().st_dev``) are deduplicated so a
     workspace and sstate dir on the same partition are measured once.
+
+    ``removed_tree`` is a directory the caller is about to remove: the device
+    that holds it is not judged, because the removal frees space there.
     """
     sstate = cfg.sstate_dir if cfg.sstate_dir is not None else os.environ.get("SSTATE_DIR")
     dl = cfg.dl_dir if cfg.dl_dir is not None else os.environ.get("DL_DIR")
@@ -523,7 +537,8 @@ def check_disk_free(cfg: BuildConfig) -> CheckResult:
         *([("downloads", Path(dl))] if dl else []),
     ]
     low: list[str] = []
-    seen_devs: set[int] = set()
+    freed_dev = _device_freed_by_removing(removed_tree)
+    seen_devs: set[int] = set() if freed_dev is None else {freed_dev}
     for label, path in candidates:
         if not path.exists():
             continue
@@ -1649,7 +1664,7 @@ def _uninative_dldir(cfg: BuildConfig) -> Path | None:
     return root / "uninative"
 
 
-def check_uninative_dldir_links(cfg: BuildConfig) -> CheckResult:
+def check_uninative_dldir_links(cfg: BuildConfig, *, read_only: bool = False) -> CheckResult:
     """Delete uninative cache entries whose mirrored payload link has gone dangling.
 
     The cache is one directory per checksum holding the payload plus a sibling
@@ -1671,6 +1686,9 @@ def check_uninative_dldir_links(cfg: BuildConfig) -> CheckResult:
     checksum - a payload that still resolves - survives untouched. The verdict
     is a FAIL rather than a PASS even though the tree is now healthy, because
     the operator should know a cached artifact was deleted under them.
+
+    ``read_only`` deletes nothing: an entry a later run would delete is a WARN,
+    and one that run could not delete stays a BLOCK.
     """
     name = "uninative-dldir-links"
     skip_reason = _uninative_gate(cfg)
@@ -1684,6 +1702,7 @@ def check_uninative_dldir_links(cfg: BuildConfig) -> CheckResult:
         return _ok(name, Severity.BLOCK, f"{dldir} does not exist yet; the next build populates it")
 
     removed: list[str] = []
+    repairable: list[str] = []
     failures: list[str] = []
     shared: list[str] = []
     try:
@@ -1723,6 +1742,13 @@ def check_uninative_dldir_links(cfg: BuildConfig) -> CheckResult:
             # its own entry on its next run.
             shared.append(f"{entry} (payload link {', '.join(d.name for d in dangling)} does not resolve here)")
             continue
+        if read_only:
+            locked = [d for d in (dldir, entry) if not os.access(d, os.W_OK | os.X_OK)]
+            if locked:
+                failures.append(f"{entry}: no write permission on {', '.join(str(d) for d in locked)}")
+            else:
+                repairable.append(f"{entry} (payload link {', '.join(d.name for d in dangling)} resolves to nothing)")
+            continue
         try:
             shutil.rmtree(entry)
         except OSError as exc:
@@ -1751,6 +1777,14 @@ def check_uninative_dldir_links(cfg: BuildConfig) -> CheckResult:
                 "Run bakar doctor on the node that owns the entry so it repairs its own cache, or remove "
                 "the listed entries by hand once no peer is using them."
             ),
+        )
+    if repairable:
+        return _fail(
+            name,
+            Severity.WARN,
+            f"{len(repairable)} uninative cache entr{'y' if len(repairable) == 1 else 'ies'} hold a dangling "
+            f"payload link: {'; '.join(repairable)}; left in place by this read-only pass",
+            fix_hint="No action needed; the next full pre-flight deletes the entry and the build refetches it.",
         )
     if removed:
         # WARN rather than BLOCK: the tree is healthy again by the time this
@@ -4062,7 +4096,9 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     pre-phase join; post-build checks still run with no deadline.
 
     ``removed_tree`` names the directory a ``--clean`` removes after this run,
-    so ``workspace-filesystem`` judges the layout that removal leaves.
+    so ``workspace-filesystem`` judges the layout that removal leaves,
+    ``disk-free`` skips the device it frees and ``uninative-dldir-links``
+    deletes nothing.
 
     When ``bsp`` is provided, the assembled list is
     ``SHARED_CHECKS + bsp.doctor_extras``. ``bsp=None`` runs only
@@ -4240,6 +4276,10 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
             try:
                 if check is check_workspace_filesystem:
                     slot["result"] = check_workspace_filesystem(cfg, removed_tree=removed_tree)
+                elif check is check_disk_free:
+                    slot["result"] = check_disk_free(cfg, removed_tree=removed_tree)
+                elif check is check_uninative_dldir_links:
+                    slot["result"] = check_uninative_dldir_links(cfg, read_only=removed_tree is not None)
                 else:
                     slot["result"] = check(cfg)
             except Exception as exc:  # noqa: BLE001 - one check's bug must not abort the doctor run
