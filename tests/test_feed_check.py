@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+from html import escape
 from typing import TYPE_CHECKING
-from xml.sax.saxutils import escape
 
 import pytest
 
