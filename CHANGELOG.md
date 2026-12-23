@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** `bakar clean-cache --full` now exits 2 before doing anything, in a dry run too, when a directory it would empty or remove is the filesystem root, the home directory or an ancestor of it, a workspace root or an ancestor of the current workspace, when a directory flag is empty or `.`, or when `BUILD_DIR` names a non-empty directory that is not recognisably a build directory, such as a poky checkout or a BSP root (name such a directory with `--build-dir` to remove it anyway). A symlinked ccache directory is still checked at its own step. The confirmation prompt lists every step of the reset, and a relative build directory is made absolute, so a secondary node acts on the same path
 - **BREAKING** The age prune of `bakar clean-cache` now refuses an unsafe `SSTATE_DIR` (the filesystem root, the home directory or an ancestor of it, a workspace root or an ancestor of the current workspace) with exit 2, in a dry run too. It counts only files that are really gone from disk, names where leftovers remain, prints why a ccache eviction failed, and exits 1 when something could not be deleted or evicted. An sstate failure no longer stops the ccache eviction
 - **BREAKING** `bakar report` now takes the run's recorded exit code as its status, so it agrees with `bakar status`: a successful run without a build step reads success, and a run that failed after its build step reads failure. A run with no recorded exit code still reads success only when it has a successful build step
+- **BREAKING** `bakar clean-cache --sstate-dir ""`, usually an unset shell variable, now exits 2 without removing anything, where the age prune treated it as the current directory
+- **BREAKING** `bakar graph` now exits 1 on a `task-depends.dot` that is empty or cannot be parsed in `text` and `json` output, instead of reporting no dependencies and no cycles; an unparsable buildhistory graph drops its section with a warning
 - A hash server that bakar starts on a cluster address gives anonymous clients read and report rights only, so they can no longer delete the database; an exported `HASHSERVER_ANON_PERMS` wins (`--detach` forwards it, and `--on` forwards the remote session's own value), and a BitBake older than 2.8 ignores the restriction. A running daemon keeps its old rights: run `bakar hashserv stop` once on each host that shares its server
 - A recorded hash server daemon is reused only when it answers on the address the build asks for (a wildcard bind covers every address); one bound elsewhere is left running and named in `hashserv.stderr`. A build that runs without its persistent hash server or PR service now says so and names the log
 - The hash server and launch record files are written through a temp file and a rename, so an interrupted write cannot leave them truncated
@@ -29,10 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar build --detach` now forwards the `BB_*`, `SSTATE_*`, `DL_*`, `NPROC` and `SDKMACHINE` variables a foreground build reads, along with `BAKAR_*` and `KAS_*`
 - The traceback of an unexpected exception is now written to the run's console log
 - An unconfirmed detached `--on` dispatch now says why, and a failed cluster probe is reported when a build falls back to local parallelism
-- `bakar graph` now exits 1 on a `task-depends.dot` it cannot parse in `text` and `json` output, instead of reporting no dependencies and no cycles; an unparsable buildhistory graph drops its section with a warning
 - A build that was interrupted is now reported at the next build start only, not at every one
 - `bakar feed refresh` now excludes a refresh running on another host over NFS, puts back a delta that an interrupted swap set aside, and refuses to render into a leftover tree it cannot remove
 - `bakar init` writes its setup prompts and messages to stderr, keeping stdout for payloads
+- The age prune of `bakar clean-cache` no longer deletes the hash equivalence and PR databases, or the pid and port files, under `SSTATE_DIR/.bakar/`. The native signature ledger and provenance records there still expire with the sstate they explain
+- A second Ctrl-C while a build shuts down no longer removes the launch record while the build still runs, so `bakar stop` can find it
+- The linker timing wrapper no longer prints a shell error when its log cannot be written
+- An `--on` host that prints bytes that are not UTF-8 no longer ends the command with `UnicodeDecodeError`; they show as replacement characters
+- The interrupted-build warning now covers every `build` and `build-*` directory, and Qualcomm builds print it at start
 
 ### Changed
 

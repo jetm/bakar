@@ -202,6 +202,10 @@ only while the build is running. A record with any other launch mode, left by an
 older bakar, cannot be targeted: `bakar stop` says so and you stop that build by
 hand.
 
+If you press Ctrl-C a second time while an NXP, TI or kas YAML build is shutting
+down, the record stays as long as the build process runs, so `bakar stop` can
+still find it.
+
 Before it signals a live build, `bakar stop` records a stop request in the run
 directory. The record is best effort and never prevents or delays the stop: if
 it cannot be written, the stop goes ahead anyway. Nothing is recorded when no
@@ -294,8 +298,9 @@ detects this at startup and prints a warning naming the interrupted step and
 pointing you at `kas.log` in that run directory for the recipe that was building.
 Each interrupted run is reported once: bakar marks its run directory with an
 `unclean-stop-reported` file and later builds skip it. If the directory cannot be
-written, the warning repeats. The check reads only `<bsp_root>/build/runs/`, so
-it does not look at Qualcomm run directories. The warning is advisory - it never
+written, the warning repeats. The check reads `runs/` in `build` and in every
+`build-*` directory under the BSP root, which covers Qualcomm's
+`build-<distro>`. The warning is advisory - it never
 blocks or auto-repairs the build. If the named recipe fails to rebuild with
 non-self-healing errors, run `bitbake -c cleansstate <recipe>` (via `bakar shell`
 or `bakar rebuild <recipe>`).

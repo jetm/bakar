@@ -41,7 +41,19 @@ Proceed to delete 1,247 sstate files (14.3 GiB) and evict ccache entries older t
 Restrict to one cache with `--no-ccache` (sstate only) or `--no-sstate`
 (ccache only).
 
+### Protected daemon state
+
+The age prune never removes the hash equivalence and PR databases, or the pid
+and port files, that bakar keeps in `.bakar/` at the top of the sstate
+directory. The `native-sigdata/` and `native-provenance/` records below it still
+expire by age, like the sstate objects they explain. `--full` empties the whole
+sstate directory, `.bakar/` included.
+
 ### Refused SSTATE_DIR
+
+An empty `--sstate-dir` value, usually an unset shell variable, is refused with
+exit 2 before anything is scanned or removed, `--dry-run` included. Pass `.` to
+prune the current directory.
 
 The prune refuses a resolved sstate directory, from any source, that is one of
 these:

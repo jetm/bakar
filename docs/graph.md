@@ -35,7 +35,7 @@ report.
 For an unknown recipe or a failing `bitbake -g`, the command exits non-zero and
 surfaces the bitbake error rather than printing empty graph data as success.
 
-A `task-depends.dot` that cannot be parsed makes `--format text` and
+A `task-depends.dot` that is empty or cannot be parsed makes `--format text` and
 `--format json` name the file and exit 1. `--format dot` does not parse the graph
 and prints the file as it is.
 
@@ -132,7 +132,7 @@ top_runtime_packages  array    [name, fan-in] pairs; present only when a
 | Code | Meaning |
 |------|---------|
 | 0 | Report printed successfully |
-| 1 | `task-depends.dot` could not be parsed (`text` and `json`), or `TOPDIR` could not be resolved |
+| 1 | `task-depends.dot` was empty or could not be parsed (`text` and `json`), or `TOPDIR` could not be resolved |
 | 2 | No workspace found from the current directory and no `--workspace` given |
 | other | bitbake exited non-zero (unknown recipe, `bitbake -g` failure, or container failure) |
 
