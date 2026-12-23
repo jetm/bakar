@@ -1067,6 +1067,7 @@ def test_plan_side_checkout_line_replaces_control_characters(
 # The plan is compared with whitespace collapsed because rich wraps it at the terminal width.
 GOLDEN_PLAN = (
     "dispatch plan -> pc2 workspace: /srv/ws/scarthgap (release routing) "
+    "bakar: the host's own bakar, because the test suite offers no copy "
     "+ worktree /srv/ws/scarthgap/.bakar/worktrees/feature-x/meta-avocado (created, or moved to the delivered commit), "
     "with its git admin directory an entry under /srv/ws/scarthgap/meta-avocado/.git/worktrees "
     "holding the delivery marker bakar-delivered.json "

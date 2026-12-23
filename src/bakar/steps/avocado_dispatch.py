@@ -9,7 +9,9 @@ that worktree with ``BAKAR_REPO_POLICY=reuse``, so the shared side checkouts in
 the workspace are classified and reused rather than moved.
 
 Every check that can refuse runs before the first remote write, and nothing
-here deletes anything on the remote.
+here deletes anything on the remote. That first write is the copy of the running
+bakar the host lacks; when it cannot be installed, the host's own bakar is checked
+before anything else is written.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from bakar.steps import (
     dispatch_follow,
     dispatch_script,
     dispatch_ssh,
+    host_copy,
     kas_pins,
     layer_delivery,
     layer_delivery_remote,
@@ -46,11 +49,13 @@ from bakar.steps import (
     repo_reuse,
 )
 from bakar.steps import remote_dispatch as rd
+from bakar.steps.host_copy_script import COPY_USE_LOCK_WAIT_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from bakar.bsp_detect import LayerRepo
+    from bakar.steps.host_copy_script import HostBakar
     from bakar.worktree import LinkedWorktree
 
 console = dispatch_ssh.console
@@ -205,7 +210,7 @@ def remote_env(build_dir_template: str | None, worktree_value: str, *, kas_arg: 
 
 
 def _check_remote_capability(host: str, capability_key: str) -> bool:
-    """Refuse a host whose bakar predates release-workspace dispatch, whatever ``--yes`` says.
+    """Refuse a host whose own bakar predates release-workspace dispatch, whatever ``--yes`` says.
 
     The version check is overridable, and an older remote bakar runs plain kas:
     it ignores ``BAKAR_REPO_POLICY=reuse`` and moves the workspace's shared
@@ -231,16 +236,60 @@ def _check_remote_capability(host: str, capability_key: str) -> bool:
             f"(exit {result.returncode}): {shown}; it does not know {escape(capability_key)}. "
             "An older bakar would build a "
             "layer entry with the kas policy and move the workspace's shared clones off their pins; update bakar on "
-            "the host (git pull + uv tool install --force). --yes does not override this."
+            "the host, or install uv on the host, so that a copy of this bakar can run there. "
+            "--yes does not override this."
         )
         return False
     console.print(
         f"[red]could not confirm that the bakar on {escape(host)} supports release-workspace dispatch[/] "
         f"(exit {result.returncode}): {shown}; if that bakar predates this "
-        f"feature, update it (git pull + uv tool install --force). Without it {REPO_POLICY_ENV} would be ignored "
+        "feature, update it, or install uv on the host, so that a copy of this bakar can run there. "
+        f"Without the feature {REPO_POLICY_ENV} would be ignored "
         "and the workspace's shared clones moved off their pins; --yes does not override this."
     )
     return False
+
+
+def _check_copy_loads(host: str, host_bakar: HostBakar, *, query: bool = False) -> int:
+    """Refuse, before the first write of the delivery, a host whose configuration the copy cannot load.
+
+    bakar reads the host's configuration before any command, so a file the copy
+    rejects would otherwise stop the build only after the ref and the worktree
+    are in place. Returns 0, or the status the dispatch exits with. A failed
+    connection and a copy that went away say so, because neither is a fault of
+    the host's configuration; ``query`` picks the statuses a query documents.
+    """
+    script = host_bakar.script(f"bakar settings get {_CAPABILITY_KEY}")
+    # Longer than the script's own lock wait, so a held lock is reported by the host and not cut off here.
+    timeout = COPY_USE_LOCK_WAIT_SECONDS + dispatch_ssh.PROBE_TIMEOUT_SECONDS
+    result = dispatch_ssh._ssh_bash_capture(host, script, timeout=timeout)
+    if result.returncode == 0:
+        return 0
+    gone = host_copy.stopped_before_start(result, host_bakar)
+    if gone is not None:
+        console.print(gone, markup=False, soft_wrap=True)
+        return 2 if query else result.returncode
+    # A timed-out capture ends its stderr with "could not reach", which a host that is only slow does not deserve.
+    timed_out = isinstance(result, dispatch_ssh.CaptureTimedOut)
+    stderr = result.child_stderr if isinstance(result, dispatch_ssh.CaptureTimedOut) else result.stderr
+    lines = "\n".join(stderr.strip().splitlines()[-5:]) or "(no stderr)"
+    if result.returncode == _SSH_FAILURE_EXIT:
+        cause = f"no answer within {timeout}s" if timed_out else "ssh exit 255"
+        console.print(
+            f"could not check the copy of bakar on {host} ({cause}); nothing was delivered:\n{lines}",
+            markup=False,
+            soft_wrap=True,
+        )
+        if query and timed_out:
+            # Already reported; as a transport failure the caller would add "ssh failed".
+            raise _QueryPreflightFailedError
+        return _SSH_FAILURE_EXIT if query else 1
+    console.print(
+        f"the copy of bakar cannot start on {host} (exit {result.returncode}); nothing was delivered:\n{lines}",
+        markup=False,
+        soft_wrap=True,
+    )
+    return 1
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -416,6 +465,8 @@ class _Delivered:
     commit: str
     # Untracked kas files the stack does not include, left out of the snapshot (meta-avocado only).
     held_back: list[str]
+    # The bakar the command runs: a copy of the local one, or the host's own.
+    host_bakar: HostBakar
 
 
 def _held_back_kas(request: AvocadoDispatchRequest, remote_kas: str) -> tuple[list[str], list[str]]:
@@ -446,16 +497,17 @@ def _deliver(
 
     ``make_target`` runs where the delivered name is resolved, so an unusable name
     is refused before the host is contacted. ``query`` is a delivery for a
-    read-only command: its version rule is :func:`_query_preflight`'s and the
-    dispatch plan is not printed. The status is the dispatch's own, its reason
-    already printed; a dry run returns 0.
+    read-only command: the version rule for the host's own bakar is
+    :func:`_query_preflight`'s and the dispatch plan is not printed. The status is
+    the dispatch's own, its reason already printed; a dry run returns 0. A query
+    that cannot use the host raises :class:`_QueryPreflightFailedError` instead.
     """
     workspace, checkout = request.workspace, request.checkout
     kas_yaml, kas_arg, local_args = request.kas_yaml, request.kas_arg, request.local_args
     release, invoking_cwd = request.release, request.invoking_cwd
     worktree_root, cap_mb = request.worktree_root, request.cap_mb
     assume_yes = flags.assume_yes
-    # Everything up to the preflight is local, so a request that cannot be
+    # Everything up to the look for a copy is local, so a request that cannot be
     # dispatched is refused before the host is contacted at all.
     try:
         # The remote is always sent `reuse`, but a typo here would build with
@@ -524,7 +576,28 @@ def _deliver(
     ]
     if target.ensure_repo_script is not None:
         writes.insert(0, f"bare repository {remote_repo} (created if absent)")
-    plan = rd.DispatchPlan(workspace=target.workspace_line, writes=writes)
+
+    def own_ok(reason: str) -> bool:
+        if query:
+            if not _query_preflight(host, reason=reason):
+                raise _QueryPreflightFailedError
+        elif not rd.own_bakar_ok(host, reason, assume_yes=assume_yes):
+            return False
+        if target.capability_key is None or _check_remote_capability(host, target.capability_key):
+            return True
+        console.print(f"bakar could not use a copy of itself on {host}: {reason}", markup=False, soft_wrap=True)
+        return False
+
+    found = host_copy.probe(host)
+    if found.state == "unreachable":
+        if query:
+            _report_query_unreachable(host, found.reason)
+            raise _QueryPreflightFailedError
+        rd.report_unreachable(host, found.reason)
+        return 1
+    if found.state == "installable":
+        writes.insert(0, f"copy of the local bakar in {found.copy_dir}, with its lock file beside it")
+    plan = rd.DispatchPlan(workspace=target.workspace_line, writes=writes, bakar=host_copy.plan_line(found))
 
     def show_plan(side_repos: list[repo_reuse.RepoState]) -> None:
         rd.print_dispatch_plan(host, plan)
@@ -552,12 +625,9 @@ def _deliver(
             if len(held_back) > _PLAN_UNTRACKED_SHOWN:
                 console.print(f"    and {len(held_back) - _PLAN_UNTRACKED_SHOWN} more")
 
-    if query:
-        if not _query_preflight(host):
-            raise _QueryPreflightFailedError
-    elif not rd.preflight_or_report(host, assume_yes=assume_yes):
-        return 1
-    if target.capability_key is not None and not _check_remote_capability(host, target.capability_key):
+    # A copy that is there or can be installed needs no check of the host's own bakar.
+    host_bakar = host_copy.settle(found, own_ok) if found.state == "unavailable" else None
+    if found.state == "unavailable" and host_bakar is None:
         return 1
     try:
         rd.check_remote_workspace(host, str(workspace), release)
@@ -622,9 +692,24 @@ def _deliver(
                 repo_reuse.render_refusal(states, repair=_sync_repair(kas_yaml, host)), markup=False, soft_wrap=True
             )
             return 1
+        # A copy already on the host can be asked without a write; settling a ready one installs nothing.
+        if found.state == "ready":
+            ready = host_copy.settle(found, own_ok)
+            if ready is None:
+                return 1
+            # A preview documents 1 for every refusal, so the status of the check is not passed on.
+            if _check_copy_loads(host, ready):
+                return 1
         console.print(f"dry run: nothing was pushed or created on {escape(host)}")
         return 0
 
+    # The first write on the host. Every check above passed, so a refusal leaves no copy behind.
+    if host_bakar is None:
+        host_bakar = host_copy.settle(found, own_ok)
+        if host_bakar is None:
+            return 1
+    if host_bakar.copy_dir is not None and (status := _check_copy_loads(host, host_bakar, query=query)):
+        return status
     if target.ensure_repo_script is not None:
         created = dispatch_ssh._ssh_bash_capture(host, target.ensure_repo_script)
         if created.returncode != 0:
@@ -645,9 +730,9 @@ def _deliver(
     push_env = os.environ.copy()
     if not _user_ssh_configured(checkout, push_env):
         push_env["GIT_SSH_COMMAND"] = _PUSH_SSH_COMMAND
-    # ``push`` is an argv list run without a shell, and ``preflight_or_report``
-    # above already refused a host that begins with ``-``, so the host cannot
-    # parse as an ssh or git option.
+    # ``push`` is an argv list run without a shell, and the look for a copy or
+    # the check of the host's own bakar above already refused a host that begins
+    # with ``-``, so the host cannot parse as an ssh or git option.
     # The directive must stay on the line directly above the call.
     # nosemgrep: python.django.security.injection.command.subprocess-injection.subprocess-injection
     push_rc = subprocess.run(push, check=False, env=push_env).returncode
@@ -708,6 +793,7 @@ def _deliver(
         name=name,
         commit=commit,
         held_back=held_back,
+        host_bakar=host_bakar,
     )
 
 
@@ -734,6 +820,7 @@ def _remote_script_spec(
             checkout_dirname=target.checkout_dirname,
         ),
         detach=detach,
+        host_bakar=delivered.host_bakar,
     )
 
 
@@ -761,7 +848,9 @@ def _dispatch(
         host,
         remote_script,
         request.workspace / delivered.target.build_dir,
-        options=dispatch_follow.FollowOptions(detach=flags.detach, hint_lines=flags.hint_lines),
+        options=dispatch_follow.FollowOptions(
+            detach=flags.detach, hint_lines=flags.hint_lines, host_bakar=delivered.host_bakar
+        ),
     )
 
 
@@ -770,12 +859,25 @@ def _version_base(version: str) -> str:
     return version.split(" (", 1)[0].strip()
 
 
-def _query_preflight(host: str) -> bool:
-    """The host checks a query shares with a build, with a version rule that suits a read-only command.
+def _report_query_unreachable(host: str, detail: str | None, tail: str = "") -> None:
+    """Print the one line a query gives for a host it could not use, with the first line of ``detail``."""
+    first = detail.strip().splitlines()[0] if detail and detail.strip() else ""
+    console.print(
+        f"[red]remote preflight failed for {escape(host)}[/]: "
+        + escape(first or "check connectivity and ssh key auth")
+        + escape(tail),
+        soft_wrap=True,
+    )
+
+
+def _query_preflight(host: str, *, reason: str = "") -> bool:
+    """The check of the host's own bakar for a query, with a version rule that suits a read-only command.
 
     A different bakar version refuses (no ``--yes`` exists for a query). A different
     content hash of the same version only warns, as ``bakar status --on`` does.
+    ``reason`` says why no copy of the local bakar can run; the one line printed names it.
     """
+    tail = f" (no copy of this bakar could be used: {reason})" if reason else ""
     if host.startswith("-"):
         console.print(
             f"[red]invalid host {escape(repr(host))}[/]: "
@@ -784,12 +886,7 @@ def _query_preflight(host: str) -> bool:
         return False
     ok, remote = rd.preflight_remote(host)
     if not ok:
-        first = remote.strip().splitlines()[0] if remote and remote.strip() else ""
-        console.print(
-            f"[red]remote preflight failed for {escape(host)}[/]: "
-            + (escape(first) if first else "check connectivity, ssh key auth, and that a matching bakar is installed"),
-            soft_wrap=True,
-        )
+        _report_query_unreachable(host, remote, tail)
         return False
     local = rd._local_bakar_version()
     if not local or not remote or remote == local:
@@ -797,12 +894,15 @@ def _query_preflight(host: str) -> bool:
     if _version_base(remote) == _version_base(local):
         console.print(
             f"[yellow]bakar:[/] {escape(host)} runs {escape(repr(remote))} but this bakar is {escape(repr(local))}: "
-            "same version, different build; continuing because this query only reads"
+            f"same version, different build; continuing because this query only reads{escape(tail)}",
+            soft_wrap=True,
         )
         return True
     console.print(
-        f"[red]bakar mismatch[/]: local {local!r} vs remote {remote!r}. A query needs the same bakar version "
-        "on both sides. Sync the remote bakar (git pull + uv tool install --force)."
+        f"[red]bakar mismatch[/]: local {escape(repr(local))} vs remote {escape(repr(remote))}. A query needs the "
+        "same bakar version on both sides; install uv on the host, so that a copy of this bakar can run there, or "
+        f"update the host's own bakar{escape(tail)}",
+        soft_wrap=True,
     )
     return False
 
@@ -817,8 +917,9 @@ class QueryOutcome:
 
     ``kind`` is ``ran`` when the host command finished (``rc`` is its status),
     ``refused`` when a check refused before it could run (``rc`` is the dispatch's
-    exit status, the reason already printed), ``preflight`` when the host was
-    unreachable, lacks bakar or runs another bakar version (the reason already
+    exit status, the reason already printed) or the copy of bakar it was to run went
+    away (``rc`` is 2), ``preflight`` when the host was unreachable, or no copy was
+    possible and the host lacks bakar or has another version (the reason already
     printed, ``rc`` is 2), ``transport`` when ssh itself failed
     and ``timeout`` when the host command did not finish within the capture bound.
     """
@@ -878,6 +979,10 @@ def dispatch_query(
             stdout=result.stdout or "",
             stderr=f"the query did not finish within {result.timeout:g}s on {host}",
         )
+    stopped = host_copy.stopped_before_start(result, delivered.host_bakar)
+    if stopped is not None:
+        console.print(stopped, markup=False, soft_wrap=True)
+        return QueryOutcome(kind="refused", rc=2)
     if result.returncode == _SSH_FAILURE_EXIT:
         return QueryOutcome(kind="transport", rc=result.returncode, stdout=result.stdout, stderr=result.stderr)
     return QueryOutcome(kind="ran", rc=result.returncode, stdout=result.stdout, stderr=result.stderr)
