@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
+from bakar.fmt import mask_url_userinfo
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -27,9 +29,11 @@ def _run_repo(argv: list[str], log: RunLogger, *, cwd: Path, stdin: int | None =
     try:
         subprocess.run(argv, check=True, cwd=cwd, stdin=stdin)  # pragma: no cover
     except subprocess.CalledProcessError as exc:
-        err = RepoSyncError(argv, exc.returncode)
-        log.step_fail("repo_sync", reason=str(err), cmd=argv, returncode=exc.returncode)
-        raise err from exc
+        shown = [mask_url_userinfo(arg) for arg in argv]
+        err = RepoSyncError(shown, exc.returncode)
+        log.step_fail("repo_sync", reason=str(err), cmd=shown, returncode=exc.returncode)
+        # ``from None``: the CalledProcessError text holds the unmasked argv.
+        raise err from None
 
 
 def init_and_sync(
