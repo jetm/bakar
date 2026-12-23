@@ -42,18 +42,8 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-import bakar.commands._app as _state
 from bakar.commands._app import app, console
-from bakar.commands._helpers import (
-    WorkspaceOption,
-    _combine_overlays_with_tuning,
-    _overlay_for,
-    _resolve_workspace,
-    failed_capture_tail,
-    normalize_stack_dispatch,
-    resolve_global_config,
-)
-from bakar.config import BSPSpec, ResolveRequest
+from bakar.commands._helpers import WorkspaceOption, failed_capture_tail, resolve_query_target
 from bakar.fmt import neutralize
 from bakar.graph_analyze import UnparsableGraphError, analyze, top_runtime_packages
 from bakar.inspect_parse import parse_getvar_value
@@ -187,26 +177,13 @@ def graph(
             manifest=manifest,
             workspace=workspace,
         )
-    stack = normalize_stack_dispatch(kas_yaml, manifest)
-    family, bsp, main_yaml, manifest = stack.family, stack.bsp, stack.kas_yaml, stack.manifest
-    ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family)
-    cfg = resolve_global_config(
-        ResolveRequest(
-            workspace=ws,
-            bsp_family=family,
-            spec=BSPSpec(manifest=manifest, machine=machine),
-            kas_yaml=main_yaml,
-            user_config=_state._USER_CONFIG,
-        )
-    )
-    overlay_source = _overlay_for(bsp)
+    target = resolve_query_target(kas_yaml, manifest, workspace, machine=machine)
+    cfg = target.cfg
 
     # graph is not a build: an ephemeral run dir keeps it from leaving a bogus
     # build/runs/<ts>/ entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(
-            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning(stack.extras, cfg)
-        )
+        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
 
         # --- Step 1: resolve ${TOPDIR} for this recipe ---
         topdir_out = log.run_dir / "graph-topdir.log"

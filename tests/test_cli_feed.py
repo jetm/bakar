@@ -1024,8 +1024,6 @@ def test_refresh_cfg_equals_the_cfg_bakar_bitbake_resolves(
 
     layout = meta_avocado_worktree_layout
     monkeypatch.setenv("BAKAR_WORKTREE_BUILD_DIR", "build-{stem}-dispatched")
-    for name in ("materialize_cache_classify_layer", "materialize_sccache_layer", "materialize_host_layer"):
-        monkeypatch.setattr(bitbake_cmd, name, lambda _cfg: None)
 
     refresh_cfg = _resolve_refresh_cfg(layout.ws, layout.kas_yaml)
     bitbake_cfg, _overlay, _extra = bitbake_cmd._prepare_run(
@@ -1037,6 +1035,26 @@ def test_refresh_cfg_equals_the_cfg_bakar_bitbake_resolves(
     assert refresh_cfg.workspace == bitbake_cfg.workspace
     assert refresh_cfg.resolved_tmpdir == bitbake_cfg.resolved_tmpdir
     assert refresh_cfg.bblayers_conf == bitbake_cfg.bblayers_conf
+
+
+def test_prepare_run_overlays_are_the_tuning_combine_without_duplicates(
+    meta_avocado_worktree_layout,
+) -> None:
+    """The host and cache-classify overlays must reach ``bakar bitbake`` exactly once."""
+    from bakar.commands import bitbake as bitbake_cmd
+    from bakar.commands._helpers import _combine_overlays_with_tuning
+
+    layout = meta_avocado_worktree_layout
+
+    cfg, _overlay, extra_overlays = bitbake_cmd._prepare_run(
+        manifest=None, machine=None, workspace=layout.ws, kas_yaml=str(layout.kas_yaml)
+    )
+
+    assert extra_overlays == _combine_overlays_with_tuning([], cfg)
+    names = [p.name for p in extra_overlays]
+    assert "bakar-tuning-host.yml" in names
+    assert "bakar-tuning-cache-classify.yml" in names
+    assert len({p.resolve() for p in extra_overlays}) == len(extra_overlays)
 
 
 # --- refresh --from (remote publish) ---------------------------------------

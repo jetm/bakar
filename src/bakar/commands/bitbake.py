@@ -33,32 +33,24 @@ from typing import Annotated, Literal
 import typer
 from rich.markup import escape
 
-import bakar.commands._app as _state
 from bakar.commands import _detach_cmd, _hints
 from bakar.commands._app import app, console
 from bakar.commands._feed_ready_build import probe_capture_hint, verify_narrowing, write_overlay
 from bakar.commands._helpers import (
     WorkspaceOption,
     _combine_overlays_with_tuning,
-    _host_extra_overlays,
     _normalize_dispatch,
     _overlay_for,
-    _resolve_workspace,
     invoking_cwd,
-    normalize_stack_dispatch,
-    resolve_global_config,
+    resolve_query_target,
     split_kas_yaml_arg,
 )
 from bakar.commands._query_on import run_query_on
-from bakar.config import BSPSpec, ResolveRequest
 from bakar.feed_ready import FeedSelection
 from bakar.observability import RunLogger
 from bakar.steps.kas_build import (
     KasBuildContext,
     ShellCapture,
-    materialize_cache_classify_layer,
-    materialize_host_layer,
-    materialize_sccache_layer,
     persist_run_artifacts,
     run_shell,
     run_shell_capture,
@@ -210,39 +202,14 @@ def _prepare_run(
     workspace: Path | None,
     kas_yaml: str | None,
 ):
-    """Resolve config and materialize overlay layers for a kas run.
+    """Resolve config and overlays for a kas run.
 
     Shared by ``_run_task`` and ``build_targets`` so both dispatch identically.
     Returns ``(cfg, overlay_source, extra_overlays)``.
     """
-    stack = normalize_stack_dispatch(kas_yaml, manifest)
-    family, bsp, main_yaml, manifest = stack.family, stack.bsp, stack.kas_yaml, stack.manifest
-    ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family)
-    cfg = resolve_global_config(
-        ResolveRequest(
-            workspace=ws,
-            bsp_family=family,
-            spec=BSPSpec(manifest=manifest, machine=machine),
-            kas_yaml=main_yaml,
-            user_config=_state._USER_CONFIG,
-        )
-    )
-    overlay_source = _overlay_for(bsp)
-    # The cache-classify overlay is the one unconditional entry in
-    # _tuning_extra_overlays - every build references it, so materialize it
-    # unconditionally too, unlike the sccache/host layers below.
-    materialize_cache_classify_layer(cfg)
-    if cfg.use_sccache_dist:
-        materialize_sccache_layer(cfg)
-    extra_overlays = _combine_overlays_with_tuning(stack.extras, cfg)
-    # Host builds need the meta-bakar-host layer (rpm transaction-plugin guard)
-    # even when sccache is off, where the branch above skips tuning overlays.
-    # Materialize the layer and append its overlay, deduped against whatever the
-    # sccache branch already combined in.
-    materialize_host_layer(cfg)
-    extra_overlays = [*extra_overlays, *(o for o in _host_extra_overlays(cfg) if o not in extra_overlays)]
-    cfg.runs_dir.mkdir(parents=True, exist_ok=True)
-    return cfg, overlay_source, extra_overlays
+    target = resolve_query_target(kas_yaml, manifest, workspace, machine=machine)
+    target.cfg.runs_dir.mkdir(parents=True, exist_ok=True)
+    return target.cfg, target.overlay_source, target.extra_overlays
 
 
 @dataclass(frozen=True)
