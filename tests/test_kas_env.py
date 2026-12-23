@@ -343,3 +343,33 @@ def test_build_env_reads_the_shared_prefix_list(tmp_path: Path, monkeypatch: pyt
     env = _build_env(_make_cfg(tmp_path), ensure_hashserv=False)
 
     assert "ADDED_DRIFT_PROBE" in env, "_build_env dropped ADDED_DRIFT_PROBE"
+
+
+@pytest.mark.parametrize("name", ["HOMEBREW_GITHUB_API_TOKEN", "USER_TOKEN", "PATH_TO_KEY"])
+def test_build_env_drops_names_that_only_start_like_a_documented_one(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The five documented names are exact, so a secret sharing their spelling stays in the shell."""
+    monkeypatch.setenv(name, "secret")
+
+    env = _build_env(_make_cfg(tmp_path), ensure_hashserv=False)
+
+    assert name not in env
+
+
+def test_build_env_keeps_the_documented_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PATH, HOME, USER, SSL_CERT_FILE and BAKAR_DL_MIRROR_URL reach the build."""
+    monkeypatch.setenv("PATH", "/probe/bin")
+    exact = {
+        "HOME": "/probe/home",
+        "USER": "probe",
+        "SSL_CERT_FILE": "/probe/ca.crt",
+        "BAKAR_DL_MIRROR_URL": "http://mirror.invalid/dl",
+    }
+    for name, value in exact.items():
+        monkeypatch.setenv(name, value)
+
+    env = _build_env(_make_cfg(tmp_path), ensure_hashserv=False)
+
+    assert {name: env.get(name) for name in exact} == exact
+    assert env["PATH"].endswith("/probe/bin")

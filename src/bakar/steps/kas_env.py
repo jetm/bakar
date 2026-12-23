@@ -214,28 +214,16 @@ def _build_env(
     should serve this build and does not, provided the workspace's BitBake is
     synced. Only callers that start a live build pass it.
     """
-    passthrough = {
-        k: v
-        for k, v in os.environ.items()
-        # SSL_CERT_FILE so an operator who names a trust store keeps it: the
-        # buildtools default below is a fallback for the relocated SDK's missing
-        # one, not a policy about which CAs to trust.
-        if k.startswith(
-            (
-                *BUILD_ENV_PREFIXES,
-                "PATH",
-                "HOME",
-                "USER",
-                "SSL_CERT_FILE",
-                # Named exactly, not by a BAKAR_ prefix: the hub download mirror
-                # a caller exports must survive into the build, and nothing else
-                # under BAKAR_ should.
-                "BAKAR_DL_MIRROR_URL",
-            )
-        )
-    }
-    # PATH might not have leaked via the startswith rule if the shell
-    # exported it without prefix; ensure it is present.
+    # SSL_CERT_FILE so an operator who names a trust store keeps it: the
+    # buildtools default below is a fallback for the relocated SDK's missing
+    # one, not a policy about which CAs to trust. BAKAR_DL_MIRROR_URL so the hub
+    # download mirror a caller exports survives into the build; nothing else
+    # under BAKAR_ should. These match whole names: a prefix match would also
+    # carry USER_TOKEN or HOMEBREW_GITHUB_API_TOKEN into the build and the
+    # generated script.
+    exact = {"PATH", "HOME", "USER", "SSL_CERT_FILE", "BAKAR_DL_MIRROR_URL"}
+    passthrough = {k: v for k, v in os.environ.items() if k in exact or k.startswith(BUILD_ENV_PREFIXES)}
+    # A caller's shell may not export PATH at all; kas needs one.
     passthrough.setdefault("PATH", os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"))
     passthrough.setdefault("HOME", os.environ.get("HOME", "/tmp"))
     # NPROC precedence: a non-empty live env var wins, then cfg.nproc, then the
