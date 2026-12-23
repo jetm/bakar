@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -9,7 +10,7 @@ import re
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -18,6 +19,9 @@ from bakar.commands import _feed_refresh as refresh
 from bakar.commands.bitbake import RecipeFiles
 from tests._feed_world import HASH, World, make_world
 from tests._feed_world import make_rpm as _make_rpm
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 pytestmark = pytest.mark.unit
 
@@ -1469,3 +1473,193 @@ def test_pair_check_does_not_run_the_live_build_guard(world: World, monkeypatch:
 
     # The guard runs before the build (once per root) and never from the pair check, which is inside it.
     assert calls[:3] == ["live", "live", "build"]
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _interrupt_swap(root: Path, release: str = "2026", channel: str = "edge") -> tuple[Path, dict[str, bytes]]:
+    """Leave the published 2026/edge tree of ``root`` set aside, as a kill inside ``_swap_in`` does.
+
+    Returns the path that is now missing and the files it held.
+    """
+    published = feed.channel_root(root, release="2026", channel="edge")
+    files = _tree(published)
+    assert files
+    final = feed.channel_root(root, release=release, channel=channel)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    published.rename(final.with_name(f"{channel}.old"))
+    return final, files
+
+
+def _publish(w: World, result: refresh.RefreshResult) -> None:
+    """Call ``publish_delta`` alone, as a refresh from another host does."""
+    refresh.publish_delta(
+        w.req,
+        deploy=w.deploy,
+        scripts=w.tmp / "scripts",
+        own_names=frozenset({"htop"}),
+        rpms=refresh.rpm_files(w.deploy),
+        entries=result.entries,
+        recipes=("htop",),
+        run_id="run-2",
+    )
+
+
+def _sync_fails(*_a: Any, **_k: Any) -> dict:
+    raise RuntimeError("sync failed")
+
+
+@pytest.mark.parametrize(("release", "channel"), [("2026", "edge"), ("2025", "stable")])
+def test_interrupted_swap_is_repaired_before_a_build_that_fails(world: World, release: str, channel: str) -> None:
+    world.recipe("htop")
+    world.run()
+    delta, delta_files = _interrupt_swap(world.req.delta_root, release, channel)
+    stage, stage_files = _interrupt_swap(world.req.work_root, release, channel)
+    during: list[bool] = []
+    world.during_build.append(lambda: during.append(delta.is_dir() and stage.is_dir()))
+    world.build_exit = 2
+
+    with pytest.raises(refresh.RefreshFailedError, match="build failed"):
+        world.run()
+
+    assert during == [True]
+    assert _tree(delta) == delta_files
+    assert _tree(stage) == stage_files
+    assert not list(world.tmp.glob("delta*/*/*.old"))
+
+
+def test_set_aside_copy_never_replaces_a_delta_in_place(world: World) -> None:
+    world.recipe("htop")
+    world.run()
+    before = _delta_files(world)
+    aside = world.req.delta_root / "2026" / "edge.old"
+    aside.mkdir()
+    (aside / "older").write_text("older")
+    world.build_exit = 2
+
+    with pytest.raises(refresh.RefreshFailedError, match="build failed"):
+        world.run()
+
+    assert _delta_files(world) == before
+    assert _tree(aside) == {"older": b"older"}
+
+
+def test_repair_looks_again_once_it_holds_the_locks(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A writer that finishes while the repair waits for the lock keeps its delta."""
+    world.recipe("htop")
+    world.run()
+    delta, _files = _interrupt_swap(world.req.delta_root)
+    real_lock = refresh.feed_lock.feed_lock
+    locked: list[Path] = []
+
+    @contextlib.contextmanager
+    def other_writer_first(root: Path) -> Generator[None]:
+        with real_lock(root):
+            locked.append(root)
+            if not delta.exists():
+                delta.mkdir()
+                (delta / "newer").write_text("newer")
+            yield
+
+    monkeypatch.setattr(refresh.feed_lock, "feed_lock", other_writer_first)
+    world.build_exit = 2
+
+    with pytest.raises(refresh.RefreshFailedError, match="build failed"):
+        world.run()
+
+    assert locked == [world.req.delta_root, world.req.work_root]
+    assert _tree(delta) == {"newer": b"newer"}
+
+
+def test_publish_alone_repairs_an_interrupted_swap_before_it_stages(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.recipe("htop")
+    result = world.run()
+    delta, files = _interrupt_swap(world.req.delta_root)
+    monkeypatch.setattr(refresh.feed, "sync", _sync_fails)
+
+    with pytest.raises(RuntimeError, match="sync failed"):
+        _publish(world, result)
+
+    assert _tree(delta) == files
+
+
+@pytest.mark.parametrize("which", ["delta_root", "work_root"])
+def test_repair_fails_before_the_build_while_a_feed_lock_is_held(
+    world: World, monkeypatch: pytest.MonkeyPatch, which: str
+) -> None:
+    import subprocess
+    import sys
+
+    world.recipe("htop")
+    world.run()
+    delta, files = _interrupt_swap(world.req.delta_root)
+    world.build_calls.clear()
+    monkeypatch.setenv("BAKAR_FEED_LOCK_TIMEOUT", "0")
+    root: Path = getattr(world.req, which)
+    # Leaving the block closes stdin, which ends the holder, and waits for it.
+    with subprocess.Popen(
+        [sys.executable, "-c", _HOLDER, str(root / ".bakar-feed.lock")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as holder:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "locked"
+        with pytest.raises(refresh.RefreshFailedError, match="locked by another bakar process"):
+            world.run()
+
+    assert world.build_calls == []
+    assert not delta.exists()
+    assert _tree(delta.with_name("edge.old")) == files
+
+
+@pytest.mark.parametrize("error", [ValueError("bad timeout"), OSError(30, "Read-only file system")])
+def test_repair_error_is_a_refresh_failure(world: World, monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    world.recipe("htop")
+    result = world.run()
+    _interrupt_swap(world.req.delta_root)
+
+    def refuse(_root: Path) -> None:
+        raise error
+
+    monkeypatch.setattr(refresh.feed_lock, "feed_lock", refuse)
+
+    with pytest.raises(refresh.RefreshFailedError, match=re.escape(str(error))):
+        _publish(world, result)
+
+
+def test_leftover_package_of_an_unfinished_tree_is_not_published(world: World) -> None:
+    world.recipe("htop")
+    for root in (world.req.delta_root, world.req.work_root):
+        fresh = feed.channel_root(root.with_name(f"{root.name}.new"), release="2026", channel="edge")
+        _make_rpm(fresh / "target" / "qemux86-64", "core2_64", "leftover")
+
+    world.run()
+
+    assert _delta_rpms(world) == ["htop-1.0-r0.1.core2_64.rpm"]
+    assert not list(world.req.work_root.rglob("leftover*"))
+
+
+@pytest.mark.parametrize("which", ["delta_root", "work_root"])
+def test_surviving_unfinished_tree_fails_naming_it(world: World, which: str) -> None:
+    world.recipe("htop")
+    world.run()
+    before = _delta_files(world)
+    world.events.clear()
+    root: Path = getattr(world.req, which)
+    leftover = root.with_name(f"{root.name}.new")
+    elsewhere = world.tmp / "elsewhere"
+    elsewhere.mkdir()
+    # rmtree refuses a symlink, so this one survives the wipe for any user, root included.
+    leftover.symlink_to(elsewhere)
+
+    with pytest.raises(refresh.RefreshFailedError, match=re.escape(str(leftover))):
+        world.run()
+
+    assert "sync" not in world.events
+    assert _delta_files(world) == before
+    assert not list(world.deploy.parent.glob("feed-view-*"))

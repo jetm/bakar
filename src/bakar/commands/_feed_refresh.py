@@ -796,6 +796,33 @@ def _swap_all(pairs: list[tuple[Path, Path]]) -> None:
             _wipe(aside)
 
 
+def _set_aside_trees(root: Path) -> list[tuple[Path, Path]]:
+    """``(aside, final)`` of every ``.old`` channel tree below ``root`` whose own place is empty."""
+    pattern = feed.channel_root(Path(), release="*", channel="*.old")
+    pairs = [(aside, aside.with_name(aside.name.removesuffix(".old"))) for aside in sorted(root.glob(str(pattern)))]
+    return [(aside, final) for aside, final in pairs if aside.is_dir() and not final.exists(follow_symlinks=False)]
+
+
+def _restore_interrupted_swap(req: RefreshRequest) -> None:
+    """Put back every tree that a refresh killed inside :func:`_swap_in` left set aside.
+
+    The interrupted refresh may have published under another release and channel,
+    and this one's pair is unknown before its build, so every pair is searched.
+    The search is repeated under the swap's own locks, because another writer may
+    have filled the place while this one waited.
+    """
+    roots = (req.delta_root, req.work_root)
+    try:
+        if not any(_set_aside_trees(root) for root in roots):
+            return
+        with feed_lock.feed_lock(req.delta_root), feed_lock.feed_lock(req.work_root):
+            for root in roots:
+                for aside, final in _set_aside_trees(root):
+                    aside.rename(final)
+    except (feed_lock.FeedLockTimeout, ValueError, OSError) as exc:
+        raise RefreshFailedError(f"could not put back the delta an interrupted refresh set aside: {exc}") from exc
+
+
 type ResolveProvider = Callable[[BuildConfig, Path, list[str]], dict[str, Path | None] | None]
 
 
@@ -938,18 +965,25 @@ def publish_delta(
     ``source`` is the remote-refresh record for ``delta.json``; a local refresh
     passes none.
     """
+    _restore_interrupted_swap(req)
     channel_dir = feed.channel_root(req.delta_root, release=req.release, channel=req.channel)
     stage_dir = feed.channel_root(req.work_root, release=req.release, channel=req.channel)
     new_delta, new_stage = _sibling(req.delta_root, ".new"), _sibling(req.work_root, ".new")
     kept = {f for n in own_names for f in rpms.get(n, [])}
+    for fresh in (new_delta, new_stage):
+        _wipe(fresh)
+        # `_wipe` ignores errors, and whatever it left would be rendered into the new delta.
+        if fresh.exists(follow_symlinks=False):
+            raise RefreshFailedError(
+                f"could not remove {fresh}, which an earlier refresh left unfinished; remove it, then retry; "
+                "the previous delta is untouched"
+            )
     try:
         view = Path(tempfile.mkdtemp(prefix="feed-view-", dir=deploy.parent))
     except OSError as exc:
         raise RefreshFailedError(
             f"could not create a scratch directory: {exc}; the previous delta is untouched"
         ) from exc
-    for fresh in (new_delta, new_stage):
-        _wipe(fresh)
     try:
         try:
             view_dir = feed_filter.build_filtered_view(deploy, view, own_names, recipes=recipes)
@@ -1061,6 +1095,8 @@ def run_refresh(
                 channel=req.channel,
                 user_config=req.user_config,
             )
+        # Before the build, so that a build that fails still leaves a delta to serve.
+        _restore_interrupted_swap(req)
         scripts = feed_ops.scripts_dir(req.kas_yaml)
         if scripts is None:
             raise RefreshFailedError(f"meta-avocado scripts not found for {req.kas_yaml}; nothing was built")
