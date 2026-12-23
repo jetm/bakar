@@ -45,7 +45,7 @@
 | `prefetch` | [prefetch.md](prefetch.md) | Pre-fetch recipe sources into DL_DIR |
 | `mirror` | [mirror.md](mirror.md) | Seed a premirror `git2_*.tar.gz` tarball from a git URL (host-side) |
 | `sstate-seed` | [sstate-seed.md](sstate-seed.md) | Populate and inspect the native/cross sstate seed |
-| `feed` | [feed.md](feed.md) | Manage the local package feed: stage, refresh a recipe delta, mirror, import, index, serve, and prune a build's RPMs |
+| `feed` | [feed.md](feed.md) | Manage the local package feed: stage, refresh a recipe delta, mirror, import, index, serve (the whole feed or one channel), check an avocado project's packages against a channel, and prune a build's RPMs |
 | `dispatch` | [dispatch.md](dispatch.md) | Which bakar a host runs for `--on`, what the host needs, and `bakar dispatch prune HOST` to list and remove the copies left there |
 | `dump` | [dump.md](dump.md) | Inspect the resolved kas YAML |
 | `hashserv` | [hashserv.md](hashserv.md) | Manage the persistent bitbake-hashserv daemon |
@@ -134,6 +134,8 @@
 - Build chosen recipes and publish only their packages as a delta feed: [feed.md](feed.md) (`bakar feed refresh`)
 - Import externally built RPMs into a private channel of the local feed: [feed.md](feed.md) (`bakar feed import`)
 - Copy a published feed for offline use: [feed.md](feed.md) (`bakar feed mirror`, or `--metadata-only` for metadata alone)
+- Find the packages an avocado project asks for that a feed channel cannot provide: [feed.md](feed.md) (`bakar feed check --project DIR`)
+- Serve one feed channel without the rest of the feed: [feed.md](feed.md) (`bakar feed serve --release R --channel C`)
 - Run a build on an idle remote node (deliver the layer or mirror the tree additively, build over ssh): [build.md](build.md) (`--on <host>`)
 - Query a build host instead of the local machine (which commands take `--on`, what each delivers or reads): [remote-queries.md](remote-queries.md)
 - Know which bakar a host runs, what the host needs for it, and remove old copies: [dispatch.md](dispatch.md) (`bakar dispatch prune`)
@@ -239,7 +241,7 @@ bakar clean-cache       - prune stale sstate and ccache entries by age
 bakar hashserv          - manage the persistent bitbake-hashserv daemon
 bakar cache             - push downloads to the central store, show the queue, capture hangs
 bakar prserv            - manage the workspace-scoped bitbake-prserv daemon
-bakar feed              - stage, refresh, mirror, import, index, serve and prune the local package feed
+bakar feed              - stage, refresh, mirror, import, index, serve (all or one channel), check a project and prune the local package feed
 bakar dispatch prune    - list the copies of bakar that --on commands left on a host; --yes removes the unused ones
 bakar bitbake-override  - swap BSP-bundled bitbake for upstream
 bakar run               - boot avocado-os QEMU image (meta-avocado only)

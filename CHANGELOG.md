@@ -12,10 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar doctor` warns when a sysctl restricts the unprivileged user namespaces BitBake uses to cut tasks off the network
 - An `--on` command that needs bakar on the host now runs a copy of your local bakar, installed there on first use in a directory of its own, with the same code, dependency versions and Python minor version; `feed refresh --from` does the same and `bakar init` accepts a host that can be given a copy. The host's own bakar is not changed, and it is checked as before when no copy is possible. A copy that cannot start there stops `build --on` before any file is mirrored or delivered. See `docs/dispatch.md`
 - `bakar dispatch prune HOST` lists the copies of bakar on a host and, with `--yes`, removes the unused ones
+- `bakar feed check --project DIR` reports the packages an avocado project asks for that a feed channel cannot provide
+- `bakar feed serve --release R --channel C` serves one channel instead of the whole feed
 
 ### Changed
 
 - **BREAKING** After a dispatched build that ran from a copy under a unit, the printed follow-up command is now `bakar triage <run-id> --on <host>` instead of an ssh command that ran the host's own bakar. Otherwise it is still an ssh command, which names the bakar that ran the build
+- **BREAKING** `bakar feed sync` and `bakar build --feed` now keep a channel's packages by the channel's own lists and empty its stage afterwards, so deleting the stage no longer resets a repository. Every host that writes the feed needs this version: an older bakar syncing with an empty stage drops the other machines' packages
 
 ### Removed
 
@@ -107,6 +110,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The linker timing wrapper no longer prints a shell error when its log cannot be written
 - An `--on` host that prints bytes that are not UTF-8 no longer ends the command with `UnicodeDecodeError`; they show as replacement characters
 - The interrupted-build warning now covers every `build` and `build-*` directory, and Qualcomm builds print it at start
+- `bakar feed sync` now creates a machine's missing `target/<machine>-ext` repository and writes `targets.json`
+- A snapshot now includes the machine's `-ext` repository with its packages, and keeps a declared repository that the channel has and the build did not produce
+- `bakar feed sync` no longer refuses a channel whose only mirrored repositories are complete `-ext` mirrors
+- The feed's write check now wakes a sleeping automount instead of reporting it as not writable
 
 ### Changed
 
