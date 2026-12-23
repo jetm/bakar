@@ -52,7 +52,7 @@ from bakar import (
     feed_serve,
     feed_shadow,
 )
-from bakar.commands import _feed_refresh, _feed_refresh_output, _feed_refresh_remote
+from bakar.commands import _feed_check, _feed_refresh, _feed_refresh_output, _feed_refresh_remote
 from bakar.commands._app import app, console
 from bakar.commands._feed_describe import DescribeError, describe_build
 from bakar.commands._helpers import WorkspaceOption, resolve_global_config
@@ -61,7 +61,7 @@ from bakar.diagnostics import Status, markup_safe
 from bakar.fmt import fmt_bytes_iec
 
 feed_app = typer.Typer(
-    help="Manage the local package feed (doctor/sync/refresh/mirror/import/compose/index/serve/stop/status/gc).",
+    help="Manage the local package feed (doctor/sync/refresh/mirror/import/compose/check/index/serve/stop/status/gc).",
     no_args_is_help=True,
 )
 
@@ -862,6 +862,34 @@ def compose(
     ):
         if strict:
             raise typer.Exit(code=1)
+
+
+@feed_app.command("check")
+def check(
+    project: Annotated[Path, typer.Option("--project", help="avocado project directory holding avocado.yaml")],
+    target: Annotated[
+        str | None, typer.Option("--target", help="Machine to check. Default: the project's default_target")
+    ] = None,
+    release: Annotated[
+        str | None, typer.Option("--release", help="Feed release directory. Default: the project's release")
+    ] = None,
+    channel: Annotated[
+        str | None, typer.Option("--channel", help="Feed channel directory. Default: the project's channel")
+    ] = None,
+    workspace: WorkspaceOption = None,
+) -> None:
+    """Report the packages an avocado project asks for that a feed channel cannot provide.
+
+    Runs `avocado config show` in the project, so the project's environment has
+    to be loaded. Exits 1 when a package is missing, else 2 when something was
+    not checked or the check could not run, else 0.
+    """
+    cfg = _resolve_daemon_cfg(workspace, None)
+    code = _feed_check.run_check(
+        project, feed_mod.resolve_feed_root(cfg), release=release, channel=channel, target=target
+    )
+    if code:
+        raise typer.Exit(code=code)
 
 
 @feed_app.command("index")
