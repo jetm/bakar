@@ -1,4 +1,4 @@
-"""Tests for ``bakar.mounts.list_regular_files``: bounded listing of regular files."""
+"""Tests for ``bakar.bounded_probe.list_regular_files``: bounded listing of regular files."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from bakar.mounts import _run_bounded, list_regular_files
+from bakar.bounded_probe import _run_bounded, list_regular_files
 
 pytestmark = pytest.mark.unit
 

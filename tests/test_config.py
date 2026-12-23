@@ -139,8 +139,8 @@ def test_hashserv_state_key_does_not_hang_on_wedged_resolution(tmp_path, monkeyp
     Regression test: this property used to call the unbounded ``Path.resolve()``,
     which shells out to ``realpath`` under the hood to follow symlinks and could
     hang indefinitely on a wedged NFS automount - bypassing every hang-safety
-    guarantee ``mounts._resolve_bounded`` built for the classifier that consumes
-    this value. It now uses ``mounts._lexical_normalize``, which never touches
+    guarantee ``bounded_probe._resolve_bounded`` built for the classifier that consumes
+    this value. It now uses ``bounded_probe._lexical_normalize``, which never touches
     the filesystem, so a wedged ``realpath`` stub (even one prepended onto PATH)
     cannot affect it at all - the assertion on ``elapsed`` proves that, not just
     that the eventual value is correct.

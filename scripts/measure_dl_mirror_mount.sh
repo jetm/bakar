@@ -353,7 +353,7 @@ if [ "$INJECT" -eq 1 ]; then
 
   progress "dangling-stat done; running statfs-probe-down"
   # bakar's readiness probe runs stat -f in a child killed at a 20 s deadline
-  # (mounts.CACHE_PROBE_DEADLINE_S), so a dead mount must cost at most that, not
+  # (bounded_probe.CACHE_PROBE_DEADLINE_S), so a dead mount must cost at most that, not
   # the hang of an unbounded stat. The row passes when the bounded call returns
   # within 25 s, whether stat -f itself answered or the deadline killed it.
   timed timeout -k 2 20 stat -f -c %T "$DL"

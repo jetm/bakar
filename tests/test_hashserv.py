@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import bakar.mounts as mounts_module
-from bakar import central_service
+from bakar import bounded_probe, central_service
 from bakar.hashserv import _find_binary, _workspace_port, ensure_running, is_running
 
 if TYPE_CHECKING:
@@ -64,8 +64,8 @@ def test_workspace_port_does_not_hang_on_wedged_resolution(monkeypatch: pytest.M
 
     Regression test: this used to call ``state_key.resolve()``, which shells
     out to ``realpath`` and could hang on a wedged NFS automount even after
-    ``mounts._resolve_bounded`` made the classifier itself hang-safe. It now
-    uses ``mounts._lexical_normalize``, which touches no filesystem, so a
+    ``bounded_probe._resolve_bounded`` made the classifier itself hang-safe. It now
+    uses ``bounded_probe._lexical_normalize``, which touches no filesystem, so a
     wedged ``realpath`` stub cannot affect it.
     """
     bin_dir = _write_stub_realpath_wedged(tmp_path)
@@ -524,7 +524,7 @@ def test_workspace_port_byte_identical_to_legacy_derivation(tmp_path: Path) -> N
     """The unsalted shared derivation matches the pre-refactor sha256 formula."""
     from hashlib import sha256
 
-    digest = sha256(str(mounts_module._lexical_normalize(tmp_path)).encode()).hexdigest()
+    digest = sha256(str(bounded_probe._lexical_normalize(tmp_path)).encode()).hexdigest()
     assert _workspace_port(tmp_path) == 49152 + int(digest[:8], 16) % 16383
 
 

@@ -1,4 +1,4 @@
-"""Tests for ``bakar.mounts.probe_free_bytes``, the bounded free-space probe."""
+"""Tests for ``bakar.bounded_probe.probe_free_bytes``, the bounded free-space probe."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from bakar import mounts
-from bakar.mounts import probe_free_bytes
+from bakar import bounded_probe
+from bakar.bounded_probe import probe_free_bytes
 
 pytestmark = pytest.mark.unit
 
@@ -88,10 +88,10 @@ def test_failed_later_spawn_reaps_children_already_started(monkeypatch: pytest.M
         started.append(proc)  # ty: ignore[invalid-argument-type]
         return proc
 
-    monkeypatch.setattr(mounts.subprocess, "Popen", flaky)
+    monkeypatch.setattr(bounded_probe.subprocess, "Popen", flaky)
     specs = {Path("/a"): ["x"], Path("/b"): ["y"]}
     with pytest.raises(OSError, match="cannot spawn"):
-        mounts._run_bounded(specs, time.monotonic() + 5.0)
+        bounded_probe._run_bounded(specs, time.monotonic() + 5.0)
     (first,) = started
     assert first.poll() is not None
     assert first.stdout is not None

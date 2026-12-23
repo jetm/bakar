@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import mounts
+from bakar import bounded_probe
 from bakar.steps import hub_mount
 
 if TYPE_CHECKING:
@@ -26,7 +26,7 @@ def _fake(monkeypatch: pytest.MonkeyPatch, table: dict[str, tuple[str, str]]) ->
         calls.append(list(paths))
         return {p: table[str(p)] for p in paths if str(p) in table}
 
-    monkeypatch.setattr(mounts, "probe_statfs", fake)
+    monkeypatch.setattr(bounded_probe, "probe_statfs", fake)
     return calls
 
 

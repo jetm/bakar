@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from bakar.mounts import list_regular_files
+from bakar.bounded_probe import list_regular_files
 from bakar.steps.cache_queue import is_unsafe_name
 
 _DONE_SUFFIX = ".done"

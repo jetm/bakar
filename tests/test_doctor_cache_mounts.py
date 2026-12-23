@@ -2,7 +2,7 @@
 
 Covers the pure formatting helper ``_cache_mounts_result`` (SKIP/FAIL/PASS
 shaping from already-computed ``CacheMountStatus`` values) and the
-``run_all`` pre-phase: ``mounts.assess_cache_mounts`` runs exactly once per
+``run_all`` pre-phase: ``cache_mounts.assess_cache_mounts`` runs exactly once per
 call, ``check_cache_mounts``'s result comes from that single assessment
 (never a second call through the registered check function), and every
 cache-touching check is skipped - never invoked - when any status blocks.
@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 import bakar.diagnostics as diagnostics
+from bakar.cache_mounts import CacheMountStatus
 from bakar.config import BuildConfig
 from bakar.diagnostics import (
     CHECK_GROUPS,
@@ -26,7 +27,6 @@ from bakar.diagnostics import (
     check_cache_mounts,
     run_all,
 )
-from bakar.mounts import CacheMountStatus
 
 pytestmark = pytest.mark.unit
 
@@ -218,7 +218,7 @@ def test_check_cache_mounts_thin_wrapper_calls_assessment(monkeypatch: pytest.Mo
         calls.append(targets)
         return [status]
 
-    monkeypatch.setattr(diagnostics.mounts, "assess_cache_mounts", _fake_assess)
+    monkeypatch.setattr(diagnostics.cache_mounts, "assess_cache_mounts", _fake_assess)
     result = check_cache_mounts(_cfg())
     assert result.status == Status.PASS
     assert len(calls) == 1
@@ -277,7 +277,7 @@ def test_run_all_calls_assessment_once_and_skips_cache_touching_checks_when_bloc
             raise AssertionError("assess_cache_mounts called more than once per run_all call")
         return [_status(state="unresponsive")]
 
-    monkeypatch.setattr(diagnostics.mounts, "assess_cache_mounts", _fake_assess)
+    monkeypatch.setattr(diagnostics.cache_mounts, "assess_cache_mounts", _fake_assess)
 
     results = run_all(_cfg())
 
@@ -310,7 +310,7 @@ def test_run_all_joins_two_unusable_directories_into_one_skip_message(
     def _fake_assess(targets: object, *, deadline_s: float = 20.0) -> list[CacheMountStatus]:
         return statuses
 
-    monkeypatch.setattr(diagnostics.mounts, "assess_cache_mounts", _fake_assess)
+    monkeypatch.setattr(diagnostics.cache_mounts, "assess_cache_mounts", _fake_assess)
 
     results = run_all(_cfg())
     skip_result = next(r for r in results if r.name == "cache-dirs")
@@ -334,7 +334,7 @@ def test_run_all_skips_cache_touching_checks_for_noncritical_unresponsive_target
     def _fake_assess(targets: object, *, deadline_s: float = 20.0) -> list[CacheMountStatus]:
         return statuses
 
-    monkeypatch.setattr(diagnostics.mounts, "assess_cache_mounts", _fake_assess)
+    monkeypatch.setattr(diagnostics.cache_mounts, "assess_cache_mounts", _fake_assess)
 
     results = run_all(_cfg())
 
@@ -357,7 +357,7 @@ def test_run_all_healthy_calls_every_cache_touching_spy_once(monkeypatch: pytest
     def _fake_assess(targets: object, *, deadline_s: float = 20.0) -> list[CacheMountStatus]:
         return [_status(state="ready")]
 
-    monkeypatch.setattr(diagnostics.mounts, "assess_cache_mounts", _fake_assess)
+    monkeypatch.setattr(diagnostics.cache_mounts, "assess_cache_mounts", _fake_assess)
 
     results = run_all(_cfg())
 
@@ -379,7 +379,7 @@ def test_run_all_calls_assessment_exactly_once_even_though_check_cache_mounts_is
             raise AssertionError("assess_cache_mounts called more than once per run_all call")
         return [_status(state="ready")]
 
-    monkeypatch.setattr(diagnostics.mounts, "assess_cache_mounts", _fake_assess)
+    monkeypatch.setattr(diagnostics.cache_mounts, "assess_cache_mounts", _fake_assess)
     results = run_all(_cfg())
 
     assert len(calls) == 1

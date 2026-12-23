@@ -1591,7 +1591,7 @@ def _patch_resolve_maps_build_dir_to_pc3_mountpoint(
 
     ``is_path_on_nfs`` no longer ever calls ``.resolve()`` to find which
     mount-table entry covers a path - it forks a real ``realpath`` child
-    instead (``bakar.mounts._resolve_bounded``), bounded so a wedged automount
+    instead (``bakar.bounded_probe._resolve_bounded``), bounded so a wedged automount
     ancestor cannot hang the caller (bug 1's fix: the prior lexical-only
     normalization silently dropped symlink resolution outright). A patch
     aimed at ``Path.resolve`` no longer reaches anything this classifier

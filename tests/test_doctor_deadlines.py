@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 import bakar.diagnostics as diagnostics
+from bakar.cache_mounts import CacheMountStatus
 from bakar.config import BuildConfig
 from bakar.diagnostics import (
     CheckEvent,
@@ -31,7 +32,6 @@ from bakar.diagnostics import (
     check_cache_mounts,
     run_all,
 )
-from bakar.mounts import CacheMountStatus
 
 pytestmark = pytest.mark.unit
 
@@ -174,7 +174,7 @@ def test_cache_mounts_timing_measured_once_and_distinct_from_gated_skip_zero(
         time.sleep(0.05)
         return [blocking_status]
 
-    monkeypatch.setattr(diagnostics.mounts, "assess_cache_mounts", _fake_assess)
+    monkeypatch.setattr(diagnostics.cache_mounts, "assess_cache_mounts", _fake_assess)
 
     events: list[CheckEvent] = []
     run_all(_cfg(), on_check=events.append)
@@ -273,7 +273,7 @@ def test_cache_mounts_pre_phase_timeout_fails_block_and_skips_cache_touching_che
         threading.Event().wait()  # never set by anyone: blocks forever
         return []  # unreachable
 
-    monkeypatch.setattr(diagnostics.mounts, "assess_cache_mounts", _hung_assess)
+    monkeypatch.setattr(diagnostics.cache_mounts, "assess_cache_mounts", _hung_assess)
 
     start = time.monotonic()
     results = run_all(_cfg())
@@ -330,7 +330,7 @@ def test_cache_mounts_pre_phase_crash_fails_block_and_skips_cache_touching_check
     def _crashing_assess(targets: object, *, deadline_s: float = 20.0) -> list[CacheMountStatus]:
         raise RuntimeError("bad /proc/mounts line")
 
-    monkeypatch.setattr(diagnostics.mounts, "assess_cache_mounts", _crashing_assess)
+    monkeypatch.setattr(diagnostics.cache_mounts, "assess_cache_mounts", _crashing_assess)
 
     results = run_all(_cfg())
     by_name = {r.name: r for r in results}

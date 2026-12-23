@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 # dataclass raising ``NameError``. None of the three imports ``bakar.config``,
 # so this closes no cycle - the deferred imports inside ``resolve()`` further
 # down are a separate matter and stay deferred.
-from bakar import bsp_detect, mounts, release_workspace
+from bakar import bounded_probe, bsp_detect, release_workspace
 from bakar.preset_config import PresetEntry  # noqa: TC001
 from bakar.sstate_seed import MARKER_NAME, resolve_seed_for_workspace, seed_mirror_line
 from bakar.user_config import UserConfig  # noqa: TC001
@@ -664,7 +664,7 @@ class BuildConfig:
         sstate dir is configured.
         """
         sstate = os.environ.get("SSTATE_DIR") or self.sstate_dir
-        # Absolutize with mounts._lexical_normalize rather than Path.resolve():
+        # Absolutize with bounded_probe._lexical_normalize rather than Path.resolve():
         # a relative SSTATE_DIR would otherwise make the daemon's state dir (and
         # the port derived from it) depend on the CWD the CLI runs from, but
         # resolving symlinks against the filesystem is not needed for that - it
@@ -675,7 +675,7 @@ class BuildConfig:
         # (which already does its OWN bounded, hang-safe resolution before
         # judging the mount) or uses it as a literal directory to read/write
         # daemon state under - neither needs symlink-accurate resolution here.
-        return mounts._lexical_normalize(Path(sstate)) if sstate else self.bsp_root
+        return bounded_probe._lexical_normalize(Path(sstate)) if sstate else self.bsp_root
 
     @property
     def resolved_tmpdir(self) -> Path:

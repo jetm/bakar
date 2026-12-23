@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from bakar import mounts, psi
+from bakar import bounded_probe, psi
 
 MEMINFO_PATH = Path("/proc/meminfo")
 
@@ -22,7 +22,7 @@ def _free_gb(build_path: Path | None, sstate_path: Path | None, deadline_s: floa
     if not wanted:
         return out
     try:
-        free = mounts.probe_free_bytes(list(wanted.values()), deadline_s=deadline_s)
+        free = bounded_probe.probe_free_bytes(list(wanted.values()), deadline_s=deadline_s)
     except Exception:  # noqa: BLE001 - measure() must never raise
         return out
     for key, path in wanted.items():

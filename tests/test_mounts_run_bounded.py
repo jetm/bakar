@@ -1,4 +1,4 @@
-"""Behaviour tests for the bounded mount-probe runner ``mounts._run_bounded``.
+"""Behaviour tests for the bounded mount-probe runner ``bounded_probe._run_bounded``.
 
 The runner polls its children with a doubling backoff (1 ms up to 50 ms) that
 never sleeps past the shared absolute deadline. These tests pin the guarantees
@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 
-from bakar import mounts
+from bakar import bounded_probe
 from tests.test_pin_probe import _gone as _pid_is_gone
 
 Runner = Callable[[dict[Path, list[str]], float], dict[Path, tuple[int | None, str, str]]]
@@ -156,11 +156,11 @@ CHECKS = [
 
 def _mutated_runner(name: str, *edits: tuple[str, str]) -> Runner:
     """A copy of the real helper with each ``(old, new)`` source edit applied exactly once."""
-    mutated = textwrap.dedent(inspect.getsource(mounts._run_bounded))
+    mutated = textwrap.dedent(inspect.getsource(bounded_probe._run_bounded))
     for old, new in edits:
         assert mutated.count(old) == 1, f"mutation anchor not unique for {name}: {old!r} x{mutated.count(old)}"
         mutated = mutated.replace(old, new)
-    namespace: dict[str, Any] = dict(vars(mounts))
+    namespace: dict[str, Any] = dict(vars(bounded_probe))
     # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
     exec(compile(mutated, f"<run_bounded {name}>", "exec"), namespace)
     return namespace["_run_bounded"]
@@ -182,7 +182,7 @@ MUTANTS: dict[str, tuple[tuple[str, str], ...]] = {
 
 @pytest.mark.parametrize("check", CHECKS, ids=lambda fn: fn.__name__)
 def test_run_bounded_guarantees(check: Callable[[Runner, Path], None], tmp_path: Path) -> None:
-    check(mounts._run_bounded, tmp_path)
+    check(bounded_probe._run_bounded, tmp_path)
 
 
 def _first_failing_check(name: str, tmp_path: Path) -> str | None:

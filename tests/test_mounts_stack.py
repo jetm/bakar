@@ -57,7 +57,7 @@ def _write_stub_realpath_identity(tmp_path: Path) -> Path:
     """Executable ``realpath`` stub that echoes its argument back unresolved.
 
     ``_mount_entry_in``/``is_path_on_nfs`` now resolve symlinks by forking a
-    real ``realpath`` child (see ``bakar.mounts._resolve_bounded``), not by
+    real ``realpath`` child (see ``bakar.bounded_probe._resolve_bounded``), not by
     calling ``Path.resolve()`` in this process - so monkeypatching
     ``Path.resolve`` (the old mechanism this fixture used) no longer has any
     effect on them; a stub aimed at that method would silently stop being

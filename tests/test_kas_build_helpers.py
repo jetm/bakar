@@ -1054,7 +1054,7 @@ def _patch_resolve_maps_build_dir_to_pc3_mountpoint(
 
     ``is_path_on_nfs`` no longer calls ``Path.resolve()`` in this process to
     find which mount-table entry covers a path - it forks a real ``realpath``
-    child instead (``bakar.mounts._resolve_bounded``), bounded so a wedged
+    child instead (``bakar.bounded_probe._resolve_bounded``), bounded so a wedged
     automount ancestor cannot hang the caller. A patch aimed at
     ``Path.resolve`` therefore no longer reaches anything this classifier
     calls; this fixture replaces the ``realpath`` binary on ``PATH`` instead,

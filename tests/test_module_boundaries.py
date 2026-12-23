@@ -658,6 +658,56 @@ RELOCATED_FEED_REFRESH_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.mounts``. The readers use ``bounded_probe.name`` and
+# ``cache_mounts.name``, so a stale patch raises instead of letting a test probe
+# the machine's real mounts. The second group pins the ``mounts`` handle itself
+# off the modules that no longer read anything through it.
+RELOCATED_MOUNTS_SYMBOLS: list[tuple[str, str]] = [
+    *(
+        ("bakar.mounts", name)
+        for name in (
+            # bounded_probe
+            "CACHE_PROBE_DEADLINE_S",
+            "_ENOENT_TEXT",
+            "_POLL_DELAY_MIN_S",
+            "_POLL_DELAY_MAX_S",
+            "_lexical_normalize",
+            "_run_bounded",
+            "_resolve_bounded",
+            "_resolve_one_bounded",
+            "CacheMountState",
+            "probe_statfs",
+            "probe_free_bytes",
+            "_parse_free_bytes",
+            "list_regular_files",
+            # cache_mounts
+            "CacheMountStatus",
+            "CACHE_MOUNT_REMEDIATION_HINT",
+            "cache_mount_server",
+            "cache_mount_state_detail",
+            "cache_mount_blocking_detail",
+            "assess_cache_mounts",
+            # imports that left with them
+            "os",
+            "shutil",
+            "subprocess",
+            "tempfile",
+            "threading",
+            "time",
+        )
+    ),
+    *(
+        (module_path, "mounts")
+        for module_path in (
+            "bakar.central_service",
+            "bakar.config",
+            "bakar.host_snapshot",
+            "bakar.steps.hub_mount",
+            "bakar.steps.kas_build",
+        )
+    ),
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -685,6 +735,8 @@ DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
 # extraction adds a module.
 EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/mounts.py",
+    "src/bakar/bounded_probe.py",
+    "src/bakar/cache_mounts.py",
     "src/bakar/proc_tree.py",
     "src/bakar/run_discovery.py",
     "src/bakar/launch_record.py",
@@ -887,6 +939,15 @@ def test_relocated_feed_refresh_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_FEED_REFRESH_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_mounts_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_MOUNTS_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1198,6 +1259,25 @@ def test_cache_split_outs_do_not_import_clean_cache(module: str) -> None:
             sys.executable,
             "-c",
             f"import sys, bakar.commands.{module}\nassert 'bakar.commands.clean_cache' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_mounts_and_bounded_probe_do_not_import_cache_mounts() -> None:
+    """``cache_mounts`` builds on both, so neither may load it."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, bakar.bounded_probe\n"
+            "assert 'bakar.mounts' not in sys.modules\n"
+            "import bakar.mounts\n"
+            "assert 'bakar.cache_mounts' not in sys.modules",
         ],
         capture_output=True,
         text=True,

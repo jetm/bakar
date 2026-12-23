@@ -51,7 +51,7 @@ def _clear_memos() -> None:
 
 
 class _Probe:
-    """Stand-in for ``mounts.probe_statfs`` that records calls."""
+    """Stand-in for ``bounded_probe.probe_statfs`` that records calls."""
 
     def __init__(self, states: dict[str, str]) -> None:
         self.states = states
@@ -64,7 +64,7 @@ class _Probe:
 
 def _install(monkeypatch: pytest.MonkeyPatch, **states: str) -> _Probe:
     probe = _Probe({f"/mnt/{k}": v for k, v in states.items()})
-    monkeypatch.setattr("bakar.mounts.probe_statfs", probe)
+    monkeypatch.setattr("bakar.bounded_probe.probe_statfs", probe)
     return probe
 
 

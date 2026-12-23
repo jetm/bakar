@@ -38,8 +38,8 @@ from rich.markup import escape
 from bakar import (
     build_scope,
     build_stop,
+    cache_mounts,
     hashserv,
-    mounts,
     native_ledger,
     task_timings,
 )
@@ -105,7 +105,7 @@ def cache_mount_refusal(cfg: BuildConfig) -> str | None:
     fallback to local disk where fstab declares NFS - means bitbake would
     otherwise parse against a cache that is wedged or silently not shared.
     Every effective cache target blocks on the same problem, regardless of
-    criticality (see :attr:`~bakar.mounts.CacheMountStatus.blocking`) - the
+    criticality (see :attr:`~bakar.cache_mounts.CacheMountStatus.blocking`) - the
     spec's "any effective cache directory" wording carries no carve-out for a
     non-critical (ccache) target. Only when no cache mount is blocking does
     it fall through to :func:`bakar.hashserv.daemon_state_refusal`
@@ -113,9 +113,9 @@ def cache_mount_refusal(cfg: BuildConfig) -> str | None:
     refuses a hashserv/prserv state directory sitting on a network
     filesystem.
     """
-    detail = mounts.cache_mount_blocking_detail(mounts.assess_cache_mounts(cfg.effective_cache_targets))
+    detail = cache_mounts.cache_mount_blocking_detail(cache_mounts.assess_cache_mounts(cfg.effective_cache_targets))
     if detail is not None:
-        return f"{detail}; {mounts.CACHE_MOUNT_REMEDIATION_HINT}"
+        return f"{detail}; {cache_mounts.CACHE_MOUNT_REMEDIATION_HINT}"
     return hashserv.daemon_state_refusal(cfg)
 
 

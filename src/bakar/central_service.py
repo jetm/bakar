@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from bakar import daemon_log, mounts
+from bakar import bounded_probe, daemon_log
 
 _PORT_FLOOR = 49152
 _PORT_SPAN = 16383
@@ -37,7 +37,7 @@ def workspace_port(state_key: Path, salt: bytes = b"") -> int:
     component and can hang on a wedged NFS automount before the daemon-state
     guard has a chance to run.
     """
-    digest = sha256(salt + str(mounts._lexical_normalize(state_key)).encode()).hexdigest()
+    digest = sha256(salt + str(bounded_probe._lexical_normalize(state_key)).encode()).hexdigest()
     return _PORT_FLOOR + int(digest[:8], 16) % _PORT_SPAN
 
 
@@ -119,7 +119,7 @@ def find_owned_daemons(tool: str, database: Path) -> list[OwnedDaemon]:
     clean-cache ``SSTATE_DIR``) still finds the daemon spawned under the
     absolute key the config resolves.
     """
-    db_arg = os.fspath(mounts._lexical_normalize(database))
+    db_arg = os.fspath(bounded_probe._lexical_normalize(database))
     uid = os.getuid()
     found: list[OwnedDaemon] = []
     try:

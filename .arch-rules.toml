@@ -58,7 +58,7 @@ paths = [
   "src/bakar/hashserv.py",
   "src/bakar/psi.py",
   # Memory, pressure and bounded free-space measurement for `bakar status
-  # --detail`; imports only stdlib, psi and mounts.
+  # --detail`; imports only stdlib, psi and bounded_probe.
   "src/bakar/host_snapshot.py",
   # Bounded display text and error-line extraction for build output; stdlib only.
   "src/bakar/log_text.py",
@@ -79,11 +79,17 @@ paths = [
   "src/bakar/tuning.py",
   # Extracted out of diagnostics.py. Each is a leaf parser or probe over host
   # state, and each was checked against its own imports before being filed
-  # here: mounts and elfscan reach nothing in bakar at all; buildtools reaches
+  # here: elfscan reaches nothing in bakar at all; mounts reaches only
+  # bounded_probe (foundation); buildtools reaches
   # only user_config (foundation); probes reaches sccache_server
   # (foundation) inside a function body. No edge from any of the four lands above
   # foundation, so none of them makes foundation a violation source.
   "src/bakar/mounts.py",
+  # Split out of mounts.py. bounded_probe imports nothing from bakar;
+  # cache_mounts imports bounded_probe and mounts, and mounts must not import
+  # cache_mounts back.
+  "src/bakar/bounded_probe.py",
+  "src/bakar/cache_mounts.py",
   "src/bakar/buildtools.py",
   "src/bakar/probes.py",
   "src/bakar/elfscan.py",
@@ -179,7 +185,8 @@ paths = [
 # violations, instead of leaving it unclassified by accident.
 #
 # lock_gate.lock_mutation_guard calls ``mounts.is_path_on_nfs`` through the
-# ``bakar.mounts`` module. ``mounts`` imports nothing from bakar, so lock_gate
+# ``bakar.mounts`` module. ``mounts`` imports only ``bounded_probe``, which
+# imports nothing from bakar, so lock_gate
 # imports it at module level and closes no cycle: the old
 # probes -> build_stop -> diagnostics -> probes cycle, which a function-body
 # import of ``diagnostics.is_path_on_nfs`` used to break, no longer exists.

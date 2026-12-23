@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import bakar.mounts as mounts_module
-from bakar import central_service, prserv
+from bakar import bounded_probe, central_service, prserv
 from bakar.central_service import OwnedDaemon
 from bakar.hashserv import NetworkStateDirError
 from bakar.prserv import _find_binary, _workspace_port
@@ -103,7 +103,7 @@ def test_workspace_port_does_not_hang_on_wedged_resolution(monkeypatch: pytest.M
 
     Regression test: this used to call ``state_key.resolve()``, which shells
     out to ``realpath`` and could hang on a wedged NFS automount. It now uses
-    ``mounts._lexical_normalize``, which touches no filesystem.
+    ``bounded_probe._lexical_normalize``, which touches no filesystem.
     """
     bin_dir = _write_stub_realpath_wedged(tmp_path)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
@@ -216,7 +216,7 @@ def test_port_matches_pre_refactor_salted_derivation(tmp_path: Path) -> None:
     """The shared derivation with prserv's salt yields the historical port."""
     from hashlib import sha256
 
-    digest = sha256(b"prserv:" + str(mounts_module._lexical_normalize(tmp_path)).encode()).hexdigest()
+    digest = sha256(b"prserv:" + str(bounded_probe._lexical_normalize(tmp_path)).encode()).hexdigest()
     assert _workspace_port(tmp_path) == 49152 + int(digest[:8], 16) % 16383
 
 

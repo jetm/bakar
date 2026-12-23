@@ -35,7 +35,7 @@ def _probe_returning(result, calls):
 
 
 def test_exact_keys(meminfo, psi_values, monkeypatch):
-    monkeypatch.setattr(host_snapshot.mounts, "probe_free_bytes", _probe_returning(1610612736, []))
+    monkeypatch.setattr(host_snapshot.bounded_probe, "probe_free_bytes", _probe_returning(1610612736, []))
     out = host_snapshot.measure(Path("/b"), Path("/s"))
     assert set(out) == {"disk_free_gb", "mem_available_mb", "pressure"}
     assert set(out["disk_free_gb"]) == {"build", "sstate"}
@@ -45,14 +45,14 @@ def test_exact_keys(meminfo, psi_values, monkeypatch):
 
 
 def test_gib_rounding(meminfo, psi_values, monkeypatch):
-    monkeypatch.setattr(host_snapshot.mounts, "probe_free_bytes", _probe_returning(1610612736, []))
+    monkeypatch.setattr(host_snapshot.bounded_probe, "probe_free_bytes", _probe_returning(1610612736, []))
     out = host_snapshot.measure(Path("/b"), Path("/s"))
     assert out["disk_free_gb"] == {"build": 1.5, "sstate": 1.5}
 
 
 def test_none_path_never_probed(meminfo, psi_values, monkeypatch):
     calls: list = []
-    monkeypatch.setattr(host_snapshot.mounts, "probe_free_bytes", _probe_returning(1073741824, calls))
+    monkeypatch.setattr(host_snapshot.bounded_probe, "probe_free_bytes", _probe_returning(1073741824, calls))
     out = host_snapshot.measure(Path("/b"), None, deadline_s=1.25)
     assert calls == [([Path("/b")], 1.25)]
     assert out["disk_free_gb"] == {"build": 1.0, "sstate": None}
@@ -63,14 +63,14 @@ def test_none_path_never_probed(meminfo, psi_values, monkeypatch):
 
 
 def test_none_result_reports_none(meminfo, psi_values, monkeypatch):
-    monkeypatch.setattr(host_snapshot.mounts, "probe_free_bytes", _probe_returning(None, []))
+    monkeypatch.setattr(host_snapshot.bounded_probe, "probe_free_bytes", _probe_returning(None, []))
     out = host_snapshot.measure(Path("/b"), Path("/s"))
     assert out["disk_free_gb"] == {"build": None, "sstate": None}
 
 
 def test_unreadable_meminfo_gives_none(tmp_path, psi_values, monkeypatch):
     monkeypatch.setattr(host_snapshot, "MEMINFO_PATH", tmp_path / "absent")
-    monkeypatch.setattr(host_snapshot.mounts, "probe_free_bytes", _probe_returning(1, []))
+    monkeypatch.setattr(host_snapshot.bounded_probe, "probe_free_bytes", _probe_returning(1, []))
     assert host_snapshot.measure(Path("/b"), None)["mem_available_mb"] is None
 
 
@@ -91,6 +91,6 @@ def test_raising_probe_gives_null_disk(meminfo, psi_values, monkeypatch):
     def boom(paths, *, deadline_s):
         raise RuntimeError("probe failed")
 
-    monkeypatch.setattr(host_snapshot.mounts, "probe_free_bytes", boom)
+    monkeypatch.setattr(host_snapshot.bounded_probe, "probe_free_bytes", boom)
     out = host_snapshot.measure(Path("/b"), Path("/s"))
     assert out["disk_free_gb"] == {"build": None, "sstate": None}

@@ -39,7 +39,8 @@ from typing import TYPE_CHECKING, Any, cast
 # ``mounts.is_path_on_nfs`` through the module, so there is no import cycle and
 # no patch string aimed at this path; the name stays reachable here only for
 # callers that still look it up on ``bakar.diagnostics``.
-from bakar import build_scope, mounts, native_ledger, native_provenance, pin_state, probes
+from bakar import build_scope, cache_mounts, mounts, native_ledger, native_provenance, pin_state, probes
+from bakar.bounded_probe import _resolve_bounded
 from bakar.bsp_detect import (
     is_meta_avocado_yaml,
     meta_avocado_checkout,
@@ -82,7 +83,6 @@ from bakar.mounts import (
     _deleg_counts,
     _mount_entry_for_target,
     _mount_entry_in,
-    _resolve_bounded,
     is_path_on_nfs,  # noqa: F401
 )
 
@@ -3669,15 +3669,15 @@ def check_shared_cache_mounts(cfg: BuildConfig) -> CheckResult:
     return _ok(name, Severity.BLOCK, detail or "shared cache mounts OK")
 
 
-def _cache_mounts_result(statuses: list[mounts.CacheMountStatus]) -> CheckResult:
-    """Turn already-computed :class:`~bakar.mounts.CacheMountStatus` values into a result.
+def _cache_mounts_result(statuses: list[cache_mounts.CacheMountStatus]) -> CheckResult:
+    """Turn already-computed :class:`~bakar.cache_mounts.CacheMountStatus` values into a result.
 
     Pure formatting: takes no config and runs no probe, so ``run_all``'s
     pre-phase and the thin registered :func:`check_cache_mounts` can both
     build their result through this one function without either re-running
-    :func:`bakar.mounts.assess_cache_mounts`.
+    :func:`bakar.cache_mounts.assess_cache_mounts`.
 
-    Any target's problem (:attr:`~bakar.mounts.CacheMountStatus.blocking`)
+    Any target's problem (:attr:`~bakar.cache_mounts.CacheMountStatus.blocking`)
     fails the check at BLOCK severity, regardless of ``critical`` - the
     cache-mount-readiness spec's "any effective cache directory" wording
     carries no criticality carve-out.
@@ -3686,9 +3686,9 @@ def _cache_mounts_result(statuses: list[mounts.CacheMountStatus]) -> CheckResult
     if not statuses:
         return _skip(name, Severity.BLOCK, "no effective cache directories configured")
 
-    detail = mounts.cache_mount_blocking_detail(statuses)
+    detail = cache_mounts.cache_mount_blocking_detail(statuses)
     if detail is not None:
-        return _fail(name, Severity.BLOCK, detail, fix_hint=mounts.CACHE_MOUNT_REMEDIATION_HINT)
+        return _fail(name, Severity.BLOCK, detail, fix_hint=cache_mounts.CACHE_MOUNT_REMEDIATION_HINT)
 
     oks = [f"{s.label} {s.source or s.fstab_source or 'local'} ({s.fstype})" for s in statuses]
     return _ok(name, Severity.BLOCK, "; ".join(oks))
@@ -3704,7 +3704,7 @@ def check_cache_mounts(cfg: BuildConfig) -> CheckResult:
     stays to exactly one invocation per run; see the pre-phase in ``run_all``
     and :func:`_cache_mounts_result`.
     """
-    return _cache_mounts_result(mounts.assess_cache_mounts(cfg.effective_cache_targets))
+    return _cache_mounts_result(cache_mounts.assess_cache_mounts(cfg.effective_cache_targets))
 
 
 # Preflight audit (doctor-cluster-preflight): the severity policy is BLOCK iff a
@@ -4109,7 +4109,7 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     # and fall through to a SKIP ("no effective cache directories configured")
     # that read as a clean all-clear over directories whose health was never
     # actually determined.
-    cache_statuses: list[mounts.CacheMountStatus] | None = None
+    cache_statuses: list[cache_mounts.CacheMountStatus] | None = None
     cache_mounts_seconds = 0.0
     cache_mounts_timed_out = False
     cache_mounts_crashed = False
@@ -4120,7 +4120,7 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
 
         def _run_cache_probe(slot: dict[str, Any] = cache_slot) -> None:
             try:
-                slot["result"] = mounts.assess_cache_mounts(cfg.effective_cache_targets)
+                slot["result"] = cache_mounts.assess_cache_mounts(cfg.effective_cache_targets)
             except Exception as exc:  # noqa: BLE001 - a crash here must not silently pass every gated check
                 slot["exc"] = exc
 
@@ -4178,7 +4178,7 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
                 )
             else:
                 # Neither timed out nor crashed, so the probe thread stored its result.
-                result = _cache_mounts_result(cast("list[mounts.CacheMountStatus]", cache_statuses))
+                result = _cache_mounts_result(cast("list[cache_mounts.CacheMountStatus]", cache_statuses))
             results.append(result)
             _emit("end", result.name, result, cache_mounts_seconds)
             continue

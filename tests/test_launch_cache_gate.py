@@ -9,10 +9,10 @@ launch-gate requirement), then falls through to
 ``bakar.hashserv.daemon_state_refusal`` (daemon-state-filesystem-guard spec,
 hard-stop requirement) only when no cache mount is blocking.
 
-Both underlying probes are patched at their owning module (``bakar.mounts``,
+Both underlying probes are patched at their owning module (``bakar.cache_mounts``,
 ``bakar.hashserv``) rather than as a name imported into ``kas_build`` -
 ``cache_mount_refusal`` calls them through the module attribute
-(``mounts.assess_cache_mounts``, ``hashserv.daemon_state_refusal``), matching
+(``cache_mounts.assess_cache_mounts``, ``hashserv.daemon_state_refusal``), matching
 the pattern the rest of this file's dependencies already use (see
 ``bakar.hashserv.network_state_reason``'s own docstring on this point).
 """
@@ -26,9 +26,9 @@ import pytest
 import typer
 
 from bakar import lock_gate
+from bakar.cache_mounts import CacheMountStatus
 from bakar.commands.getvar import _getvar_impl, _GetvarCtx
 from bakar.config import BuildConfig
-from bakar.mounts import CacheMountStatus
 from bakar.observability import RunLogger
 from bakar.steps import kas_build
 from bakar.steps.kas_build import KasBuildContext
@@ -92,7 +92,7 @@ def _never_called(name: str):
 def test_run_build_refuses_on_unresponsive_cache_mount(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = _make_cfg(tmp_path)
     status = _unresponsive_status(cfg.bsp_root / "sstate")
-    monkeypatch.setattr("bakar.mounts.assess_cache_mounts", lambda _targets, **_kw: [status])
+    monkeypatch.setattr("bakar.cache_mounts.assess_cache_mounts", lambda _targets, **_kw: [status])
     monkeypatch.setattr("bakar.steps.kas_build.clear_stale_bitbake_locks", _never_called("clear_stale_bitbake_locks"))
     monkeypatch.setattr("bakar.steps.kas_build._run_pty_with_ui", _never_called("_run_pty_with_ui"))
 
@@ -110,7 +110,7 @@ def test_run_build_refuses_on_unresponsive_cache_mount(tmp_path: Path, monkeypat
 def test_run_shell_live_refuses_on_unresponsive_cache_mount(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = _make_cfg(tmp_path)
     status = _unresponsive_status(cfg.bsp_root / "sstate")
-    monkeypatch.setattr("bakar.mounts.assess_cache_mounts", lambda _targets, **_kw: [status])
+    monkeypatch.setattr("bakar.cache_mounts.assess_cache_mounts", lambda _targets, **_kw: [status])
     monkeypatch.setattr("bakar.steps.kas_build.clear_stale_bitbake_locks", _never_called("clear_stale_bitbake_locks"))
     monkeypatch.setattr("bakar.steps.kas_build._run_pty_with_ui", _never_called("_run_pty_with_ui"))
 
@@ -130,7 +130,7 @@ def test_run_shell_live_refuses_on_unresponsive_cache_mount(tmp_path: Path, monk
 def test_run_shell_capture_refuses_on_unresponsive_cache_mount(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = _make_cfg(tmp_path)
     status = _unresponsive_status(cfg.bsp_root / "sstate")
-    monkeypatch.setattr("bakar.mounts.assess_cache_mounts", lambda _targets, **_kw: [status])
+    monkeypatch.setattr("bakar.cache_mounts.assess_cache_mounts", lambda _targets, **_kw: [status])
     monkeypatch.setattr("bakar.steps.kas_build.clear_stale_bitbake_locks", _never_called("clear_stale_bitbake_locks"))
     monkeypatch.setattr("bakar.steps.kas_build.subprocess.Popen", _never_called("subprocess.Popen"))
 
@@ -176,7 +176,7 @@ def test_gate_runs_before_clear_stale_bitbake_locks_on_healthy_status(
         # path - only the ordering before this point is under test.
         return lock_gate.LockClearOutcome(removed=[], refusal=lock_gate.LockRefusal(reason="peer-held", host="x"))
 
-    monkeypatch.setattr("bakar.mounts.assess_cache_mounts", _fake_assess)
+    monkeypatch.setattr("bakar.cache_mounts.assess_cache_mounts", _fake_assess)
     monkeypatch.setattr("bakar.hashserv.daemon_state_refusal", _fake_daemon_state_refusal)
     monkeypatch.setattr("bakar.steps.kas_build.clear_stale_bitbake_locks", _fake_clear_stale_locks)
 
@@ -196,7 +196,7 @@ def test_gate_runs_before_clear_stale_bitbake_locks_on_healthy_status(
 def test_run_build_dry_run_never_calls_the_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = _make_cfg(tmp_path)
     monkeypatch.setattr(
-        "bakar.mounts.assess_cache_mounts",
+        "bakar.cache_mounts.assess_cache_mounts",
         _never_called("assess_cache_mounts"),
     )
     monkeypatch.setattr(
@@ -222,7 +222,7 @@ def test_getvar_refusal_creates_no_run_directory(tmp_path: Path) -> None:
     status = _unresponsive_status(cfg.bsp_root / "sstate")
 
     with (
-        patch("bakar.mounts.assess_cache_mounts", lambda _targets, **_kw: [status]),
+        patch("bakar.cache_mounts.assess_cache_mounts", lambda _targets, **_kw: [status]),
         patch("bakar.steps.kas_build.clear_stale_bitbake_locks", _never_called("clear_stale_bitbake_locks")),
         patch("bakar.commands.getvar.run_shell_capture", _never_called("run_shell_capture")),
         pytest.raises(typer.Exit) as exc_info,

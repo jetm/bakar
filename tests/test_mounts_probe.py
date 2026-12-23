@@ -16,13 +16,10 @@ from typing import Any
 import pytest
 
 import bakar.mounts as mounts_module
-from bakar.mounts import (
-    CacheMountStatus,
-    _mount_entry_in,
-    assess_cache_mounts,
-    is_path_on_nfs,
-    probe_statfs,
-)
+from bakar import bounded_probe
+from bakar.bounded_probe import probe_statfs
+from bakar.cache_mounts import CacheMountStatus, assess_cache_mounts
+from bakar.mounts import _mount_entry_in, is_path_on_nfs
 
 pytestmark = pytest.mark.unit
 
@@ -227,7 +224,7 @@ def _patch_reads(monkeypatch: pytest.MonkeyPatch, contents: dict[str, str]) -> N
 
 
 def _patch_probe(monkeypatch: pytest.MonkeyPatch, results: dict[Path, tuple[str, str]]) -> None:
-    monkeypatch.setattr(mounts_module, "probe_statfs", lambda paths, *, deadline_s: results)
+    monkeypatch.setattr(bounded_probe, "probe_statfs", lambda paths, *, deadline_s: results)
 
 
 def test_assess_cache_mounts_declared_nfs_resolving_to_ext4_is_blocking(
@@ -300,7 +297,7 @@ def test_assess_cache_mounts_unresponsive_still_names_the_server(
     """An unresponsive target now still runs the mount/fstab lookups.
 
     ``_mount_entry_in``/``_fstab_nfs_entry_for_target`` take paths normalized by
-    :func:`bakar.mounts._lexical_normalize`, which touches no filesystem
+    :func:`bounded_probe._lexical_normalize`, which touches no filesystem
     state at all - so there is no hang risk left to defend against by
     skipping them for an unresponsive/errored target, and running them
     unconditionally means the reported status still names the mount source
@@ -507,7 +504,7 @@ def test_mount_entry_in_wedged_resolution_fails_closed_within_deadline(
     sleep duration."""
     bin_dir = _write_stub_realpath_wedged(tmp_path)
     _prepend_path(monkeypatch, bin_dir)
-    monkeypatch.setattr(mounts_module, "CACHE_PROBE_DEADLINE_S", 0.3)
+    monkeypatch.setattr(bounded_probe, "CACHE_PROBE_DEADLINE_S", 0.3)
 
     table = "nas:/export /mnt/share nfs4 rw,hard 0 0\n"
     start = time.monotonic()
@@ -527,7 +524,7 @@ def test_is_path_on_nfs_wedged_resolution_is_undetermined_not_local(
     peer's live lock."""
     bin_dir = _write_stub_realpath_wedged(tmp_path)
     _prepend_path(monkeypatch, bin_dir)
-    monkeypatch.setattr(mounts_module, "CACHE_PROBE_DEADLINE_S", 0.3)
+    monkeypatch.setattr(bounded_probe, "CACHE_PROBE_DEADLINE_S", 0.3)
 
     real_read_text = Path.read_text
 
@@ -571,7 +568,7 @@ def test_resolve_bounded_permission_denied_fails_closed_to_none(
     _prepend_path(monkeypatch, bin_dir)
 
     target = tmp_path / "cache"
-    results = mounts_module._resolve_bounded([target], deadline_s=5.0)
+    results = bounded_probe._resolve_bounded([target], deadline_s=5.0)
 
     assert results[target] is None
 
@@ -581,7 +578,7 @@ def test_resolve_bounded_symlink_loop_fails_closed_to_none(monkeypatch: pytest.M
     _prepend_path(monkeypatch, bin_dir)
 
     target = tmp_path / "cache"
-    results = mounts_module._resolve_bounded([target], deadline_s=5.0)
+    results = bounded_probe._resolve_bounded([target], deadline_s=5.0)
 
     assert results[target] is None
 
@@ -618,7 +615,7 @@ def test_resolve_bounded_enoent_retries_with_m_and_uses_its_resolved_path(
     _prepend_path(monkeypatch, bin_dir)
 
     target = tmp_path / "cache-link" / "newsubdir" / "sstate"
-    results = mounts_module._resolve_bounded([target], deadline_s=5.0)
+    results = bounded_probe._resolve_bounded([target], deadline_s=5.0)
 
     assert results[target] == Path(resolved)
 
@@ -634,7 +631,7 @@ def test_resolve_bounded_enoent_then_m_also_failing_fails_closed_to_none(
     _prepend_path(monkeypatch, bin_dir)
 
     target = tmp_path / "cache"
-    results = mounts_module._resolve_bounded([target], deadline_s=5.0)
+    results = bounded_probe._resolve_bounded([target], deadline_s=5.0)
 
     assert results[target] is None
 
@@ -695,7 +692,7 @@ def test_probe_statfs_duplicate_paths_spawn_only_one_child(monkeypatch: pytest.M
 def test_resolve_bounded_duplicate_paths_both_get_a_result(tmp_path: Path) -> None:
     target = tmp_path / "cache"
 
-    results = mounts_module._resolve_bounded([target, target], deadline_s=5.0)
+    results = bounded_probe._resolve_bounded([target, target], deadline_s=5.0)
 
     assert target in results
     assert results[target] is not None
@@ -711,7 +708,7 @@ def test_resolve_bounded_duplicate_paths_spawn_only_one_child(monkeypatch: pytes
     _prepend_path(monkeypatch, bin_dir)
 
     target = tmp_path / "cache"
-    mounts_module._resolve_bounded([target, target], deadline_s=5.0)
+    bounded_probe._resolve_bounded([target, target], deadline_s=5.0)
 
     assert call_log.read_text().count("called") == 1
 
