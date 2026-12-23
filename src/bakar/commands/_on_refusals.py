@@ -39,6 +39,7 @@ ON_REFUSALS: dict[str, str] = {
     "sched-triage": _LOCAL_FILES,
     "hashserv": _LOCAL_FILES,
     "prserv": _LOCAL_FILES,
+    "dispatch": "it takes the host as an argument; use `dispatch prune HOST`",
     "prefetch": "it downloads into the host's shared download directory and can run longer than a query's bound",
     "doctor": "it checks and repairs the machine it runs on, and its exit status 2 already means a blocking check",
     "layers": (

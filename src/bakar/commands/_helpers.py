@@ -131,6 +131,7 @@ GLOBAL_MODE_EXCLUSIONS: dict[str, str] = {
     "changelog": "diffs pinned layer SHAs from local repo data; launches no kas",
     "clean-cache": "garbage-collects sstate/downloads on disk; launches no kas",
     "cluster-info": "probes the sccache-dist scheduler over the network; no kas",
+    "dispatch": "lists and removes the copies of bakar on a build host over ssh; launches no kas",
     "drift": "compares pin state with checkouts from local repo data; launches no kas",
     "feed": "manages the package feed; only `feed refresh` launches kas, via resolve_global_config",
     "for-all": "runs a user shell command in each source repo on the host; launches no kas",

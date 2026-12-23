@@ -24,6 +24,7 @@ import bakar.commands.clean_cache
 import bakar.commands.cluster_info
 import bakar.commands.diff
 import bakar.commands.diffsigs
+import bakar.commands.dispatch
 import bakar.commands.doctor
 import bakar.commands.drift
 import bakar.commands.dump
