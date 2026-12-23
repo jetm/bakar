@@ -21,6 +21,7 @@ from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_build, kas_env, kas_pty, repo_reuse
+from bakar.steps import kas_yaml as step_yaml
 from bakar.steps.build_ui import BuildUIState
 from bakar.steps.repo_reuse import RepoState, workspace_lock
 from tests._proc_locks import flock_rows
@@ -185,13 +186,13 @@ def test_build_kas_arg_holds_the_lock_from_classify_through_the_dump(
     done = threading.Event()
 
     def build() -> None:
-        kas_build._build_kas_arg(cfg, kas_yaml, overlay)
+        step_yaml._build_kas_arg(cfg, kas_yaml, overlay)
         done.set()
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value={"repos": {}}),
-        patch.object(kas_build.repo_reuse, "classify", side_effect=classify) as classify_mock,
-        patch("bakar.steps.kas_build.subprocess.run", side_effect=run),
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value={"repos": {}}),
+        patch.object(step_yaml.repo_reuse, "classify", side_effect=classify) as classify_mock,
+        patch("bakar.steps.kas_yaml.subprocess.run", side_effect=run),
     ):
         worker = threading.Thread(target=build, daemon=True)
         try:
@@ -212,10 +213,10 @@ def test_kas_policy_takes_no_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     cfg, kas_yaml, overlay = _cfg(tmp_path)
 
     with patch(
-        "bakar.steps.kas_build.subprocess.run",
+        "bakar.steps.kas_yaml.subprocess.run",
         return_value=subprocess.CompletedProcess(["kas"], 0, DUMP_YAML, ""),
     ):
-        kas_build._build_kas_arg(cfg, kas_yaml, overlay)
+        step_yaml._build_kas_arg(cfg, kas_yaml, overlay)
 
     assert not (tmp_path / ".bakar" / "repos.lock").exists()
 
@@ -237,18 +238,18 @@ def test_reuse_build_holds_in_use_lock_shared(tmp_path: Path, monkeypatch: pytes
     lock = tmp_path / ".bakar" / repo_reuse.IN_USE_LOCK_NAME
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value={"repos": {}}),
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value={"repos": {}}),
         patch.object(
-            kas_build.repo_reuse,
+            step_yaml.repo_reuse,
             "classify",
             return_value=[RepoState("meta-foo", tmp_path / "meta-foo", PIN, "missing")],
         ),
         patch(
-            "bakar.steps.kas_build.subprocess.run",
+            "bakar.steps.kas_yaml.subprocess.run",
             return_value=subprocess.CompletedProcess(["kas"], 0, DUMP_YAML, ""),
         ),
     ):
-        kas_build._build_kas_arg(cfg, kas_yaml, overlay)
+        step_yaml._build_kas_arg(cfg, kas_yaml, overlay)
 
     assert lock.is_file()
     assert not _flock_state(lock, fcntl.LOCK_EX)
@@ -443,7 +444,7 @@ def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[kas
         yield
 
     holders: list[tuple[Path, int]] = []
-    monkeypatch.setattr(kas_build, "_build_kas_arg", build_kas_arg)
+    monkeypatch.setattr(step_yaml, "_build_kas_arg", build_kas_arg)
     monkeypatch.setattr(kas_env, "_build_env", lambda *_a, **_k: {})
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda *_a, **_k: None)
     monkeypatch.setattr(

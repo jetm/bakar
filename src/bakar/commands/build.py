@@ -112,10 +112,10 @@ from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
 from bakar.feed_ready import overlay_name
 from bakar.preset_config import load_presets
 
-# step_override and step_qcom_build are read only by the flavor dispatchers in
-# _build_flavors now. They stay because several tests patch
-# `bakar.commands.build.step_override.apply` and `.step_qcom_build.run` -
-# ATTRIBUTE patches, which mutate the shared step module and are therefore seen
+# step_kas, step_override and step_qcom_build are read only by the flavor
+# dispatchers in _build_flavors now. They stay because several tests patch
+# `bakar.commands.build.step_kas.run_build`, `.step_override.apply` and
+# `.step_qcom_build.run` - ATTRIBUTE patches, which mutate the shared step module and are therefore seen
 # by the dispatchers wherever they live.
 #
 # Of the files that patch this way, only tests/test_build_manifest_show_layers.py
@@ -131,7 +131,8 @@ from bakar.preset_config import load_presets
 # silent - the real step runs. test_module_boundaries pins the object identity
 # these attribute patches depend on.
 from bakar.steps import bitbake_override as step_override  # noqa: F401
-from bakar.steps import kas_build as step_kas
+from bakar.steps import kas_build as step_kas  # noqa: F401
+from bakar.steps import kas_dryrun
 from bakar.steps import qcom_build as step_qcom_build  # noqa: F401
 
 if TYPE_CHECKING:
@@ -897,9 +898,9 @@ def build(
 
     if dry_run_script is not None:
         try:
-            script = step_kas.generate_dry_run_script(
+            script = kas_dryrun.generate_dry_run_script(
                 cfg,
-                step_kas.KasBuildArgs(
+                kas_dryrun.KasBuildArgs(
                     kas_yaml=cfg.kas_yaml,
                     overlay_source=overlay_source,
                     extra_overlays=extra_overlays,
@@ -940,7 +941,7 @@ def build(
         overlays = [p for p in (cfg.kas_yaml, overlay_source, *extra_overlays) if p is not None]
         log.info(
             f"build mode={'byo' if byo_form else 'manifest'} bsp={family}, merging {len(overlays)} overlays:\n"
-            + step_kas.friendly_overlay_lines(overlays, cfg.workspace),
+            + kas_dryrun.friendly_overlay_lines(overlays, cfg.workspace),
         )
         if byo_form:
             _run_byo_build(cfg, log, ctx)

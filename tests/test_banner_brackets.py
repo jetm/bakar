@@ -72,7 +72,7 @@ def test_standard_banner_keeps_family_tag(
         patch("bakar.commands._build_flavors._run_doctor_gate"),
         patch("bakar.commands._build_common.RunLogger", _runlogger_cm()),
         patch("bakar.commands.build.step_kas.run_build", MagicMock(return_value=0)),
-        patch("bakar.commands.build.step_kas.dry_run_preview_lines", return_value=[]),
+        patch("bakar.steps.kas_dryrun.dry_run_preview_lines", return_value=[]),
     ):
         runner.invoke(app, ["build", str(yaml_path), "--dry-run"])
 
@@ -126,7 +126,7 @@ def test_bbsetup_banner_keeps_literal_tag(
         patch("bakar.commands._build_flavors._run_doctor_gate"),
         patch("bakar.commands._build_common.RunLogger", _runlogger_cm()),
         patch("bakar.commands.build.step_kas.run_build", MagicMock(return_value=0)),
-        patch("bakar.commands.build.step_kas.dry_run_preview_lines", return_value=[]),
+        patch("bakar.steps.kas_dryrun.dry_run_preview_lines", return_value=[]),
     ):
         runner.invoke(app, ["build", "--dry-run"])
 

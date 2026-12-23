@@ -90,7 +90,7 @@ def _cfg(tmp_path: Path, kas_yaml: Path) -> BuildConfig:
 
 def _drive(cfg: BuildConfig, kas_yaml: Path, overlay_src: Path, *, dump_fails: bool = False) -> dict[str, Any]:
     """Run ``_build_kas_arg`` with a fake dump; return the entry as ``kas dump`` saw it."""
-    from bakar.steps.kas_build import _build_kas_arg
+    from bakar.steps.kas_yaml import _build_kas_arg
 
     seen: dict[str, Any] = {}
 
@@ -107,8 +107,8 @@ def _drive(cfg: BuildConfig, kas_yaml: Path, overlay_src: Path, *, dump_fails: b
 
     expectation = pytest.raises(RuntimeError) if dump_fails else nullcontext()
     with (
-        patch("bakar.steps.kas_build._run_kas_dump", fake_run_kas_dump),
-        patch("bakar.steps.kas_build._setup_meta_avocado_build_dir"),
+        patch("bakar.steps.kas_yaml._run_kas_dump", fake_run_kas_dump),
+        patch("bakar.steps.kas_yaml._setup_meta_avocado_build_dir"),
         expectation,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay_src)

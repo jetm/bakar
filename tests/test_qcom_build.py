@@ -689,7 +689,7 @@ def _run_dispatch(family: str, tmp_path: Path) -> MagicMock:
         patch("bakar.commands._build_flavors._run_doctor_gate", parent.run_doctor_gate),
         patch("bakar.commands._build_flavors.detect", return_value=_synced_state()),
         patch("bakar.commands.build.step_override.apply", parent.step_override_apply),
-        patch("bakar.commands.build.step_kas.regenerate_yaml", parent.regenerate_yaml),
+        patch("bakar.steps.kas_yaml.regenerate_yaml", parent.regenerate_yaml),
         patch("bakar.commands.build.step_kas.run_build", parent.run_build),
         patch("bakar.commands.build.step_qcom_build.run", parent.qcom_run),
         patch("bakar.commands._build_flavors._tuning_extra_overlays", return_value=[]),

@@ -33,7 +33,7 @@ from bakar.cli import app
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_build
-from bakar.steps.kas_build import KasBuildArgs, dry_run_preview_lines
+from bakar.steps.kas_dryrun import KasBuildArgs, dry_run_preview_lines
 
 if TYPE_CHECKING:
     from pathlib import Path

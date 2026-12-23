@@ -18,7 +18,7 @@ import yaml
 
 from bakar.config import BuildConfig
 from bakar.steps import kas_pins
-from bakar.steps.kas_build import _build_kas_arg
+from bakar.steps.kas_yaml import _build_kas_arg
 
 pytestmark = pytest.mark.skipif(shutil.which("kas") is None, reason="kas is not on PATH")
 

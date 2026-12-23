@@ -1,4 +1,4 @@
-"""Unit tests for ``generate_dry_run_script`` in ``bakar.steps.kas_build``.
+"""Unit tests for ``generate_dry_run_script`` in ``bakar.steps.kas_dryrun``.
 
 The generator emits a runnable bash script reproducing a build invocation.
 Two contracts are verified per workspace family:
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.config import BuildConfig
-from bakar.steps.kas_build import KasBuildArgs, generate_dry_run_script
+from bakar.steps.kas_dryrun import KasBuildArgs, generate_dry_run_script
 
 if TYPE_CHECKING:
     from pathlib import Path

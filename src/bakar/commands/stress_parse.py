@@ -31,7 +31,7 @@ from bakar.config import BSPSpec, ResolveRequest
 from bakar.fmt import neutralize
 from bakar.observability import RunLogger
 from bakar.steps import bitbake_override as step_override
-from bakar.steps import kas_build as step_kas
+from bakar.steps import kas_yaml as step_yaml
 from bakar.steps import stress_parse as step_stress_parse
 
 
@@ -240,7 +240,7 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
             else:
                 step_override.apply(cfg, log)
             if not byo_form and bsp is not None:
-                step_kas.regenerate_yaml(cfg, log, bsp=bsp)
+                step_yaml.regenerate_yaml(cfg, log, bsp=bsp)
             summary = step_stress_parse.run(
                 ctx=step_stress_parse.StressParseContext(
                     cfg=cfg,

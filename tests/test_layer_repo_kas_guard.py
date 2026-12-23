@@ -30,17 +30,12 @@ from unittest.mock import patch
 import pytest
 
 import bakar
-from bakar.config import BuildConfig
+from bakar.config import GENERATED_BUILD_YAML, BuildConfig
 from bakar.diagnostics import Status, check_kas_yaml_syntax
 from bakar.observability import RunLogger
 from bakar.steps import kas_build, kas_graph_capture
-from bakar.steps.kas_build import (
-    GENERATED_BUILD_YAML,
-    KasBuildContext,
-    KasSubcommand,
-    ShellCapture,
-    graph_capture_command,
-)
+from bakar.steps import kas_yaml as step_yaml
+from bakar.steps.kas_build import KasBuildContext, KasSubcommand, ShellCapture, graph_capture_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -72,8 +67,8 @@ ALLOWLIST: dict[str, str] = {
     "steps/kas_build.py::run_build": f"the kas build launch: {_BUILD_LAUNCH}",
     "steps/kas_build.py::run_shell_live": f"the live `bakar bitbake` launch: {_BUILD_LAUNCH}",
     "commands/show.py::_build_command_str": f"`bakar show` preview; {_NO_SPAWN}",
-    "steps/kas_build.py::dry_run_preview_lines": f"dry-run preview; {_NO_SPAWN}",
-    "steps/kas_build.py::generate_dry_run_script": f"dry-run script text; {_NO_SPAWN}",
+    "steps/kas_dryrun.py::dry_run_preview_lines": f"dry-run preview; {_NO_SPAWN}",
+    "steps/kas_dryrun.py::generate_dry_run_script": f"dry-run script text; {_NO_SPAWN}",
     "commands/diff.py::diff": f"`bakar diff` read-only command; {_NOT_A_LAYER_PATH}",
     "diagnostics.py::check_kas_yaml_syntax.<locals>._dump": (
         "the plain `kas dump` of the non-layer doctor path; a layer entry returns through the "
@@ -328,7 +323,7 @@ def layer_ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[BuildConf
 
 def _run_all_scenarios(rec: Recorder, cfg: BuildConfig, entry: Path, overlay: Path, tmp_path: Path) -> None:
     rec.scenario = "build step dump"
-    kas_build._build_kas_arg(cfg, entry, overlay)
+    step_yaml._build_kas_arg(cfg, entry, overlay)
 
     rec.scenario = "doctor"
     result = check_kas_yaml_syntax(cfg)
@@ -499,8 +494,8 @@ def test_the_guard_flags_a_layer_build_whose_dump_loses_the_reuse_overlay(
     """Breaking the code under test makes the guard fail, so a passing run is evidence and not vacuity."""
     cfg, entry, overlay = layer_ws
 
-    with patch.object(kas_build, "_apply_reuse_states", return_value=Path("avocado-noreuse.yml")):
-        kas_build._build_kas_arg(cfg, entry, overlay)
+    with patch.object(step_yaml, "_apply_reuse_states", return_value=Path("avocado-noreuse.yml")):
+        step_yaml._build_kas_arg(cfg, entry, overlay)
 
     bad = _unprotected(recording, cfg.workspace)
     assert len(bad) == 1
@@ -517,7 +512,7 @@ def test_the_scan_finds_the_known_kas_call_sites() -> None:
 
     assert sites
     for expected in (
-        "steps/kas_build.py::_run_kas_dump",
+        "steps/kas_yaml.py::_run_kas_dump",
         "steps/kas_build.py::run_build",
         "steps/kas_pins.py::_dump_argv",
         "diagnostics.py::check_kas_yaml_syntax.<locals>._dump",

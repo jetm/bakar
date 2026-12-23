@@ -1,12 +1,13 @@
 """Extended tests for ``bakar build`` covering pipeline ordering, flag
 propagation, and pre-flight gating.
 
-The build flow dispatches to four user-visible step seams:
+The build flow dispatches to five user-visible step seams:
 
 * ``bsp.sync_step``    -> ``bakar.steps.repo.init_and_sync`` (NXP)
 * ``bsp.setup_env_step`` -> ``bakar.steps.setup_env.run`` (NXP)
 * ``step_override.apply`` -> ``bakar.steps.bitbake_override.apply``
-* ``step_kas.regenerate_yaml`` / ``step_kas.run_build`` -> ``bakar.steps.kas_build.*``
+* ``step_yaml.regenerate_yaml`` -> ``bakar.steps.kas_yaml.regenerate_yaml``
+* ``step_kas.run_build`` -> ``bakar.steps.kas_build.run_build``
 
 Sync and setup_env both call ``subprocess.run`` from their respective step
 modules. Because every step module's ``subprocess`` attribute points at the
@@ -185,7 +186,7 @@ def test_build_pipeline_runs_sync_then_setup_env_then_kas(
     with (
         patch("subprocess.run", side_effect=router),
         patch("bakar.commands.build.step_override.apply", return_value=MagicMock()),
-        patch("bakar.commands.build.step_kas.regenerate_yaml"),
+        patch("bakar.steps.kas_yaml.regenerate_yaml"),
         patch("bakar.commands.build.step_kas.run_build", side_effect=record_run_build),
     ):
         result = runner.invoke(
@@ -230,7 +231,7 @@ def _invoke_build_with_overrides(
     with (
         patch("subprocess.run", side_effect=router),
         patch("bakar.commands.build.step_override.apply", return_value=MagicMock()),
-        patch("bakar.commands.build.step_kas.regenerate_yaml"),
+        patch("bakar.steps.kas_yaml.regenerate_yaml"),
         patch("bakar.commands.build.step_kas.run_build", side_effect=record_run_build),
     ):
         result = runner.invoke(
@@ -300,7 +301,7 @@ def test_build_failing_kas_step_exits_nonzero(
     with (
         patch("subprocess.run", side_effect=router),
         patch("bakar.commands.build.step_override.apply", return_value=MagicMock()),
-        patch("bakar.commands.build.step_kas.regenerate_yaml"),
+        patch("bakar.steps.kas_yaml.regenerate_yaml"),
         patch("bakar.commands.build.step_kas.run_build", return_value=1),
     ):
         result = runner.invoke(

@@ -26,7 +26,7 @@ from bakar.commands import build as build_cmd
 from bakar.commands._overlays import _hashequiv_extra_overlays
 from bakar.config import BuildConfig, _overlay_dir
 from bakar.observability import RunLogger
-from bakar.steps import kas_env
+from bakar.steps import kas_dryrun, kas_env
 from bakar.steps.build_ui_render import plain_status_line
 from bakar.steps.kas_build import KasBuildContext, _PtyOutcome
 from bakar.user_config import UserConfig
@@ -314,7 +314,7 @@ _FAKE_SCRIPT = "#!/usr/bin/env bash\nset -euo pipefail\n# bsp_family: generic\ne
 
 def _stub_generate_script(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replace generate_dry_run_script with a fixed stub that returns _FAKE_SCRIPT."""
-    monkeypatch.setattr(build_cmd.step_kas, "generate_dry_run_script", lambda *a, **kw: _FAKE_SCRIPT)
+    monkeypatch.setattr(kas_dryrun, "generate_dry_run_script", lambda *a, **kw: _FAKE_SCRIPT)
 
 
 def test_dry_run_script_writes_to_file(
@@ -368,11 +368,11 @@ def test_dry_run_does_not_write_script(
 
     script_calls: list[tuple] = []
     monkeypatch.setattr(
-        build_cmd.step_kas,
+        kas_dryrun,
         "generate_dry_run_script",
         lambda *a, **kw: script_calls.append((a, kw)) or "",
     )
-    monkeypatch.setattr(build_cmd.step_kas, "dry_run_preview_lines", lambda *a, **kw: ["command: kas-container build"])
+    monkeypatch.setattr(kas_dryrun, "dry_run_preview_lines", lambda *a, **kw: ["command: kas-container build"])
 
     result = runner.invoke(app, ["build", str(generic_yaml), "--dry-run"])
 

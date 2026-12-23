@@ -388,9 +388,10 @@ RELOCATED_QUERY_SYMBOLS: list[tuple[str, str]] = [
 ]
 
 # Names that moved off ``bakar.steps.kas_build``. It reads them through the
-# ``kas_env`` and ``kas_artifacts`` module objects, so none may reappear on it: a
-# stale patch there would let a test source a real toolchain or start a daemon.
-# The last group are imports only the moved code read, which tests patched there.
+# ``kas_env``, ``kas_artifacts``, ``kas_yaml`` and ``kas_dryrun`` module objects, so
+# none may reappear on it: a stale patch there would let a test source a real
+# toolchain, start a daemon or run a real ``kas dump``. The last group are imports
+# only the moved code read, which tests patched or imported there.
 RELOCATED_KAS_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.steps.kas_build", name)
     for name in (
@@ -409,11 +410,54 @@ RELOCATED_KAS_SYMBOLS: list[tuple[str, str]] = [
         "_capture_native_ledger",
         "_write_native_record",
         "persist_run_artifacts",
+        # kas_yaml
+        "_setup_meta_avocado_build_dir",
+        "_pinned_checkout",
+        "_write_meta_avocado_wrapper",
+        "_REUSE_OVERLAY_YAML",
+        "_PIN_YAML",
+        "_write_meta_avocado_pin",
+        "_write_layer_wrapper",
+        "_write_layer_pin",
+        "_repo_policy",
+        "_main_file_pins",
+        "_write_reuse_overlay",
+        "_apply_reuse_states",
+        "_classify_layer",
+        "_layer_refusal",
+        "_layer_reuse_entry",
+        "_dump_layer_entry",
+        "_BAKAR_OWNED_PREFIXES",
+        "_FILTERED_ENTRY_YAML",
+        "_entry_without_bakar_sections",
+        "_strip_branch_from_dump",
+        "_run_kas_dump",
+        "_resolve_user_yaml",
+        "regenerate_yaml",
+        "_build_kas_arg",
+        # kas_dryrun
+        "KasBuildArgs",
+        "_friendly_overlay_path",
+        "friendly_overlay_lines",
+        "dry_run_preview_lines",
+        "_dry_run_kas_arg",
+        "_shell_export_lines",
+        "_sync_step_lines",
+        "generate_dry_run_script",
         # imports that left with them
         "BUILD_ENV_PREFIXES",
         "detect_buildtools",
         "prserv",
         "sccache_server",
+        "GENERATED_BUILD_YAML",
+        "kas_pins",
+        "layer_repo_of",
+        "write_yaml",
+        "materialize_cache_classify_layer",
+        "materialize_host_layer",
+        "materialize_layer",
+        "materialize_overlay",
+        "materialize_sccache_layer",
     )
 ]
 
@@ -472,6 +516,8 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/commands/_remote_query.py",
     "src/bakar/steps/kas_env.py",
     "src/bakar/steps/kas_artifacts.py",
+    "src/bakar/steps/kas_yaml.py",
+    "src/bakar/steps/kas_dryrun.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -895,9 +941,9 @@ def test_dispatch_split_outs_do_not_import_remote_dispatch(module: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("module", ["kas_env", "kas_artifacts"])
+@pytest.mark.parametrize("module", ["kas_env", "kas_artifacts", "kas_yaml", "kas_dryrun"])
 def test_kas_split_outs_do_not_import_kas_build(module: str) -> None:
-    """``kas_build`` imports both, so neither may load it."""
+    """``kas_build`` imports each of them, so none may load it."""
     result = subprocess.run(
         [
             sys.executable,

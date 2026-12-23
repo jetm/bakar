@@ -10,6 +10,7 @@ import pytest
 
 from bakar.observability import RunLogger, iter_run_events
 from bakar.steps import kas_build
+from bakar.steps import kas_yaml as step_yaml
 from bakar.steps.kas_build import _record_build_config
 
 if TYPE_CHECKING:
@@ -83,7 +84,7 @@ def _spy_entry(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg: None)
     monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: SimpleNamespace(removed=[], refusal=None))
     monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *_a, **_k: None)
-    monkeypatch.setattr(kas_build, "_build_kas_arg", stop)
+    monkeypatch.setattr(step_yaml, "_build_kas_arg", stop)
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", stop)
     monkeypatch.setattr(kas_build.subprocess, "Popen", stop)
     return order

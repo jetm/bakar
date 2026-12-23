@@ -21,7 +21,8 @@ from bakar.bsp_detect import LayerRepo
 from bakar.config import BuildConfig, _overlay_dir
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_build, kas_env, kas_graph_capture
-from bakar.steps.kas_build import _build_kas_arg, _run_kas_dump, _write_meta_avocado_wrapper
+from bakar.steps import kas_yaml as step_yaml
+from bakar.steps.kas_yaml import _build_kas_arg, _run_kas_dump, _write_meta_avocado_wrapper
 from bakar.steps.repo_reuse import PATCHES_BLOCKING, RepoFacts, RepoState
 
 DUMP_YAML = "header:\n  version: 16\nrepos:\n  meta-foo:\n    url: https://example.invalid/foo.git\n    commit: abc\n"
@@ -136,9 +137,9 @@ def test_reuse_policy_merges_reuse_overlay_last(
     merged = {"repos": {"poky": {"url": "u", "commit": PIN}}}
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value=merged) as read,
-        patch.object(kas_build.repo_reuse, "classify", return_value=states) as classify,
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value=merged) as read,
+        patch.object(step_yaml.repo_reuse, "classify", return_value=states) as classify,
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
 
@@ -168,8 +169,8 @@ def test_reuse_errors_fail_the_build_with_their_message(tmp_path: Path, monkeypa
     exc = ReleaseRoutingError("cannot read pins")
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", side_effect=exc),
-        patch("bakar.steps.kas_build.subprocess.run") as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", side_effect=exc),
+        patch("bakar.steps.kas_yaml.subprocess.run") as run,
         pytest.raises(RuntimeError, match=str(exc)),
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
@@ -198,9 +199,9 @@ def test_side_checkout_of_bitbake_or_oe_core_is_refused(
         return [RepoFacts(True, OTHER_HEAD, e.name != "meta-foo", True, False, None, None) for e in entries]
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value=merged),
-        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=facts_for),
-        patch("bakar.steps.kas_build.subprocess.run") as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value=merged),
+        patch.object(step_yaml.repo_reuse, "gather_local_facts", side_effect=facts_for),
+        patch("bakar.steps.kas_yaml.subprocess.run") as run,
         pytest.raises(RuntimeError) as exc,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
@@ -229,9 +230,9 @@ def test_frozen_repository_with_kas_patches_refuses_the_build_before_kas_runs(
     cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value=_patched_merged(RUST_LINTS)) as read,
-        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=lambda entries: [CLEAN_AT_PIN]),
-        patch("bakar.steps.kas_build.subprocess.run") as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value=_patched_merged(RUST_LINTS)) as read,
+        patch.object(step_yaml.repo_reuse, "gather_local_facts", side_effect=lambda entries: [CLEAN_AT_PIN]),
+        patch("bakar.steps.kas_yaml.subprocess.run") as run,
         pytest.raises(RuntimeError) as exc,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
@@ -256,9 +257,9 @@ def test_nulled_patch_entries_do_not_refuse_a_frozen_repository(
     cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value=_patched_merged({"rust-lints": None})),
-        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=lambda entries: [CLEAN_AT_PIN]),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value=_patched_merged({"rust-lints": None})),
+        patch.object(step_yaml.repo_reuse, "gather_local_facts", side_effect=lambda entries: [CLEAN_AT_PIN]),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
 
@@ -271,9 +272,9 @@ def test_missing_repository_with_kas_patches_is_left_to_kas(tmp_path: Path, monk
     absent = RepoFacts(False, None, None, None, False, None, None)
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value=_patched_merged(RUST_LINTS)),
-        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=lambda entries: [absent]),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value=_patched_merged(RUST_LINTS)),
+        patch.object(step_yaml.repo_reuse, "gather_local_facts", side_effect=lambda entries: [absent]),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
 
@@ -300,9 +301,9 @@ def test_reuse_refusal_names_all_blockers_once(tmp_path: Path, monkeypatch: pyte
         return [by_name[e.name] for e in entries]
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value=merged),
-        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=facts_for),
-        patch("bakar.steps.kas_build.subprocess.run") as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value=merged),
+        patch.object(step_yaml.repo_reuse, "gather_local_facts", side_effect=facts_for),
+        patch("bakar.steps.kas_yaml.subprocess.run") as run,
         pytest.raises(RuntimeError) as exc,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
@@ -333,9 +334,9 @@ def test_repair_line_is_quoted_and_names_the_build_workspace(tmp_path: Path, mon
         return [RepoFacts(True, OTHER_HEAD, True, True, False, None, None) for _ in entries]
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value=merged),
-        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=facts_for),
-        patch("bakar.steps.kas_build.subprocess.run") as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value=merged),
+        patch.object(step_yaml.repo_reuse, "gather_local_facts", side_effect=facts_for),
+        patch("bakar.steps.kas_yaml.subprocess.run") as run,
         pytest.raises(RuntimeError) as exc,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
@@ -354,9 +355,9 @@ def test_reuse_only_side_checkouts_builds(
     states = [RepoState("meta-foo", tmp_path / "meta-foo", PIN, "side", side, False)]
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value={"repos": {}}),
-        patch.object(kas_build.repo_reuse, "classify", return_value=states),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value={"repos": {}}),
+        patch.object(step_yaml.repo_reuse, "classify", return_value=states),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
 
@@ -373,9 +374,9 @@ def test_side_checkout_line_replaces_control_characters(
     states = [RepoState(evil, tmp_path / "meta-foo", PIN, "side", tmp_path / "side\x1bx", False)]
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value={"repos": {}}),
-        patch.object(kas_build.repo_reuse, "classify", return_value=states),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)),
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value={"repos": {}}),
+        patch.object(step_yaml.repo_reuse, "classify", return_value=states),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)),
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
 
@@ -390,9 +391,9 @@ def test_frozen_bitbake_is_not_refused(tmp_path: Path, monkeypatch: pytest.Monke
     states = [RepoState("bitbake", tmp_path / "bitbake", PIN, "frozen")]
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value={"repos": {}}),
-        patch.object(kas_build.repo_reuse, "classify", return_value=states),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value={"repos": {}}),
+        patch.object(step_yaml.repo_reuse, "classify", return_value=states),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
 
@@ -413,8 +414,8 @@ def test_reuse_without_meta_avocado_checkout_falls_back_to_kas(
     overlay.write_text("header:\n  version: 16\n", encoding="utf-8")
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config") as read,
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config") as read,
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, entry, overlay)
 
@@ -428,8 +429,8 @@ def test_default_policy_adds_no_reuse_overlay(tmp_path: Path, no_policy: None) -
     cfg, kas_yaml, overlay = _meta_avocado_setup(tmp_path)
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config") as read,
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config") as read,
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
 
@@ -456,7 +457,7 @@ def test_reuse_policy_does_not_retry_with_skip(tmp_path: Path) -> None:
     cfg, wrapper = _dump_inputs(tmp_path)
 
     with (
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(1, stderr=_REBASED)) as run,
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(1, stderr=_REBASED)) as run,
         pytest.raises(RuntimeError, match="does not contain commit"),
     ):
         _run_kas_dump(cfg, wrapper, Path("o.yml"), [Path("avocado-reuse.yml")])
@@ -468,7 +469,7 @@ def test_kas_policy_still_retries_with_skip(tmp_path: Path) -> None:
     cfg, wrapper = _dump_inputs(tmp_path)
     responses = [_completed(1, stderr=_REBASED), _completed(0, stdout=DUMP_YAML)]
 
-    with patch("bakar.steps.kas_build.subprocess.run", side_effect=responses) as run:
+    with patch("bakar.steps.kas_yaml.subprocess.run", side_effect=responses) as run:
         _run_kas_dump(cfg, wrapper, Path("o.yml"))
 
     assert run.call_count == 2
@@ -494,7 +495,7 @@ def _outside_setup(tmp_path: Path) -> tuple[BuildConfig, Path, Path, Path]:
 def test_avocado_pin_checkout_outside_workspace_is_pinned(tmp_path: Path) -> None:
     cfg, kas_yaml, _overlay, checkout = _outside_setup(tmp_path)
 
-    pinned = kas_build._pinned_checkout(cfg, kas_yaml)
+    pinned = step_yaml._pinned_checkout(cfg, kas_yaml)
 
     assert pinned is not None
     assert pinned.resolve() == checkout.resolve()
@@ -504,7 +505,7 @@ def test_avocado_pin_not_needed_for_workspace_clone(tmp_path: Path) -> None:
     kas_yaml = _kas_file(tmp_path / "meta-avocado")
     cfg = _cfg(tmp_path, kas_yaml)
 
-    assert kas_build._pinned_checkout(cfg, kas_yaml) is None
+    assert step_yaml._pinned_checkout(cfg, kas_yaml) is None
 
 
 def test_avocado_pin_not_needed_when_workspace_is_a_symlink(tmp_path: Path) -> None:
@@ -514,13 +515,13 @@ def test_avocado_pin_not_needed_when_workspace_is_a_symlink(tmp_path: Path) -> N
     link.symlink_to(real)
     cfg = _cfg(link, link / "meta-avocado" / "kas" / "machine" / "m.yml")
 
-    assert kas_build._pinned_checkout(cfg, kas_yaml) is None
+    assert step_yaml._pinned_checkout(cfg, kas_yaml) is None
 
 
 def test_avocado_pin_written_for_checkout_outside_workspace(tmp_path: Path) -> None:
     cfg, kas_yaml, _overlay, checkout = _outside_setup(tmp_path)
 
-    rel = kas_build._write_meta_avocado_pin(cfg, kas_yaml)
+    rel = step_yaml._write_meta_avocado_pin(cfg, kas_yaml)
 
     assert rel == Path("avocado-pin.yml")
     data = yaml.safe_load((cfg.bsp_root / "avocado-pin.yml").read_text(encoding="utf-8"))
@@ -531,14 +532,14 @@ def test_avocado_pin_not_written_for_workspace_clone(tmp_path: Path) -> None:
     kas_yaml = _kas_file(tmp_path / "meta-avocado")
     cfg = _cfg(tmp_path, kas_yaml)
 
-    assert kas_build._write_meta_avocado_pin(cfg, kas_yaml) is None
+    assert step_yaml._write_meta_avocado_pin(cfg, kas_yaml) is None
     assert not (cfg.bsp_root / "avocado-pin.yml").exists()
 
 
 def test_avocado_pin_merged_last_under_kas_policy(tmp_path: Path, no_policy: None) -> None:
     cfg, kas_yaml, overlay, _checkout = _outside_setup(tmp_path)
 
-    with patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run:
+    with patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run:
         _build_kas_arg(cfg, kas_yaml, overlay)
 
     argv = run.call_args.args[0]
@@ -555,9 +556,9 @@ def test_avocado_pin_follows_reuse_overlay_under_reuse_policy(tmp_path: Path, mo
     states = [RepoState("poky", cfg.workspace / "poky", PIN, "frozen")]
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value={"repos": {}}) as read,
-        patch.object(kas_build.repo_reuse, "classify", return_value=states),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value={"repos": {}}) as read,
+        patch.object(step_yaml.repo_reuse, "classify", return_value=states),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
 
@@ -573,15 +574,15 @@ def test_avocado_pin_absent_for_workspace_clone_under_either_policy(
     states = [RepoState("poky", tmp_path / "poky", PIN, "frozen")]
 
     monkeypatch.delenv("BAKAR_REPO_POLICY", raising=False)
-    with patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run:
+    with patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run:
         _build_kas_arg(cfg, kas_yaml, overlay)
     assert run.call_args.args[0][-1] == f"avocado-wrapper.yml:.bakar/overlays/{overlay.name}"
 
     monkeypatch.setenv("BAKAR_REPO_POLICY", "reuse")
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value={"repos": {}}),
-        patch.object(kas_build.repo_reuse, "classify", return_value=states),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value={"repos": {}}),
+        patch.object(step_yaml.repo_reuse, "classify", return_value=states),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
     assert run.call_args.args[0][-1].split(":")[-1] == "avocado-reuse.yml"
@@ -592,7 +593,7 @@ def test_avocado_pin_does_not_unlock_skip_retry_under_reuse(tmp_path: Path) -> N
     cfg, wrapper = _dump_inputs(tmp_path)
 
     with (
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(1, stderr=_REBASED)) as run,
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(1, stderr=_REBASED)) as run,
         pytest.raises(RuntimeError, match="does not contain commit"),
     ):
         _run_kas_dump(cfg, wrapper, Path("o.yml"), [Path("avocado-reuse.yml"), Path("avocado-pin.yml")])
@@ -627,9 +628,9 @@ def _pair_facts(entries: list) -> list[RepoFacts]:
 
 def _build_pair(cfg: BuildConfig, kas_yaml: Path, overlay: Path) -> None:
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", return_value=PAIR_MERGED),
-        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=_pair_facts),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)),
+        patch.object(step_yaml.kas_pins, "read_merged_config", return_value=PAIR_MERGED),
+        patch.object(step_yaml.repo_reuse, "gather_local_facts", side_effect=_pair_facts),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)),
     ):
         _build_kas_arg(cfg, kas_yaml, overlay)
 
@@ -662,7 +663,7 @@ def test_link_os_error_is_a_one_line_refusal(tmp_path: Path, monkeypatch: pytest
     error.filename = str(link)
 
     with (
-        patch.object(kas_build.repo_reuse.os, "symlink", side_effect=error),
+        patch.object(step_yaml.repo_reuse.os, "symlink", side_effect=error),
         pytest.raises(RuntimeError) as exc,
     ):
         _build_pair(cfg, kas_yaml, overlay)
@@ -689,9 +690,9 @@ def _syncable_refusal(tmp_path: Path, extra_overlays: list[Path] | None, main_pi
         return [RepoFacts(True, OTHER_HEAD, True, True, False, None, None) for _ in entries]
 
     with (
-        patch.object(kas_build.kas_pins, "read_merged_config", side_effect=read),
-        patch.object(kas_build.repo_reuse, "gather_local_facts", side_effect=facts_for),
-        patch("bakar.steps.kas_build.subprocess.run") as run,
+        patch.object(step_yaml.kas_pins, "read_merged_config", side_effect=read),
+        patch.object(step_yaml.repo_reuse, "gather_local_facts", side_effect=facts_for),
+        patch("bakar.steps.kas_yaml.subprocess.run") as run,
         pytest.raises(RuntimeError) as exc,
     ):
         _build_kas_arg(cfg, kas_yaml, overlay, extra_overlays)
@@ -786,7 +787,7 @@ def test_layer_wrapper_declares_both_repos_by_path(tmp_path: Path, dep_name: str
     cfg, layer, workspace_clone = _layer_setup(tmp_path)
     dependency = workspace_clone if dep_name == "workspace" else tmp_path / "side" / "meta-avocado"
 
-    wrapper = kas_build._write_layer_wrapper(cfg, layer, dependency)
+    wrapper = step_yaml._write_layer_wrapper(cfg, layer, dependency)
 
     assert wrapper == cfg.bsp_root / "avocado-wrapper.yml"
     data = yaml.safe_load(wrapper.read_text(encoding="utf-8"))
@@ -799,7 +800,7 @@ def test_layer_wrapper_declares_both_repos_by_path(tmp_path: Path, dep_name: str
 def test_layer_pin_redeclares_layer_repo_by_absolute_path_only(tmp_path: Path) -> None:
     cfg, layer, _dep = _layer_setup(tmp_path)
 
-    rel = kas_build._write_layer_pin(cfg, layer)
+    rel = step_yaml._write_layer_pin(cfg, layer)
 
     assert rel == Path("avocado-pin.yml")
     data = yaml.safe_load((cfg.bsp_root / rel).read_text(encoding="utf-8"))
@@ -809,7 +810,7 @@ def test_layer_pin_redeclares_layer_repo_by_absolute_path_only(tmp_path: Path) -
 def test_meta_avocado_pin_stays_byte_identical(tmp_path: Path) -> None:
     cfg, kas_yaml, _overlay, checkout = _outside_setup(tmp_path)
 
-    kas_build._write_meta_avocado_pin(cfg, kas_yaml)
+    step_yaml._write_meta_avocado_pin(cfg, kas_yaml)
 
     expected = f'header:\n  version: 16\nrepos:\n  meta-avocado:\n    path: "{checkout.resolve()}"\n'
     assert (cfg.bsp_root / "avocado-pin.yml").read_text(encoding="utf-8") == expected
@@ -841,10 +842,10 @@ def _layer_states(ws: Path, *, dependency_side: Path | None = None) -> list[Repo
 def _build_layer(cfg: BuildConfig, layer: LayerRepo, overlay: Path, states: list[RepoState]) -> list[str]:
     """Run ``_build_kas_arg`` for a layer entry with every kas and git call mocked; return the dump argv."""
     with (
-        patch.object(kas_build, "layer_repo_of", return_value=layer),
-        patch.object(kas_build.kas_pins, "read_merged_config_layer", return_value=LAYER_MERGED),
-        patch.object(kas_build.repo_reuse, "classify", return_value=states),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml, "layer_repo_of", return_value=layer),
+        patch.object(step_yaml.kas_pins, "read_merged_config_layer", return_value=LAYER_MERGED),
+        patch.object(step_yaml.repo_reuse, "classify", return_value=states),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, layer.entry or Path(), overlay)
     return run.call_args.args[0]
@@ -883,10 +884,10 @@ def test_layer_entry_is_classified_before_the_wrapper_is_written(
         return _layer_states(cfg.workspace)
 
     with (
-        patch.object(kas_build, "layer_repo_of", return_value=layer),
-        patch.object(kas_build.kas_pins, "read_merged_config_layer", side_effect=read),
-        patch.object(kas_build.repo_reuse, "classify", side_effect=classify),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)),
+        patch.object(step_yaml, "layer_repo_of", return_value=layer),
+        patch.object(step_yaml.kas_pins, "read_merged_config_layer", side_effect=read),
+        patch.object(step_yaml.repo_reuse, "classify", side_effect=classify),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)),
     ):
         _build_kas_arg(cfg, layer.entry or Path(), overlay)
 
@@ -901,10 +902,10 @@ def test_layer_entry_classifies_the_dependency_from_its_declaration(
     cfg, layer, overlay = _layer_build_setup(tmp_path)
     layer.dependency["commit"] = PIN
     with (
-        patch.object(kas_build, "layer_repo_of", return_value=layer),
-        patch.object(kas_build.kas_pins, "read_merged_config_layer", return_value=LAYER_MERGED) as read,
-        patch.object(kas_build.repo_reuse, "classify", return_value=_layer_states(cfg.workspace)) as classify,
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)),
+        patch.object(step_yaml, "layer_repo_of", return_value=layer),
+        patch.object(step_yaml.kas_pins, "read_merged_config_layer", return_value=LAYER_MERGED) as read,
+        patch.object(step_yaml.repo_reuse, "classify", return_value=_layer_states(cfg.workspace)) as classify,
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)),
     ):
         _build_kas_arg(cfg, layer.entry or Path(), overlay)
 
@@ -957,9 +958,9 @@ def test_unclassifiable_layer_entry_refuses_before_kas_and_never_falls_back(
     cfg, layer, overlay = _layer_build_setup(tmp_path)
 
     with (
-        patch.object(kas_build, "layer_repo_of", return_value=layer),
-        patch.object(kas_build.kas_pins, "read_merged_config_layer", side_effect=exc),
-        patch("bakar.steps.kas_build.subprocess.run") as run,
+        patch.object(step_yaml, "layer_repo_of", return_value=layer),
+        patch.object(step_yaml.kas_pins, "read_merged_config_layer", side_effect=exc),
+        patch("bakar.steps.kas_yaml.subprocess.run") as run,
         pytest.raises(RuntimeError, match=str(exc)),
     ):
         _build_kas_arg(cfg, layer.entry or Path(), overlay)
@@ -979,10 +980,10 @@ def test_blocked_layer_entry_refuses_without_writing_or_running_kas(
     ]
 
     with (
-        patch.object(kas_build, "layer_repo_of", return_value=layer),
-        patch.object(kas_build.kas_pins, "read_merged_config_layer", return_value=LAYER_MERGED),
-        patch.object(kas_build.repo_reuse, "classify", return_value=blocked),
-        patch("bakar.steps.kas_build.subprocess.run") as run,
+        patch.object(step_yaml, "layer_repo_of", return_value=layer),
+        patch.object(step_yaml.kas_pins, "read_merged_config_layer", return_value=LAYER_MERGED),
+        patch.object(step_yaml.repo_reuse, "classify", return_value=blocked),
+        patch("bakar.steps.kas_yaml.subprocess.run") as run,
         pytest.raises(RuntimeError) as err,
     ):
         _build_kas_arg(cfg, layer.entry or Path(), overlay)
@@ -1001,8 +1002,8 @@ def test_ambiguous_layer_entry_refuses_under_reuse(tmp_path: Path, monkeypatch: 
     cfg, layer, overlay = _layer_build_setup(tmp_path)
 
     with (
-        patch.object(kas_build, "layer_repo_of", side_effect=ReleaseRoutingError("declares 2 repositories")),
-        patch("bakar.steps.kas_build.subprocess.run") as run,
+        patch.object(step_yaml, "layer_repo_of", side_effect=ReleaseRoutingError("declares 2 repositories")),
+        patch("bakar.steps.kas_yaml.subprocess.run") as run,
         pytest.raises(RuntimeError, match="declares 2 repositories"),
     ):
         _build_kas_arg(cfg, layer.entry or Path(), overlay)
@@ -1029,9 +1030,9 @@ def test_layer_entry_without_the_reuse_policy_keeps_the_existing_flow(
     overlay.write_text("header:\n  version: 16\n", encoding="utf-8")
 
     with (
-        patch.object(kas_build, "layer_repo_of", return_value=layer) as detect,
-        patch.object(kas_build.kas_pins, "read_merged_config_layer") as read,
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml, "layer_repo_of", return_value=layer) as detect,
+        patch.object(step_yaml.kas_pins, "read_merged_config_layer") as read,
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, entry, overlay)
 
@@ -1054,8 +1055,8 @@ def test_reuse_outside_a_layer_or_meta_avocado_checkout_still_notes_and_falls_ba
     overlay.write_text("header:\n  version: 16\n", encoding="utf-8")
 
     with (
-        patch.object(kas_build, "layer_repo_of", return_value=None),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml, "layer_repo_of", return_value=None),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
     ):
         _build_kas_arg(cfg, entry, overlay)
 
@@ -1075,10 +1076,10 @@ def test_post_build_graph_capture_dump_carries_the_reuse_overlay(
     )
 
     with (
-        patch.object(kas_build, "layer_repo_of", return_value=layer),
-        patch.object(kas_build.kas_pins, "read_merged_config_layer", return_value=LAYER_MERGED),
-        patch.object(kas_build.repo_reuse, "classify", return_value=_layer_states(cfg.workspace)),
-        patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
+        patch.object(step_yaml, "layer_repo_of", return_value=layer),
+        patch.object(step_yaml.kas_pins, "read_merged_config_layer", return_value=LAYER_MERGED),
+        patch.object(step_yaml.repo_reuse, "classify", return_value=_layer_states(cfg.workspace)),
+        patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
         patch.object(kas_build, "_run_kas_child", return_value=0),
         patch.object(kas_env, "_build_env", return_value={}),
     ):

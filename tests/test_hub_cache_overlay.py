@@ -126,7 +126,7 @@ def test_dry_run_prints_the_decision_and_exits_zero(runner: CliRunner, tmp_path:
         patch("bakar.commands._build_flavors.write_bbsetup_yaml"),
         patch("bakar.commands._build_flavors._run_doctor_gate"),
         patch("bakar.commands._build_common.RunLogger", run_log),
-        patch("bakar.commands.build.step_kas.dry_run_preview_lines", return_value=[]),
+        patch("bakar.steps.kas_dryrun.dry_run_preview_lines", return_value=[]),
     ):
         result = runner.invoke(app, ["build", "--dry-run"])
     assert result.exit_code == 0, result.output

@@ -13,11 +13,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.config import BuildConfig
-from bakar.steps.kas_build import (
-    _build_kas_arg,
-    _inject_literal_mold,
-    materialize_layer,
-)
+from bakar.steps.kas_build import _inject_literal_mold
+from bakar.steps.kas_overlay import materialize_layer
+from bakar.steps.kas_yaml import _build_kas_arg
 
 if TYPE_CHECKING:
     from pathlib import Path

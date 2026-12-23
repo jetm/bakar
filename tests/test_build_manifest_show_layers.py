@@ -77,7 +77,7 @@ def _run(*, show_layers: bool, dry_run: bool, tmp_path: Path) -> tuple[MagicMock
         patch("bakar.commands._build_flavors._run_doctor_gate", parent.run_doctor_gate),
         patch("bakar.commands._build_flavors.detect", return_value=_synced_state()),
         patch("bakar.commands.build.step_override.apply", parent.step_override_apply),
-        patch("bakar.commands.build.step_kas.regenerate_yaml", parent.regenerate_yaml),
+        patch("bakar.steps.kas_yaml.regenerate_yaml", parent.regenerate_yaml),
         patch("bakar.commands.build.step_kas.run_build", run_build),
         patch("bakar.commands._build_flavors._tuning_extra_overlays", return_value=[]),
         patch("bakar.commands._build_flavors._print_layer_hashes", print_layer_hashes),

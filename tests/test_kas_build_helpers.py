@@ -6,7 +6,7 @@ relative-path resolver, the ccache argv builder, the env-dict builder,
 the dump branch stripper, the ``kas dump`` driver, and the stale
 bitbake lock cleaner. Every test runs entirely against ``tmp_path``
 with no network, no Docker, no real subprocess; bare ``subprocess.run``
-is monkey-patched at the ``bakar.steps.kas_build.subprocess.run``
+is monkey-patched at the ``bakar.steps.kas_yaml.subprocess.run``
 attribute so the underlying logic in ``_run_kas_dump`` runs end-to-end
 against in-memory fixtures.
 
@@ -53,25 +53,27 @@ from bakar.steps.kas_build import (
     ShellCapture,
     _autocalibrate_psi,
     _build_fail_reason,
-    _build_kas_arg,
-    _entry_without_bakar_sections,
     _finish_step,
     _inject_literal_ccache,
-    _resolve_user_yaml,
-    _run_kas_dump,
-    _strip_branch_from_dump,
-    _write_meta_avocado_wrapper,
     clear_stale_bitbake_locks,
     lock_owner_marker,
-    materialize_overlay,
-    regenerate_yaml,
     run_build,
     run_kas_subcommand,
     run_shell_capture,
     run_shell_live,
 )
 from bakar.steps.kas_env import _build_env
+from bakar.steps.kas_overlay import materialize_overlay
 from bakar.steps.kas_pty import _PtyOutcome
+from bakar.steps.kas_yaml import (
+    _build_kas_arg,
+    _entry_without_bakar_sections,
+    _resolve_user_yaml,
+    _run_kas_dump,
+    _strip_branch_from_dump,
+    _write_meta_avocado_wrapper,
+    regenerate_yaml,
+)
 from bakar.user_config import load_user_config
 
 pytestmark = pytest.mark.unit
@@ -485,7 +487,7 @@ def test_run_kas_dump_success_writes_dump_and_strips_branch(tmp_path: Path) -> N
     wrapper.write_text("header:\n  version: 16\n", encoding="utf-8")
     overlay_rel = materialize_overlay(cfg, _write_overlay(tmp_path, "overlay.yml"))
 
-    with patch("bakar.steps.kas_build.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run:
+    with patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run:
         dump = _run_kas_dump(cfg, wrapper, overlay_rel)
 
     assert dump == cfg.bsp_root / "avocado-bakar.yml"
@@ -508,7 +510,7 @@ def test_run_kas_dump_retries_on_rebased_remote_branch(tmp_path: Path) -> None:
         _completed(1, stderr="error: origin/scarthgap does not contain commit deadbeef"),
         _completed(0, stdout=DUMP_YAML),
     ]
-    with patch("bakar.steps.kas_build.subprocess.run", side_effect=responses) as run:
+    with patch("bakar.steps.kas_yaml.subprocess.run", side_effect=responses) as run:
         dump = _run_kas_dump(cfg, wrapper, overlay_rel)
 
     assert dump.is_file()
@@ -530,7 +532,7 @@ def test_run_kas_dump_raises_when_initial_failure_is_unrecognised(tmp_path: Path
 
     with (
         patch(
-            "bakar.steps.kas_build.subprocess.run",
+            "bakar.steps.kas_yaml.subprocess.run",
             return_value=_completed(2, stderr="syntax error in YAML"),
         ) as run,
         pytest.raises(RuntimeError, match="kas dump failed"),
@@ -578,7 +580,7 @@ def test_clear_stale_bitbake_locks_dead_pid_lock_is_removed(tmp_path: Path) -> N
         raise ProcessLookupError
 
     with (
-        patch("bakar.steps.kas_build.os.kill", side_effect=_raise_dead),
+        patch("bakar.steps.kas_lock.os.kill", side_effect=_raise_dead),
         patch("bakar.mounts.is_path_on_nfs", return_value=False),
     ):
         outcome = clear_stale_bitbake_locks(cfg)
@@ -636,9 +638,9 @@ def test_clear_stale_bitbake_locks_live_bitbake_pid_leaves_lock(tmp_path: Path) 
     active_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234, 1235}))
 
     with (
-        patch("bakar.steps.kas_build.os.kill", return_value=None),
-        patch("bakar.steps.kas_build.Path.exists", new=fake_exists),
-        patch("bakar.steps.kas_build.Path.read_bytes", new=fake_read_bytes),
+        patch("bakar.steps.kas_lock.os.kill", return_value=None),
+        patch("bakar.steps.kas_lock.Path.exists", new=fake_exists),
+        patch("bakar.steps.kas_lock.Path.read_bytes", new=fake_read_bytes),
         patch("bakar.mounts.is_path_on_nfs", return_value=False),
         patch("bakar.steps.kas_lock.proc_tree._collect_build_pids", return_value=active_procs),
     ):
@@ -673,9 +675,9 @@ def test_clear_stale_bitbake_locks_live_non_bitbake_pid_removes_lock(tmp_path: P
         return real_read_bytes(self)
 
     with (
-        patch("bakar.steps.kas_build.os.kill", return_value=None),
-        patch("bakar.steps.kas_build.Path.exists", new=fake_exists),
-        patch("bakar.steps.kas_build.Path.read_bytes", new=fake_read_bytes),
+        patch("bakar.steps.kas_lock.os.kill", return_value=None),
+        patch("bakar.steps.kas_lock.Path.exists", new=fake_exists),
+        patch("bakar.steps.kas_lock.Path.read_bytes", new=fake_read_bytes),
         patch("bakar.mounts.is_path_on_nfs", return_value=False),
     ):
         outcome = clear_stale_bitbake_locks(cfg)
@@ -815,9 +817,9 @@ def test_clear_stale_bitbake_locks_local_marker_live_pid_refuses_held_locally(
     active_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234, 1235}))
 
     with (
-        patch("bakar.steps.kas_build.os.kill", return_value=None),
-        patch("bakar.steps.kas_build.Path.exists", new=fake_exists),
-        patch("bakar.steps.kas_build.Path.read_bytes", new=fake_read_bytes),
+        patch("bakar.steps.kas_lock.os.kill", return_value=None),
+        patch("bakar.steps.kas_lock.Path.exists", new=fake_exists),
+        patch("bakar.steps.kas_lock.Path.read_bytes", new=fake_read_bytes),
         patch("bakar.steps.kas_lock.proc_tree._collect_build_pids", return_value=active_procs),
     ):
         outcome = clear_stale_bitbake_locks(cfg)
@@ -862,9 +864,9 @@ def test_clear_stale_bitbake_locks_local_marker_idle_pid_not_refused(
     idle_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234}))
 
     with (
-        patch("bakar.steps.kas_build.os.kill", return_value=None),
-        patch("bakar.steps.kas_build.Path.exists", new=fake_exists),
-        patch("bakar.steps.kas_build.Path.read_bytes", new=fake_read_bytes),
+        patch("bakar.steps.kas_lock.os.kill", return_value=None),
+        patch("bakar.steps.kas_lock.Path.exists", new=fake_exists),
+        patch("bakar.steps.kas_lock.Path.read_bytes", new=fake_read_bytes),
         patch("bakar.steps.kas_lock.proc_tree._collect_build_pids", return_value=idle_procs),
     ):
         outcome = clear_stale_bitbake_locks(cfg)
@@ -888,7 +890,7 @@ def test_clear_stale_bitbake_locks_local_marker_dead_pid_removes_lock_and_marker
     def _raise_dead(_pid: int, _sig: int) -> None:
         raise ProcessLookupError
 
-    with patch("bakar.steps.kas_build.os.kill", side_effect=_raise_dead):
+    with patch("bakar.steps.kas_lock.os.kill", side_effect=_raise_dead):
         outcome = clear_stale_bitbake_locks(cfg)
 
     assert lock in outcome.removed
@@ -923,9 +925,9 @@ def test_clear_stale_bitbake_locks_no_marker_lock_present_live_bitbake_confirmed
     active_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234, 1235}))
 
     with (
-        patch("bakar.steps.kas_build.os.kill", return_value=None),
-        patch("bakar.steps.kas_build.Path.exists", new=fake_exists),
-        patch("bakar.steps.kas_build.Path.read_bytes", new=fake_read_bytes),
+        patch("bakar.steps.kas_lock.os.kill", return_value=None),
+        patch("bakar.steps.kas_lock.Path.exists", new=fake_exists),
+        patch("bakar.steps.kas_lock.Path.read_bytes", new=fake_read_bytes),
         patch("bakar.mounts.is_path_on_nfs", return_value=False),
         patch("bakar.steps.kas_lock.proc_tree._collect_build_pids", return_value=active_procs),
     ):
@@ -967,9 +969,9 @@ def test_clear_stale_bitbake_locks_no_marker_lock_present_idle_bitbake_confirmed
     idle_procs = proc_tree._ScopedProcs(cooker=frozenset({1234}), all_pids=frozenset({1234}))
 
     with (
-        patch("bakar.steps.kas_build.os.kill", return_value=None),
-        patch("bakar.steps.kas_build.Path.exists", new=fake_exists),
-        patch("bakar.steps.kas_build.Path.read_bytes", new=fake_read_bytes),
+        patch("bakar.steps.kas_lock.os.kill", return_value=None),
+        patch("bakar.steps.kas_lock.Path.exists", new=fake_exists),
+        patch("bakar.steps.kas_lock.Path.read_bytes", new=fake_read_bytes),
         patch("bakar.mounts.is_path_on_nfs", return_value=False),
         patch("bakar.steps.kas_lock.proc_tree._collect_build_pids", return_value=idle_procs),
     ):
@@ -2279,7 +2281,7 @@ def test_regenerate_yaml_artifact_line_goes_to_stderr(
     """
     cfg = _make_nxp_cfg(tmp_path)
     _seed_build_dir(cfg)
-    monkeypatch.setattr("bakar.steps.kas_build.write_yaml", lambda opts: None)
+    monkeypatch.setattr("bakar.steps.kas_yaml.write_yaml", lambda opts: None)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         regenerate_yaml(cfg, log, bsp=get_model("nxp"))

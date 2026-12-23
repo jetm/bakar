@@ -61,7 +61,7 @@ def _stress_invoke(runner: CliRunner, tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.chdir(tmp_path)
     with (
         patch("bakar.commands.stress_parse.step_override.apply", return_value=None),
-        patch("bakar.commands.stress_parse.step_kas.regenerate_yaml", return_value=None),
+        patch("bakar.steps.kas_yaml.regenerate_yaml", return_value=None),
         patch("bakar.commands.stress_parse.step_stress_parse.run", return_value=summary),
     ):
         return runner.invoke(app, ["stress-parse", "--runs", "1", "--manifest", "imx-6.6.52-2.2.2.xml"])

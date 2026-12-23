@@ -52,6 +52,8 @@ from bakar.preset_config import load_presets
 from bakar.steps import bitbake_override as step_override
 from bakar.steps import kas_artifacts as step_artifacts
 from bakar.steps import kas_build as step_kas
+from bakar.steps import kas_dryrun
+from bakar.steps import kas_yaml as step_yaml
 from bakar.steps import qcom_build as step_qcom_build
 from bakar.workspace import detect
 
@@ -150,7 +152,7 @@ def _run_bbsetup_build(
     effective_show_layers = ctx.show_layers or (_state._USER_CONFIG is not None and _state._USER_CONFIG.show_hashes)
 
     extra_overlays_bbsetup = _tuning_extra_overlays(cfg)
-    bbsetup_args = step_kas.KasBuildArgs(
+    bbsetup_args = kas_dryrun.KasBuildArgs(
         kas_yaml=cfg.kas_yaml,
         overlay_source=overlay_source,
         extra_overlays=extra_overlays_bbsetup,
@@ -160,7 +162,7 @@ def _run_bbsetup_build(
 
     if ctx.dry_run_script is not None:
         try:
-            script = step_kas.generate_dry_run_script(cfg, bbsetup_args)
+            script = kas_dryrun.generate_dry_run_script(cfg, bbsetup_args)
         except ValueError as exc:
             console.print(f"[red]Cannot generate dry-run script:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
@@ -175,7 +177,7 @@ def _run_bbsetup_build(
         # from any pre-existing conf (same as BYO dry-run).
         if effective_show_layers:
             _print_layer_hashes(cfg)
-        for line in step_kas.dry_run_preview_lines(cfg, bbsetup_args):
+        for line in kas_dryrun.dry_run_preview_lines(cfg, bbsetup_args):
             # stderr, like the kas path's identical preview loop in
             # ``steps/kas_build.py``: preview prose is human-facing and stdout is
             # reserved for machine-readable payloads (see ``commands/_app.py``).
@@ -349,7 +351,7 @@ def _run_manifest_build(
     else:
         if not ctx.dry_run:
             step_override.apply(cfg, log)
-            step_kas.regenerate_yaml(cfg, log, bsp=ctx.bsp)
+            step_yaml.regenerate_yaml(cfg, log, bsp=ctx.bsp)
 
         kas_ctx = _make_kas_ctx(cfg, log, ctx.overlay_source, ctx)
         rc = step_kas.run_build(

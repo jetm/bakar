@@ -234,7 +234,7 @@ def test_normalize_stack_dispatch_none_with_xml_manifest_dispatches_by_manifest(
 def test_build_kas_arg_byo_extra_overlays_appended(tmp_path: Path) -> None:
     """_build_kas_arg appends extra_overlays after the main overlay in the BYO path."""
     from bakar.config import BuildConfig
-    from bakar.steps.kas_build import _build_kas_arg
+    from bakar.steps.kas_yaml import _build_kas_arg
 
     cfg = BuildConfig(
         workspace=tmp_path,
@@ -271,7 +271,7 @@ def test_build_kas_arg_byo_extra_overlays_appended(tmp_path: Path) -> None:
 def test_build_kas_arg_byo_no_extras_unchanged(tmp_path: Path) -> None:
     """_build_kas_arg with no extra_overlays returns the original two-part colon arg."""
     from bakar.config import BuildConfig
-    from bakar.steps.kas_build import _build_kas_arg
+    from bakar.steps.kas_yaml import _build_kas_arg
 
     cfg = BuildConfig(
         workspace=tmp_path,
@@ -307,7 +307,7 @@ def test_build_kas_arg_meta_avocado_threads_extras_to_kas_dump(tmp_path: Path) -
     from pathlib import Path
 
     from bakar.config import BuildConfig
-    from bakar.steps.kas_build import _build_kas_arg
+    from bakar.steps.kas_yaml import _build_kas_arg
 
     meta = tmp_path / "sources" / "meta-avocado"
     kas_dir = meta / "kas" / "machine"
@@ -341,7 +341,7 @@ def test_build_kas_arg_meta_avocado_threads_extras_to_kas_dump(tmp_path: Path) -
         dump.write_text("header:\n  version: 16\n", encoding="utf-8")
         return dump
 
-    with patch("bakar.steps.kas_build._run_kas_dump", fake_run_kas_dump):
+    with patch("bakar.steps.kas_yaml._run_kas_dump", fake_run_kas_dump):
         _build_kas_arg(cfg, kas_yaml, overlay_src, [extra_src])
 
     # The checkout sits outside cfg.workspace/meta-avocado, so the pin follows the user's overlay.
@@ -368,7 +368,7 @@ def test_friendly_overlay_lines_is_markup_safe_and_shortened(tmp_path: Path) -> 
 
     from rich.text import Text
 
-    from bakar.steps.kas_build import friendly_overlay_lines
+    from bakar.steps.kas_dryrun import friendly_overlay_lines
 
     workspace = tmp_path
     machine = workspace / "meta-avocado" / "kas" / "machine" / "rzv2h-rdk.yml"
@@ -507,7 +507,7 @@ def test_bitbake_missing_overlay_exits(
 def test_run_build_byo_extra_overlays_in_dry_run(tmp_path: Path) -> None:
     """run_build dry-run includes extra_overlays in the kas_arg after the tuning overlay."""
     from bakar.config import BuildConfig
-    from bakar.steps import kas_build
+    from bakar.steps import kas_dryrun
 
     cfg = BuildConfig(
         workspace=tmp_path,
@@ -529,8 +529,8 @@ def test_run_build_byo_extra_overlays_in_dry_run(tmp_path: Path) -> None:
     extra = tmp_path / "bringup.yml"
     extra.write_text("header:\n  version: 14\n", encoding="utf-8")
 
-    lines = kas_build.dry_run_preview_lines(
-        cfg, kas_build.KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay, extra_overlays=[extra])
+    lines = kas_dryrun.dry_run_preview_lines(
+        cfg, kas_dryrun.KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay, extra_overlays=[extra])
     )
 
     command_line = next(ln for ln in lines if ln.startswith("command:"))

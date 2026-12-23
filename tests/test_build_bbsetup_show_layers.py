@@ -104,7 +104,7 @@ def _invoke_bbsetup_build(  # noqa: PLR0913
         patch("bakar.commands._build_flavors._print_layer_hashes", print_layer_hashes),
         patch("bakar.commands._build_common.RunLogger", _runlogger_cm()),
         patch("bakar.commands.build.step_kas.run_build", run_build),
-        patch("bakar.commands.build.step_kas.dry_run_preview_lines", return_value=[]),
+        patch("bakar.steps.kas_dryrun.dry_run_preview_lines", return_value=[]),
     ):
         result = runner.invoke(app, args)
 

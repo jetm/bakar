@@ -5,7 +5,7 @@ The CLI handler in ``bakar.commands.stress_parse`` does not call
 dispatches sequentially to three step modules:
 
 * ``step_override.apply`` - applies the bitbake override
-* ``step_kas.regenerate_yaml`` - regenerates the kas YAML
+* ``step_yaml.regenerate_yaml`` - regenerates the kas YAML
 * ``step_stress_parse.run`` - the actual loop of N ``bitbake -p`` runs
 
 The race-detection signal lives in the summary dict returned by
@@ -111,7 +111,7 @@ def _patch_steps(
     test modules.
     """
     override_patcher = patch("bakar.commands.stress_parse.step_override.apply", return_value=None)
-    kas_patcher = patch("bakar.commands.stress_parse.step_kas.regenerate_yaml", return_value=None)
+    kas_patcher = patch("bakar.steps.kas_yaml.regenerate_yaml", return_value=None)
     stress_patcher = patch(
         "bakar.commands.stress_parse.step_stress_parse.run",
         return_value=summary,

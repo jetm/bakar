@@ -14,12 +14,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.config import BuildConfig
-from bakar.steps.kas_build import (
-    _resolve_user_yaml,
-    _setup_meta_avocado_build_dir,
-    _write_meta_avocado_wrapper,
-    materialize_overlay,
-)
+from bakar.steps.kas_overlay import materialize_overlay
+from bakar.steps.kas_yaml import _resolve_user_yaml, _setup_meta_avocado_build_dir, _write_meta_avocado_wrapper
 
 if TYPE_CHECKING:
     from bakar.vendor_config import BspFamily

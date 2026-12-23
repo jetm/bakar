@@ -502,7 +502,7 @@ def test_materialize_host_layer_copies_rpm_bbappend_into_bsp_root(tmp_path: Path
     from pathlib import Path
 
     from bakar.config import BuildConfig
-    from bakar.steps.kas_build import materialize_host_layer
+    from bakar.steps.kas_overlay import materialize_host_layer
 
     root = Path(str(tmp_path))
     cfg = BuildConfig(
@@ -939,7 +939,7 @@ def test_materialize_sccache_layer_copies_class_into_bsp_root(tmp_path: object) 
     from pathlib import Path
 
     from bakar.config import BuildConfig
-    from bakar.steps.kas_build import materialize_sccache_layer
+    from bakar.steps.kas_overlay import materialize_sccache_layer
 
     root = Path(str(tmp_path))
     cfg = BuildConfig(
@@ -977,7 +977,7 @@ def test_materialize_cache_classify_layer_copies_class_into_bsp_root(tmp_path: o
     from pathlib import Path
 
     from bakar.config import BuildConfig
-    from bakar.steps.kas_build import materialize_cache_classify_layer
+    from bakar.steps.kas_overlay import materialize_cache_classify_layer
 
     root = Path(str(tmp_path))
     cfg = BuildConfig(
@@ -1012,7 +1012,7 @@ def test_build_kas_arg_materializes_cache_classify_layer_unconditionally(tmp_pat
     on every real build.
     """
     from bakar.config import BuildConfig
-    from bakar.steps.kas_build import _build_kas_arg
+    from bakar.steps.kas_yaml import _build_kas_arg
 
     root = tmp_path
     cfg = BuildConfig(
@@ -1055,7 +1055,7 @@ def test_materialize_sccache_layer_targets_workspace_for_meta_avocado(tmp_path: 
     from pathlib import Path
 
     from bakar.config import BuildConfig
-    from bakar.steps.kas_build import materialize_sccache_layer
+    from bakar.steps.kas_overlay import materialize_sccache_layer
 
     root = Path(str(tmp_path))
     avocado_yaml = root / "meta-avocado" / "kas" / "machine" / "qemux86-64.yml"
@@ -1113,7 +1113,7 @@ def test_bbclass_allowlists_heavy_recipes_and_omits_qemu(tmp_path: Path) -> None
     from pathlib import Path
 
     from bakar.config import BuildConfig
-    from bakar.steps.kas_build import materialize_sccache_layer
+    from bakar.steps.kas_overlay import materialize_sccache_layer
 
     root = Path(str(tmp_path))
     cfg = BuildConfig(

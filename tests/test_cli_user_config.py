@@ -21,6 +21,7 @@ import bakar.commands._helpers as helpers_module
 import bakar.commands.build as build_module
 from bakar.cli import app
 from bakar.layers import LayerHash
+from bakar.steps import kas_yaml as step_yaml
 from bakar.user_config import UserConfig
 from bakar.workspace import WorkspaceState
 
@@ -68,7 +69,7 @@ def _stub_build_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(helpers_module, "run_all", lambda cfg, bsp, **kw: [])
     monkeypatch.setattr(flavors_module, "detect", lambda cfg: _synced_state())
     monkeypatch.setattr(build_module.step_override, "apply", lambda cfg, log=None, **kw: None)
-    monkeypatch.setattr(build_module.step_kas, "regenerate_yaml", lambda cfg, log, *, bsp: None)
+    monkeypatch.setattr(step_yaml, "regenerate_yaml", lambda cfg, log, *, bsp: None)
     monkeypatch.setattr(helpers_module, "collect_layer_hashes", lambda cfg: [])
     # Reset cached vendors so the _main callback does not short-circuit on a
     # stale value from another test.

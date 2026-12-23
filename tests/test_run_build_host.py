@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from bakar.steps.kas_build import _run_kas_dump
+from bakar.steps.kas_yaml import _run_kas_dump
 from tests.conftest import make_build_config
 
 pytestmark = pytest.mark.unit
@@ -28,7 +28,7 @@ def test_kas_dump_spawns_plain_kas(tmp_path: Path) -> None:
     wrapper.write_text("header:\n  version: 16\n", encoding="utf-8")
     done = subprocess.CompletedProcess(args=[], returncode=0, stdout="header:\n  version: 16\n", stderr="")
 
-    with patch("bakar.steps.kas_build.subprocess.run", return_value=done) as run:
+    with patch("bakar.steps.kas_yaml.subprocess.run", return_value=done) as run:
         _run_kas_dump(cfg, wrapper, Path("overlay.yml"))
 
     argv = run.call_args.args[0]
