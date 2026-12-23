@@ -26,6 +26,7 @@ from typer.testing import CliRunner
 
 import bakar.commands.layers  # noqa: F401 - registers sub-app on app
 from bakar.cli import app
+from bakar.commands._helpers import QueryTarget, StackDispatch, resolve_query_target
 from bakar.config import ResolveRequest, resolve
 from bakar.layers import collect_layer_hashes
 from bakar.steps.kas_build import KasBuildContext
@@ -233,8 +234,8 @@ _UNSET = object()
 def patched_layers_cli(cfg, fake_capture, *, family="nxp", bsp=_UNSET, bblayer_paths=_UNSET):
     """Patch the shared dependencies every layers inspect/status test needs.
 
-    Owns the RunLogger context-manager wiring plus the _common_options,
-    _overlay_for, KasBuildContext, and step_kas.run_shell_capture patches.
+    Owns the RunLogger context-manager wiring plus the resolve_query_target,
+    KasBuildContext, and step_kas.run_shell_capture patches.
     Each caller supplies only its own ``fake_capture`` payload. Pass
     ``bblayer_paths`` for the inspect subcommand (which reads bblayers.conf);
     omit it for status (which does not) - that is the one-patch difference
@@ -242,10 +243,8 @@ def patched_layers_cli(cfg, fake_capture, *, family="nxp", bsp=_UNSET, bblayer_p
     """
     bsp_val = MagicMock() if bsp is _UNSET else bsp
     with ExitStack() as es:
-        es.enter_context(
-            patch("bakar.commands.layers._common_options", return_value=(family, bsp_val, cfg.bsp_root, cfg, []))
-        )
-        es.enter_context(patch("bakar.commands.layers._overlay_for", return_value=MagicMock()))
+        target = QueryTarget(family, bsp_val, cfg, MagicMock(), [])
+        es.enter_context(patch("bakar.commands.layers.resolve_query_target", return_value=target))
         es.enter_context(patch("bakar.commands.layers.KasBuildContext"))
         es.enter_context(patch("bakar.commands.layers.step_kas.run_shell_capture", side_effect=fake_capture))
         if bblayer_paths is not _UNSET:
@@ -683,3 +682,31 @@ def test_layers_text_report_is_on_stderr_and_json_on_stdout(verb: str, tmp_path:
     assert text.stderr.strip() != ""
     assert as_json.exit_code == 0, as_json.stderr
     assert isinstance(json.loads(as_json.stdout), dict)
+
+
+# ---------------------------------------------------------------------------
+# The shared query resolver
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_resolve_query_target_forwards_its_arguments(strict: bool, tmp_path: Path) -> None:
+    bsp, cfg, overlay, extra, tuned = (MagicMock() for _ in range(5))
+    stack = StackDispatch("nxp", bsp, tmp_path / "machine.yml", [extra], _MANIFEST)
+    with (
+        patch("bakar.commands._helpers.normalize_stack_dispatch", return_value=stack) as dispatch,
+        patch("bakar.commands._helpers._resolve_workspace", return_value=tmp_path) as workspace,
+        patch("bakar.commands._helpers.resolve_global_config", return_value=cfg) as config,
+        patch("bakar.commands._helpers._overlay_for", return_value=overlay) as overlay_for,
+        patch("bakar.commands._helpers._combine_overlays_with_tuning", return_value=[tuned]) as combine,
+    ):
+        target = resolve_query_target("a.yml:b.yml", None, None, machine="m", strict_routing=strict)
+
+    assert target == QueryTarget("nxp", bsp, cfg, overlay, [tuned])
+    dispatch.assert_called_once_with("a.yml:b.yml", None)
+    workspace.assert_called_once_with(None, kas_yaml=stack.kas_yaml, family="nxp", strict_routing=strict)
+    request = config.call_args.args[0]
+    assert (request.workspace, request.bsp_family, request.kas_yaml) == (tmp_path, "nxp", stack.kas_yaml)
+    assert (request.spec.manifest, request.spec.machine) == (_MANIFEST, "m")
+    overlay_for.assert_called_once_with(bsp)
+    combine.assert_called_once_with([extra], cfg)

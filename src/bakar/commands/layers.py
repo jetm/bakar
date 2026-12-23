@@ -15,14 +15,12 @@ import bakar.commands._app as _state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
-    _combine_overlays_with_tuning,
     _normalize_dispatch,
-    _overlay_for,
     _print_layer_hashes,
     _resolve_workspace,
     failed_capture_tail,
-    normalize_stack_dispatch,
     resolve_global_config,
+    resolve_query_target,
 )
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.inspect_parse import parse_env_vars, parse_layer_conf
@@ -44,32 +42,6 @@ layers_app = typer.Typer(
 )
 
 app.add_typer(layers_app, name="layers")
-
-# ---------------------------------------------------------------------------
-# Shared option helpers (avoids B008 by wrapping in lambdas or using defaults
-# on the Annotated type - kept as type aliases here for readability)
-# ---------------------------------------------------------------------------
-
-
-def _common_options(
-    kas_yaml: str | None,
-    manifest: str | None,
-    workspace: Path | None,
-) -> tuple:
-    """Validate mutual-exclusion, split the kas stack, and resolve (family, bsp, ws, cfg, extras)."""
-    stack = normalize_stack_dispatch(kas_yaml, manifest)
-    ws = _resolve_workspace(workspace, kas_yaml=stack.kas_yaml, family=stack.family)
-    cfg = resolve_global_config(
-        ResolveRequest(
-            workspace=ws,
-            bsp_family=stack.family,
-            spec=BSPSpec(manifest=stack.manifest),
-            kas_yaml=stack.kas_yaml,
-            user_config=_state._USER_CONFIG,
-        )
-    )
-    return stack.family, stack.bsp, ws, cfg, stack.extras
-
 
 # ---------------------------------------------------------------------------
 # Bare ``bakar layers`` - preserved git-hash + branch listing
@@ -166,9 +138,8 @@ def layers_inspect(
             manifest=manifest,
             workspace=workspace,
         )
-    _family, bsp, _ws, cfg, extras = _common_options(kas_yaml, manifest, workspace)
-
-    overlay_source = _overlay_for(bsp)
+    target = resolve_query_target(kas_yaml, manifest, workspace)
+    cfg = target.cfg
 
     # Build the per-layer data from local layer.conf files
     # bblayers.conf lists paths like <abs-dir>/sources/<repo>/meta-<layer>
@@ -203,9 +174,7 @@ def layers_inspect(
     # inspect is not a build: an ephemeral run dir (capture file included) keeps it
     # from leaving a run entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(
-            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning(extras, cfg)
-        )
+        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
         capture_path = Path(runs_tmp) / "layers_inspect.txt"
         rc = step_kas.run_shell_capture(
             kas_ctx,
@@ -322,17 +291,14 @@ def layers_status(
             manifest=manifest,
             workspace=workspace,
         )
-    _family, bsp, _ws, cfg, extras = _common_options(kas_yaml, manifest, workspace)
-
-    overlay_source = _overlay_for(bsp)
+    target = resolve_query_target(kas_yaml, manifest, workspace)
+    cfg = target.cfg
 
     var_values: dict[str, str] = {}
 
     # status is not a build: ephemeral run dir, capture file included.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(
-            cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning(extras, cfg)
-        )
+        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
         # bitbake -e dumps every variable at once, so one bitbake invocation
         # replaces the eight per-var bitbake-getvar calls (getvar takes exactly
         # one positional). Same values: getvar is a subset of the -e dump.

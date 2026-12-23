@@ -75,6 +75,7 @@ if TYPE_CHECKING:
     from bakar.layers import LayerHash
     from bakar.output_mode import OutputMode
     from bakar.steps.kas_lock import GateVerdict
+    from bakar.vendor_config import BspFamily
 
 __all__ = [
     "GLOBAL_MODE_EXCLUSIONS",
@@ -82,6 +83,7 @@ __all__ = [
     "_MANIFEST_FAMILIES",
     "_WORKSPACE_HELP",
     "CheckResult",
+    "QueryTarget",
     "RunFamily",
     "Severity",
     "StackDispatch",
@@ -128,6 +130,7 @@ __all__ = [
     "registered_run_entry",
     "registered_run_root",
     "resolve_global_config",
+    "resolve_query_target",
     "split_kas_yaml_arg",
 ]
 
@@ -293,6 +296,50 @@ def resolve_global_config(request: ResolveRequest) -> BuildConfig:
     cfg = apply_sccache_overrides(cfg)
     cfg = apply_scope_override(cfg)
     return apply_mold_overrides(cfg)
+
+
+@dataclass(frozen=True)
+class QueryTarget:
+    """What a query command runs kas against: the configuration and its overlays."""
+
+    family: BspFamily
+    bsp: BspModel | None
+    cfg: BuildConfig
+    overlay_source: Path
+    extra_overlays: list[Path]
+
+
+def resolve_query_target(
+    kas_yaml: str | None,
+    manifest: str | None,
+    workspace: Path | None,
+    *,
+    machine: str | None = None,
+    strict_routing: bool = True,
+) -> QueryTarget:
+    """Dispatch a kas argument or manifest and resolve its :class:`QueryTarget`.
+
+    ``kas_yaml`` may be a colon-joined stack; its extra files come first in
+    ``extra_overlays``, ahead of the tuning overlays ``cfg`` opts into.
+    ``strict_routing`` is passed to :func:`_resolve_workspace`.
+    """
+    import bakar.commands._app as _state
+    from bakar.config import BSPSpec, ResolveRequest
+
+    stack = normalize_stack_dispatch(kas_yaml, manifest)
+    ws = _resolve_workspace(workspace, kas_yaml=stack.kas_yaml, family=stack.family, strict_routing=strict_routing)
+    cfg = resolve_global_config(
+        ResolveRequest(
+            workspace=ws,
+            bsp_family=stack.family,
+            spec=BSPSpec(manifest=stack.manifest, machine=machine),
+            kas_yaml=stack.kas_yaml,
+            user_config=_state._USER_CONFIG,
+        )
+    )
+    return QueryTarget(
+        stack.family, stack.bsp, cfg, _overlay_for(stack.bsp), _combine_overlays_with_tuning(stack.extras, cfg)
+    )
 
 
 # ---------------------------------------------------------------------------
