@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import questionary
+import typer
 
 from bakar import buildtools
 from bakar.commands import _init_checklist
@@ -102,6 +103,18 @@ def test_declined_buildtools_confirmation_applies_nothing(monkeypatch: pytest.Mo
     monkeypatch.setattr(questionary, "confirm", lambda m, **_k: _Q(m == SYNC))
     init_module._init_interactive(False, None)
     assert rec.applied == []
+
+
+def test_failed_buildtools_install_exits_1(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _setup(monkeypatch, tmp_path, sync_answer=True)
+
+    def fail(*_a: Any, **_k: Any) -> None:
+        raise runner.SetupApplyError("install failed")
+
+    monkeypatch.setattr(runner, "apply_plan", fail)
+    with pytest.raises(typer.Exit) as exc_info:
+        init_module._init_interactive(False, None)
+    assert exc_info.value.exit_code == 1
 
 
 def test_declined_sync_without_toolchain_prints_setup_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

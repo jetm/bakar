@@ -220,7 +220,10 @@ def _install_buildtools_after_sync(path: Path) -> None:
         console.print(f"  - {action.describe()}", markup=False)
     if not _ask(questionary.confirm("Install the buildtools toolchain?", default=False)):
         return
-    runner.apply_plan(SetupPlan(actions=kept), confirmed=True)
+    try:
+        runner.apply_plan(SetupPlan(actions=kept), confirmed=True)
+    except runner.SetupApplyError as exc:
+        raise typer.Exit(1) from exc
 
 
 @app.command("init")
