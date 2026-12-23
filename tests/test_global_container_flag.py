@@ -78,7 +78,8 @@ class _StoppedError(Exception):
 
 _MANIFEST = "imx-6.6.52-2.2.0.xml"
 
-# command name -> (module holding the resolve_global_config binding, argv after the global flag).
+# command name -> (command module, argv after the global flag). The module reaches
+# the helper through its own resolve_global_config binding or resolve_query_target.
 # Every argv here is invoked with the manifest/workspace options appended unless
 # the command is listed in _NO_MANIFEST_OPTION.
 _WALKED: dict[str, tuple[str, list[str]]] = {
@@ -181,7 +182,7 @@ def test_walked_commands_reach_the_helper_and_do_not_call_plain_resolve() -> Non
         module_name = _callback_module(command)
         assert module_name is not None, name
         module = import_module(module_name)
-        assert hasattr(module, "resolve_global_config"), name
+        assert hasattr(module, "resolve_global_config") or hasattr(module, "resolve_query_target"), name
         # Value comes from a helper or capture typed `object`.
         assert not _calls_plain_resolve(command.callback), f"{name} calls plain resolve()"  # ty: ignore[missing-attribute]
 
@@ -195,14 +196,18 @@ def test_kas_launching_command_reaches_resolve_global_config(
     module_name, argv = _WALKED[command]
     module = import_module(f"bakar.commands.{module_name}")
     assert command not in _helpers.GLOBAL_MODE_EXCLUSIONS
-    real = module.resolve_global_config
+    real = _helpers.resolve_global_config
     seen: list[object] = []
 
     def recording(request: ResolveRequest) -> Any:
         seen.append(real(request))
         raise _StoppedError
 
-    monkeypatch.setattr(module, "resolve_global_config", recording)
+    # The resolver in _helpers looks the name up there; a command calling it
+    # directly holds its own binding.
+    monkeypatch.setattr(_helpers, "resolve_global_config", recording)
+    if hasattr(module, "resolve_global_config"):
+        monkeypatch.setattr(module, "resolve_global_config", recording)
     extra = [] if command in _NO_MANIFEST_OPTION else ["--manifest", _MANIFEST]
     result = runner.invoke(app, [*argv, *extra, "--workspace", str(nxp_workspace)])
 
