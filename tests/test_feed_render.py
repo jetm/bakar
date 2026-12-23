@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
@@ -24,34 +24,30 @@ from bakar.feed import (
     stage_build,
     sync,
 )
+from tests._feed_sync_fakes import install, listed, make_rpm
 from tests.conftest import make_build_config
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
-_MAP = "core2_64=$releasever/target/qemux86-64/core2_64\nrepo=$releasever/sdk/all\nrepo=$releasever/target/qemux86-64\n"
+# The arch lines are what the staging call copies; the ``repo=`` lines are what
+# sync renders.
+_MAP = (
+    "all_avocadosdk=$releasever/sdk/all\n"
+    "core2_64=$releasever/target/qemux86-64/core2_64\n"
+    "repo=$releasever/sdk/all\n"
+    "repo=$releasever/target/qemux86-64\n"
+)
+_SDK_RPMS = ["toolchain-1.0-r0.noarch.rpm"]
+_TARGET_RPMS = ["busybox-1.0-r0.core2_64.rpm"]
 
 
-def _deploy(tmp_path: Path) -> Path:
-    """Write a minimal RPM deploy dir carrying an ``avocado-repo.map``."""
+def _deploy(tmp_path: Path, repo_map: str = _MAP) -> Path:
+    """Write a minimal RPM deploy dir: an ``avocado-repo.map`` and one package per arch."""
     deploy = tmp_path / "build" / "tmp" / "deploy" / "rpm"
-    deploy.mkdir(parents=True)
-    (deploy / "avocado-repo.map").write_text(_MAP)
+    make_rpm(deploy / "all_avocadosdk", "toolchain")
+    make_rpm(deploy / "core2_64", "busybox", arch="core2_64")
+    (deploy / "avocado-repo.map").write_text(repo_map)
     return deploy
-
-
-def _stage(tmp_path: Path, roots: tuple[str, ...], *, release: str, channel: str) -> None:
-    """Create the staged directories the staging script would have made.
-
-    Needed because these tests mock ``subprocess``, so the real staging script
-    never runs and leaves nothing on disk. ``sync`` skips a repo root with no
-    staged tree - the renderer exits non-zero on a missing one - so a test that
-    stubs staging has to stand in for its effect or every root is skipped.
-    """
-    for root in roots:
-        (tmp_path / "feed-stage" / release / channel / root).mkdir(parents=True, exist_ok=True)
 
 
 def _scripts(tmp_path: Path) -> Path:
@@ -64,22 +60,9 @@ def _scripts(tmp_path: Path) -> Path:
     return scripts
 
 
-class _Recorder:
-    """Record every ``subprocess.run`` argv, optionally failing the Nth call."""
-
-    def __init__(self, *, fail_on: int | None = None) -> None:
-        self.calls: list[list[str]] = []
-        self._fail_on = fail_on
-
-    def __call__(self, argv, **kwargs):
-        self.calls.append([str(a) for a in argv])
-        if self._fail_on is not None and len(self.calls) == self._fail_on:
-            raise subprocess.CalledProcessError(1, argv)
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    def subpaths(self) -> list[str]:
-        """The ``--subpath`` value of every render call, in order."""
-        return [argv[argv.index("--subpath") + 1] for argv in self.calls if "--subpath" in argv]
+def _subpaths(calls: list[list[str]]) -> list[str]:
+    """The ``--subpath`` value of every render call."""
+    return [argv[argv.index("--subpath") + 1] for argv in calls if "--subpath" in argv]
 
 
 def test_snapshot_id_is_a_utc_stamp() -> None:
@@ -96,8 +79,7 @@ def test_stage_build_passes_release_and_channel_as_the_releasever(tmp_path, monk
     already carries the release and channel prefix. Passing only the release
     would stage into a tree the renderer is never pointed at.
     """
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
+    fake = install(monkeypatch)
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
 
     staged = stage_build(
@@ -108,45 +90,64 @@ def test_stage_build_passes_release_and_channel_as_the_releasever(tmp_path, monk
         channel="edge",
     )
 
-    assert rec.calls[0][1:] == [str(deploy), str(tmp_path / "_feed-stage"), "2026/edge"]
+    assert fake.calls[0][1:] == [str(deploy), str(tmp_path / "_feed-stage"), "2026/edge"]
     assert staged == tmp_path / "_feed-stage" / "2026" / "edge"
+    assert (staged / "sdk" / "all" / _SDK_RPMS[0]).is_file()
 
 
 def test_render_repo_passes_the_three_required_flags(tmp_path, monkeypatch) -> None:
     """The renderer is driven by ``--staged``, ``--channel-root`` and ``--subpath``."""
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
+    fake = install(monkeypatch)
     scripts = _scripts(tmp_path)
-
-    render_repo(
+    staged = stage_build(
+        deploy_dir=_deploy(tmp_path),
+        stage_root=tmp_path / "_feed-stage",
         scripts=scripts,
-        staged=tmp_path / "staged",
-        channel_root=tmp_path / "feed" / "2026" / "edge",
-        subpath="target/qemux86-64",
+        release="2026",
+        channel="edge",
     )
+    subtree = staged / "target" / "qemux86-64"
+    channel = tmp_path / "feed" / "2026" / "edge"
 
-    argv = rec.calls[0]
-    assert argv[argv.index("--staged") + 1] == str(tmp_path / "staged")
-    assert argv[argv.index("--channel-root") + 1] == str(tmp_path / "feed" / "2026" / "edge")
+    render_repo(scripts=scripts, staged=subtree, channel_root=channel, subpath="target/qemux86-64")
+
+    argv = fake.calls[-1]
+    assert argv[argv.index("--staged") + 1] == str(subtree)
+    assert argv[argv.index("--channel-root") + 1] == str(channel)
     assert argv[argv.index("--subpath") + 1] == "target/qemux86-64"
+    assert listed(channel / "target" / "qemux86-64") == _TARGET_RPMS
+
+
+def test_the_stubbed_staging_call_creates_what_is_rendered(tmp_path, monkeypatch) -> None:
+    """No staged directory exists before the sync, and every repository lists its packages."""
+    fake = install(monkeypatch)
+    deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
+    cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
+    assert not (tmp_path / "feed-stage").exists()
+
+    sync(cfg, publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"))
+
+    renders = [argv for argv in fake.calls if "--subpath" in argv]
+    assert renders
+    assert all(Path(argv[argv.index("--staged") + 1]).is_dir() for argv in renders)
+    channel = tmp_path / "feed" / "2026" / "edge"
+    for base in (channel, channel / "snapshots" / "SNAP"):
+        assert listed(base / "sdk" / "all") == _SDK_RPMS
+        assert listed(base / "target" / "qemux86-64") == _TARGET_RPMS
 
 
 def test_sync_renders_every_repo_root_head_and_snapshot(tmp_path, monkeypatch) -> None:
     """Each declared root renders twice: the mutable head and the snapshot."""
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
+    fake = install(monkeypatch)
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
     sync(cfg, publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"))
 
-    assert rec.subpaths() == [
-        "sdk/all",
-        "snapshots/SNAP/sdk/all",
-        "target/qemux86-64",
-        "snapshots/SNAP/target/qemux86-64",
-    ]
+    expected = ["sdk/all", "snapshots/SNAP/sdk/all", "snapshots/SNAP/target/qemux86-64", "target/qemux86-64"]
+    assert sorted(_subpaths(fake.calls)) == expected
+    channel = tmp_path / "feed" / "2026" / "edge"
+    assert all(listed(channel / subpath) for subpath in expected)
 
 
 def test_sync_snapshot_subpath_is_deeper_by_exactly_the_snapshot_prefix(tmp_path, monkeypatch) -> None:
@@ -156,29 +157,31 @@ def test_sync_snapshot_subpath_is_deeper_by_exactly_the_snapshot_prefix(tmp_path
     whole mechanism by which a snapshot references the same pool as the head
     without the script needing to know snapshots exist.
     """
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
+    fake = install(monkeypatch)
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
     sync(cfg, publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"))
 
-    heads = [s for s in rec.subpaths() if not s.startswith("snapshots/")]
-    snaps = [s for s in rec.subpaths() if s.startswith("snapshots/")]
+    heads = sorted(s for s in _subpaths(fake.calls) if not s.startswith("snapshots/"))
+    snaps = sorted(s for s in _subpaths(fake.calls) if s.startswith("snapshots/"))
+    assert heads == ["sdk/all", "target/qemux86-64"]
     assert snaps == [f"snapshots/SNAP/{h}" for h in heads]
+    channel = tmp_path / "feed" / "2026" / "edge"
+    assert all(listed(channel / subpath) for subpath in heads + snaps)
 
 
 def test_sync_writes_the_latest_pointer_after_every_render(tmp_path, monkeypatch) -> None:
     """The pointer exists once the sync completes, naming the minted snapshot."""
-    monkeypatch.setattr(subprocess, "run", _Recorder())
+    install(monkeypatch)
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
     sync(cfg, publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"))
 
-    pointer = tmp_path / "feed" / "2026" / "edge" / "target" / "qemux86-64" / "snapshots-latest.json"
+    channel = tmp_path / "feed" / "2026" / "edge"
+    assert listed(channel / "snapshots" / "SNAP" / "target" / "qemux86-64") == _TARGET_RPMS
+    pointer = channel / "target" / "qemux86-64" / "snapshots-latest.json"
     body = json.loads(pointer.read_text())
     assert body["id"] == "SNAP"
     assert body["created"].endswith("Z")
@@ -191,11 +194,11 @@ def test_sync_interrupted_mid_render_leaves_no_pointer(tmp_path, monkeypatch) ->
     so announcing a snapshot whose repositories are still missing hands out a
     pin that cannot resolve. Absent is the correct state; partial is not.
     """
+    fake = install(monkeypatch)
     # 1 stage call + 4 render calls; fail the last render.
-    monkeypatch.setattr(subprocess, "run", _Recorder(fail_on=5))
+    fake.fail_on = 5
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
     with pytest.raises(subprocess.CalledProcessError):
         sync(
@@ -203,7 +206,10 @@ def test_sync_interrupted_mid_render_leaves_no_pointer(tmp_path, monkeypatch) ->
             publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"),
         )
 
-    pointer = tmp_path / "feed" / "2026" / "edge" / "target" / "qemux86-64" / "snapshots-latest.json"
+    channel = tmp_path / "feed" / "2026" / "edge"
+    assert len(_subpaths(fake.calls)) == 4
+    assert listed(channel / "sdk" / "all") == _SDK_RPMS
+    pointer = channel / "target" / "qemux86-64" / "snapshots-latest.json"
     assert not pointer.exists()
 
 
@@ -218,10 +224,10 @@ def test_sync_interrupted_leaves_a_prior_pointer_untouched(tmp_path, monkeypatch
     pointer = channel / "target" / "qemux86-64" / "snapshots-latest.json"
     pointer.write_text(json.dumps({"id": "OLD", "created": "2026-08-01T00:00:00Z"}))
 
-    monkeypatch.setattr(subprocess, "run", _Recorder(fail_on=5))
+    fake = install(monkeypatch)
+    fake.fail_on = 5
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
     with pytest.raises(subprocess.CalledProcessError):
         sync(
@@ -229,21 +235,22 @@ def test_sync_interrupted_leaves_a_prior_pointer_untouched(tmp_path, monkeypatch
             publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"),
         )
 
+    assert len(_subpaths(fake.calls)) == 4
+    assert listed(channel / "sdk" / "all") == _SDK_RPMS
     assert json.loads(pointer.read_text())["id"] == "OLD"
 
 
 def test_sync_stages_before_it_renders(tmp_path, monkeypatch) -> None:
     """Staging is the first call; a render over an unstaged tree finds nothing."""
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
+    fake = install(monkeypatch)
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
     sync(cfg, publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"))
 
-    assert rec.calls[0][0].endswith("repo-stage-rpms.sh")
-    assert all("--subpath" not in c for c in rec.calls[:1])
+    assert fake.calls[0][0].endswith("repo-stage-rpms.sh")
+    assert all("--subpath" not in c for c in fake.calls[:1])
+    assert listed(tmp_path / "feed" / "2026" / "edge" / "target" / "qemux86-64") == _TARGET_RPMS
 
 
 def test_sync_skips_a_repo_root_that_was_never_staged(tmp_path, monkeypatch) -> None:
@@ -256,24 +263,17 @@ def test_sync_skips_a_repo_root_that_was_never_staged(tmp_path, monkeypatch) -> 
     not produce. Observed on the real imx93 tree, whose map declares
     ``sdk/imx93-frdm`` while its only contributing arch dir does not exist.
     """
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
-    deploy = tmp_path / "build" / "tmp" / "deploy" / "rpm"
-    deploy.mkdir(parents=True)
-    (deploy / "avocado-repo.map").write_text(
-        "repo=$releasever/sdk/all\nrepo=$releasever/sdk/never-staged\nrepo=$releasever/target/qemux86-64\n"
-    )
+    fake = install(monkeypatch)
+    deploy = _deploy(tmp_path, _MAP + "absent_arch=$releasever/sdk/never-staged\nrepo=$releasever/sdk/never-staged\n")
     scripts = _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
-    # _stage above created sdk/all and target/qemux86-64 only, so
-    # sdk/never-staged has no directory - which is the case under test.
     publish = FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP")
     result = sync(cfg, publish=publish)
 
-    assert "sdk/never-staged" not in rec.subpaths()
-    assert "snapshots/SNAP/sdk/never-staged" not in rec.subpaths()
+    assert listed(tmp_path / "feed" / "2026" / "edge" / "sdk" / "all") == _SDK_RPMS
+    assert "sdk/never-staged" not in _subpaths(fake.calls)
+    assert "snapshots/SNAP/sdk/never-staged" not in _subpaths(fake.calls)
     assert result["unstaged"] == ["sdk/never-staged"]
 
 
@@ -283,20 +283,16 @@ def test_sync_still_writes_the_pointer_when_a_repo_was_unstaged(tmp_path, monkey
     Treating it as one would make a machine that legitimately publishes fewer
     repos than its map declares unable to sync at all.
     """
-    monkeypatch.setattr(subprocess, "run", _Recorder())
-    deploy = tmp_path / "build" / "tmp" / "deploy" / "rpm"
-    deploy.mkdir(parents=True)
-    (deploy / "avocado-repo.map").write_text(
-        "repo=$releasever/sdk/all\nrepo=$releasever/target/qemux86-64\nrepo=$releasever/sdk/never-staged\n"
-    )
+    install(monkeypatch)
+    deploy = _deploy(tmp_path, _MAP + "repo=$releasever/sdk/never-staged\n")
     scripts = _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
     sync(cfg, publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"))
 
-    pointer = tmp_path / "feed" / "2026" / "edge" / "target" / "qemux86-64" / "snapshots-latest.json"
-    assert pointer.is_file()
+    channel = tmp_path / "feed" / "2026" / "edge"
+    assert listed(channel / "target" / "qemux86-64") == _TARGET_RPMS
+    assert (channel / "target" / "qemux86-64" / "snapshots-latest.json").is_file()
 
 
 def test_a_sync_that_rendered_no_machine_repo_writes_no_pointer(tmp_path, monkeypatch) -> None:
@@ -306,17 +302,15 @@ def test_a_sync_that_rendered_no_machine_repo_writes_no_pointer(tmp_path, monkey
     ``target/<machine>`` for avocado-cli to look under, and inventing a
     channel-root pointer would put one where nothing reads it.
     """
-    monkeypatch.setattr(subprocess, "run", _Recorder())
-    deploy = tmp_path / "build" / "tmp" / "deploy" / "rpm"
-    deploy.mkdir(parents=True)
-    (deploy / "avocado-repo.map").write_text("repo=$releasever/sdk/all\n")
+    install(monkeypatch)
+    deploy = _deploy(tmp_path, "all_avocadosdk=$releasever/sdk/all\nrepo=$releasever/sdk/all\n")
     scripts = _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all",), release="2026", channel="edge")
 
     publish = FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP")
     result = sync(cfg, publish=publish)
 
+    assert listed(tmp_path / "feed" / "2026" / "edge" / "sdk" / "all") == _SDK_RPMS
     assert result["machines"] == []
     assert result["pointers"] == []
     assert not list((tmp_path / "feed" / "2026" / "edge").rglob("snapshots-latest.json"))
@@ -328,21 +322,21 @@ def test_an_extension_repo_is_not_treated_as_a_machine(tmp_path, monkeypatch) ->
     Reading it as a machine would publish a pointer at ``target/<m>-ext/`` that
     no client ever reads.
     """
-    monkeypatch.setattr(subprocess, "run", _Recorder())
-    deploy = tmp_path / "build" / "tmp" / "deploy" / "rpm"
-    deploy.mkdir(parents=True)
-    (deploy / "avocado-repo.map").write_text(
-        "repo=$releasever/target/qemux86-64\nrepo=$releasever/target/qemux86-64-ext\n"
+    install(monkeypatch)
+    deploy = _deploy(
+        tmp_path,
+        _MAP + "core2_64_ext=$releasever/target/qemux86-64-ext/core2_64\nrepo=$releasever/target/qemux86-64-ext\n",
     )
+    make_rpm(deploy / "core2_64_ext", "extension", arch="core2_64")
     scripts = _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("target/qemux86-64", "target/qemux86-64-ext"), release="2026", channel="edge")
 
     publish = FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP")
     result = sync(cfg, publish=publish)
 
     assert result["machines"] == ["qemux86-64"]
     channel = tmp_path / "feed" / "2026" / "edge"
+    assert listed(channel / "target" / "qemux86-64") == _TARGET_RPMS
     assert (channel / "target" / "qemux86-64" / "snapshots-latest.json").is_file()
     assert not (channel / "target" / "qemux86-64-ext" / "snapshots-latest.json").exists()
 
@@ -356,14 +350,14 @@ def test_the_pointer_lands_where_avocado_cli_reads_it(tmp_path, monkeypatch) -> 
     to tracking the live head and record NO pin, so snapshot pinning silently
     does nothing instead of failing.
     """
-    monkeypatch.setattr(subprocess, "run", _Recorder())
+    install(monkeypatch)
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
     sync(cfg, publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"))
 
     channel = tmp_path / "feed" / "2026" / "edge"
+    assert listed(channel / "target" / "qemux86-64") == _TARGET_RPMS
     assert (channel / "target" / "qemux86-64" / "snapshots-latest.json").is_file()
     assert not (channel / "snapshots-latest.json").exists(), "a channel-root pointer is read by nothing"
 
@@ -374,15 +368,18 @@ def test_sync_points_each_render_at_that_repos_staged_subtree(tmp_path, monkeypa
     Handing the renderer the whole stage root would make every repository
     contain every other repository's packages.
     """
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
+    fake = install(monkeypatch)
     deploy, scripts = _deploy(tmp_path), _scripts(tmp_path)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
-    _stage(tmp_path, ("sdk/all", "target/qemux86-64"), release="2026", channel="edge")
 
     sync(cfg, publish=FeedPublish(deploy_dir=deploy, scripts=scripts, release="2026", channel="edge", snapshot="SNAP"))
 
     staged_base = tmp_path / "feed-stage" / "2026" / "edge"
-    for argv in rec.calls[1:]:
+    renders = [argv for argv in fake.calls if "--subpath" in argv]
+    assert len(renders) == 4
+    for argv in renders:
         subpath = argv[argv.index("--subpath") + 1].removeprefix("snapshots/SNAP/")
         assert argv[argv.index("--staged") + 1] == str(staged_base / subpath)
+    channel = tmp_path / "feed" / "2026" / "edge"
+    assert listed(channel / "sdk" / "all") == _SDK_RPMS
+    assert listed(channel / "target" / "qemux86-64") == _TARGET_RPMS

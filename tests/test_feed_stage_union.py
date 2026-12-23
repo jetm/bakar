@@ -19,12 +19,12 @@ running it against real multi-machine RPMs, recorded on the change.
 
 from __future__ import annotations
 
-import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
 from bakar.feed import FeedPublish, resolve_stage_root, sync
+from tests._feed_sync_fakes import install, listed, make_rpm
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
@@ -35,15 +35,25 @@ pytestmark = pytest.mark.unit
 # Each machine declares the release-global toolchain repo plus its own target.
 # all_avocadosdk is the arch key that stages into sdk/all, which is the
 # repository the union property is about.
-_MAP = "all_avocadosdk=$releasever/sdk/all\nrepo=$releasever/sdk/all\nrepo=$releasever/target/{machine}\n"
+_MAP = (
+    "all_avocadosdk=$releasever/sdk/all\n"
+    "board=$releasever/target/{machine}/board\n"
+    "repo=$releasever/sdk/all\n"
+    "repo=$releasever/target/{machine}\n"
+)
+_MACHINES = ("qemux86-64", "imx93-frdm")
+
+
+def _toolchain(machine: str) -> str:
+    return f"toolchain-{machine}-1.0-r0.noarch.rpm"
 
 
 def _deploy(tmp_path: Path, machine: str) -> Path:
     """A deploy dir for ``machine`` declaring sdk/all and its own target."""
     deploy = tmp_path / f"build-{machine}" / "tmp" / "deploy" / "rpm"
-    (deploy / "all_avocadosdk").mkdir(parents=True)
+    make_rpm(deploy / "all_avocadosdk", f"toolchain-{machine}")
+    make_rpm(deploy / "board", f"kernel-{machine}")
     (deploy / "avocado-repo.map").write_text(_MAP.format(machine=machine))
-    (deploy / "all_avocadosdk" / f"toolchain-{machine}-1.0.noarch.rpm").write_bytes(b"x")
     return deploy
 
 
@@ -56,25 +66,13 @@ def _scripts(tmp_path: Path) -> Path:
     return scripts
 
 
-class _Recorder:
-    def __init__(self) -> None:
-        self.calls: list[list[str]] = []
-
-    def __call__(self, argv, **kwargs):
-        self.calls.append([str(a) for a in argv])
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    def stage_targets(self) -> list[str]:
-        """The stage-root argument of every staging call, in order."""
-        return [argv[2] for argv in self.calls if argv[0].endswith("repo-stage-rpms.sh")]
-
-    def staged_for(self, subpath: str) -> list[str]:
-        """The ``--staged`` value of every render of ``subpath``."""
-        return [
-            argv[argv.index("--staged") + 1]
-            for argv in self.calls
-            if "--subpath" in argv and argv[argv.index("--subpath") + 1] == subpath
-        ]
+def _staged_for(calls: list[list[str]], subpath: str) -> list[str]:
+    """The ``--staged`` value of every render of ``subpath``."""
+    return [
+        argv[argv.index("--staged") + 1]
+        for argv in calls
+        if "--subpath" in argv and argv[argv.index("--subpath") + 1] == subpath
+    ]
 
 
 def _sync_machine(tmp_path: Path, scripts: Path, machine: str) -> None:
@@ -90,11 +88,6 @@ def _sync_machine(tmp_path: Path, scripts: Path, machine: str) -> None:
         feed_dir=str(tmp_path / "feed"),
         machine=machine,
     )
-    # Stand in for the staging script, which is mocked here: sync skips a repo
-    # root with no staged tree, because the renderer exits non-zero on a missing
-    # one. Both machines stage into the SAME root, which is the property tested.
-    for root in ("sdk/all", f"target/{machine}"):
-        (tmp_path / "feed-stage" / "2026" / "edge" / root).mkdir(parents=True, exist_ok=True)
     sync(
         cfg,
         publish=FeedPublish(
@@ -114,16 +107,17 @@ def test_two_machines_stage_into_one_root(tmp_path, monkeypatch) -> None:
     calls agree rather than asserting either value, because the specific path
     does not matter and the agreement is the whole property.
     """
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
+    fake = install(monkeypatch)
     scripts = _scripts(tmp_path)
 
-    for machine in ("qemux86-64", "imx93-frdm"):
+    for machine in _MACHINES:
         _sync_machine(tmp_path, scripts, machine)
 
-    targets = rec.stage_targets()
+    targets = [argv[2] for argv in fake.calls if argv[0].endswith("repo-stage-rpms.sh")]
     assert len(targets) == 2
     assert targets[0] == targets[1]
+    sdk = tmp_path / "feed" / "2026" / "edge" / "sdk" / "all"
+    assert listed(sdk) == sorted(_toolchain(m) for m in _MACHINES)
 
 
 def test_both_machines_render_sdk_all_from_the_same_staged_tree(tmp_path, monkeypatch) -> None:
@@ -133,46 +127,40 @@ def test_both_machines_render_sdk_all_from_the_same_staged_tree(tmp_path, monkey
     machine would render the release-global repository from its own subtree, so
     the second render would publish only its own packages.
     """
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
+    fake = install(monkeypatch)
     scripts = _scripts(tmp_path)
 
-    for machine in ("qemux86-64", "imx93-frdm"):
+    for machine in _MACHINES:
         _sync_machine(tmp_path, scripts, machine)
 
-    staged = rec.staged_for("sdk/all")
+    staged = _staged_for(fake.calls, "sdk/all")
     assert len(staged) == 2
     assert staged[0] == staged[1]
+    sdk = tmp_path / "feed" / "2026" / "edge" / "sdk" / "all"
+    assert listed(sdk) == sorted(_toolchain(m) for m in _MACHINES)
 
 
 def test_sync_does_not_clear_the_stage_root(tmp_path, monkeypatch) -> None:
     """A sync leaves content an earlier machine staged in place.
 
     Clearing the stage root per sync would reproduce the truncation even with a
-    shared root, so this asserts on real files rather than on argv: content put
-    there before the sync must survive it.
+    shared root, so this asserts on real files rather than on argv: content the
+    first sync staged must survive the second.
     """
-    monkeypatch.setattr(subprocess, "run", _Recorder())
+    install(monkeypatch)
     scripts = _scripts(tmp_path)
+    first, second = _MACHINES
+
+    _sync_machine(tmp_path, scripts, first)
     cfg = make_build_config(workspace=tmp_path, feed_dir=str(tmp_path / "feed"))
+    earlier = resolve_stage_root(cfg) / "2026" / "edge" / "sdk" / "all" / _toolchain(first)
+    assert earlier.is_file()
 
-    stage = resolve_stage_root(cfg)
-    earlier = stage / "2026" / "edge" / "sdk" / "all" / "toolchain-from-machine-a-1.0.noarch.rpm"
-    earlier.parent.mkdir(parents=True)
-    earlier.write_bytes(b"x")
-
-    sync(
-        cfg,
-        publish=FeedPublish(
-            deploy_dir=_deploy(tmp_path, "imx93-frdm"),
-            scripts=scripts,
-            release="2026",
-            channel="edge",
-            snapshot="SNAP",
-        ),
-    )
+    _sync_machine(tmp_path, scripts, second)
 
     assert earlier.is_file()
+    sdk = tmp_path / "feed" / "2026" / "edge" / "sdk" / "all"
+    assert _toolchain(second) in listed(sdk)
 
 
 def test_a_second_machine_does_not_retarget_the_first_machines_repo(tmp_path, monkeypatch) -> None:
@@ -182,16 +170,18 @@ def test_a_second_machine_does_not_retarget_the_first_machines_repo(tmp_path, mo
     repository is private to it, and collapsing those onto one subpath would be
     the opposite failure - one machine's packages served as another's.
     """
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
+    fake = install(monkeypatch)
     scripts = _scripts(tmp_path)
 
-    for machine in ("qemux86-64", "imx93-frdm"):
+    for machine in _MACHINES:
         _sync_machine(tmp_path, scripts, machine)
 
     rendered = [
         argv[argv.index("--subpath") + 1]
-        for argv in rec.calls
+        for argv in fake.calls
         if "--subpath" in argv and not argv[argv.index("--subpath") + 1].startswith("snapshots/")
     ]
-    assert rendered == ["sdk/all", "target/qemux86-64", "sdk/all", "target/imx93-frdm"]
+    assert sorted(rendered) == ["sdk/all", "sdk/all", "target/imx93-frdm", "target/qemux86-64"]
+    target = tmp_path / "feed" / "2026" / "edge" / "target"
+    for machine in _MACHINES:
+        assert listed(target / machine) == [f"kernel-{machine}-1.0-r0.noarch.rpm"]
