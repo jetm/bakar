@@ -12,16 +12,25 @@ the BSP-bundled bitbake for a local fork).
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import pytest
 
+from bakar.bsp_model import get_model
+from bakar.commands._build_flavors import _preview_sync_and_setup, _sync_and_setup
+from bakar.commands.sync import _run_sync_body
 from bakar.config import DEFAULT_QCOM_MANIFEST, DEFAULT_QCOM_REPO_BRANCH, DEFAULT_QCOM_REPO_URL, BuildConfig
 from bakar.workspace import WorkspaceState, detect
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+    from bakar.bsp_model import BspModel
 
 pytestmark = pytest.mark.unit
 
@@ -163,3 +172,338 @@ def test_detect_qcom_reports_pinned_sha_drift(tmp_path: Path, monkeypatch: pytes
 
     assert state.sha_drift == (("layers/poky", "a" * 40, "b" * 40),)
     assert state.needs_repo_sync
+
+
+_TI_OLD = "processor-sdk-scarthgap-chromium-11.00.09.04-config_var01.txt"
+_TI_NEW = "processor-sdk-scarthgap-chromium-11.00.09.04-config_var02.txt"
+_NXP = "imx-6.6.52-2.2.2.xml"
+
+
+def _ti_cfg(workspace: Path, *, recorded: str | None) -> BuildConfig:
+    """A populated TI tree last set up from ``recorded``, now asked for ``_TI_NEW``."""
+    ti = workspace / "ti"
+    configs = ti / "oe-layertool" / "configs" / "variscite"
+    configs.mkdir(parents=True)
+    (configs / _TI_NEW).write_text("")
+    (ti / "oe-layertool" / "oe-layertool-setup.sh").write_text("")
+    (ti / "sources" / "oe-core").mkdir(parents=True)
+    (ti / "sources" / "oe-core" / "oe-init-build-env").write_text("")
+    (ti / "build" / "conf").mkdir(parents=True)
+    (ti / "build" / "conf" / "bblayers.conf").write_text("")
+    (ti / "build" / "conf" / "local.conf").write_text('MACHINE = "old-machine"\nDISTRO = "old-distro"\n')
+    if recorded is not None:
+        (ti / "conf").mkdir()
+        (ti / "conf" / "active-config.txt").write_text(recorded)
+    return BuildConfig(
+        workspace=workspace,
+        bsp_family="ti",
+        machine="new-machine",
+        distro="new-distro",
+        image="var-thin-image",
+        manifest=_TI_NEW,
+        repo_url="",
+        repo_branch="master_var01",
+    )
+
+
+def test_detect_ti_changed_config_syncs_without_a_reinit(tmp_path: Path) -> None:
+    state = detect(_ti_cfg(tmp_path, recorded=_TI_OLD + "\n"))
+
+    assert state.needs_repo_sync
+    assert state.needs_setup_env
+    # A re-init passes ``-r``, which resets the layers hard.
+    assert not state.needs_full_reinit
+    assert state.drift_reasons == [f"config {_TI_OLD!r} -> {_TI_NEW!r}"]
+
+
+@pytest.mark.parametrize("recorded", [_TI_NEW + "\n", None, "\n"], ids=["same", "missing", "empty"])
+def test_detect_ti_same_or_unrecorded_config_is_synced(tmp_path: Path, recorded: str | None) -> None:
+    state = detect(_ti_cfg(tmp_path, recorded=recorded))
+
+    assert not state.needs_repo_sync
+    assert not state.needs_setup_env
+    assert state.drift_reasons == []
+
+
+def test_detect_ti_undecodable_record_is_not_stale(tmp_path: Path) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=_TI_OLD)
+    (tmp_path / "ti" / "conf" / "active-config.txt").write_bytes(b"\xff\xfe")
+
+    assert not detect(cfg).needs_repo_sync
+
+
+@pytest.fixture
+def layertool_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Record the setup script's argv instead of running it."""
+    calls: list[list[str]] = []
+
+    def _run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr("bakar.steps.ti_layertool.subprocess.run", _run)
+    return calls
+
+
+def _assert_ti_switched(workspace: Path, calls: list[list[str]]) -> None:
+    assert len(calls) == 1
+    assert "./oe-layertool-setup.sh" in calls[0]
+    assert "-r" not in calls[0]
+    local_conf = (workspace / "ti" / "build" / "conf" / "local.conf").read_text()
+    assert local_conf == 'MACHINE = "new-machine"\nDISTRO = "new-distro"\n'
+    assert (workspace / "ti" / "conf" / "active-config.txt").read_text() == _TI_NEW + "\n"
+
+
+def test_sync_ti_changed_config_reruns_the_script_and_setup(
+    tmp_path: Path,
+    layertool_calls: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=_TI_OLD)
+    monkeypatch.setattr("bakar.commands.sync._run_doctor_gate", lambda *_a, **_k: None)
+
+    _run_sync_body(cfg, MagicMock(), bsp=get_model("ti"), family="ti", effective_show_layers=False)
+
+    _assert_ti_switched(tmp_path, layertool_calls)
+    printed = "".join(capsys.readouterr().err.split())
+    assert f"config'{_TI_OLD}'->'{_TI_NEW}'" in printed
+
+
+def _flavor_ctx(family: str, *, skip_sync: bool = False) -> Any:
+    return SimpleNamespace(family=family, skip_sync=skip_sync)
+
+
+def test_build_ti_changed_config_reruns_the_script_and_setup(
+    tmp_path: Path, layertool_calls: list[list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=_TI_OLD)
+
+    _sync_and_setup(cfg, MagicMock(), _flavor_ctx("ti"), get_model("ti"))
+
+    _assert_ti_switched(tmp_path, layertool_calls)
+    printed = "".join(capsys.readouterr().err.split())
+    assert f"config'{_TI_OLD}'->'{_TI_NEW}'" in printed
+
+
+def test_build_ti_first_sync_sets_machine_although_the_script_writes_bblayers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=None)
+    cfg.bblayers_conf.unlink()
+    (tmp_path / "ti" / "sources" / "oe-core" / "oe-init-build-env").unlink()
+
+    def _run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        (tmp_path / "ti" / "sources" / "oe-core" / "oe-init-build-env").write_text("")
+        cfg.bblayers_conf.write_text("")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr("bakar.steps.ti_layertool.subprocess.run", _run)
+
+    _sync_and_setup(cfg, MagicMock(), _flavor_ctx("ti"), get_model("ti"))
+
+    assert 'MACHINE = "new-machine"' in cfg.bblayers_conf.with_name("local.conf").read_text()
+
+
+def _ti_sync_body(cfg: BuildConfig, bsp: BspModel) -> None:
+    _run_sync_body(cfg, MagicMock(), bsp=bsp, family="ti", effective_show_layers=False)
+
+
+def _ti_build_steps(cfg: BuildConfig, bsp: BspModel) -> None:
+    _sync_and_setup(cfg, MagicMock(), _flavor_ctx("ti"), bsp)
+
+
+@pytest.fixture(params=[_ti_sync_body, _ti_build_steps], ids=["sync", "build"])
+def ti_run(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Callable[[BuildConfig, BspModel], None]:
+    """The sync and setup steps of each command that has them."""
+    monkeypatch.setattr("bakar.commands.sync._run_doctor_gate", lambda *_a, **_k: None)
+    return request.param
+
+
+def _boom(*_args: object, **_kwargs: object) -> None:
+    raise RuntimeError("boom")
+
+
+@pytest.mark.parametrize("recorded", [_TI_OLD, None], ids=["switch", "first-sync"])
+def test_ti_failed_setup_is_retried(
+    tmp_path: Path,
+    layertool_calls: list[list[str]],
+    ti_run: Callable[[BuildConfig, BspModel], None],
+    recorded: str | None,
+) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=recorded)
+    if recorded is None:
+        # The fake script leaves the configuration files that are already there.
+        (tmp_path / "ti" / "sources" / "oe-core" / "oe-init-build-env").unlink()
+        cfg.bblayers_conf.unlink()
+
+        def _populate(cfg: BuildConfig, log: Any, *, force_init: bool = False) -> None:
+            (tmp_path / "ti" / "sources" / "oe-core" / "oe-init-build-env").write_text("")
+            cfg.bblayers_conf.write_text("")
+            get_model("ti").sync_step(cfg, log, force_init=force_init)
+
+        failing = replace(get_model("ti"), sync_step=_populate, setup_env_step=_boom)
+    else:
+        failing = replace(get_model("ti"), setup_env_step=_boom)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        ti_run(cfg, failing)
+
+    state = detect(cfg)
+    assert state.needs_repo_sync
+    assert state.needs_setup_env
+    assert not state.needs_full_reinit
+
+    layertool_calls.clear()
+    ti_run(cfg, get_model("ti"))
+
+    _assert_ti_switched(tmp_path, layertool_calls)
+    assert not detect(cfg).needs_repo_sync
+
+
+def test_ti_failed_script_is_retried_for_the_old_config_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ti_run: Callable[[BuildConfig, BspModel], None]
+) -> None:
+    """The script moves the layers one by one, so after a failure they match neither config."""
+    cfg = _ti_cfg(tmp_path, recorded=_TI_OLD)
+    monkeypatch.setattr("bakar.steps.ti_layertool.subprocess.run", _boom)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        ti_run(cfg, get_model("ti"))
+
+    assert detect(cfg).needs_repo_sync
+    assert detect(replace(cfg, manifest=_TI_OLD)).needs_repo_sync
+
+
+def test_ti_sync_with_an_existing_bblayers_still_runs_setup(
+    tmp_path: Path, ti_run: Callable[[BuildConfig, BspModel], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The script replaces ``local.conf`` on every run, also when only the sources were missing."""
+    cfg = _ti_cfg(tmp_path, recorded=_TI_NEW)
+    marker = tmp_path / "ti" / "sources" / "oe-core" / "oe-init-build-env"
+    marker.unlink()
+    calls: list[list[str]] = []
+
+    def _run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        marker.write_text("")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr("bakar.steps.ti_layertool.subprocess.run", _run)
+
+    ti_run(cfg, get_model("ti"))
+
+    _assert_ti_switched(tmp_path, calls)
+
+
+def test_build_ti_skip_sync_does_not_complete_an_interrupted_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=_TI_OLD)
+    monkeypatch.setattr("bakar.steps.ti_layertool.subprocess.run", _boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        _sync_and_setup(cfg, MagicMock(), _flavor_ctx("ti"), get_model("ti"))
+
+    _sync_and_setup(cfg, MagicMock(), _flavor_ctx("ti", skip_sync=True), get_model("ti"))
+
+    assert detect(cfg).needs_repo_sync
+
+
+def test_build_ti_skip_sync_leaves_the_layers_of_a_changed_config(
+    tmp_path: Path, layertool_calls: list[list[str]]
+) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=_TI_OLD)
+
+    _sync_and_setup(cfg, MagicMock(), _flavor_ctx("ti", skip_sync=True), get_model("ti"))
+
+    assert layertool_calls == []
+    assert (tmp_path / "ti" / "conf" / "active-config.txt").read_text() == _TI_OLD
+
+
+def test_build_ti_preview_of_a_changed_config_announces_sync_and_setup(
+    tmp_path: Path, layertool_calls: list[list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=_TI_OLD)
+    log = MagicMock()
+
+    _preview_sync_and_setup(cfg, log, _flavor_ctx("ti"))
+
+    skips = {call.args[0]: call.kwargs["reason"] for call in log.step_skip.call_args_list}
+    assert skips == {
+        "ti_layertool": "dry run, would run:",
+        "setup_env": f"dry run, would configure {cfg.bblayers_conf.parent}",
+    }
+    assert "oe-layertool-setup.sh" in capsys.readouterr().err
+    assert layertool_calls == []
+    assert (tmp_path / "ti" / "conf" / "active-config.txt").read_text() == _TI_OLD
+
+
+def test_build_ti_preview_announces_setup_when_only_the_sources_are_missing(tmp_path: Path) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=_TI_NEW)
+    (tmp_path / "ti" / "sources" / "oe-core" / "oe-init-build-env").unlink()
+    log = MagicMock()
+
+    _preview_sync_and_setup(cfg, log, _flavor_ctx("ti"))
+
+    assert log.step_skip.call_args.kwargs["reason"] == f"dry run, would configure {cfg.bblayers_conf.parent}"
+
+
+def _synced_nxp(workspace: Path, *, listed: list[str] | None) -> BuildConfig:
+    """An NXP tree with two pinned projects, only ``sources/poky`` checked out."""
+    root = workspace / "nxp"
+    _repo_tree(root, manifest=_NXP, branch="scarthgap", sources="sources")
+    (root / "sources" / "poky" / ".git").mkdir()
+    if listed is not None:
+        (root / ".repo" / "project.list").write_text("\n".join(listed) + "\n")
+    cfg = BuildConfig(
+        workspace=workspace,
+        bsp_family="nxp",
+        machine="imx8mp-var-dart",
+        distro="fsl-imx-xwayland",
+        image="var-thin-image",
+        manifest=_NXP,
+        repo_url="",
+        repo_branch="scarthgap",
+    )
+    cfg.manifest_path.parent.mkdir(parents=True)
+    cfg.manifest_path.write_text(
+        f'<manifest><project path="sources/poky" revision="{"a" * 40}"/>'
+        f'<project path="sources/meta-imx/" revision="{"a" * 40}"/></manifest>'
+    )
+    cfg.bblayers_conf.parent.mkdir(parents=True)
+    cfg.bblayers_conf.write_text("")
+    return cfg
+
+
+@pytest.mark.parametrize("listed", [["sources/meta-imx", "sources/poky"], None], ids=["listed", "no-list"])
+def test_detect_nxp_missing_selected_project_needs_a_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listed: list[str] | None
+) -> None:
+    monkeypatch.setattr("bakar.workspace._head_sha", lambda _path: "a" * 40)
+
+    state = detect(_synced_nxp(tmp_path, listed=listed))
+
+    assert state.needs_repo_sync
+    assert not state.needs_full_reinit
+    assert state.drift_reasons == ["1 manifest project(s) not checked out"]
+
+
+def test_detect_nxp_unselected_project_does_not_need_a_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bakar.workspace._head_sha", lambda _path: "a" * 40)
+
+    state = detect(_synced_nxp(tmp_path, listed=["sources/poky"]))
+
+    assert not state.needs_repo_sync
+    assert state.drift_reasons == []
+
+
+@pytest.mark.parametrize("error", [subprocess.TimeoutExpired("git", 5), OSError("no git"), None])
+def test_detect_nxp_git_failure_does_not_need_a_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception | None
+) -> None:
+    cfg = _synced_nxp(tmp_path, listed=None)
+    (tmp_path / "nxp" / "sources" / "meta-imx" / ".git").mkdir(parents=True)
+    failed = subprocess.CompletedProcess(["git"], 128, "", "fatal")
+    monkeypatch.setattr("bakar.workspace.subprocess.run", MagicMock(side_effect=error, return_value=failed))
+
+    assert not detect(cfg).needs_repo_sync

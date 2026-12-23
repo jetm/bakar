@@ -27,11 +27,10 @@ The TI BSP is populated by ``oe-layertool-setup.sh`` (a shell wrapper
 in ``varigit/oe-layersetup``). There is no ``.repo/``; the script
 clones layers directly into ``sources/`` against pinned SHAs read
 from a ``processor-sdk-...-config_var<N>.txt`` file. We track the
-last-applied config name in ``ti/conf/active-config.txt`` so the
-config-drift check fires when the user flips configs. SHA-level
-drift detection is out of scope for the TI path - re-running the
-script is cheap, and ``check_ti_layertool_config_consistency``
-covers the user-facing axis.
+last-applied config name in ``ti/conf/active-config.txt``; when the
+user flips configs the script runs again, without the ``-r`` that
+would reset the layers and drop local commits. SHA-level drift
+detection is out of scope for the TI path.
 """
 
 from __future__ import annotations
@@ -150,6 +149,32 @@ def find_sha_drift(workspace: Path, pins: list[tuple[str, str]]) -> list[tuple[s
     return drift
 
 
+def find_missing_projects(root: Path, pins: list[tuple[str, str]]) -> list[str]:
+    """Return the pinned project paths with no ``.git``, limited to the ones ``repo`` selected.
+
+    ``repo sync`` writes the selected projects to ``.repo/project.list``. Without
+    that file every pinned project counts as selected.
+    """
+    missing = [path for path, _ in pins if not (root / path / ".git").exists()]
+    project_list = root / ".repo" / "project.list"
+    if not missing or not project_list.is_file():
+        return missing
+    try:
+        selected = set(project_list.read_text(encoding="utf-8").splitlines())
+    except OSError, UnicodeDecodeError:
+        return []
+    # repo strips a trailing slash from the manifest's path.
+    return [path for path in missing if path.rstrip("/") in selected]
+
+
+def _read_ti_recorded_config(ti_root: Path) -> str | None:
+    """Return the config file name the TI layers were last set up from, or None when not recorded."""
+    try:
+        return (ti_root / "conf" / "active-config.txt").read_text(encoding="utf-8").strip() or None
+    except OSError, UnicodeDecodeError:
+        return None
+
+
 # -- state -------------------------------------------------------------------
 
 
@@ -172,6 +197,10 @@ class WorkspaceState:
     requested_manifest: str
     requested_branch: str
     sha_drift: tuple[tuple[str, str, str], ...] = field(default_factory=tuple)
+    # Config file the TI layers were last set up from (TI only; ``None`` when not recorded)
+    recorded_config: str | None = None
+    # Selected pinned projects with no checkout (NXP only)
+    missing_projects: tuple[str, ...] = ()
 
     @property
     def repo_broken(self) -> bool:
@@ -197,6 +226,11 @@ class WorkspaceState:
         return self.repo_manifests_branch is not None and self.repo_manifests_branch != self.requested_branch
 
     @property
+    def config_mismatch(self) -> bool:
+        """The TI layers were set up from another config file. Not a re-init: that resets the layers hard."""
+        return self.recorded_config is not None and self.recorded_config != self.requested_manifest
+
+    @property
     def needs_full_reinit(self) -> bool:
         """Caller must re-run `repo init` (not just `repo sync`)."""
         return self.repo_broken or self.manifest_mismatch or self.branch_mismatch
@@ -207,15 +241,35 @@ class WorkspaceState:
         # check does not read, so a half-synced tree would pass for a synced one.
         if self.bsp_family == "qcom" or not (self.repo_initialized and self.sources_populated):
             return True
-        return self.needs_full_reinit or bool(self.sha_drift)
+        return self.needs_full_reinit or self.config_mismatch or bool(self.sha_drift) or bool(self.missing_projects)
 
     @property
     def needs_setup_env(self) -> bool:
+        """Setup must run. Read it before the sync too: the sync clears a mismatch, not the stale configuration."""
         # bblayers.conf rendered against an old manifest is stale across a
         # reinit; force a regenerate when the sync will reinit `.repo/`.
-        if self.needs_full_reinit:
+        # A TI config switch leaves the old MACHINE and DISTRO in local.conf.
+        if self.needs_full_reinit or self.config_mismatch:
             return True
         return not self.bblayers_present
+
+    @property
+    def drift_reasons(self) -> list[str]:
+        """Why the workspace does not match the request, as plain text; empty when it only lacks a sync."""
+        reasons: list[str] = []
+        if self.repo_broken:
+            reasons.append(".repo/ broken")
+        if self.manifest_mismatch:
+            reasons.append(f"manifest {self.repo_manifest_include!r} -> {self.requested_manifest!r}")
+        if self.branch_mismatch:
+            reasons.append(f"branch {self.repo_manifests_branch!r} -> {self.requested_branch!r}")
+        if self.config_mismatch:
+            reasons.append(f"config {self.recorded_config!r} -> {self.requested_manifest!r}")
+        if self.sha_drift:
+            reasons.append(f"{len(self.sha_drift)} pinned SHA drift")
+        if self.missing_projects:
+            reasons.append(f"{len(self.missing_projects)} manifest project(s) not checked out")
+        return reasons
 
 
 def detect(cfg: BuildConfig) -> WorkspaceState:
@@ -251,9 +305,12 @@ def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir
     # target manifest we can parse. Skip it otherwise -- a reinit is
     # already implied by other signals.
     drift: tuple[tuple[str, str, str], ...] = ()
+    missing: tuple[str, ...] = ()
     if sources_populated and cfg.manifest_path.is_file():
         pins = parse_manifest_pins(cfg.manifest_path)
         drift = tuple(find_sha_drift(root, pins))
+        if family == "nxp":
+            missing = tuple(find_missing_projects(root, pins))
 
     return WorkspaceState(
         bsp_family=family,
@@ -265,6 +322,7 @@ def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir
         requested_manifest=cfg.manifest,
         requested_branch=cfg.repo_branch,
         sha_drift=drift,
+        missing_projects=missing,
     )
 
 
@@ -293,4 +351,5 @@ def _detect_ti(cfg: BuildConfig) -> WorkspaceState:
         requested_manifest=cfg.manifest,
         requested_branch=cfg.repo_branch,
         sha_drift=(),
+        recorded_config=_read_ti_recorded_config(ti),
     )

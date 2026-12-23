@@ -14,9 +14,10 @@ tiered downloads cache is reused, and run it from ``cfg.workspace /
 ``build/conf/`` land directly under ``ti/`` (not under
 ``ti/oe-layertool/``).
 
-After a successful run we record the active config name in
-``ti/conf/active-config.txt`` so future ``bakar build`` invocations
-can skip the script when the requested config already matches.
+Once the script and the setup step both succeeded, the active config
+name is recorded in ``ti/conf/active-config.txt`` so future ``bakar
+build`` invocations can skip the script when the requested config
+already matches.
 """
 
 from __future__ import annotations
@@ -32,13 +33,16 @@ if TYPE_CHECKING:
     from bakar.observability import RunLogger
 
 
-def _record_active_config(cfg: BuildConfig) -> None:
-    """Atomically write the just-applied config name to ``ti/conf/active-config.txt``."""
+def _record_active_config(cfg: BuildConfig, *, complete: bool = True) -> None:
+    """Atomically write the config name to ``ti/conf/active-config.txt``.
+
+    With ``complete=False`` the record matches no config, so the next build runs the script and setup again.
+    """
     conf_dir = cfg.workspace / "ti" / "conf"
     conf_dir.mkdir(parents=True, exist_ok=True)
     target = conf_dir / "active-config.txt"
     tmp = target.with_suffix(target.suffix + ".tmp")
-    tmp.write_text(cfg.manifest + "\n")
+    tmp.write_text(cfg.manifest + ("\n" if complete else " (incomplete)\n"))
     tmp.replace(target)
 
 
@@ -101,6 +105,9 @@ def populate(
     Skips re-running the script when ``ti/sources/oe-core/oe-init-build-env``
     already exists AND the tracked config matches ``cfg.manifest`` -
     unless ``force_init`` is True.
+
+    Leaves the config recorded as incomplete: the caller records it with
+    :func:`_record_active_config` once the setup step succeeded too.
     """
     log.step_start(
         "ti_layertool",
@@ -130,14 +137,14 @@ def populate(
     # from its own directory.
     layertool_dir = ti_root / "oe-layertool"
     cmd = _build_layertool_cmd(cfg, force_init=force_init)
+    # Before the script: it moves the layers one by one, so a failure leaves them matching neither config.
+    _record_active_config(cfg, complete=False)
     subprocess.run(cmd, cwd=layertool_dir, check=True)  # pragma: no cover
 
     if not sources_marker.is_file():
         raise RuntimeError(f"{sources_marker} missing after oe-layertool-setup.sh; check the script output above.")
 
     _strip_dl_dir(ti_root / "build" / "conf" / "local.conf")
-
-    _record_active_config(cfg)
 
     sources_count = (
         len([p for p in (ti_root / "sources").iterdir() if p.is_dir()]) if (ti_root / "sources").is_dir() else 0

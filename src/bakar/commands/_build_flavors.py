@@ -66,6 +66,7 @@ from bakar.steps import kas_build as step_kas
 from bakar.steps import kas_dryrun
 from bakar.steps import kas_yaml as step_yaml
 from bakar.steps import qcom_build as step_qcom_build
+from bakar.steps import ti_layertool as step_ti_layertool
 from bakar.workspace import detect
 
 if TYPE_CHECKING:
@@ -358,28 +359,19 @@ def _sync_step_name(family: str) -> str:
     return "repo_sync" if family in ("nxp", "qcom") else "ti_layertool"
 
 
-def _print_drift(cfg, state: WorkspaceState, consequence: str) -> None:
+def _print_drift(state: WorkspaceState, consequence: str) -> None:
     """Print why the workspace does not match the request, or nothing when it only lacks a sync."""
-    reasons: list[str] = []
-    if state.repo_broken:
-        reasons.append(".repo/ broken")
-    if state.manifest_mismatch:
-        reasons.append(f"manifest {state.repo_manifest_include!r} -> {cfg.manifest!r}")
-    if state.branch_mismatch:
-        reasons.append(f"branch {state.repo_manifests_branch!r} -> {cfg.repo_branch!r}")
-    if state.sha_drift:
-        reasons.append(f"{len(state.sha_drift)} pinned SHA drift")
-    if reasons:
-        console.print("[yellow]manifest drift:[/] " + "; ".join(reasons) + f" - {consequence}")
+    if state.drift_reasons:
+        console.print(f"[yellow]manifest drift:[/] {neutralize('; '.join(state.drift_reasons))} - {consequence}")
 
 
 def _sync_and_setup(cfg, log, ctx: _BuildCtx, bsp: BspModel) -> None:
     """Run the sync and setup steps the workspace needs."""
     state = detect(cfg)
-    # Read now: after the sync the manifest matches again.
-    reinit = state.needs_full_reinit and not ctx.skip_sync
+    # Read now: after the sync the manifest or config matches again.
+    needs_setup = state.needs_setup_env
     if state.needs_repo_sync and not ctx.skip_sync:
-        _print_drift(cfg, state, "forcing full re-sync")
+        _print_drift(state, "forcing full re-sync")
         bsp.sync_step(cfg, log, force_init=state.needs_full_reinit)
     else:
         log.step_skip(
@@ -387,9 +379,11 @@ def _sync_and_setup(cfg, log, ctx: _BuildCtx, bsp: BspModel) -> None:
             reason="already synced" if not ctx.skip_sync else "user skipped",
         )
 
-    state = detect(cfg)
-    if state.needs_setup_env or reinit:
+    if needs_setup or detect(cfg).needs_setup_env:
         bsp.setup_env_step(cfg, log)
+        # Not under --skip-sync: setup alone does not complete an interrupted sync.
+        if ctx.family == "ti" and state.needs_repo_sync and not ctx.skip_sync:
+            step_ti_layertool._record_active_config(cfg)
     else:
         log.step_skip("setup_env", reason="bblayers.conf present")
 
@@ -402,7 +396,7 @@ def _preview_sync_and_setup(cfg, log, ctx: _BuildCtx) -> None:
     state = detect(cfg)
     syncs = state.needs_repo_sync and not ctx.skip_sync
     if syncs:
-        _print_drift(cfg, state, "a real build would re-sync")
+        _print_drift(state, "a real build would re-sync")
         log.step_skip(_sync_step_name(ctx.family), reason="dry run, would run:")
         _print_dry_run(cfg, ctx.family)
     else:
@@ -411,11 +405,8 @@ def _preview_sync_and_setup(cfg, log, ctx: _BuildCtx) -> None:
             reason="already synced" if not ctx.skip_sync else "user skipped",
         )
 
-    if syncs and ctx.family == "ti" and state.needs_setup_env and not state.needs_full_reinit:
-        # The layertool script writes bblayers.conf itself.
-        reason = "dry run, would run only if the sync leaves no bblayers.conf"
-    elif state.needs_setup_env or (syncs and ctx.family == "nxp"):
-        # An NXP sync removes the build configuration.
+    if state.needs_setup_env or (syncs and ctx.family in ("nxp", "ti")):
+        # An NXP sync removes the build configuration, a TI sync replaces it.
         reason = f"dry run, would configure {cfg.bblayers_conf.parent}"
     else:
         reason = "bblayers.conf present"

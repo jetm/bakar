@@ -28,8 +28,9 @@ from bakar.commands._helpers import (
 )
 from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
 from bakar.config import BSPSpec, ResolveRequest
-from bakar.fmt import mask_url_userinfo
+from bakar.fmt import mask_url_userinfo, neutralize
 from bakar.observability import RunLogger
+from bakar.steps.ti_layertool import _build_layertool_cmd, _record_active_config
 from bakar.workspace import detect
 
 if TYPE_CHECKING:
@@ -66,8 +67,6 @@ def _print_dry_run(cfg, family) -> None:
         else:
             command = "(already synced)"
     else:
-        from bakar.steps.ti_layertool import _build_layertool_cmd
-
         command = " ".join(_build_layertool_cmd(cfg))
     # Preview prose is for a human, so it goes to the diagnostic stream with
     # every other human-facing line (see ``commands/_app.py``). Plain print
@@ -90,20 +89,12 @@ def _run_sync_body(
     _run_doctor_gate(cfg, log, bsp)
 
     state = detect(cfg)
-    # Read now: after the sync the manifest matches again.
-    reinit = state.needs_full_reinit
+    # Read now: after the sync the manifest or config matches again.
+    needs_setup = state.needs_setup_env
     if state.needs_repo_sync:
-        reasons: list[str] = []
-        if state.repo_broken:
-            reasons.append(".repo/ broken")
-        if state.manifest_mismatch:
-            reasons.append(f"manifest {state.repo_manifest_include!r} -> {cfg.manifest!r}")
-        if state.branch_mismatch:
-            reasons.append(f"branch {state.repo_manifests_branch!r} -> {cfg.repo_branch!r}")
-        if state.sha_drift:
-            reasons.append(f"{len(state.sha_drift)} pinned SHA drift")
-        if reasons:
-            console.print("[yellow]manifest drift:[/] " + "; ".join(reasons) + " - forcing full re-sync")
+        if state.drift_reasons:
+            reasons = neutralize("; ".join(state.drift_reasons))
+            console.print(f"[yellow]manifest drift:[/] {reasons} - forcing full re-sync")
         bsp.sync_step(cfg, log, force_init=state.needs_full_reinit)
     else:
         log.step_skip(
@@ -111,9 +102,10 @@ def _run_sync_body(
             reason="already synced",
         )
 
-    state = detect(cfg)
-    if state.needs_setup_env or reinit:
+    if needs_setup or detect(cfg).needs_setup_env:
         bsp.setup_env_step(cfg, log)
+        if family == "ti" and state.needs_repo_sync:
+            _record_active_config(cfg)
     else:
         log.step_skip("setup_env", reason="bblayers.conf present")
 
