@@ -63,6 +63,7 @@ bakar settings set build.sstate_mirrors 'file://.* file:///mnt/yocto-cache/sstat
 - Populating overwrites on collision, so re-running after a pin bump refreshes stale objects instead of leaving them to shadow new ones.
 - Populating from a workspace that has not built yet is reported distinctly from an empty-but-real source: a missing source directory is an error, while a source that exists but holds no native/cross objects returns a plain notice.
 - `.siginfo` sidecars are copied alongside each object; a seed hit without its siginfo still costs a rebuild elsewhere via hash-equivalence.
+- The age prune of `bakar clean-cache` leaves a seed alone, however old its files are. `bakar clean-cache --full` empties it with the rest of the sstate directory.
 
 ## See also
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from bakar.fsremove import parallel_apply
 from bakar.mounts import _mount_entry_in
+from bakar.sstate_seed import SEED_ROOT_NAME
 
 
 def _atime_tracked(path: Path) -> bool:
@@ -58,6 +59,17 @@ def _is_daemon_state_dir(path: Path, effective_dir: Path) -> bool:
         return False
 
 
+def _is_seed_dir(path: Path, effective_dir: Path) -> bool:
+    """True when *path* is the native sstate seed root, also as a symlinked seed root's target."""
+    seed_dir = effective_dir / SEED_ROOT_NAME
+    if path == seed_dir:
+        return True
+    try:
+        return path.samefile(seed_dir)
+    except OSError:
+        return False
+
+
 def _scan_stale_files(effective_dir: Path, stat_attr: str, cutoff_ts: float) -> tuple[list[Path], int]:
     """Return (stale_files, total_stale_bytes) for entries older than cutoff_ts.
 
@@ -68,6 +80,11 @@ def _scan_stale_files(effective_dir: Path, stat_attr: str, cutoff_ts: float) -> 
     for root, dirs, files in effective_dir.walk():
         if _is_daemon_state_dir(root, effective_dir):
             dirs[:] = [d for d in dirs if d in _AGING_STATE_SUBDIRS]
+            continue
+        # A seed keeps the dates of the tree it was copied from and no build touches it,
+        # so age says nothing; its marker vouches for every object, so all of it stays.
+        if _is_seed_dir(root, effective_dir):
+            dirs.clear()
             continue
         for name in files:
             f = root / name

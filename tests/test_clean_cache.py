@@ -24,6 +24,7 @@ from typer.testing import CliRunner
 from bakar.cli import app
 from bakar.commands import _cache_prune
 from bakar.commands._cache_prune import _delete_stale, _stage_and_delete
+from bakar.sstate_seed import MARKER_NAME, SEED_ROOT_NAME
 
 pytestmark = pytest.mark.unit
 
@@ -426,3 +427,39 @@ def test_clean_cache_keeps_emptied_daemon_state_dir(tmp_path: Path) -> None:
 
     assert not entry.exists()
     assert (sstate / ".bakar").is_dir()
+
+
+# ---------------------------------------------------------------------------
+# The native sstate seed (<sstate_dir>/.native-seed) is never pruned
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("atime_tracked", [True, False], ids=["atime", "mtime"])
+def test_clean_cache_leaves_native_seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, atime_tracked: bool) -> None:
+    """An old seed is neither counted nor deleted, marker and objects alike."""
+    sstate = tmp_path / "sstate-cache"
+    release = f"{SEED_ROOT_NAME}/scarthgap"
+    seed = _make_old_files(sstate, (f"{release}/{MARKER_NAME}", f"{release}/universal/ab/obj.tar.zst"))
+    # Only the top-level seed directory is exempt.
+    others = _make_old_files(sstate, ("ab/obj.tar.zst", f"ab/{SEED_ROOT_NAME}/nested.tar.zst"))
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: atime_tracked)
+
+    assert "2 files older than" in _prune(sstate, "--dry-run")
+    _prune(sstate, "--yes")
+
+    assert all(p.exists() for p in seed)
+    assert not any(p.exists() for p in others)
+
+
+def test_clean_cache_leaves_symlinked_native_seed(tmp_path: Path) -> None:
+    """A symlinked seed directory protects its target inside the sstate tree."""
+    sstate = tmp_path / "sstate-cache"
+    seed = _make_old_files(sstate / "seed-store", (f"scarthgap/{MARKER_NAME}", "scarthgap/ab/obj.tar.zst"))
+    (obj,) = _make_old_files(sstate, ("ab/obj.tar.zst",))
+    (sstate / SEED_ROOT_NAME).symlink_to(sstate / "seed-store")
+
+    assert "1 files older than" in _prune(sstate, "--dry-run")
+    _prune(sstate, "--yes")
+
+    assert all(p.exists() for p in seed)
+    assert not obj.exists()
