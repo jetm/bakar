@@ -12,7 +12,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 
-from bakar import __version__, detach_records, package_identity
+from bakar import detach_records, version_string
 from bakar.preset_config import PresetEntry, load_presets
 from bakar.user_config import load_user_config
 from bakar.vendor_config import load_vendors
@@ -82,7 +82,7 @@ def _version(value: bool) -> None:
     if value:
         # The content id lets `build --on <host>` detect a remote bakar whose
         # code/overlays differ even when __version__ matches (see package_identity).
-        console.print(f"bakar {__version__} ({package_identity()})")
+        console.print(version_string())
         raise typer.Exit
 
 
