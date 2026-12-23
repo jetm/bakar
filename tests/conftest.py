@@ -117,6 +117,10 @@ SCRUBBED_ENV_NAMES: frozenset[str] = frozenset(
         "SCCACHE_ERROR_LOG",
         "SECONDARY_NODES",
         "CLAUDECODE",
+        "AVOCADO_TARGET",
+        "AVOCADO_DISTRO_RELEASE",
+        "AVOCADO_DISTRO_CHANNEL",
+        "AVOCADO_RELEASEVER",
     }
 )
 SCRUBBED_ENV_PREFIXES: tuple[str, ...] = ("BAKAR_",)

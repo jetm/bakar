@@ -49,7 +49,7 @@ _IMAGE_KEYS = frozenset((*_PACKAGE_KEYS, "filesystem", "overlay", "image", "post
 
 # The repositories avocado installs a request from: ``target/<m>`` alone; that and the SDK repositories;
 # or that and ``target/<m>-ext``, which only the root file system installs leave enabled.
-type _Source = Literal["target", "sdk", "image"]
+type _Source = Literal["target", "sdk", "image", "unjudged"]
 
 
 class ProjectCheckError(RuntimeError):
@@ -122,7 +122,80 @@ def _declared(sections: object, name: str) -> list[object]:
     ]
 
 
-def _composed_requests(config: Mapping[str, object], document: Mapping[str, object]) -> Iterator[_Request]:
+@dataclass(frozen=True, slots=True)
+class _Scope:
+    """What ``avocado install`` leaves alone for the checked machine."""
+
+    runtimes: frozenset[str]
+    extensions: frozenset[str]
+
+
+def _detail(config: Mapping[str, object], kind: str) -> list[Mapping[object, object]]:
+    listed = _mapping(config.get("detail")).get(kind)
+    return [_mapping(one) for one in listed] if isinstance(listed, list) else []
+
+
+def _serves(runtime: Mapping[object, object], target: str) -> bool:
+    """Avocado's rule: ``targets`` wins over ``target``, and neither means every machine."""
+    targets = runtime.get("targets")
+    if isinstance(targets, list):
+        return target in targets
+    return runtime.get("target") in (None, target)
+
+
+def _dependencies(section: object, target: str) -> Iterator[str]:
+    """Yield the names in a ``depends_on`` list: ``x``, ``{name: x}`` or ``{x: constraint}``."""
+    wanted = _mapping(section).get("depends_on")
+    for entry in wanted if isinstance(wanted, list) else []:
+        name = entry
+        if isinstance(entry, Mapping):
+            name = entry.get("name") or next(iter(entry), None)
+        if isinstance(name, str):
+            yield re.sub(r"\{\{\s*avocado\.target\s*\}\}", lambda _: target, name)
+
+
+def _scope(config: Mapping[str, object], document: Mapping[str, object], target: str) -> _Scope:
+    """Return the runtimes scoped to another machine and the extensions only they use.
+
+    Nothing is left out when no runtime serves ``target``: the lists are then
+    all there is to judge.
+    """
+    listed = config.get("runtimes")
+    runtimes = [_mapping(one) for one in listed] if isinstance(listed, list) else []
+    others = frozenset(str(one.get("name")) for one in runtimes if not _serves(one, target))
+    if not others or len(others) == len(runtimes):
+        return _Scope(frozenset(), frozenset())
+
+    used: dict[str, list[object]] = {}
+    for entry in _detail(config, "extensions"):
+        users = entry.get("used_by_runtimes")
+        used[str(entry.get("name"))] = users if isinstance(users, list) else []
+    dropped = {name for name, users in used.items() if users and all(user in others for user in users)}
+    pending = [name for name in used if name not in dropped]
+    while pending:
+        for section in _declared(document.get("extensions"), pending.pop()):
+            for name in _dependencies(section, target):
+                if name in dropped:
+                    dropped.remove(name)
+                    pending.append(name)
+    return _Scope(others, frozenset(dropped))
+
+
+def _composed_elsewhere(document: Mapping[str, object], declared: list[object]) -> bool:
+    """Whether an extension's package list comes from a file of its own, which alone says what it compiles.
+
+    That is one the project file takes from a ``source`` without listing
+    packages, or one it does not mention although it takes others from elsewhere.
+    """
+    if not declared:
+        return _external_extensions(document)
+    sections = [_mapping(one) for one in declared]
+    return any("source" in one for one in sections) and not any(set(_PACKAGE_KEYS) & one.keys() for one in sections)
+
+
+def _composed_requests(
+    config: Mapping[str, object], document: Mapping[str, object], scope: _Scope
+) -> Iterator[_Request]:
     """Yield every package of avocado's composed lists: runtimes, then extensions, then the SDK."""
     detail = config.get("detail")
     if not isinstance(detail, Mapping):
@@ -134,7 +207,10 @@ def _composed_requests(config: Mapping[str, object], document: Mapping[str, obje
             if not any(_is_built(entry.get(package)) for entry in entries):
                 yield _Request(package, wanted_by, source)
 
-    for kind, label in (("runtimes", "runtime"), ("extensions", "extension")):
+    for kind, label, left_alone in (
+        ("runtimes", "runtime", scope.runtimes),
+        ("extensions", "extension", scope.extensions),
+    ):
         composed = detail.get(kind)
         if not isinstance(composed, list):
             raise ProjectCheckError(f"avocado's configuration has no 'detail.{kind}'")
@@ -144,7 +220,13 @@ def _composed_requests(config: Mapping[str, object], document: Mapping[str, obje
             if not isinstance(name, str):
                 raise ProjectCheckError(f"avocado's configuration has an entry without a name in 'detail.{kind}'")
             packages = _packages(entry, f"'detail.{kind}' for {name}")
-            yield from section(packages, f"{label} {name}", "target", _declared(document.get(kind), name))
+            if name in left_alone:
+                continue
+            declared = _declared(document.get(kind), name)
+            source: _Source = "target"
+            if kind == "extensions" and _composed_elsewhere(document, declared):
+                source = "unjudged"
+            yield from section(packages, f"{label} {name}", source, declared)
 
     if "sdk" not in detail:
         raise ProjectCheckError("avocado's configuration has no 'detail.sdk'")
@@ -166,22 +248,69 @@ def _is_override(key: object) -> bool:
     return isinstance(key, str) and key.startswith(("target-", "kernel-"))
 
 
-def _left_out(document: Mapping[str, object], others: frozenset[str]) -> Iterator[_Section]:
+def _compile_names(section: object) -> Iterator[str]:
+    """Yield every compile section that ``section`` or a block below it names."""
+    for key, value in _mapping(section).items():
+        if key == "compile" and isinstance(value, str):
+            yield value
+        yield from _compile_names(value)
+
+
+def _runtime_sections(
+    config: Mapping[str, object], document: Mapping[str, object], scope: _Scope
+) -> Iterator[tuple[str, list[Mapping[object, object]]]]:
+    """Yield the name and the declared sections of every runtime that serves the machine."""
+    for item in _detail(config, "runtimes"):
+        name = str(item.get("name"))
+        if name not in scope.runtimes:
+            yield name, [_mapping(one) for one in _declared(document.get("runtimes"), name)]
+
+
+def _active_compiles(config: Mapping[str, object], document: Mapping[str, object], scope: _Scope) -> frozenset[str]:
+    kernels = _mapping(document.get("kernel"))
+    found: set[str] = set()
     for name, extension in _mapping(document.get("extensions")).items():
-        body = _mapping(_mapping(extension).get("sdk"))
-        yield _Section(f"extensions.{name}.sdk", f"extension {name} sdk", "sdk", body)
+        if name not in scope.extensions:
+            found.update(_compile_names(extension))
+    for _name, sections in _runtime_sections(config, document, scope):
+        for body in sections:
+            found.update(_compile_names(body))
+            if isinstance(kernel := body.get("kernel"), str):
+                found.update(_compile_names(kernels.get(kernel)))
+    return frozenset(found)
+
+
+def _external_extensions(document: Mapping[str, object]) -> bool:
+    return any("source" in _mapping(one) for one in _mapping(document.get("extensions")).values())
+
+
+def _left_out(
+    config: Mapping[str, object], document: Mapping[str, object], scope: _Scope, others: frozenset[str]
+) -> Iterator[_Section]:
+    for name, extension in _mapping(document.get("extensions")).items():
+        if name not in scope.extensions:
+            body = _mapping(_mapping(extension).get("sdk"))
+            yield _Section(f"extensions.{name}.sdk", f"extension {name} sdk", "sdk", body)
+    # Avocado installs a compile section only when something names it. An extension kept
+    # elsewhere may name one unseen, so such a section is then reported, not dropped.
+    active, external = _active_compiles(config, document, scope), _external_extensions(document)
     for name, section in _mapping(_mapping(document.get("sdk")).get("compile")).items():
-        yield _Section(f"sdk.compile.{name}", f"sdk compile {name}", "target", _mapping(section))
+        if name in active or external:
+            source: _Source = "target" if name in active else "unjudged"
+            yield _Section(f"sdk.compile.{name}", f"sdk compile {name}", source, _mapping(section))
     for kind in ("rootfs", "initramfs"):
-        image = _mapping(document.get(kind))
+        image = {key: value for key, value in _mapping(document.get(kind)).items() if key != "source"}
         named = not _IMAGE_KEYS.intersection(image)
         # Override blocks may stand beside named images, so the section itself is always one part.
         shared = {key: value for key, value in image.items() if not named or _is_override(key)}
         yield _Section(kind, kind, "image", shared)
         if named:
-            for name, section in image.items():
-                if not _is_override(name) and name not in others:
-                    yield _Section(f"{kind}.{name}", f"{kind} {name}", "image", _mapping(section))
+            # Avocado installs ``default``, else the only image, else none of the project's.
+            # It counts override blocks as images for the initramfs alone.
+            images = [key for key in image if kind == "initramfs" or not _is_override(key)]
+            chosen = "default" if "default" in images else images[0] if len(images) == 1 else None
+            if isinstance(chosen, str) and not _is_override(chosen) and chosen not in others:
+                yield _Section(f"{kind}.{chosen}", f"{kind} {chosen}", "image", _mapping(image[chosen]))
 
 
 def _left_out_requests(sections: Iterable[_Section]) -> Iterator[_Request]:
@@ -192,6 +321,39 @@ def _left_out_requests(sections: Iterable[_Section]) -> Iterator[_Request]:
         for package, entry in entries.items():
             if isinstance(package, str) and not _is_built(entry):
                 yield _Request(package, section.wanted_by, section.source)
+
+
+def _kernel_requests(config: Mapping[str, object], document: Mapping[str, object], scope: _Scope) -> Iterator[_Request]:
+    """Yield the kernel package of every runtime, which the composed lists do not name."""
+    kernels = _mapping(document.get("kernel"))
+    for name, sections in _runtime_sections(config, document, scope):
+        for body in sections:
+            kernel = body.get("kernel")
+            if kernel is None:
+                continue
+            if isinstance(kernel, str) and kernel not in kernels:
+                yield _Request(f"the kernel {kernel}", f"runtime {name}", "unjudged")
+                continue
+            spec = _mapping(kernels[kernel] if isinstance(kernel, str) else kernel)
+            # Only ``package`` names something to install from the feed.
+            if "compile" not in spec and isinstance(package := spec.get("package"), str):
+                yield _Request(package, f"runtime {name}", "target")
+
+
+def _unfetched(config: Mapping[str, object], document: Mapping[str, object], scope: _Scope) -> Iterator[str]:
+    """Yield what is kept outside the project file and came back without any package."""
+    for kind in ("rootfs", "initramfs"):
+        image = _mapping(document.get(kind))
+        if "source" in image and not set(_PACKAGE_KEYS) & image.keys():
+            yield f"{kind} (taken from another directory)"
+    for entry in _detail(config, "extensions"):
+        name = str(entry.get("name"))
+        if entry.get("packages") or name in scope.extensions:
+            continue
+        for section in map(_mapping, _declared(document.get("extensions"), name)):
+            source = _mapping(section.get("source"))
+            if source and source.get("type") != "path" and not set(_PACKAGE_KEYS) & section.keys():
+                yield f"extension {name} (avocado listed no package for it; it may not be fetched)"
 
 
 def _blocks(section: object, path: str, target: str, others: frozenset[str]) -> Iterator[str]:
@@ -270,8 +432,13 @@ def check_project(
     supported = config.get("supported_targets")
     names = supported if isinstance(supported, list) else []
     others = frozenset(name for name in names if isinstance(name, str) and name != target)
-    left_out = list(_left_out(document, others))
-    requests = [*_composed_requests(config, document), *_left_out_requests(left_out)]
+    scope = _scope(config, document, target)
+    left_out = list(_left_out(config, document, scope, others))
+    requests = [
+        *_composed_requests(config, document, scope),
+        *_left_out_requests(left_out),
+        *_kernel_requests(config, document, scope),
+    ]
 
     target_repo, ext_repo = f"target/{target}", f"target/{target}-ext"
     if not _has_index(channel_dir / target_repo):
@@ -289,6 +456,13 @@ def check_project(
     unchecked: list[str] = []
     for request in requests:
         package = request.package
+        if request.source == "unjudged":
+            # What the feed has is fine either way; what it lacks may be built by the project.
+            if package in in_target:
+                checked += 1
+            else:
+                unchecked.append(f"{package} ({request.wanted_by})")
+            continue
         provided = package in provided_from[request.source]
         # A primary listing names only some files, so an unlisted path may still be in a package.
         unlisted_path = package.startswith("/") and not provided and package not in in_ext
@@ -300,6 +474,7 @@ def check_project(
             note = f"only {ext_repo} has it, and avocado disables that repository here" if package in in_ext else ""
             missing.append(Missing(package, request.wanted_by, note))
 
+    unchecked.extend(_unfetched(config, document, scope))
     unchecked.extend(_unchecked_blocks(document, left_out, target, others))
     default = config.get("default_target")
     if target != default:

@@ -200,8 +200,11 @@ def project_config(project_dir: Path, *, timeout: float = _CONFIG_TIMEOUT_S) -> 
         lines = [line.strip() for line in (stderr.strip() or stdout).splitlines() if line.strip()]
         reason = lines[-1][:_ERROR_LINE_MAX] if lines else f"exit status {returncode}"
         raise AvocadoConfigError(f"avocado config show failed: {reason}")
+    # avocado prints warnings, such as an unset variable, to stdout ahead of its one-line object.
+    # Not ``splitlines``, which also cuts at characters JSON leaves bare inside a string.
+    written = [line for line in stdout.split("\n") if line.strip()]
     try:
-        config = json.loads(stdout)
+        config = json.loads(written[-1]) if written else None
     except ValueError:
         config = None
     if not isinstance(config, dict):

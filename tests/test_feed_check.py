@@ -275,6 +275,9 @@ def test_a_template_name_hides_nothing_in_a_section_it_does_not_name(tmp_path: P
     assert [m.wanted_by for m in report.missing] == [f"extension {name}" for name in names[1:]]
 
 
+_NAMES_OWN: dict[str, object] = {"extensions": {"user": {"packages": {"tool": {"compile": "own"}}}}}
+
+
 def _image_document(kind: str, packages: object) -> dict[str, object]:
     section: dict[str, object] = {"packages": packages}
     documents: dict[str, dict[str, object]] = {
@@ -282,7 +285,7 @@ def _image_document(kind: str, packages: object) -> dict[str, object]:
         "initramfs": {"initramfs": section},
         "rootfs prod": {"rootfs": {"prod": section}},
         "initramfs prod": {"initramfs": {"prod": section}},
-        "sdk compile own": {"sdk": {"compile": {"own": section}}},
+        "sdk compile own": {"sdk": {"compile": {"own": section}}, **_NAMES_OWN},
         "extension e sdk": {"extensions": {"e": {"sdk": section}}},
     }
     return documents[kind]
@@ -318,6 +321,7 @@ def test_the_dependencies_spelling_is_read_where_avocado_accepts_it(tmp_path: Pa
     document = {
         "rootfs": {"dependencies": {"r": "*"}, "target-m": {"dependencies": {"p": "*"}}},
         "sdk": {"compile": {"own": {"dependencies": {"c": "*"}}}},
+        **_NAMES_OWN,
     }
     report = check_project(_config(), document, tmp_path, "m")
     assert report.missing == (Missing("c", "sdk compile own"), Missing("r", "rootfs"))
@@ -329,16 +333,19 @@ def test_blocks_of_the_sections_that_avocado_leaves_out_are_named(tmp_path: Path
     block = {"packages": {"p": "*"}}
     document = {
         "rootfs": {"filesystem": "erofs", "target-m": block, "target-other": block},
-        "initramfs": {"prod": {"target-m": block}, "target-m": block, "target-other": block, "other": block},
+        "initramfs": {"default": {"target-m": block}, "target-m": block, "target-other": block, "other": block},
         "sdk": {"compile": {"kernel-own": {"target-m": block}}},
-        "extensions": {"e": {"target-m": {"sdk": block}, "target-other": {"sdk": block}, "sdk": {"m": block}}},
+        "extensions": {
+            "e": {"target-m": {"sdk": block}, "target-other": {"sdk": block}, "sdk": {"m": block}},
+            "user": {"packages": {"own": {"compile": "kernel-own"}}},
+        },
     }
     report = check_project(_config(), document, tmp_path, "m")
     assert report.missing == ()
     assert set(report.unchecked) == {
         "rootfs.target-m",
         "initramfs.target-m",
-        "initramfs.prod.target-m",
+        "initramfs.default.target-m",
         "sdk.compile.kernel-own.target-m",
         "extensions.e.target-m",
         "extensions.e.sdk.m",

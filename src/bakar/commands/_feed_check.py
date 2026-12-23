@@ -6,6 +6,7 @@ goes to the console on stderr. Nothing here creates or locks the feed.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -60,6 +61,31 @@ def _default(option: str, given: str | None, answer: object, what: str) -> str:
     return _require_name(option, str(answer))
 
 
+def _release_channel(
+    document: Mapping[str, object], config: Mapping[str, object], release: str | None, channel: str | None
+) -> tuple[str, str]:
+    """Return what was given, else what an install would use: the environment wins over the project file."""
+    if release is not None and channel is not None:
+        return release, channel
+    repo = document.get("distro")
+    repo = repo.get("repo") if isinstance(repo, Mapping) else None
+    # A release version, ``<release>/<channel>``, replaces both.
+    releasever = os.environ.get("AVOCADO_RELEASEVER") or (repo.get("releasever") if isinstance(repo, Mapping) else None)
+    if releasever is not None:
+        parts = str(releasever).split("/")
+        if len(parts) != 2 or "{" in str(releasever) or not all(map(feed_mod.is_directory_name, parts)):
+            raise _fail(
+                f"cannot tell the channel from the release version {releasever!r}; pass --release and --channel"
+            )
+        return release or parts[0], channel or parts[1]
+    distro = config.get("distro")
+    distro = distro if isinstance(distro, Mapping) else {}
+    return (
+        _default("--release", release, os.environ.get("AVOCADO_DISTRO_RELEASE") or distro.get("release"), "release"),
+        _default("--channel", channel, os.environ.get("AVOCADO_DISTRO_CHANNEL") or distro.get("channel"), "channel"),
+    )
+
+
 def _read_document(path: Path) -> Mapping[str, object]:
     try:
         document = read_kas_yaml(path)
@@ -85,11 +111,8 @@ def run_check(project: Path, feed_root: Path, *, release: str | None, channel: s
     except avocado_cli.AvocadoConfigError as exc:
         raise _fail(str(exc)) from None
 
-    distro = config.get("distro")
-    distro = distro if isinstance(distro, Mapping) else {}
-    release = _default("--release", release, distro.get("release"), "release")
-    channel = _default("--channel", channel, distro.get("channel"), "channel")
-    target = _default("--target", target, config.get("default_target"), "default machine")
+    release, channel = _release_channel(document, config, release, channel)
+    target = _default("--target", target, os.environ.get("AVOCADO_TARGET") or config.get("default_target"), "machine")
 
     channel_dir = feed_mod.channel_root(feed_root, release=release, channel=channel)
     if not channel_dir.is_dir():
