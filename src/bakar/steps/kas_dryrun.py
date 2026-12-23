@@ -122,6 +122,11 @@ def _dry_run_kas_arg(
     return ":".join(parts)
 
 
+def _demanded(name: str) -> str:
+    """Return the script word that takes ``name`` from the caller and stops without it."""
+    return f'"${{{name}:?holds a credential and was left out of this script; set it first}}"'
+
+
 def _shell_export_lines(cfg: BuildConfig) -> list[str]:
     """Return ``export KEY="value"`` lines for the build environment.
 
@@ -130,10 +135,24 @@ def _shell_export_lines(cfg: BuildConfig) -> list[str]:
     persistent hashserv daemon. Each value is shell-quoted via
     :func:`shlex.quote`, which single-quotes the string so ``$`` is already
     literal and no further escaping is needed.
+
+    A value :func:`_shown_value` would change holds a credential and is not
+    written: the line demands the variable from the caller instead. An empty
+    value holds none. A comment above the exports names what was left out,
+    including the ``BAKAR_REPO_URL`` of :func:`_sync_step_lines`.
     """
     lines: list[str] = []
+    left_out: list[str] = []
     for key, value in kas_env._build_env(cfg, ensure_hashserv=False).items():
-        lines.append(f"export {key}={shlex.quote(value)}")
+        if value and _shown_value(key, value) != value:
+            left_out.append(key)
+            lines.append(f"export {key}={_demanded(key)}")
+        else:
+            lines.append(f"export {key}={shlex.quote(value)}")
+    if cfg.bsp_family == "nxp" and mask_url_userinfo(cfg.repo_url) != cfg.repo_url:
+        left_out.append("BAKAR_REPO_URL")
+    if left_out:
+        lines.insert(0, f"# Set before running, left out because they hold a credential: {', '.join(left_out)}")
     return lines
 
 
@@ -144,14 +163,14 @@ def _sync_step_lines(cfg: BuildConfig, kas_arg: str) -> list[str]:
     the oe-layertool setup script for ti, and ``kas checkout`` for
     bbsetup/generic (and any other family). The commands match what a real
     sync would invoke (see :mod:`bakar.commands.sync` and
-    :func:`bakar.steps.ti_layertool._build_layertool_cmd`).
+    :func:`bakar.steps.ti_layertool._build_layertool_cmd`), except that a
+    repo URL with a credential is demanded as ``BAKAR_REPO_URL``.
     """
     if cfg.bsp_family == "nxp":
         nproc = shlex.quote(os.environ.get("NPROC", str(os.cpu_count() or 8)))
-        init = (
-            f"repo init -u {shlex.quote(cfg.repo_url)} -b {shlex.quote(cfg.repo_branch)}"
-            f" -m {shlex.quote(cfg.manifest)} --config-name"
-        )
+        masked = mask_url_userinfo(cfg.repo_url) != cfg.repo_url
+        repo_url = _demanded("BAKAR_REPO_URL") if masked else shlex.quote(cfg.repo_url)
+        init = f"repo init -u {repo_url} -b {shlex.quote(cfg.repo_branch)} -m {shlex.quote(cfg.manifest)} --config-name"
         sync = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
         nxp_dir = cfg.workspace / "nxp"
         return [f"(cd {shlex.quote(str(nxp_dir))} && {init} && {sync})"]

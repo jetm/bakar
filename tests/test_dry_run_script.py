@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -203,3 +204,130 @@ def test_script_passes_bash_n_with_dollar_env(tmp_path: Path, monkeypatch: pytes
     cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
     script = generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay))
     _assert_bash_valid(script, tmp_path)
+
+
+_MIRROR = "https://mirroruser:mirrorpw@mirror.example/x"
+_LEFT_OUT = "holds a credential and was left out of this script; set it first"
+
+
+def _placeholder(name: str) -> str:
+    return f'"${{{name}:?{_LEFT_OUT}}}"'
+
+
+def _script(cfg: BuildConfig, kas_yaml: Path, overlay: Path) -> str:
+    return generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay))
+
+
+def _run_bash(text: str, tmp_path: Path, env: dict[str, str]) -> tuple[int, str]:
+    """Run ``text`` under ``bash`` with ``env`` as the whole environment."""
+    path = tmp_path / "part.sh"
+    path.write_text(f"set -euo pipefail\n{text}\n", encoding="utf-8")
+    log = tmp_path / "part.log"
+    with log.open("w", encoding="utf-8") as out:
+        result = subprocess.run(
+            [shutil.which("bash") or "bash", str(path)],
+            env=env,
+            cwd=tmp_path,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            timeout=20,
+            start_new_session=True,
+            check=False,
+        )
+    return result.returncode, log.read_text(encoding="utf-8")
+
+
+@_needs_bash
+def test_credential_in_env_value_is_left_out_and_demanded(tmp_path: Path) -> None:
+    """A value with a credential becomes a demand for the variable."""
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
+    cfg = replace(cfg, sstate_mirror_url=_MIRROR)
+    script = _script(cfg, kas_yaml, overlay)
+
+    assert "mirrorpw" not in script
+    assert "mirroruser" not in script
+    assert "***" not in script
+    assert f"export BAKAR_SSTATE_MIRROR_URL={_placeholder('BAKAR_SSTATE_MIRROR_URL')}" in script.splitlines()
+    comments = script.split("# Environment\n")[1].split("export ")[0]
+    assert "BAKAR_SSTATE_MIRROR_URL" in comments
+    _assert_bash_valid(script, tmp_path)
+
+    environment = script.split("# Sync step")[0]
+    code, output = _run_bash(f"{environment}\necho PAST", tmp_path, {})
+    assert code != 0
+    assert "BAKAR_SSTATE_MIRROR_URL" in output
+    assert "PAST" not in output
+
+    code, output = _run_bash(
+        f'{environment}\nprintf "%s\\n" "$BAKAR_SSTATE_MIRROR_URL"',
+        tmp_path,
+        {"BAKAR_SSTATE_MIRROR_URL": "https://caller.example/y"},
+    )
+    assert code == 0, output
+    assert output == "https://caller.example/y\n"
+
+
+def test_credential_name_is_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A variable whose name says it holds a credential is left out whole."""
+    monkeypatch.setenv("BB_HASHSERVE_PASSWORD", "hunter2")
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
+    script = _script(cfg, kas_yaml, overlay)
+
+    assert "hunter2" not in script
+    assert f"export BB_HASHSERVE_PASSWORD={_placeholder('BB_HASHSERVE_PASSWORD')}" in script.splitlines()
+
+
+def test_empty_credential_variable_is_exported_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty value holds no credential, and demanding it would reject it."""
+    monkeypatch.setenv("BB_HASHSERVE_PASSWORD", "")
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
+    script = _script(cfg, kas_yaml, overlay)
+
+    assert "export BB_HASHSERVE_PASSWORD=''" in script.splitlines()
+    assert _LEFT_OUT not in script
+
+
+def test_script_without_credential_has_no_left_out_text(tmp_path: Path) -> None:
+    """Without a credential neither a placeholder nor the comment appears."""
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "nxp")
+    cfg = replace(cfg, sstate_mirror_url="https://mirror.example/x")
+    lines = _script(cfg, kas_yaml, overlay).splitlines()
+
+    assert "export BAKAR_SSTATE_MIRROR_URL=https://mirror.example/x" in lines
+    assert lines[lines.index("# Environment") + 1].startswith("export ")
+    assert not any(_LEFT_OUT in line or "BAKAR_REPO_URL" in line for line in lines)
+
+
+@_needs_bash
+def test_nxp_repo_url_credential_is_left_out_and_demanded(tmp_path: Path) -> None:
+    """The ``repo init`` line demands BAKAR_REPO_URL in place of a URL with a password."""
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "nxp")
+    cfg = replace(cfg, repo_url="https://repouser:repopw@git.example/m.git")
+    script = _script(cfg, kas_yaml, overlay)
+
+    assert "repopw" not in script
+    assert "repouser" not in script
+    assert "***" not in script
+    comments = script.split("# Environment\n")[1].split("export ")[0]
+    assert "BAKAR_REPO_URL" in comments
+    sync_line = script.split("# Sync step\n")[1].splitlines()[0]
+    assert f"repo init -u {_placeholder('BAKAR_REPO_URL')} -b " in sync_line
+    _assert_bash_valid(script, tmp_path)
+
+    (cfg.workspace / "nxp").mkdir(parents=True, exist_ok=True)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "repo").write_text('#!/bin/sh\necho "repo $*"\n', encoding="utf-8")
+    (stubs / "repo").chmod(0o755)
+
+    code, output = _run_bash(f"{sync_line}\necho PAST", tmp_path, {"PATH": str(stubs)})
+    assert code != 0
+    assert "BAKAR_REPO_URL" in output
+    assert "repo " not in output
+    assert "PAST" not in output
+
+    code, output = _run_bash(
+        sync_line, tmp_path, {"PATH": str(stubs), "BAKAR_REPO_URL": "https://caller.example/m.git"}
+    )
+    assert code == 0, output
+    assert "repo init -u https://caller.example/m.git -b walnascar" in output
