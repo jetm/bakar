@@ -16,16 +16,14 @@ from __future__ import annotations
 
 import os
 import time
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from bakar.cli import app
+from bakar.commands import _cache_prune
 from bakar.commands._cache_prune import _delete_stale, _stage_and_delete
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -405,6 +403,18 @@ def test_clean_cache_leaves_symlinked_daemon_state(tmp_path: Path, inside: bool)
     assert all(p.exists() for p in state)
     assert (sstate / ".bakar").is_symlink()
     assert not obj.exists()
+
+
+def test_daemon_state_dir_is_recognised_when_stat_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An error from the identity check must not expose the databases to the prune."""
+
+    def fail(_self: Path, _other: Path) -> bool:
+        raise OSError("stale handle")
+
+    monkeypatch.setattr(Path, "samefile", fail)
+
+    assert _cache_prune._is_daemon_state_dir(tmp_path / ".bakar", tmp_path)
+    assert not _cache_prune._is_daemon_state_dir(tmp_path / "ab", tmp_path)
 
 
 def test_clean_cache_keeps_emptied_daemon_state_dir(tmp_path: Path) -> None:

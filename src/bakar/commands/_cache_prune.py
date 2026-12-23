@@ -48,8 +48,12 @@ _AGING_STATE_SUBDIRS = ("native-sigdata", "native-provenance")
 
 def _is_daemon_state_dir(path: Path, effective_dir: Path) -> bool:
     """True when *path* is the daemon state directory, also as a symlinked ``.bakar``'s target."""
+    state_dir = effective_dir / _DAEMON_STATE_DIR
+    # By name first: a failing stat must not leave the databases unprotected.
+    if path == state_dir:
+        return True
     try:
-        return path.samefile(effective_dir / _DAEMON_STATE_DIR)
+        return path.samefile(state_dir)
     except OSError:
         return False
 

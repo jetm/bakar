@@ -15,6 +15,7 @@ import io
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -1051,6 +1052,20 @@ def test_check_unclean_stop_leaves_a_peer_hosts_build_directory_alone(
 
     assert _unclean_stop_output(tmp_path).strip() == ""
     assert not (run_dir / "unclean-stop-reported").exists()
+
+
+def test_check_unclean_stop_reports_a_run_whose_marker_names_this_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A killed local build normally leaves its own marker behind."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    run_dir = tmp_path / "build-b" / "runs" / "20260618-120000"
+    run_dir.mkdir(parents=True)
+    launch_record.write_pid(run_dir, 9999999)
+    (tmp_path / "build-b" / ".bakar-lock-host").write_text(f"{socket.gethostname()}\n", encoding="utf-8")
+
+    assert "previous build interrupted uncleanly" in _unclean_stop_output(tmp_path)
+    assert (run_dir / "unclean-stop-reported").exists()
 
 
 def test_check_unclean_stop_reports_runs_of_two_build_directories(
