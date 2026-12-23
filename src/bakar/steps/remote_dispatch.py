@@ -691,6 +691,8 @@ def preflight_remote(host: str) -> tuple[bool, str | None]:
             input="command -v bakar >/dev/null 2>&1 || exit 127\nbakar --version 2>&1\n",
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=PROBE_TIMEOUT_SECONDS,
         )
@@ -761,8 +763,19 @@ def _ssh_bash_capture(
     near the edit.
     """
     argv = _ssh_argv(host, "bash", "-s", batch_mode=batch_mode)
+    # errors="replace" below is for the remote's output; it would also send a lone surrogate as "?".
+    script.encode("utf-8")
     try:
-        return subprocess.run(argv, input=script, capture_output=True, text=True, check=False, timeout=timeout)
+        return subprocess.run(
+            argv,
+            input=script,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout,
+        )
     except subprocess.TimeoutExpired as exc:
         # Surface as a failed ssh so every caller's existing nonzero-exit path
         # handles it; 255 is ssh's own connection-failure code. The default

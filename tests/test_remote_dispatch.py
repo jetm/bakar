@@ -15,6 +15,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -2975,3 +2976,42 @@ def test_stop_remote_dispatch_query_failure_with_a_bracketed_host_does_not_raise
 def test_dispatch_plan_with_a_bracketed_host_does_not_raise(capsys: pytest.CaptureFixture[str]) -> None:
     rd.print_dispatch_plan("h[/x]", rd.DispatchPlan(writes=[]))
     assert "h[/x]" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# Remote output that is not UTF-8
+# ---------------------------------------------------------------------------
+
+
+def _ssh_stand_in(monkeypatch: pytest.MonkeyPatch, *, returncode: int) -> None:
+    """Replace ssh with a real local child that prints byte 0xff on both streams."""
+    child = (
+        "import sys; sys.stdin.buffer.read(); "
+        "sys.stdout.buffer.write(b'out \\xff\\n'); sys.stderr.buffer.write(b'err \\xff\\n'); "
+        f"sys.exit({returncode})"
+    )
+    monkeypatch.setattr(rd, "_ssh_argv", lambda host, *remote, batch_mode=True: [sys.executable, "-c", child])
+
+
+def test_ssh_bash_capture_replaces_undecodable_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    _ssh_stand_in(monkeypatch, returncode=0)
+
+    result = rd._ssh_bash_capture(HOST, "true\n")
+
+    assert (result.returncode, result.stdout, result.stderr) == (0, "out \ufffd\n", "err \ufffd\n")
+
+
+@pytest.mark.parametrize(("returncode", "expected"), [(0, (True, "out \ufffd")), (1, (False, "err \ufffd"))])
+def test_preflight_remote_replaces_undecodable_output(
+    monkeypatch: pytest.MonkeyPatch, returncode: int, expected: tuple[bool, str]
+) -> None:
+    _ssh_stand_in(monkeypatch, returncode=returncode)
+
+    assert rd.preflight_remote(HOST) == expected
+
+
+def test_ssh_bash_capture_refuses_an_unencodable_script_before_ssh_runs(fake_sp: FakeSubprocess) -> None:
+    with pytest.raises(UnicodeEncodeError):
+        rd._ssh_bash_capture(HOST, "ls /tmp/\udcff\n")
+
+    assert fake_sp.calls == []
