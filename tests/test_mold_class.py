@@ -1,19 +1,28 @@
-"""Static invariants of mold.bbclass that only show up as a failed Yocto build.
+"""Static invariants of mold.bbclass, and a run of the linker timing wrapper it stages.
 
-The class runs inside bitbake, so these tests read its text. They pin the parts
-where a plausible edit silently disables a fix.
+The class runs inside bitbake, so its tests read its text. They pin the parts
+where a plausible edit silently disables a fix. The wrapper is plain POSIX sh,
+so its tests execute a copy of it against a stub linker.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import shutil
+import signal
+import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 import bakar
 
-_CLASS = Path(bakar.__file__).parent / "overlays/meta-bakar-mold/classes/mold.bbclass"
+_LAYER = Path(bakar.__file__).parent / "overlays/meta-bakar-mold"
+_CLASS = _LAYER / "classes/mold.bbclass"
+_WRAPPER = _LAYER / "files/ld-timing-wrapper.sh"
 
 
 @pytest.mark.unit
@@ -94,3 +103,141 @@ def test_debt_markers_name_a_ceiling_and_an_upgrade_trigger() -> None:
 def test_marking_comment_points_at_the_commit_that_reverted_the_support() -> None:
     """The next reader should find why mold lacks the marking without redoing the research."""
     assert "6c0d688966" in _CLASS.read_text()
+
+
+@dataclass
+class _Link:
+    """A staged wrapper, a stub real linker and a recipe workdir, all below ``root``."""
+
+    root: Path
+    wrapper: Path
+    stub_dir: Path
+    tools: Path
+    workdir: Path
+
+    def run(
+        self, *args: str, code: int = 0, log: Path | None = None, path: list[Path] | None = None
+    ) -> tuple[int, str]:
+        """Link through the wrapper and return its exit code and stderr."""
+        dirs = path if path is not None else [self.wrapper.parent, self.stub_dir]
+        env = {
+            "PATH": os.pathsep.join(str(d) for d in [*dirs, self.tools]),
+            "PWD": str(self.workdir),
+            "HOME": str(self.root),
+            "TMPDIR": str(self.root),
+            "STUB_ARGS": str(self.root / "stub-args"),
+            "STUB_EXIT": str(code),
+        }
+        if log is not None:
+            env["BAKAR_MOLD_LINKLOG"] = str(log)
+        err = self.root / "stderr"
+        with err.open("wb") as stderr:
+            child = subprocess.Popen(
+                [str(self.wrapper), *args],
+                cwd=self.workdir,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+                start_new_session=True,
+            )
+            try:
+                rc = child.wait(timeout=10)
+            finally:
+                # A recursing wrapper forks a chain, so the whole session has to go.
+                if child.poll() is None and os.getpgid(child.pid) == child.pid:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+        return rc, err.read_text()
+
+    def linked_args(self) -> list[str]:
+        """Return the arguments of every stub invocation, NUL-separated on disk."""
+        return (self.root / "stub-args").read_text().split("\0")[:-1]
+
+
+@pytest.fixture
+def link(tmp_path: Path) -> _Link:
+    wrapper = tmp_path / "wrap/ld.mold"
+    wrapper.parent.mkdir()
+    shutil.copyfile(_WRAPPER, wrapper)
+    wrapper.chmod(0o755)
+
+    stub = tmp_path / "real/ld.mold"
+    stub.parent.mkdir()
+    stub.write_text('#!/bin/sh\nprintf \'%s\\0\' "$@" >>"$STUB_ARGS"\nexit "$STUB_EXIT"\n')
+    stub.chmod(0o755)
+
+    # PATH holds only these, so a linker installed on the host can never be picked up.
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("date", "grep", "nproc", "sed"):
+        found = shutil.which(name)
+        assert found, f"{name} not found"
+        (tools / name).symlink_to(found)
+
+    workdir = tmp_path / "work/cortexa53-poky-linux/busybox/1.0"
+    workdir.mkdir(parents=True)
+    return _Link(tmp_path, wrapper, stub.parent, tools, workdir)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("logged", [False, True], ids=["unlogged", "logged"])
+@pytest.mark.parametrize("code", [0, 3])
+def test_wrapper_passes_arguments_and_exit_code_through(link: _Link, logged: bool, code: int) -> None:
+    args = ["-o", "a b.so", "", 'q"uote', "back\\slash", "$HOME", "*"]
+    rc, _ = link.run(*args, code=code, log=link.root / "links.jsonl" if logged else None)
+    assert rc == code
+    assert link.linked_args() == args
+
+
+@pytest.mark.unit
+def test_wrapper_writes_no_log_when_the_variable_is_unset(link: _Link) -> None:
+    before = set(link.root.rglob("*"))
+    link.run("-o", "out.so")
+    assert set(link.root.rglob("*")) - before == {link.root / "stub-args", link.root / "stderr"}
+
+
+@pytest.mark.unit
+def test_wrapper_logs_one_json_record_per_link(link: _Link) -> None:
+    log = link.root / "links.jsonl"
+    output = 'lib/a"quo\\te.so'
+    link.run("-o", output, "--thread-count=4", log=log)
+    link.run(f"-o{output}", "--thread-count", "4", code=1, log=log)
+
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(records) == 2
+    for record in records:
+        assert set(record) == {"linker", "recipe", "output", "wall_ms", "nproc", "loadavg", "threads"}
+        assert record["linker"] == "ld.mold"
+        assert record["output"] == output
+        assert record["threads"] == 4
+        assert record["recipe"] == "busybox"
+
+
+@pytest.mark.unit
+def test_wrapper_keeps_the_exit_code_when_the_log_is_unwritable(link: _Link) -> None:
+    # A directory cannot be appended to, even by root.
+    log = link.root / "not-a-file"
+    log.mkdir()
+    for code in (0, 3):
+        rc, _ = link.run("-o", "out.so", code=code, log=log)
+        assert rc == code
+
+
+@pytest.mark.unit
+def test_wrapper_exits_127_without_a_real_linker(link: _Link) -> None:
+    rc, stderr = link.run("-o", "out.so", path=[link.wrapper.parent])
+    assert rc == 127
+    assert "cannot locate real 'ld.mold'" in stderr
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("logged", [False, True], ids=["unlogged", "logged"])
+def test_wrapper_first_on_path_does_not_recurse(link: _Link, logged: bool) -> None:
+    # The trailing slash spells the wrapper's directory differently from $0.
+    own = Path(f"{link.wrapper.parent}/")
+    log = link.root / "links.jsonl" if logged else None
+    rc, _ = link.run("-o", "out.so", code=5, log=log, path=[own, link.wrapper.parent, link.stub_dir])
+    assert rc == 5
+    assert link.linked_args() == ["-o", "out.so"]
+    if log is not None:
+        assert len(log.read_text().splitlines()) == 1
