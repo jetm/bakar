@@ -985,7 +985,9 @@ def _run_sccache_guard(
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
 
     namespace: dict[str, Any] = {"bb": bb, "os": os}
-    exec(compile(source, "sccache.bbclass", "exec"), namespace)
+    # Runs the guard body from this repository's own bbclass, never outside input.
+    code = compile(source, "sccache.bbclass", "exec")
+    exec(code, namespace)  # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
     with contextlib.suppress(_GuardFatalError):
         namespace["guard"](types.SimpleNamespace(getVar=variables.get), _BuildStarted())
     return "\n".join(messages)
