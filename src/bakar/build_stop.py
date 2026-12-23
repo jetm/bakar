@@ -633,7 +633,9 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
     be checked from here. Otherwise, for each stale pidfile
     (dead PGID) not reported before, prints a warning naming the interrupted step
     (from ``events.jsonl``) and pointing at ``kas.log`` for the in-flight recipe,
-    then marks the run dir so later builds skip it. The pidfile stays:
+    then marks the run dir so later builds skip it. A run in a directory with no
+    named owner on shared storage is neither reported nor marked, because it can
+    be another host's. The pidfile stays:
     ``bakar stop`` and the lock checks still read it.
 
     Never raises: the entire body is wrapped in ``try/except`` so a detection
@@ -667,6 +669,9 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
                 return
 
             if live or (run_dir / _UNCLEAN_REPORTED_FILENAME).exists():
+                continue
+            # Last check: it starts a child process.
+            if lock_gate.ownership_unknown(run_dir.parent.parent):
                 continue
 
             step = _interrupted_step(run_dir)

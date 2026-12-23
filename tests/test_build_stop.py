@@ -1086,6 +1086,51 @@ def test_check_unclean_stop_reports_runs_of_two_build_directories(
     assert "builder/runs" not in output
 
 
+def _write_marker_state(build_dir: Path, state: str) -> None:
+    """Put ``build_dir``'s ownership marker into one of the states that name no owner."""
+    marker = build_dir / ".bakar-lock-host"
+    if state == "unreadable":
+        marker.mkdir()  # reading a directory raises OSError, also for root
+    elif state == "empty":
+        marker.write_bytes(b"")
+    elif state == "garbled":
+        marker.write_bytes(b"node-a\nnode-b\n")
+
+
+@pytest.mark.parametrize("on_nfs", [True, None], ids=["shared", "undetermined"])
+@pytest.mark.parametrize("state", ["absent", "unreadable", "empty", "garbled"])
+def test_check_unclean_stop_leaves_a_run_of_unknown_owner_on_shared_storage_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, on_nfs: bool | None
+) -> None:
+    """Without a named owner the run can belong to a peer, so it is neither reported nor marked."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _path: on_nfs)
+    run_dir = _interrupted_run(tmp_path)
+    _write_marker_state(tmp_path / "build", state)
+
+    assert _unclean_stop_output(tmp_path).strip() == ""
+    assert not (run_dir / "unclean-stop-reported").exists()
+
+
+@pytest.mark.parametrize(
+    ("marker", "on_nfs"),
+    [(None, False), (f"{socket.gethostname()}\n", True)],
+    ids=["no-marker-local-disk", "own-marker-shared"],
+)
+def test_check_unclean_stop_reports_a_run_that_is_this_hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: str | None, on_nfs: bool
+) -> None:
+    """A confirmed-local disk or this host's own marker is enough to report."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _path: on_nfs)
+    run_dir = _interrupted_run(tmp_path)
+    if marker is not None:
+        (tmp_path / "build" / ".bakar-lock-host").write_text(marker, encoding="utf-8")
+
+    assert "previous build interrupted uncleanly" in _unclean_stop_output(tmp_path)
+    assert (run_dir / "unclean-stop-reported").exists()
+
+
 # --- _graceful_wait (unbounded task-aware wait) ----------------------------
 
 

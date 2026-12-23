@@ -173,6 +173,16 @@ def marker_names_another_host(build_dir: Path) -> bool:
     return owner is not None and owner != socket.gethostname()
 
 
+def ownership_unknown(build_dir: Path) -> bool:
+    """Whether no marker names an owner and ``build_dir`` may be on shared storage.
+
+    Another host can then own the build. An undetermined file system
+    (``None``) counts as shared.
+    """
+    state = _classify_marker(build_dir / _LOCK_MARKER_FILENAME)[0]
+    return state != "owner" and mounts.is_path_on_nfs(build_dir) is not False
+
+
 def _classify_marker(path: Path) -> tuple[Literal["absent", "unreadable", "empty", "garbled", "owner"], str | None]:
     """:func:`read_marker` for the marker file at ``path``."""
     try:
