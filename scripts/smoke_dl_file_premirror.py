@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Smoke for design assumption A1 of dl-dir-space-sharing: a ``file://`` premirror.
 
-Drives BitBake's own fetcher library (``bb.fetch2``) against a local ``file://``
+Drives BitBake's own fetcher library (``bb.fetch``) against a local ``file://``
 premirror and measures what the fetcher leaves in ``DL_DIR``. The premise is
 that a premirror hit becomes a symlink in ``DL_DIR`` (no copy), a mirror file
 with the wrong checksum is rejected in favour of the next mirror, and a link
@@ -36,6 +36,7 @@ import contextlib
 import functools
 import hashlib
 import http.server
+import importlib
 import importlib.util
 import os
 import pathlib
@@ -119,15 +120,27 @@ def make_datastore(bb, dl_dir: pathlib.Path, mirror_dir: pathlib.Path, port: int
         "(https?|ftp|crate|gomod)://.*/.* file://" + str(mirror_dir) + "/ \n"
         "(https?|ftp|crate|gomod)://.*/.* http://127.0.0.1:" + str(port) + "/ \n",
     )
-    bb.fetch2.fetcher_init(d)
+    _load_fetcher().fetcher_init(d)
     return d
+
+
+def _load_fetcher():
+    """Return BitBake's fetcher module: ``bb.fetch``, or ``bb.fetch2`` on an older checkout."""
+    try:
+        module = importlib.import_module("bb.fetch")
+    except ImportError:
+        module = None
+    # A leftover __pycache__ directory imports as an empty package.
+    if not hasattr(module, "fetcher_init"):
+        module = importlib.import_module("bb.fetch2")
+    return module
 
 
 def fetch(bb, d, name: str, sha: str) -> Exception | None:
     """One fresh ``Fetch`` + ``download()``; return the exception that escaped, if any."""
     uri = f"https://{UPSTREAM_HOST}/{name};sha256sum={sha}"
     try:
-        bb.fetch2.Fetch([uri], d).download()
+        _load_fetcher().Fetch([uri], d).download()
     except Exception as exc:  # noqa: BLE001 - any escape is the measurement
         return exc
     return None
@@ -287,7 +300,6 @@ def main() -> int:
     sys.path.insert(0, str(args.bitbake_dir.expanduser().resolve() / "lib"))
     import bb  # ty: ignore[import-not-found]  # on sys.path only after --bitbake-dir is parsed
     import bb.data  # ty: ignore[import-not-found]  # on sys.path only after --bitbake-dir is parsed
-    import bb.fetch2  # ty: ignore[import-not-found]  # on sys.path only after --bitbake-dir is parsed
 
     print(f"bitbake {bb.__version__} from {pathlib.Path(bb.__file__).parent}")
     SCRATCH_PARENT.mkdir(parents=True, exist_ok=True)

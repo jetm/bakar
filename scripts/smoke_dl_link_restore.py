@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Smoke for the dl-mirror-link-restore premise: a bare link in ``DL_DIR`` is enough.
 
-Drives BitBake's own fetcher library (``bb.fetch2``) in a scratch tree against a
+Drives BitBake's own fetcher library (``bb.fetch``) in a scratch tree against a
 ``DL_DIR`` that holds only a symlink into a read-only mirror directory, with no
 ``.done`` stamp, and measures what the fetcher does with it.
 
@@ -32,6 +32,7 @@ import contextlib
 import functools
 import hashlib
 import http.server
+import importlib
 import importlib.util
 import io
 import os
@@ -113,8 +114,20 @@ def make_datastore(
     if port is not None:
         premirrors += "(https?|ftp|crate|gomod)://.*/.* http://127.0.0.1:" + str(port) + "/ \n"
     d.setVar("PREMIRRORS", premirrors)
-    bb.fetch2.fetcher_init(d)
+    _load_fetcher().fetcher_init(d)
     return d
+
+
+def _load_fetcher():
+    """Return BitBake's fetcher module: ``bb.fetch``, or ``bb.fetch2`` on an older checkout."""
+    try:
+        module = importlib.import_module("bb.fetch")
+    except ImportError:
+        module = None
+    # A leftover __pycache__ directory imports as an empty package.
+    if not hasattr(module, "fetcher_init"):
+        module = importlib.import_module("bb.fetch2")
+    return module
 
 
 def recipe_uri(name: str, sha: str) -> str:
@@ -124,7 +137,7 @@ def recipe_uri(name: str, sha: str) -> str:
 def fetch(bb, d, name: str, sha: str) -> Exception | None:
     """One fresh ``Fetch`` + ``download()``; return the exception that escaped, if any."""
     try:
-        bb.fetch2.Fetch([recipe_uri(name, sha)], d).download()
+        _load_fetcher().Fetch([recipe_uri(name, sha)], d).download()
     except Exception as exc:  # noqa: BLE001 - any escape is the measurement
         return exc
     return None
@@ -217,7 +230,7 @@ def hermetic(run, bb, root: pathlib.Path) -> None:
         d = make_datastore(bb, dl3, no_network=True)
         unpack_exc: Exception | None = None
         try:
-            bb.fetch2.Fetch([recipe_uri(PAYLOAD_NAME, hashlib.sha256(tarball).hexdigest())], d).unpack(str(out))
+            _load_fetcher().Fetch([recipe_uri(PAYLOAD_NAME, hashlib.sha256(tarball).hexdigest())], d).unpack(str(out))
         except Exception as exc:  # noqa: BLE001 - any escape is the measurement
             unpack_exc = exc
         extracted = out / "pkg-1.0" / "README"
@@ -244,7 +257,6 @@ def main() -> int:
     sys.path.insert(0, str(args.bitbake_dir.expanduser().resolve() / "lib"))
     import bb  # ty: ignore[import-not-found]  # on sys.path only after --bitbake-dir is parsed
     import bb.data  # ty: ignore[import-not-found]  # on sys.path only after --bitbake-dir is parsed
-    import bb.fetch2  # ty: ignore[import-not-found]  # on sys.path only after --bitbake-dir is parsed
 
     print(f"bitbake {bb.__version__} from {pathlib.Path(bb.__file__).parent}")
     SCRATCH_PARENT.mkdir(parents=True, exist_ok=True)
