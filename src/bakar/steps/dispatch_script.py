@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from bakar import detach_records
 from bakar.detach import escape_for_systemd_run
 from bakar.observability import RUN_ID_TS_FORMAT
+from bakar.steps.host_copy_script import HOST_OWN, HostBakar
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -98,6 +99,8 @@ class RemoteScriptSpec:
 
     ``detach`` marks a ``--detach`` dispatch: the script then refuses, rather than
     running the build in the foreground, when the host cannot create a user unit.
+    ``host_bakar`` is the bakar both scripts run: the host's own, or a copy that is
+    held against removal while its bakar runs.
     """
 
     remote_argv: list[str]
@@ -106,6 +109,7 @@ class RemoteScriptSpec:
     sccache_off: bool
     guard: str | None = None
     detach: bool = False
+    host_bakar: HostBakar = HOST_OWN
 
 
 def _forwarded_env(spec: RemoteScriptSpec) -> dict[str, str]:
@@ -158,6 +162,8 @@ def build_query_script(spec: RemoteScriptSpec) -> str:
         [
             f"cd {shlex.quote(str(spec.cwd))} || exit 1",
             *_export_lines(_forwarded_env(spec)),
+            *spec.host_bakar.path_lines(),
+            *spec.host_bakar.lock_lines(),
             "exec " + _guarded_bakar_command(spec),
         ]
     )
@@ -207,7 +213,12 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
     # code to a sentinel beside the log instead. The sentinel is also what tells
     # the local follower the build is over, so it must be written LAST, after
     # the log is complete.
-    wrapped = f"{build_cmd} >{log} 2>&1; rc=$?; printf '%s\\n' \"$rc\" >{log}.rc; exit $rc"
+    # A copy's lock is taken in here, because a unit inherits no descriptor from the
+    # script that launches it. The subshell becomes bakar, so the lock ends with it,
+    # and a copy that is gone still leaves its message in the log and a sentinel.
+    lock_lines = spec.host_bakar.lock_lines()
+    payload = f"( {'; '.join([*lock_lines, exec_line])} )" if lock_lines else build_cmd
+    wrapped = f"{payload} >{log} 2>&1; rc=$?; printf '%s\\n' \"$rc\" >{log}.rc; exit $rc"
     # The allowlist is materialised on the REMOTE, into an array, because the
     # values live there: `${!v}` tests the session's value and the `[ -n ]` guard
     # keeps an unset var from becoming an empty-string OVERRIDE, which is not the
@@ -260,7 +271,7 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
     )
     # A detached dispatch never falls back to the coupled build: it would stream
     # for hours with no handle. The marker lets the dispatcher refuse up front.
-    fallback = [f"echo {_NO_UNIT_MARKER}", f"exit {_NO_UNIT_EXIT}"] if spec.detach else [exec_line]
+    fallback = [f"echo {_NO_UNIT_MARKER}", f"exit {_NO_UNIT_EXIT}"] if spec.detach else [*lock_lines, exec_line]
     # BAKAR_DISPATCH_START fences run-id discovery: a discovered run dir older
     # than this remote-clock timestamp predates the dispatch and is discarded.
     #
@@ -282,6 +293,8 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
             f'echo "BAKAR_DISPATCH_START=$(date -u +{RUN_ID_TS_FORMAT})"',
             # Ahead of the probe, so the unit and the coupled fallback share them.
             *_export_lines(env),
+            # Here and not in the payload: the unit is given this shell's PATH by name.
+            *spec.host_bakar.path_lines(),
             'if command -v systemd-run >/dev/null 2>&1 && [ -n "${XDG_RUNTIME_DIR:-}" ] &&'
             # A service, like the launch: old systemd does not check the form in scope mode.
             " systemd-run --user --collect --quiet --setenv=PATH -- true >/dev/null 2>&1; then",
