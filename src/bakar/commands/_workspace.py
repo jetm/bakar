@@ -179,24 +179,32 @@ def _uninitialized_bbsetup_dir(workspace: Path | None) -> Path | None:
     return None
 
 
+def _is_workspace_root(path: Path) -> bool:
+    """Whether *path* itself is a BSP workspace root.
+
+    Checks in order:
+    1. A .bakar.toml marker file in the directory.
+    2. An nxp/ or ti/ subdirectory in the directory.
+    3. A bitbake-setup workspace (config/config-upstream.json + build/init-build-env).
+    """
+    if (path / ".bakar.toml").is_file():
+        return True
+    if (path / "nxp").is_dir() or (path / "ti").is_dir():
+        return True
+    return is_bbsetup_workspace(path)
+
+
 def _find_workspace_from_cwd() -> Path | None:
     """Walk up from CWD to find the BSP workspace root, or None if none found.
 
-    Checks in order:
-    1. A .bakar.toml marker file in the candidate directory.
-    2. An nxp/ or ti/ subdirectory in the candidate directory.
-    3. A bitbake-setup workspace (config/config-upstream.json + build/init-build-env).
+    Each candidate directory is judged by :func:`_is_workspace_root`.
 
     Non-raising counterpart of :func:`_workspace_from_cwd`, for callers that
     treat "not in a workspace" as a skip rather than an error.
     """
     cur = Path.cwd().resolve()
     for candidate in (cur, *cur.parents):
-        if (candidate / ".bakar.toml").is_file():
-            return candidate
-        if (candidate / "nxp").is_dir() or (candidate / "ti").is_dir():
-            return candidate
-        if is_bbsetup_workspace(candidate):
+        if _is_workspace_root(candidate):
             return candidate
     return None
 

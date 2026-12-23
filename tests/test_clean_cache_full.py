@@ -1119,3 +1119,257 @@ def test_full_reset_pkill_finding_nothing_is_not_a_failure(tmp_path: Path, monke
     result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
 
     assert result.exit_code == 0, result.output
+
+
+# ---------------------------------------------------------------------------
+# Unsafe directories are refused before the first step
+# ---------------------------------------------------------------------------
+
+
+def _guard_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, list[list[str]]]:
+    """``_full_env`` with a neutral cwd, a secondary node, a sentinel and recorded daemon stops."""
+    sstate, calls = _full_env(tmp_path, monkeypatch)
+    monkeypatch.delenv("BUILD_DIR", raising=False)
+    monkeypatch.setenv("SECONDARY_NODES", "10.42.0.2")
+    neutral = tmp_path / "neutral"
+    neutral.mkdir()
+    monkeypatch.chdir(neutral)
+    monkeypatch.setattr("bakar.hashserv.stop", lambda _key: calls.append(["hashserv.stop"]))
+    monkeypatch.setattr("bakar.prserv.stop", lambda _key, **_k: calls.append(["prserv.stop"]))
+    (tmp_path / "sentinel").write_text("keep")
+    (sstate / "sentinel").write_text("keep")
+    return sstate, calls
+
+
+def _workspace(root: Path, marker: str = ".bakar.toml") -> Path:
+    """Create a workspace root at *root*: a ``.bakar.toml`` file, or *marker* as a directory."""
+    root.mkdir(parents=True)
+    if marker == ".bakar.toml":
+        (root / marker).write_text("")
+    else:
+        (root / marker).mkdir()
+    (root / "sentinel").write_text("keep")
+    return root
+
+
+def _assert_refused(result, calls: list[list[str]], *fragments: str) -> None:
+    """Exit 2 with every fragment in the message, no plan, and nothing started."""
+    flat = _flat(result.output)
+    assert result.exit_code == 2, result.output
+    assert "refusing--full:" in flat, result.output
+    assert "nothingwasremoved" in flat, result.output
+    for fragment in fragments:
+        assert _flat(fragment) in flat, result.output
+    assert "cold-resetstarting" not in flat, result.output
+    assert "Plan:" not in flat, result.output
+    assert calls == []
+
+
+@pytest.mark.parametrize("mode", ["-y", "--dry-run"])
+def test_full_refuses_build_dir_env_naming_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    """BUILD_DIR=$HOME is refused for a real run and a dry run; no daemon stop, no ssh, no removal."""
+    sstate, calls = _guard_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("BUILD_DIR", str(tmp_path))
+
+    result = runner.invoke(app, ["clean-cache", "--full", mode])
+
+    _assert_refused(result, calls, f"BUILD_DIR {tmp_path} is the home directory")
+    assert (tmp_path / "sentinel").exists()
+    assert (sstate / "sentinel").exists()
+
+
+@pytest.mark.parametrize("option", ["--build-dir", "--sstate-dir", "--ccache-dir"])
+@pytest.mark.parametrize(
+    ("which", "reason"),
+    [("root", "the filesystem root"), ("home", "the home directory"), ("above", "an ancestor of the home directory")],
+)
+def test_full_refuses_root_home_and_home_ancestor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str, which: str, reason: str
+) -> None:
+    """Each setting is held to the same path rule, and the message names the flag."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    home = tmp_path / "users" / "me"
+    home.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    target = {"root": Path("/"), "home": home, "above": home.parent}[which]
+
+    # A dry run: a missing check must fail this test without deleting "/".
+    result = runner.invoke(app, ["clean-cache", "--full", option, str(target), "--dry-run"])
+
+    _assert_refused(result, calls, f"{option} {target} is {reason}")
+
+
+def test_full_refuses_sstate_dir_containing_the_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An SSTATE_DIR above the current workspace is refused as its ancestor."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "outer" / "ws")
+    monkeypatch.setenv("SSTATE_DIR", str(tmp_path / "outer"))
+    monkeypatch.chdir(ws)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    _assert_refused(result, calls, f"SSTATE_DIR {tmp_path / 'outer'} is an ancestor of the workspace {ws}")
+    assert (ws / "sentinel").exists()
+
+
+def test_full_refuses_dir_containing_a_qcom_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A directory holding ``qcom/`` counts as the current workspace for the ancestor rule."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "outer" / "ws", "qcom")
+    monkeypatch.chdir(ws / "qcom")
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(tmp_path / "outer"), "-y"])
+
+    _assert_refused(result, calls, f"is an ancestor of the workspace {ws}")
+    assert (ws / "sentinel").exists()
+
+
+@pytest.mark.parametrize("marker", [".bakar.toml", "nxp", "ti", "qcom"])
+def test_full_refuses_a_workspace_root_named_from_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: str
+) -> None:
+    """--build-dir naming a workspace root is refused from a cwd outside it."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "other-ws", marker)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(ws), "-y"])
+
+    _assert_refused(result, calls, f"--build-dir {ws} is a workspace root")
+    assert (ws / "sentinel").exists()
+
+
+@pytest.mark.parametrize("option", ["--sstate-dir", "--ccache-dir"])
+@pytest.mark.parametrize("above", [False, True], ids=["same", "ancestor"])
+def test_full_refuses_cache_dir_holding_a_build_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str, above: bool
+) -> None:
+    """A cache directory that is a build dir, or contains one, is refused."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    build = tmp_path / "trees" / "build-x"
+    build.mkdir(parents=True)
+    (build / "sentinel").write_text("keep")
+    target = build.parent if above else build
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), option, str(target), "-y"])
+
+    _assert_refused(result, calls, f"{option} {target} is", "build directory" if not above else f"ancestor of {build}")
+    assert (build / "sentinel").exists()
+
+
+@pytest.mark.parametrize("mode", ["-y", "--dry-run"])
+def test_full_refuses_build_dir_env_without_bitbake_conf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """A BUILD_DIR left over from another project is refused and --build-dir is named."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "sentinel").write_text("keep")
+    monkeypatch.setenv("BUILD_DIR", str(foreign))
+
+    result = runner.invoke(app, ["clean-cache", "--full", mode])
+
+    _assert_refused(result, calls, f"BUILD_DIR {foreign} is", "--build-dir")
+    assert (foreign / "sentinel").exists()
+
+
+def test_full_build_dir_flag_skips_the_content_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same directory named with --build-dir is removed, even while BUILD_DIR names it too."""
+    _guard_env(tmp_path, monkeypatch)
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "file").write_text("x")
+    monkeypatch.setenv("BUILD_DIR", str(foreign))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(foreign), "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert not foreign.exists()
+
+
+@pytest.mark.parametrize("layout", ["conf/bblayers.conf", "build/conf/bblayers.conf", "empty", "missing"])
+def test_full_accepts_build_dir_env_that_is_safe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str) -> None:
+    """A BitBake build dir in either layout, an empty dir and an absent one all pass."""
+    _guard_env(tmp_path, monkeypatch)
+    build = tmp_path / "bb"
+    if layout != "missing":
+        build.mkdir()
+    if layout.endswith(".conf"):
+        (build / layout).parent.mkdir(parents=True)
+        (build / layout).write_text("")
+    monkeypatch.setenv("BUILD_DIR", str(build))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert not build.exists()
+
+
+def test_full_refuses_build_dir_link_to_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A build dir link is judged by its target, which the message names."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    link = tmp_path / "neutral" / "build-link"
+    link.symlink_to(tmp_path)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(link), "-y"])
+
+    _assert_refused(result, calls, f"--build-dir {link} -> {tmp_path} is the home directory")
+    assert link.is_symlink()
+    assert (tmp_path / "sentinel").exists()
+
+
+def test_full_refusal_neutralizes_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Escape bytes and markup in a refused path do not reach the terminal as such."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    evil = _workspace(tmp_path / "evil\x1b]0;x[bold]")
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(evil), "-y"])
+
+    _assert_refused(result, calls, "evil]0;x[bold] is a workspace root")
+    assert "\x1b" not in result.output
+
+
+def test_full_relative_build_dir_is_absolute_in_plan_and_ssh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A secondary node gets the absolute path, never one relative to its login directory."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    build = tmp_path / "neutral" / "build-x"
+    build.mkdir()
+
+    dry = runner.invoke(app, ["clean-cache", "--full", "--build-dir", "build-x", "--dry-run"])
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", "build-x", "-y"])
+
+    assert dry.exit_code == 0, dry.output
+    assert _flat(f"rm -rf (local): {build}") in _flat(dry.output)
+    assert result.exit_code == 0, result.output
+    ssh = next(c for c in calls if c[0] == "ssh")
+    assert ssh[-1].startswith(f"rm -rf {build}; "), ssh
+
+
+def test_full_prompt_follows_the_plan_and_declining_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every path is on screen before the question; answering no removes and runs nothing."""
+    sstate, calls = _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    builds = [ws / "build-a", ws / "build-b"]
+    ccache = ws / "ccache"
+    for d in [*builds, ccache]:
+        d.mkdir()
+        (d / "sentinel").write_text("keep")
+    monkeypatch.chdir(ws)
+
+    dry = runner.invoke(app, ["clean-cache", "--full", "--dry-run"])
+    result = runner.invoke(app, ["clean-cache", "--full"], input="n\n")
+
+    assert result.exit_code == 0, result.output
+    flat = _flat(result.output)
+    before, sep, _after = flat.partition("[y/N]")
+    assert sep, result.output
+    dry_plan = _flat(dry.output.split("Plan:", 1)[1])
+    assert dry_plan in before, "the prompt must follow the same steps the dry run prints"
+    for path in [sstate, *builds, ccache]:
+        assert _flat(str(path)) in dry_plan, dry.output
+    assert "Aborted." in result.output
+    assert calls == []
+    for d in [sstate, *builds, ccache]:
+        assert (d / "sentinel").exists()

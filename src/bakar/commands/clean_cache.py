@@ -31,6 +31,7 @@ from bakar.commands._helpers import (
     _remove_tree_report,
     _sweep_dead_trash,
 )
+from bakar.commands._workspace import _is_workspace_root
 from bakar.config import shared_ccache_dir
 from bakar.diagnostics import markup_safe
 from bakar.fmt import neutralize
@@ -411,12 +412,29 @@ def _link_desc(c: Path) -> str:
     return str(c)
 
 
+def _is_reset_workspace_root(path: Path) -> bool:
+    """``_is_workspace_root``, plus a directory holding ``qcom/``.
+
+    The qcom layout is recognised only by this deletion guard:
+    ``_find_workspace_from_cwd`` selects a workspace, and a wider match there
+    would change what every other command resolves to.
+    """
+    return _is_workspace_root(path) or (path / "qcom").is_dir()
+
+
+def _reset_workspace_from_cwd() -> Path | None:
+    """The nearest workspace root at or above the cwd, a ``qcom/`` one included."""
+    cur = Path.cwd().resolve()
+    return next((c for c in (cur, *cur.parents) if _is_reset_workspace_root(c)), None)
+
+
 def _refused_wipe_target(target: Path, protected: list[Path]) -> str | None:
     """Why emptying *target* is refused, or None when it is a legitimate cache root.
 
-    Refused: ``/``, the home directory, and any directory that equals or contains
-    a protected path (the workspace root, a build dir). A target nested inside
-    the workspace is not an ancestor and stays allowed.
+    Refused: ``/``, the home directory or an ancestor of it, a workspace root,
+    and any directory that equals or contains a protected path (the current
+    workspace, a build dir). A target nested inside the workspace is not an
+    ancestor and stays allowed. All paths must already be resolved.
     """
     if target == Path("/"):
         return "the filesystem root"
@@ -426,9 +444,76 @@ def _refused_wipe_target(target: Path, protected: list[Path]) -> str | None:
         home = None
     if home is not None and target == home:
         return "the home directory"
+    if home is not None and target in home.parents:
+        return "an ancestor of the home directory"
+    if _is_reset_workspace_root(target):
+        return "a workspace root"
     for p in protected:
-        if target == p or target in p.parents:
-            return f"an ancestor of {p}"
+        if target == p:
+            return "a build directory or the working directory"
+        if target in p.parents:
+            return f"an ancestor of the workspace {p}" if _is_reset_workspace_root(p) else f"an ancestor of {p}"
+    return None
+
+
+def _lacks_bitbake_conf(path: Path) -> bool:
+    """True for an existing, non-empty directory with no BitBake layer configuration.
+
+    A directory that cannot be listed counts as non-empty, so it is refused.
+    """
+    if not path.is_dir():
+        return False
+    if any((path / conf).is_file() for conf in ("conf/bblayers.conf", "build/conf/bblayers.conf")):
+        return False
+    try:
+        return any(path.iterdir())
+    except OSError:
+        return True
+
+
+def _sstate_setting() -> str:
+    """Name of the setting ``_resolve_sstate_dir`` reads when no flag is given."""
+    return "SSTATE_DIR" if os.environ.get("SSTATE_DIR") else "sstate_dir"
+
+
+def _build_dir_setting(override: Path | None) -> str:
+    """Name of the source ``_resolve_build_dirs`` takes its directories from."""
+    if override is not None:
+        return "--build-dir"
+    return "BUILD_DIR" if os.environ.get("BUILD_DIR") else "build directory"
+
+
+def _full_reset_refusal(
+    *, sstate: tuple[str, Path], build: tuple[str, list[Path]], ccache: tuple[str, Path | None]
+) -> str | None:
+    """``<setting> <path> is <reason>`` for the first unsafe directory, or None.
+
+    Each argument pairs the setting's name with what it resolved to. A ccache
+    root that is a symlink is left to :func:`_wipe_local_dir`, which refuses it
+    at its own step after the others ran.
+    """
+    build_setting, build_dirs = build
+    ws = _reset_workspace_from_cwd()
+    workspace = [ws] if ws is not None else []
+    cache_protected = [*workspace, *(b.resolve() for b in build_dirs)]
+
+    checks = [(*sstate, cache_protected)]
+    ccache_setting, ccache_dir = ccache
+    if ccache_dir is not None and not ccache_dir.is_symlink():
+        checks.append((ccache_setting, ccache_dir, cache_protected))
+    checks.extend((build_setting, b, workspace) for b in build_dirs)
+    for setting, path, protected in checks:
+        reason = _refused_wipe_target(path.resolve(), protected)
+        if reason is not None:
+            return f"{setting} {_link_desc(path)} is {reason}"
+
+    if build_setting == "BUILD_DIR":
+        for b in build_dirs:
+            if _lacks_bitbake_conf(b):
+                return (
+                    f"{build_setting} {_link_desc(b)} is not empty and holds no conf/bblayers.conf "
+                    "(name it with --build-dir to remove it anyway)"
+                )
     return None
 
 
@@ -437,9 +522,9 @@ def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
 
     A symlinked root is resolved and its target emptied in place, keeping the
     link: removing only the link would report the cache removed while every
-    cached object in the target stays warm. A target that is ``/``, the home
-    directory, or an ancestor of the workspace or a build dir is refused and
-    counted as a leftover, so a cache link cannot be pointed at the workspace.
+    cached object in the target stays warm. A target that
+    :func:`_refused_wipe_target` rejects is refused and counted as a leftover,
+    so a cache link cannot be pointed at the workspace.
     """
     if not c.is_symlink():
         return 0 if _remove_tree_report(c, f"Removing {neutralize(c.name)}/") else 1
@@ -452,6 +537,9 @@ def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
     if ws is not None:
         protected.append(ws.resolve())
         protected.extend(b.resolve() for b in ws.glob("build-*") if b.is_dir())
+    reset_ws = _reset_workspace_from_cwd()
+    if reset_ws is not None:
+        protected.append(reset_ws)
     reason = _refused_wipe_target(target, protected)
     if reason is not None:
         shown_link, shown_target, shown_why = neutralize(c), neutralize(target), neutralize(reason)
@@ -481,7 +569,8 @@ def _run_full_reset(
 
     Faithful port of scripts/clean-all-cache.sh, extended to also wipe the local
     ccache dir. Resolves the shared sstate dir, the per-node build dir(s), and the
-    ccache dir, then builds one ordered list of (description,
+    ccache dir, refuses an unsafe one with exit 2 (dry run included, see
+    :func:`_full_reset_refusal`), then builds one ordered list of (description,
     thunk) actions covering every step. ``dry_run`` prints each action's
     description without calling any thunk; a real run calls each thunk in order.
     Sharing one list between the two modes keeps the printed plan and the actual
@@ -496,10 +585,19 @@ def _run_full_reset(
             "'sstate_dir = \"/path\"' under \\[build] in ~/.config/bakar/config.toml"
         )
         raise typer.Exit(code=2)
-    build_dirs = _resolve_build_dirs(build_dir_override)
+    # A secondary node would resolve a relative path against its own login directory.
+    build_dirs = [b.absolute() for b in _resolve_build_dirs(build_dir_override)]
+    ccache = _resolve_ccache_dir(ccache_override)
+    refusal = _full_reset_refusal(
+        sstate=("--sstate-dir" if sstate_override is not None else _sstate_setting(), sstate),
+        build=(_build_dir_setting(build_dir_override), build_dirs),
+        ccache=("--ccache-dir" if ccache_override is not None else "ccache_dir", ccache),
+    )
+    if refusal is not None:
+        console.print(f"[red]refusing --full:[/] {neutralize(refusal)}; nothing was removed", highlight=False)
+        raise typer.Exit(code=2)
     reset_cmd = _reset_dist_server_cmd()
     cache_dirs = _sccache_client_cache_dirs()
-    ccache = _resolve_ccache_dir(ccache_override)
     # The bitbake-prserv binary lives under the workspace root (sources/poky/bitbake,
     # sources/bitbake, or a sibling bitbake/ - see hashserv._find_binary), not inside a
     # build-* dir, so a workspace-root binary_root is required for the nxp/ti cluster
@@ -608,11 +706,14 @@ def _run_full_reset(
     else:
         _log("local ccache dir   = <none resolved; ccache wipe skipped>")
 
+    def _print_plan() -> None:
+        for desc, _thunk in actions:
+            console.print(f"  {neutralize(desc)}", highlight=False)
+
     if dry_run:
         console.print()
         console.print("[bold]Dry run - no changes made.[/] Plan:", highlight=False)
-        for desc, _thunk in actions:
-            console.print(f"  {desc}", highlight=False)
+        _print_plan()
         return
 
     if not force:
@@ -627,16 +728,10 @@ def _run_full_reset(
             raise typer.Exit(code=1)
 
     if not yes:
-        link_notes = "".join(
-            f"\n  rm -rf (local cache): {_link_desc(c)}"
-            for c in [*cache_dirs, *([ccache] if ccache is not None else [])]
-            if c.is_symlink()
-        )
-        confirmed = typer.confirm(
-            f"Cold-reset: empty {sstate}, wipe {len(build_dirs)} build dir(s) + the sccache "
-            f"client cache + the local ccache dir, stop the client daemon, and reset the "
-            f"sccache-dist server on PC1 and any secondary build servers.{link_notes}\nProceed?"
-        )
+        console.print()
+        console.print("[bold]Plan:[/]", highlight=False)
+        _print_plan()
+        confirmed = typer.confirm("Proceed with the cold reset?")
         if not confirmed:
             console.print("Aborted.")
             raise typer.Exit
