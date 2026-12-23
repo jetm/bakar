@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,8 +22,8 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import lock_gate
-from bakar.bsp_detect import machine_from_yaml
+from bakar import bounded_probe, lock_gate
+from bakar.bsp_detect import machine_from_stack
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
 from bakar.commands._feed_ready_build import verify_narrowing
@@ -396,7 +397,11 @@ def _is_multi_release(preset: object) -> bool:
 
 @dataclass(frozen=True, kw_only=True)
 class _ReleaseCtx:
-    """CLI flags for one preset release (resolved before cfg is available)."""
+    """CLI flags for one preset release (resolved before cfg is available).
+
+    One instance serves every release of a command, so :attr:`cleaned_dirs`
+    carries from one release to the next.
+    """
 
     workspace_root: Path
     machine: str | None
@@ -412,6 +417,18 @@ class _ReleaseCtx:
     sccache_scheduler: str | None = None
     target: str | None = None
     no_capture_graph: bool = False
+
+    # Not a field: it is what the command has done so far, not a flag it was given.
+    @cached_property
+    def cleaned_dirs(self) -> set[Path]:
+        """The build directories an earlier release of this command has cleaned."""
+        return set()
+
+
+def _build_dir_key(cfg) -> Path:
+    """The directory ``cfg`` builds in, links resolved, for comparing releases."""
+    build_dir = cfg.bsp_root / cfg.build_dir_name
+    return bounded_probe._resolve_bounded([build_dir])[build_dir] or build_dir
 
 
 def _run_single_preset_release(
@@ -456,7 +473,7 @@ def _run_single_preset_release(
             spec=BSPSpec(
                 machine=ctx.machine
                 or spec.machine
-                or (machine_from_yaml(main_yaml) if main_yaml is not None else None),
+                or (machine_from_stack([main_yaml, *user_extras]) if main_yaml is not None else None),
                 distro=ctx.distro or spec.distro,
                 image=ctx.image or spec.image,
                 manifest=spec.manifest,
@@ -493,11 +510,23 @@ def _run_single_preset_release(
 
     try:
         # Inside the try: a refused or incomplete clean fails this release only.
-        if ctx.clean and not ctx.dry_run:
+        # A directory an earlier release cleaned holds that release's output by now.
+        clean = ctx.clean and not ctx.dry_run
+        # Equal to or around: removing this directory would take that release's output along.
+        if clean and any(done.is_relative_to(_build_dir_key(cfg)) for done in ctx.cleaned_dirs):
+            console.print(
+                f"[yellow]not cleaned again:[/] {neutralize(cfg.bsp_root / cfg.build_dir_name)} holds an earlier "
+                "release's output, so this release does not build from scratch",
+                highlight=False,
+                soft_wrap=True,
+            )
+        elif clean:
             _refuse_if_build_live(cfg, warn=False)
             _refuse_clean_if_blocked(cfg, bsp)
             # Not ``gated``: the checks can take minutes and a build may have started meanwhile.
             _clean_build_dir(cfg)
+            # Resolved again: a link is gone now, and this is the directory the build creates.
+            ctx.cleaned_dirs.add(_build_dir_key(cfg))
 
         cfg.runs_dir.mkdir(parents=True, exist_ok=True)
         with _open_run_logger(cfg) as log:

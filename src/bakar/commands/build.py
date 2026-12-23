@@ -500,6 +500,22 @@ def build(
         _rw_family = active_preset.family if active_preset.family in {"nxp", "ti", "generic"} else None
         ws_root = _resolve_workspace(workspace, kas_yaml=None, family=_rw_family)
         results: list[tuple[str, str, float]] = []
+        release_ctx = _ReleaseCtx(
+            workspace_root=ws_root,
+            machine=machine,
+            distro=distro,
+            image=image,
+            branch=branch,
+            skip_sync=skip_sync,
+            dry_run=dry_run,
+            keep_going=keep_going,
+            clean=clean,
+            show_layers=show_layers,
+            sstate_mirror=sstate_mirror,
+            sccache_scheduler=sccache_scheduler,
+            target=target,
+            no_capture_graph=no_capture_graph,
+        )
         for i in range(len(specs)):
             release_id = compose_preset_output_path(active_preset, i)
             console.print(
@@ -507,26 +523,7 @@ def build(
                 f"release {i + 1}/{len(specs)}: {release_id}"
             )
             t0 = time.monotonic()
-            rc = _run_single_preset_release(
-                active_preset,
-                i,
-                ctx=_ReleaseCtx(
-                    workspace_root=ws_root,
-                    machine=machine,
-                    distro=distro,
-                    image=image,
-                    branch=branch,
-                    skip_sync=skip_sync,
-                    dry_run=dry_run,
-                    keep_going=keep_going,
-                    clean=clean,
-                    show_layers=show_layers,
-                    sstate_mirror=sstate_mirror,
-                    sccache_scheduler=sccache_scheduler,
-                    target=target,
-                    no_capture_graph=no_capture_graph,
-                ),
-            )
+            rc = _run_single_preset_release(active_preset, i, ctx=release_ctx)
             elapsed = time.monotonic() - t0
             status = "[green]passed[/]" if rc == 0 else "[red]failed[/]"
             results.append((release_id, status, elapsed))

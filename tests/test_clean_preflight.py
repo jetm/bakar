@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -16,7 +16,7 @@ import bakar.commands._app as _state
 from bakar import diagnostics, mounts
 from bakar.cli import app
 from bakar.commands import _build_flavors as _flavors
-from bakar.commands import _helpers
+from bakar.commands import _helpers, _tree_removal
 from bakar.commands import build as build_cmd
 from bakar.commands import sync as sync_cmd
 from bakar.config import BuildConfig
@@ -382,6 +382,109 @@ def test_failed_clean_of_one_release_still_builds_the_next(
     assert sentinels[0].read_text() == "keep"
     assert not sentinels[1].exists()
     assert built == ["second.yml"]
+
+
+@dataclass
+class _SharedPreset:
+    """A two-release preset whose kas files sit in one directory, so both build in ``<shared>/build``."""
+
+    build_dir: Path
+    built: list[str]
+    refused: set[str]
+
+
+@pytest.fixture
+def shared_preset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _SharedPreset:
+    (tmp_path / ".bakar.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_state, "_load_user_config_safe", lambda: UserConfig(hashserv=False))
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    yamls: list[str] = []
+    for name, machine in (("first", "qemux86-64"), ("second", "qemuarm64")):
+        path = shared / f"{name}.yml"
+        path.write_text(f"header:\n  version: 14\nmachine: {machine}\n")
+        yamls.append(str(path))
+    preset = PresetEntry(name="two", family="generic", kas_yamls=yamls)
+    monkeypatch.setattr(_state, "_load_presets_safe", lambda: None)
+    monkeypatch.setattr(_state, "_PRESETS", [preset])
+    state = _SharedPreset(build_dir=shared / "build", built=[], refused=set())
+
+    def build(cfg: BuildConfig, _log: object, _ctx: object) -> None:
+        state.built.append(cfg.kas_yaml.stem)
+        out = cfg.bsp_root / "build"
+        out.mkdir(exist_ok=True)
+        (out / f"{cfg.kas_yaml.stem}.out").write_text("output")
+
+    monkeypatch.setattr(_flavors, "_run_byo_build", build)
+
+    def check(cfg: BuildConfig) -> CheckResult:
+        status = Status.FAIL if cfg.kas_yaml.stem in state.refused else Status.PASS
+        return CheckResult(name="host-preflight", severity=Severity.BLOCK, status=status, message="planted")
+
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (check,))
+    monkeypatch.setitem(diagnostics._CHECK_NAME, check, "host-preflight")
+    return state
+
+
+def _outputs(directory: Path) -> list[str]:
+    """The files of ``directory``; the run logs the build keeps there are not output."""
+    return sorted(p.name for p in directory.iterdir() if p.is_file())
+
+
+def test_releases_sharing_a_build_directory_keep_each_others_output(
+    runner: CliRunner, shared_preset: _SharedPreset
+) -> None:
+    shared_preset.build_dir.mkdir()
+    (shared_preset.build_dir / "stale.txt").write_text("stale")
+
+    result = runner.invoke(app, ["build", "--preset", "two", "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert _outputs(shared_preset.build_dir) == ["first.out", "second.out"]
+    assert "does not build from scratch" in " ".join(result.output.split())
+
+
+def test_shared_linked_build_directory_keeps_the_first_output(
+    runner: CliRunner, shared_preset: _SharedPreset, tmp_path: Path
+) -> None:
+    """The first clean removes the link, so the directory the releases share is the one it leaves."""
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (target / "kept.txt").write_text("kept")
+    shared_preset.build_dir.symlink_to(target)
+
+    result = runner.invoke(app, ["build", "--preset", "two", "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert not shared_preset.build_dir.is_symlink()
+    assert _outputs(shared_preset.build_dir) == ["first.out", "second.out"]
+    assert _outputs(target) == ["kept.txt"]
+
+
+@pytest.mark.parametrize("fault", ["blocked", "residue"])
+def test_failed_clean_of_a_shared_directory_is_attempted_again(
+    runner: CliRunner, shared_preset: _SharedPreset, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    shared_preset.build_dir.mkdir()
+    (shared_preset.build_dir / "stale.txt").write_text("stale")
+    if fault == "blocked":
+        shared_preset.refused.add("first")
+    else:
+        real_clean = _flavors._clean_build_dir
+
+        def clean(cfg: BuildConfig) -> None:
+            if cfg.kas_yaml.stem == "first":
+                raise typer.Exit(1)
+            real_clean(cfg)
+
+        monkeypatch.setattr(_flavors, "_clean_build_dir", clean)
+
+    result = runner.invoke(app, ["build", "--preset", "two", "--clean"])
+
+    assert result.exit_code == 1, result.output
+    assert shared_preset.built == ["second"]
+    assert _outputs(shared_preset.build_dir) == ["second.out"]
 
 
 @pytest.fixture
@@ -859,3 +962,31 @@ def test_broken_cache_entry_the_gate_cannot_remove_refuses_the_clean(
 
     assert exc.value.exit_code == 2
     assert broken_entry.is_dir()
+
+
+@pytest.mark.parametrize("value", ["downloads", "${TOPDIR}/downloads", "~/downloads", "/srv/${DISTRO}/downloads"])
+def test_a_cache_setting_that_cannot_be_placed_is_refused(tmp_path: Path, value: str) -> None:
+    """BitBake expands variables and resolves from the build directory, so the guard cannot judge these."""
+    reason = _tree_removal._cache_inside_reason([tmp_path / "build"], {"DL_DIR": value})
+
+    assert reason is not None
+    assert "cannot tell where" in reason
+
+
+def test_a_release_whose_directory_contains_an_earlier_one_is_not_cleaned(
+    runner: CliRunner, shared_preset: _SharedPreset, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second release builds in a directory the first one's build directory lies inside."""
+    shared = shared_preset.build_dir.parent
+    nested = shared_preset.build_dir / "sub"
+    nested.mkdir(parents=True)
+    (nested / "first.yml").write_text((shared / "first.yml").read_text())
+    preset = PresetEntry(
+        name="two", family="generic", kas_yamls=[str(nested / "first.yml"), str(shared / "second.yml")]
+    )
+    monkeypatch.setattr(_state, "_PRESETS", [preset])
+
+    result = runner.invoke(app, ["build", "--preset", "two", "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert _outputs(nested / "build") == ["first.out"]
