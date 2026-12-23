@@ -196,6 +196,11 @@ def machine_from_yaml(yaml_path: Path, _depth: int = 0) -> str | None:
     return None
 
 
+def machine_from_stack(yaml_paths: list[Path]) -> str | None:
+    """Return the ``MACHINE`` of an ``a.yml:b.yml`` stack: the last file that names one wins, as in kas."""
+    return next((machine for path in reversed(yaml_paths) if (machine := machine_from_yaml(path))), None)
+
+
 def _include_target(inc: object, yaml_path: Path, data: dict) -> Path | None:
     """Resolve one ``header.includes`` entry to a path, or None to skip it.
 

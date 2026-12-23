@@ -302,7 +302,9 @@ def _resolve_feed_request(
         # that declares no codename is ordinary before a build. The filled half
         # serves this check alone; the finished build decides what is published.
         kept_release, kept_channel, _ = feed_ops.default_release_channel(cfg, release, channel)
-        check = feed_preflight.check_release_channel(feed_ops.deploy_dir(cfg), kept_release, kept_channel)
+        check = feed_preflight.check_release_channel(
+            feed_ops.deploy_dir(cfg), kept_release, kept_channel, machine=feed_ops.built_machine(cfg)
+        )
         if check.status is Status.FAIL:
             # The check words its hint for ``feed sync``; ``build`` has other flags.
             declared_release, declared_channel = feed_ops.declared_release_channel(cfg)
@@ -354,7 +356,9 @@ def _sync_feed(cfg, log, request: _FeedRequest, *, sboms: list[Path] | None = No
             console.print(
                 f"build declares no usable codename; using {neutralize(release)}/{neutralize(channel)}", highlight=False
             )
-        check = feed_preflight.check_release_channel(feed_ops.deploy_dir(cfg), release, channel)
+        check = feed_preflight.check_release_channel(
+            feed_ops.deploy_dir(cfg), release, channel, machine=feed_ops.built_machine(cfg)
+        )
         if check.status is Status.FAIL:
             # Repeating the refused pair would be refused again, so the hint
             # below names the one the build declares.

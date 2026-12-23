@@ -20,7 +20,8 @@ from typer.testing import CliRunner
 
 from bakar import feed as feed_mod
 from bakar import feed_consolidate, feed_ops
-from bakar.commands import app
+from bakar.commands import _post_build, app
+from bakar.diagnostics import Status
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -282,6 +283,67 @@ def test_declared_release_channel_skips_a_dangling_testdata_link(cfg) -> None:
     link.symlink_to(link.parent / "missing.json")
 
     assert feed_ops.declared_release_channel(cfg) == ("2026-wrynose", "local")
+
+
+# --- the built machine ---------------------------------------------------------
+
+
+def _two_machines(cfg, *, built: str, other: str) -> None:
+    """The built machine's testdata, and a newer file of another machine."""
+    cfg.machine = "qemux86-64"
+    _testdata(cfg, "qemux86-64", built, 1_000)
+    _testdata(cfg, "qemuarm64", other, 2_000)
+
+
+def test_declared_release_channel_prefers_the_built_machine_over_a_newer_one(cfg) -> None:
+    _two_machines(cfg, built=_WRYNOSE, other="2024/edge")
+
+    assert feed_ops.declared_release_channel(cfg) == ("2026-wrynose", "local")
+
+
+def test_declared_release_channel_takes_the_newest_when_the_built_machine_has_none(cfg) -> None:
+    cfg.machine = "imx8mp-var-dart"
+    _testdata(cfg, "aaa-old", "2024/edge", 1_000)
+    _testdata(cfg, "zzz-new", _WRYNOSE, 2_000)
+
+    assert feed_ops.declared_release_channel(cfg) == ("2026-wrynose", "local")
+
+
+def test_declared_release_channel_does_not_borrow_another_machines_codename(cfg) -> None:
+    """The built machine's data exists and declares none, so no other file answers for it."""
+    _two_machines(cfg, built="wrynose", other="2024/edge")
+
+    assert feed_ops.declared_release_channel(cfg) == (None, None)
+
+
+def test_preflight_checks_the_pair_against_the_built_machine(cfg) -> None:
+    _two_machines(cfg, built=_WRYNOSE, other="2024/edge")
+
+    results = feed_ops.preflight_results(cfg, cfg.workspace / "machine.yml", release="2026-wrynose", channel="local")
+
+    assert [r.status for r in results if r.name == "release/channel"] == [Status.PASS]
+
+
+def test_build_feed_pre_check_reads_the_built_machine(cfg) -> None:
+    _two_machines(cfg, built=_WRYNOSE, other="2024/edge")
+    cfg.kas_yaml = cfg.workspace / "machine.yml"
+
+    with mock.patch("bakar.feed_ops.preflight_results", return_value=[]):
+        request = _post_build._resolve_feed_request(
+            cfg, feed=True, dry_run=False, release="2026-wrynose", channel="local"
+        )
+
+    assert request is not None
+
+
+def test_sync_publishes_the_built_machines_release(cli: CliRunner, cfg, tmp_path: Path) -> None:
+    _build(cfg, None)
+    _two_machines(cfg, built=_WRYNOSE, other="2024/edge")
+
+    result, synced = _run_sync(cli, cfg, tmp_path)
+
+    assert result.exit_code == 0, result.output
+    assert _published(synced) == ("2026-wrynose", "local")
 
 
 # --- the feed_ops reader ------------------------------------------------------

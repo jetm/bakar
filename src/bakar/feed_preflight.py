@@ -152,7 +152,7 @@ def check_build_output(deploy_dir: Path) -> CheckResult:
     return _ok("avocado-repo.map", str(repo_map))
 
 
-def check_release_channel(deploy_dir: Path, release: str, channel: str) -> CheckResult:
+def check_release_channel(deploy_dir: Path, release: str, channel: str, *, machine: str | None = None) -> CheckResult:
     """The requested release/channel must match what the build declares.
 
     ``DISTRO_CODENAME`` IS ``release/channel`` - it is what dnf expands
@@ -169,7 +169,7 @@ def check_release_channel(deploy_dir: Path, release: str, channel: str) -> Check
     from bakar.feed_consolidate import declared_release_channel
 
     # testdata sits under deploy/images/<machine>/, a sibling of deploy/rpm.
-    want_release, want_channel = declared_release_channel(deploy_dir.parent)
+    want_release, want_channel = declared_release_channel(deploy_dir.parent, machine)
 
     if want_release is None or want_channel is None:
         return CheckResult(
@@ -239,6 +239,7 @@ class PreflightBuild:
     """The build a preflight checks: its deploy tree, its scripts, and the release/channel it renders under."""
 
     deploy_dir: Path | None = None
+    machine: str | None = None
     scripts: Path | None = None
     release: str | None = None
     channel: str | None = None
@@ -262,7 +263,7 @@ def preflight(*, roots: FeedRoots | None = None, build: PreflightBuild | None = 
     if deploy_dir is not None:
         results.append(check_build_output(deploy_dir))
         if build.release is not None and build.channel is not None:
-            results.append(check_release_channel(deploy_dir, build.release, build.channel))
+            results.append(check_release_channel(deploy_dir, build.release, build.channel, machine=build.machine))
     if roots is not None:
         results.extend(check_writable(roots.feed_root, roots.stage_root))
     return results

@@ -24,13 +24,14 @@ _TESTDATA_GLOB = "images/*/*.testdata.json"
 _CODENAME_KEY = "DISTRO_CODENAME"
 
 
-def _read_testdata(deploy_root: Path) -> dict[str, str]:
-    """Return the newest readable testdata mapping, or an empty one.
+def _read_testdata(deploy_root: Path, machine: str | None) -> dict[str, str]:
+    """Return the built machine's newest readable testdata mapping, else the newest, else an empty one.
 
     A tree built for several machines or images keeps their older files, so the
-    candidates are tried newest first by the modification time of the file a
+    files under ``images/<machine>/`` come first. Within that group, and among
+    the rest, the order is newest first by the modification time of the file a
     symlink points to, ties broken by name. One that cannot be stat'ed or read
-    is skipped.
+    is skipped. ``machine`` is None when the caller does not know it.
     """
     dated: list[tuple[int, Path]] = []
     for candidate in sorted(deploy_root.glob(_TESTDATA_GLOB)):
@@ -38,8 +39,8 @@ def _read_testdata(deploy_root: Path) -> dict[str, str]:
             dated.append((candidate.stat().st_mtime_ns, candidate))
         except OSError:
             continue
-    # The sort is stable, so equal times keep the name order above.
-    for _, candidate in sorted(dated, key=lambda entry: entry[0], reverse=True):
+    # The sort is stable, so equal keys keep the name order above.
+    for _, candidate in sorted(dated, key=lambda entry: (entry[1].parent.name == machine, entry[0]), reverse=True):
         try:
             loaded = json.loads(candidate.read_text())
         except OSError, ValueError:
@@ -62,7 +63,7 @@ def _split_codename(codename: str | None) -> tuple[str | None, str | None]:
     return (release or None), (channel or None)
 
 
-def declared_release_channel(deploy_root: Path) -> tuple[str | None, str | None]:
+def declared_release_channel(deploy_root: Path, machine: str | None = None) -> tuple[str | None, str | None]:
     """Return the ``(release, channel)`` a build's testdata declares, or ``(None, None)``.
 
     The single reader for the build's ``DISTRO_CODENAME``: the sync default and
@@ -75,7 +76,7 @@ def declared_release_channel(deploy_root: Path) -> tuple[str | None, str | None]
     ``2026//srv/x`` would otherwise render, index and gc outside the feed.
     Local reads only.
     """
-    return release_channel_of(_read_testdata(deploy_root).get(_CODENAME_KEY))
+    return release_channel_of(_read_testdata(deploy_root, machine).get(_CODENAME_KEY))
 
 
 def release_channel_of(codename: object) -> tuple[str | None, str | None]:

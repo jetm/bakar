@@ -21,6 +21,7 @@ import it without a cycle.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -49,13 +50,18 @@ def deploy_dir(cfg: BuildConfig) -> Path:
     return cfg.resolved_tmpdir / "deploy" / "rpm"
 
 
+def built_machine(cfg: BuildConfig) -> str:
+    """Return the machine kas builds: an exported ``KAS_MACHINE`` overrides the kas files."""
+    return os.environ.get("KAS_MACHINE") or cfg.machine
+
+
 def declared_release_channel(cfg: BuildConfig) -> tuple[str, str] | tuple[None, None]:
     """Return the ``(release, channel)`` the finished build declares, or ``(None, None)``.
 
     Read through ``feed_consolidate.declared_release_channel``, the same reader
     the preflight cross-check uses. Local reads only.
     """
-    release, channel = feed_consolidate.declared_release_channel(deploy_dir(cfg).parent)
+    release, channel = feed_consolidate.declared_release_channel(deploy_dir(cfg).parent, built_machine(cfg))
     if release is None or channel is None:
         return None, None
     return release, channel
@@ -135,6 +141,7 @@ def preflight_results(
     build = feed_preflight.PreflightBuild(
         scripts=scripts_dir(kas_yaml) if has_build else None,
         deploy_dir=deploy_dir(cfg) if has_build else None,
+        machine=built_machine(cfg) if has_build else None,
         release=release,
         channel=channel,
     )
