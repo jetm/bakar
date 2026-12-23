@@ -14,6 +14,7 @@ built in ``delta.json`` and ``recipe-map.json``.
 from __future__ import annotations
 
 import dataclasses
+import errno
 import fcntl
 import os
 import re
@@ -51,6 +52,9 @@ if TYPE_CHECKING:
 
 LOCK_SUFFIX = "-delta.lock"
 
+# Lock files this process holds, resolved; see :func:`refresh_lock`.
+_held_locks: set[Path] = set()
+
 
 class RefreshRefusedError(RuntimeError):
     """A refresh guard refused; the message names the cause and the way out."""
@@ -63,7 +67,7 @@ def lock_path(feed_dir: Path) -> Path:
 
 @contextmanager
 def refresh_lock(feed_dir: Path) -> Generator[None]:
-    """Hold an exclusive non-blocking ``flock`` on the sibling :func:`lock_path` of ``feed_dir``.
+    """Hold an exclusive non-blocking POSIX lock on the sibling :func:`lock_path` of ``feed_dir``.
 
     The lock cannot exist before its file does, so the file is opened (created
     when absent) and locked in one step, and nothing else is written first. It
@@ -71,18 +75,32 @@ def refresh_lock(feed_dir: Path) -> Generator[None]:
     write into that root, and the file would otherwise be served with the feed.
     A second holder is refused rather than queued: the second refresh would wipe
     the delta the first is still building.
+
+    It is ``fcntl.lockf`` and not ``flock`` so that it excludes a refresh on
+    another host over NFS; :mod:`bakar.feed_lock` has the reasoning. A POSIX
+    lock belongs to the process: a second ``lockf`` here would succeed, and
+    closing any descriptor of the file drops the lock. A path this process
+    already holds is therefore refused before the file is opened, and closing
+    the file is what releases the lock.
     """
     path = lock_path(feed_dir)
+    key = path.resolve()
+    refusal = f"another refresh holds {path}; wait for it to finish, then retry"
+    if key in _held_locks:
+        raise RefreshRefusedError(refusal)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+", encoding="utf-8") as fh:
         try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RefreshRefusedError(f"another refresh holds {path}; wait for it to finish, then retry") from exc
+            fcntl.lockf(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in (errno.EAGAIN, errno.EACCES):
+                raise
+            raise RefreshRefusedError(refusal) from exc
+        _held_locks.add(key)
         try:
             yield
         finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+            _held_locks.discard(key)
 
 
 def check_stage_root(delta_stage_root: Path, *, feed_root: Path, sync_stage_root: Path) -> None:

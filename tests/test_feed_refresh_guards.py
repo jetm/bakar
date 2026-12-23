@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-import fcntl
+import errno
+import subprocess
+import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -105,13 +108,100 @@ def test_lock_held_by_another_process_is_refused_without_writing(tmp_path: Path)
         assert _snapshot(tmp_path) == before
 
 
-def test_lock_is_real_flock_and_released_on_exit(tmp_path: Path) -> None:
+# A POSIX lock is what excludes another host over NFS, and it belongs to the
+# process, so only a separate process can see whether it is held.
+_POSIX_PROBE = """
+import fcntl, sys
+with open(sys.argv[1], "a+") as fh:
+    try:
+        fcntl.lockf(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(1)
+sys.exit(0)
+"""
+
+_POSIX_HOLDER = """
+import fcntl, pathlib, sys
+with open(sys.argv[1], "a+") as fh:
+    fcntl.lockf(fh, fcntl.LOCK_EX)
+    pathlib.Path(sys.argv[2]).write_text("held")
+    sys.stdin.read()
+"""
+
+
+def _child_can_lock(path: Path, log: Path) -> bool:
+    with log.open("wb") as out:
+        probe = subprocess.run(
+            [sys.executable, "-c", _POSIX_PROBE, str(path)],
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            timeout=30,
+            check=False,
+        )
+    assert probe.returncode in (0, 1), log.read_text()
+    return probe.returncode == 0
+
+
+def test_lock_is_posix_lock_kept_across_a_nested_refusal_and_released_on_exit(tmp_path: Path) -> None:
     feed_dir = tmp_path / "feed"
+    path = refresh.lock_path(feed_dir)
+    log = tmp_path / "probe.log"
     with refresh.refresh_lock(feed_dir):
-        probe = refresh.lock_path(feed_dir).open("a+")
-        with pytest.raises(BlockingIOError):
-            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        probe.close()
+        assert not _child_can_lock(path, log)
+        with pytest.raises(refresh.RefreshRefusedError, match="another refresh"), refresh.refresh_lock(feed_dir):
+            pytest.fail("second holder must not enter")
+        assert not _child_can_lock(path, log)
+    assert _child_can_lock(path, log)
+
+
+def test_posix_lock_of_another_process_refuses_the_refresh(tmp_path: Path) -> None:
+    feed_dir = tmp_path / "feed"
+    ready = tmp_path / "ready"
+    with (tmp_path / "holder.log").open("wb") as out:
+        holder = subprocess.Popen(
+            [sys.executable, "-c", _POSIX_HOLDER, str(refresh.lock_path(feed_dir)), str(ready)],
+            stdin=subprocess.PIPE,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    try:
+        deadline = time.monotonic() + 15
+        while not ready.exists():
+            assert time.monotonic() < deadline, (tmp_path / "holder.log").read_text()
+            time.sleep(0.02)
+        with pytest.raises(refresh.RefreshRefusedError, match="another refresh"), refresh.refresh_lock(feed_dir):
+            pytest.fail("refresh ran while another process held the lock")
+    finally:
+        holder.communicate(timeout=30)
+    with refresh.refresh_lock(feed_dir):
+        pass
+
+
+@pytest.mark.parametrize("code", [errno.EAGAIN, errno.EACCES])
+def test_contention_errno_is_the_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int) -> None:
+    def busy(*_a: object) -> None:
+        raise OSError(code, "busy")
+
+    monkeypatch.setattr(refresh.fcntl, "lockf", busy)
+    with pytest.raises(refresh.RefreshRefusedError, match="another refresh"), refresh.refresh_lock(tmp_path / "feed"):
+        pytest.fail("body must not run")
+
+
+def test_lock_failure_other_than_contention_is_not_another_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_locks(*_a: object) -> None:
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    feed_dir = tmp_path / "feed"
+    with monkeypatch.context() as patched:
+        patched.setattr(refresh.fcntl, "lockf", no_locks)
+        with pytest.raises(OSError, match="No locks available") as excinfo, refresh.refresh_lock(feed_dir):
+            pytest.fail("body must not run unlocked")
+    assert excinfo.value.errno == errno.ENOLCK
     with refresh.refresh_lock(feed_dir):
         pass
 
