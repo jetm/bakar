@@ -62,7 +62,7 @@ bakar build -m imx8mp-var-dart    # machine override in bbsetup workspace
 | `--workspace` | `-w` | Workspace root override |
 | `--on` | | Dispatch the build to a remote host (ssh alias or `user@ip`) instead of building locally. See [Remote dispatch](#remote-dispatch---on-host). |
 | `--detach` | | Run the whole pipeline in a `bakar-detach-*` systemd user unit and print a JSON handle on stdout. Refused with `--dry-run`/`--dry-run-script` and without a systemd user manager. With `--on` it detaches the remote build. See [Detached builds](#detached-builds---detach). |
-| `--yes` | `-y` | Proceed despite a local/remote bakar version mismatch for `--on` dispatch. Dispatch has no other prompt or override: it prints its plan and never deletes anything on the remote |
+| `--yes` | `-y` | For `--on` dispatch: run the host's own `bakar` although its version differs from the local one. It matters only when no copy of the local `bakar` can run on the host (see [dispatch.md](dispatch.md)). Dispatch has no other prompt or override: it prints its plan and never deletes anything on the remote |
 | `--feed` | | On build success, stage the RPMs into the local package feed and rewrite its index. A failed build never syncs, and neither does `--dry-run`. Needs no package output of an earlier build. A missing feed prerequisite refuses the request before the build (exit 2), and a refused request deletes nothing, also with `--clean`. See [feed.md](feed.md) |
 | `--feed-release` | | Feed release directory for `--feed` (default: the build's declared codename release, else `2024`; see `bakar feed sync`) |
 | `--feed-channel` | | Feed channel directory for `--feed` (default: the build's declared codename channel, else `edge`; see `bakar feed sync`) |
@@ -483,7 +483,10 @@ triage failures over ssh. Every other build flag passes through unchanged. When
 rsync is spawned.
 
 `<host>` is any ssh destination: an alias from `~/.ssh/config` or a `user@ip`.
-The remote must run a matching `bakar` version.
+The host needs no matching `bakar` of its own: the dispatch installs a copy of
+the local one there, beside the host's own, on first use. See
+[dispatch.md](dispatch.md) for what the host needs and what happens when no copy
+can be used.
 
 Dispatch itself never deletes anything on the remote. It adds what the build
 needs and leaves every existing file, repository and ref in place. What the
@@ -516,7 +519,7 @@ cd /home/tiamarin/repos/work/peridio
 bakar build /home/tiamarin/repos/work/.worktrees/meta-avocado/rpi5-lgpio-feed/kas/machine/raspberrypi5.yml \
     --target python3-lgpio --on pc3
 
-# Proceed even though pc2 runs a different bakar build
+# When no copy can be used on pc2, run its own, different bakar (your decision)
 bakar build meta-avocado/kas/machine/qemux86-64.yml --on pc2 --yes
 
 # Force the remote build to join the sccache-dist cluster (off by default)
@@ -574,8 +577,9 @@ merges a small pin file, which declares only the checkout's path, after the last
 overlay in the build's dump, and the layers the overlay adds still apply. The
 reuse policy's classification dump merges the same pin whenever it merges
 overlays; the dump that reads the release merges none and needs none. The build
-host runs its own bakar, so a host needs this version before a dispatch of such
-an overlay benefits. A routed path that does not exist stops the build with exit 2
+on the host runs the copy of your `bakar`, so such an overlay benefits without an
+update there; a host that falls back to its own `bakar` needs this version first.
+A routed path that does not exist stops the build with exit 2
 before any kas command
 runs. With no mapping for the release, a local build resolves its workspace as
 the parent of the `meta-avocado` main checkout. For a local build `-w` always
@@ -740,11 +744,13 @@ Every check runs before the first remote write:
    rewritten relative to the checkout, because the remote build runs from the
    delivered worktree. A segment outside the checkout is refused with exit 2.
    `-w`/`--workspace` is dropped from the forwarded command line.
-3. **Host preflight** - `ssh -o BatchMode=yes <host> bash -s` runs
-   `command -v bakar && bakar --version` over the same non-login bash the build
-   uses. An unreachable host, missing key auth, or `bakar` absent from the
-   remote non-login PATH fails fast. A local/remote `bakar --version` mismatch
-   refuses the dispatch; `--yes` proceeds anyway.
+3. **Look for a copy** - one read-only ssh script over the same non-login bash
+   the build uses checks whether a copy of the local `bakar` is there or can be
+   installed. An unreachable host or missing key auth fails fast. A missing copy
+   is installed after every check below has passed. When no copy is possible,
+   bakar checks the host's own `bakar` instead: it must be on the non-login
+   PATH, a different `bakar --version` refuses the dispatch unless you pass
+   `--yes`, and the capability probe must pass. See [dispatch.md](dispatch.md).
 4. **Remote workspace check** - one read-only ssh script checks that the
    workspace exists and that `<workspace>/meta-avocado` is a git repository,
    and reads `<workspace>/openembedded-core/meta/conf/layer.conf`. bakar parses
@@ -766,6 +772,8 @@ Every check runs before the first remote write:
 
    ```text
    dispatch plan -> pc3
+     bakar: <version>, to be installed in <copy>; the host's own bakar stays unchanged
+     + copy of the local bakar in <copy>, with its lock file beside it
      + worktree <workspace>/.bakar/worktrees/<name>/meta-avocado (created, or moved to the delivered commit)
      + ref refs/bakar/<name>/<commit12> in <workspace>/meta-avocado
      + build directory <workspace>/build-<stem>-<name>
@@ -897,7 +905,7 @@ clean clone by hand.
 
 **Dispatch.** `bakar build <layer kas file> --on <host>` routes the build to the
 release workspace the dependency's branch maps to on the host, with the
-workspace, `KAS_WORK_DIR` and bakar version requirements of a meta-avocado
+workspace and `KAS_WORK_DIR` requirements of a meta-avocado
 dispatch. The layer is delivered as a git commit, never rsynced, into its own
 bare repository `<layer_repo_dir>/<layer name>.git` on the host, and checked out
 as a linked worktree at `<worktree_root>/<layer name>/<delivered name>/<layer name>`.
@@ -920,12 +928,14 @@ host, defaulting to `<routed workspace>/.bakar/layers`. `~` and relative paths
 are refused. See [settings.md](settings.md) and
 [config-reference.md](config-reference.md).
 
-**Host requirement.** Before anything is written the host is probed with
+**Host requirement.** The copy of the local `bakar` that the dispatch installs
+supports layer dispatch (see [dispatch.md](dispatch.md)). Only when no copy can
+be used is the host's own `bakar` probed, before anything is written, with
 `bakar settings get dispatch.layer_repo_dir`. A bakar that predates layer
 dispatch rejects that key, and without the reuse policy it would move the
 workspace's shared clones off their pins, so the dispatch is refused and `--yes`
-does not override it. Update bakar on the host (`git pull` and
-`uv tool install --force`).
+does not override it. Install `uv` on the host so a copy can run there, or update
+the host's `bakar`.
 
 **`--dry-run` and `-w`.** `--dry-run` previews a layer entry like a meta-avocado
 build; see [Remote dry run](#remote-dry-run). `-w` with `--on` names the routed
@@ -942,7 +952,9 @@ workspace at the same absolute path as the local machine.
 
 1. **Workspace guard** - an empty, relative, filesystem-root or home-directory
    workspace root is refused before anything runs.
-2. **Host preflight** - the same preflight and version check as above.
+2. **Host preflight** - the same look for a copy as above, with the same
+   fallback to the host's own `bakar` and its version check. This form has no
+   layer or release-workspace capability probe.
 3. **Plan** - bakar prints the plan, one additive transfer of the workspace
    root, with no prompt.
 4. **Mirror** - `rsync -a` copies the workspace root to the same absolute path
@@ -1007,9 +1019,12 @@ Both transfers bound the ssh they start with keepalive and connect timeouts so a
    `ssh <host> tail -F <the log path bakar printed>`. On completion bakar
    prints the remote run-id (the earliest run directory created at or after
    the dispatch started, so a later build in the same workspace is not
-   reported) and a copy-pasteable
-   `ssh <host> bakar triage <run-id>` line so you (or Claude, over ssh) can
-   inspect the run remotely.
+   reported) and a copy-pasteable command to inspect the run. After a build
+   that ran from a copy under a unit it is
+   `bakar triage <run-id> --on <host>`. Without a unit the run is not in the
+   host's registry, so it is `ssh <host> <copy>/bin/bakar triage <run-id>`.
+   When the host's own `bakar` ran, it is `ssh <host> bakar triage <run-id>`,
+   because `--on` can refuse that host.
 4. **Exit propagation** - a non-zero remote build exits the local command with
    the same code; the failure message points at the remote triage command. The
    code comes from a sentinel file the remote wrapper writes beside the log, not
@@ -1052,12 +1067,15 @@ poll exits 130 and prints the unit with the `bakar status` and `bakar stop`
 commands, because the remote build keeps running. See
 [Detached builds](#detached-builds---detach).
 
-A meta-avocado dispatch opens about seven ssh connections (preflight, workspace
+With a copy already on the host, a meta-avocado dispatch opens about eight ssh
+connections (the look for a copy, the workspace check, the shared-clone pin
 check, the push, the worktree script, the launch, the log follower and the
-run-id discovery); the additive mirror opens five (rsync's own ssh in place of
-the workspace check, push and worktree script). On a high-latency link, a
-`~/.ssh/config` entry with `ControlMaster auto` and a `ControlPersist` window
-amortizes them onto one shared connection.
+run-id discovery); the additive mirror opens five (the look, rsync's own ssh,
+the launch, the follower and the discovery). Installing the copy adds one, and so
+does creating a layer repository. The fallback to the host's own `bakar` adds the
+version check and, outside the mirror, the capability probe. On a high-latency
+link, a `~/.ssh/config` entry with `ControlMaster auto` and a `ControlPersist`
+window amortizes them onto one shared connection.
 
 ### Held-back kas files
 
@@ -1084,9 +1102,14 @@ untracked still rides: only kas configurations outside the stack are held back.
 `bakar build <kas> --on HOST --dry-run` previews a meta-avocado dispatch without
 creating anything. It runs every read-only check a real dispatch runs: the
 snapshot checks (the untracked-file cap, key material, the delivered name), the
-ssh preflight and bakar version check (`--yes` overrides a mismatch as usual),
-the host's capability probe, the release workspace check and the shared-clone pin
-check. It then prints the dispatch plan (the delivered worktree, its ref, the
+ssh look for a copy of your `bakar`, the release workspace check and the
+shared-clone pin check. A missing copy is only named in the plan and nothing is
+installed (see [dispatch.md](dispatch.md)). A copy already on the host is also
+asked for a setting, so a configuration it rejects refuses the preview; a copy
+that is not installed yet cannot be checked this way. The check of the host's own `bakar`
+version (`--yes` overrides a mismatch as usual) and its capability probe run only
+when no copy is possible.
+It then prints the dispatch plan (the delivered worktree, its ref, the
 bookkeeping files and the build directory), the side checkouts the host build
 would use, whether a snapshot of uncommitted changes would ride along and the
 untracked paths it carries, and one pin line per repository,
@@ -1169,10 +1192,12 @@ release workspace's own kas file.
 | `commit <sha> of meta-avocado is not in <clone>; bakar does not fetch into a shared clone` | the pinned `meta-avocado` commit is absent from the workspace's clone on the machine running the build | run the printed `git -C <clone> fetch origin <sha>` |
 | `the workspace has no meta-avocado clone at <clone>, so the pin <sha> of meta-avocado cannot be read` | the routed workspace has no `meta-avocado` directory on the machine running the build | create the clone there at the release branch |
 | `<entry> includes files from repositories other than <layer> and meta-avocado (<repos>)` | a layer entry's include stack names a third repository (exit 2) | include only files from the layer repository and `meta-avocado` |
-| `could not probe the bakar on <host>` (ssh exit 255) | the ssh connection to the host failed, so the host's bakar was not asked (exit 1; `--yes` does not override it) | fix ssh to the host |
-| `could not confirm that the bakar on <host> supports layer-repository dispatch (exit N): ...` | the probe reached the host but failed with any other exit: the host's bakar does not know `dispatch.layer_repo_dir` (older than layer dispatch) or has a broken config; an older bakar would build the layer entry with the kas policy and move the shared clones (exit 1; `--yes` does not override it) | update bakar on the host |
-| `remote preflight failed for <host>` | host unreachable, no key auth, or no `bakar` on the remote non-login PATH | fix ssh or install bakar on the remote |
-| `bakar mismatch: local '...' vs remote '...'` | different bakar builds on the two hosts | sync the remote bakar, or pass `--yes` |
+| `could not probe the bakar on <host>` (ssh exit 255) | no copy could be used, and the ssh connection failed at the capability probe of the host's own bakar (exit 1; `--yes` does not override it) | fix ssh to the host |
+| `could not confirm that the bakar on <host> supports layer-repository dispatch (exit N): ...` | no copy could be used, and the probe of the host's own bakar failed: it does not know `dispatch.layer_repo_dir` (older than layer dispatch) or has a broken config; an older bakar would build the layer entry with the kas policy and move the shared clones (exit 1; `--yes` does not override it) | install `uv` on the host so a copy can run there, or update bakar on the host |
+| `remote preflight failed for <host>` | host unreachable or no key auth; or no copy could be used and there is no `bakar` on the remote non-login PATH | fix ssh; for a missing `bakar`, fix the reason given for the copy (see [dispatch.md](dispatch.md)) or install bakar on the remote |
+| `bakar mismatch: local '...' vs remote '...'` | no copy could be used, and the host's own bakar is a different build | fix the reason given for the copy, or pass `--yes` to run the host's own bakar, which is your decision |
+| `bakar could not use a copy of itself on <host>: <reason>` | follows a refusal of the host's own bakar and says why no copy was possible: a missing `uv`, `flock`, `base64` or Python version, a failed install, and so on (see [dispatch.md](dispatch.md)) | fix the reason named |
+| `bakar: the copy <dir> is gone; run the command again`, or `bakar: the copy <dir> cannot be locked, an install or a prune may hold it; run the command again` | the copy was removed, lost its Python, or was held by an install or a prune when the remote command started (a build exits 11 or 12, a query exits 2) | run the command again; a missing copy is installed again |
 | `remote workspace check failed: the release workspace <ws> does not exist on <host>` | no workspace on the remote | run the printed one-time commands on the host: `mkdir -p <ws>`, `git clone --branch <release> <meta-avocado origin URL> <ws>/meta-avocado`, `env KAS_WORK_DIR=<ws> kas checkout <ws>/meta-avocado/kas/machine/<machine>.yml` |
 | `remote workspace check failed: <ws>/meta-avocado on <host> is missing or is not a git repository` | the workspace has no `meta-avocado` clone | clone it there at the release branch |
 | `remote workspace check failed: <ws>/openembedded-core/meta/conf/layer.conf on <host> is missing or unreadable`, or `...declares no LAYERSERIES_CORENAMES` | the workspace was never checked out | run `kas checkout` in that workspace |
@@ -1185,7 +1210,7 @@ release workspace's own kas file.
 | `workspace does not exist or is not a directory: <path>` with `--workspace/-w` named | `-w` is checked on the machine you run bakar on before the dispatch starts, so a path that exists only on the host fails here (exit 2) | drop `-w`; `--on` builds in the workspace the release maps to on the host |
 | `N repositories block this build:` (or `1 repository blocks this build:`) followed by one `<repo> (<path>): <reason>; HEAD <commit12>, pin <commit12>, clean or dirty, pin commit present or absent` line per repository, then, when a blocker is a clean clone off a full 40-hex pin, `Move the clean clones to their pins with: bakar sync <kas> --on <host>`, and a `bakar sync leaves these alone, so fix them by hand: <names>` line for the rest | the pre-dispatch pin check classified the host's shared clones by the build's own rules and at least one cannot be served (exit 1, nothing written on the host; `--yes` does not override it) | run the printed `bakar sync` line, which moves clean clones onto their pins, then dispatch again; a repository it lists as dirty or with an absent pin commit is dealt with by hand |
 | `the shared-clone pin check on <host> did not complete: <reason>` | the read-only probe over ssh could not observe every repository (exit 1, nothing written on the host) | fix the host or the connection named in the reason and dispatch again |
-| `could not confirm that the bakar on <host> supports release-workspace dispatch (exit N): <stderr>` | the probe for `dispatch.snapshot_untracked_cap_mb` failed on the host: an older bakar rejects the key and would ignore the reuse policy, a current one with a broken config fails the same way; `--yes` does not override it | read the stderr shown, then update bakar on the host or fix its config |
+| `could not confirm that the bakar on <host> supports release-workspace dispatch (exit N): <stderr>` | no copy could be used, and the probe of the host's own bakar for `dispatch.snapshot_untracked_cap_mb` failed: an older bakar rejects the key and would ignore the reuse policy, a current one with a broken config fails the same way; `--yes` does not override it | read the stderr shown, then install `uv` on the host so a copy can run there, or update or fix the host's bakar |
 | `untracked files in <checkout> look like key material: ...` | a snapshot would put a private key, keystore, certificate bundle, credentials file (`.netrc`, `.git-credentials`, `.pgpass`, `credentials`) or `.env` file into a permanent ref on the host; public keys (`*.pub`) and `.env.example`, `.env.sample` and `.env.template` are exempt | move it out of the checkout, ignore it, or commit it after review |
 | `bakar: cannot open the build lock <path>` or `bakar: cannot take the build lock <path>` | the remote build guard could not open or take the shared lock on the delivered worktree and refuses to build unguarded (exit 9) | check the lock directory is writable on the host and that its filesystem supports `flock`, then re-run |
 | `'[dispatch] worktree_root' must be an absolute path on the host` | the root is relative or starts with `~` (exit 2; the loader refuses it too) | use an absolute remote path |
@@ -1210,7 +1235,8 @@ side checkouts under `<workspace>/.bakar/pins` and per-worktree build
 directories accumulate on each remote, and bakar never removes them. Clean up by
 hand on the host. First make sure nothing is building there: no
 `bakar-dispatch-*` unit is active and no `bitbake.lock` you are about to remove
-is held.
+is held. The installed copies of `bakar` are the exception: list and remove them
+with `bakar dispatch prune HOST` (see [dispatch.md](dispatch.md)).
 
 ```bash
 ws=/home/tiamarin/repos/work/peridio-wrynose

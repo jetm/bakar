@@ -96,16 +96,19 @@ For any other failure, `failure.error` carries the cause, and the `fail_reason` 
 
 When `failure.step` is an exception name such as `RuntimeError` and `failure.recipe` and `failure.task` are null, the run ended on an uncaught exception before or outside a build step (a refusal raised before kas runs, such as a reuse-policy blocker, reads this way). `failure.error` is the message, `bakar triage <run_id> --json` returns the same text as `fail_reason`, and `bakar log --run <run_id> --which console --no-follow` shows it under a `run_error` header. Clear the named cause before launching again.
 
-A refused build recorded before this version, or dispatched to a build host that runs an older bakar, reads `blocking failure` with no check named. A build host on an older bakar also returns no `recipe_log_tail`. A run ended by `kill` or `systemctl stop` cannot be told from an ordinary failure: its `failure.error` is `exit_code=N` and `failure.step` is never `stopped`.
+A refused build recorded before this version, or dispatched to a build host that ran an older bakar, reads `blocking failure` with no check named. A query answered by a host's own older bakar also returns no `recipe_log_tail`. A run ended by `kill` or `systemctl stop` cannot be told from an ordinary failure: its `failure.error` is `exit_code=N` and `failure.step` is never `stopped`.
 
 ## Where to build
 
 Local versus `--on HOST` is the user's call. Do not pick a node unprompted.
 
+A dispatch brings its own bakar: a copy of the local one is installed on the host on first use, so do not install or update bakar there first. When no copy can be used, a different bakar on the host refuses a build. Passing `--yes` to run it anyway is the user's decision, so report the reason and ask. See [dispatch.md](dispatch.md).
+
 Inspection commands also take `--on HOST` (full table in [remote-queries.md](remote-queries.md)):
 
 - `bakar getvar <var> --on HOST` reads a variable from the delivered snapshot; it has a 900 second bound.
 - `bakar report <run_id> --on HOST` and `bakar insights <run_id> --on HOST` read the host's detach registry with a 30 second bound.
+- These bounds, and a `--timeout`, do not cover a first-use install of the [copy](dispatch.md), which can add up to 600 seconds.
 - `bakar drift --on HOST` is a read-only probe and delivers nothing.
 - `bakar bitbake --on HOST --task listtasks` is the only bitbake task `--on` accepts.
 

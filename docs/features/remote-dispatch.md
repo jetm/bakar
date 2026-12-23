@@ -4,7 +4,7 @@ The remote-dispatch feature sends a build to another host with `bakar build <kas
 
 ## What your host needs
 
-1. Working ssh to the host, with the same bakar installed on both hosts (hard requirement, probe `remote-host`). This command must succeed without a prompt: `ssh -o BatchMode=yes <host> bakar --version`. If the two bakar builds differ, `bakar init` refuses the feature (`--yes` there only authorizes sudo and does not override it), so install the same bakar on both hosts first. `bakar build --on` has its own `bakar mismatch` refusal, which its `--yes` overrides.
+1. `uv` on the host, and working ssh to it (hard requirement, probe `remote-host`). This command must succeed without a prompt: `ssh -o BatchMode=yes <host> true`. You do not install bakar there: the first command that needs it installs a copy of your own. See [dispatch](../dispatch.md) for the full host needs. When no copy is possible, the host passes only if its own bakar is exactly the local one (`--yes` of `bakar init` only authorizes sudo and does not override that). `bakar build --on` then has its own `bakar mismatch` refusal, which its `--yes` overrides.
 2. The release-workspaces feature, which maps a release to a workspace path through `[workspaces] template`. The catalog lists it as a dependency. See [release-workspaces](release-workspaces.md).
 3. The release workspace on the remote host (soft requirement, probe `remote-release-workspace`). Dispatch never creates it. When it is missing, dispatch prints these one-time commands to run on the host, where `<ws>` is the workspace path your template gives for the release:
 
@@ -31,5 +31,6 @@ The catalog declares no keys for `bakar init --disable remote-dispatch` to unset
 ## See also
 
 - [remote build dispatch](../capabilities/remote-build-dispatch.md)
+- [dispatch](../dispatch.md): which bakar the host runs
 - [release-workspaces](release-workspaces.md)
 - `bakar build <kas> --on <host> --dry-run`
