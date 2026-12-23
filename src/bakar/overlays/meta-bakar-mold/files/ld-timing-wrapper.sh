@@ -166,7 +166,8 @@ line="$(printf '{"linker":"%s","recipe":"%s","output":"%s","wall_ms":%s,"nproc":
     "$wall_ms" "$nproc" "$loadavg" "$threads")"
 
 # Single O_APPEND write keeps parallel-link records from interleaving. A logging
-# failure must never fail the link.
-printf '%s\n' "$line" >>"$BAKAR_MOLD_LINKLOG" 2>/dev/null || true
+# failure must never fail the link. stderr is redirected first because the shell
+# applies redirections left to right and reports a failed open of the log there.
+printf '%s\n' "$line" 2>/dev/null >>"$BAKAR_MOLD_LINKLOG" || true
 
 exit "$rc"

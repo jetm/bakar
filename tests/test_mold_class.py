@@ -214,13 +214,14 @@ def test_wrapper_logs_one_json_record_per_link(link: _Link) -> None:
 
 
 @pytest.mark.unit
-def test_wrapper_keeps_the_exit_code_when_the_log_is_unwritable(link: _Link) -> None:
+def test_wrapper_stays_silent_and_keeps_the_exit_code_when_the_log_is_unwritable(link: _Link) -> None:
     # A directory cannot be appended to, even by root.
     log = link.root / "not-a-file"
     log.mkdir()
     for code in (0, 3):
-        rc, _ = link.run("-o", "out.so", code=code, log=log)
+        rc, stderr = link.run("-o", "out.so", code=code, log=log)
         assert rc == code
+        assert stderr == ""
 
 
 @pytest.mark.unit
