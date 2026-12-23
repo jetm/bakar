@@ -246,7 +246,7 @@ def _read_dirty_layers(metadata_revs: Path) -> list[str]:
 def _parse_buildhistory(cfg: BuildConfig) -> dict | None:
     """Parse static buildhistory artifacts under ``cfg.bsp_root``.
 
-    Detects ``<bsp_root>/build/buildhistory``, gated on the ``images/``
+    Detects ``<bsp_root>/<build dir>/buildhistory``, gated on the ``images/``
     subdirectory or a ``metadata-revs`` file being present. Parses
     ``image-info.txt``, ``installed-package-sizes.txt``, and
     ``installed-package-names.txt`` from the per-image directory (globbed under
@@ -255,7 +255,7 @@ def _parse_buildhistory(cfg: BuildConfig) -> dict | None:
     caller can skip the section entirely. Each parsed field degrades to
     ``None``/``[]`` on a missing or malformed file without raising.
     """
-    root = cfg.bsp_root / "build" / "buildhistory"
+    root = cfg.bsp_root / cfg.build_dir_name / "buildhistory"
     if not root.is_dir():
         return None
     images_dir = root / "images"

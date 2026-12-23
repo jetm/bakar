@@ -20,7 +20,7 @@ Output is selectable with ``--format``:
   ``blast_radius``.
 
 When a buildhistory ``depends.dot`` exists under
-``cfg.bsp_root/build/buildhistory/``, a top-runtime-packages-by-fan-in section
+``<bsp_root>/<build dir>/buildhistory/``, a top-runtime-packages-by-fan-in section
 is appended; it is omitted without error when absent.
 
 For an unknown recipe or a failing ``bitbake -g``, the command exits non-zero
@@ -37,7 +37,7 @@ import shlex
 import tempfile
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.markup import escape
@@ -50,6 +50,9 @@ from bakar.inspect_parse import parse_getvar_value
 from bakar.observability import RunLogger
 from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_capture
 
+if TYPE_CHECKING:
+    from bakar.config import BuildConfig
+
 
 class GraphFormat(StrEnum):
     """Output format for ``bakar graph``."""
@@ -59,15 +62,15 @@ class GraphFormat(StrEnum):
     json = "json"
 
 
-def _find_buildhistory_depends_dot(bsp_root: Path) -> Path | None:
-    """Locate a buildhistory ``depends.dot`` under ``bsp_root/build/buildhistory``.
+def _find_buildhistory_depends_dot(cfg: BuildConfig) -> Path | None:
+    """Locate a buildhistory ``depends.dot`` under the configured build directory.
 
     Returns the first matching path, or ``None`` when the buildhistory tree is
     absent. Buildhistory emits its package-level runtime-dependency graph as
     ``depends.dot`` somewhere beneath ``buildhistory/``; a recursive search keeps
     the lookup robust to the exact subdir layout.
     """
-    bh_root = bsp_root / "build" / "buildhistory"
+    bh_root = cfg.bsp_root / cfg.build_dir_name / "buildhistory"
     if not bh_root.is_dir():
         return None
     matches = sorted(bh_root.rglob("depends.dot"))
@@ -270,7 +273,7 @@ def graph(
 
     # Optional buildhistory runtime-dependency section (host-side read).
     runtime: list[tuple[str, int]] = []
-    bh_dot = _find_buildhistory_depends_dot(cfg.bsp_root)
+    bh_dot = _find_buildhistory_depends_dot(cfg)
     if bh_dot is not None:
         try:
             runtime = top_runtime_packages(bh_dot.read_text(errors="replace"))

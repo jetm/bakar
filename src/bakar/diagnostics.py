@@ -545,14 +545,18 @@ def check_disk_free(cfg: BuildConfig, *, removed_tree: Path | None = None) -> Ch
     ``os.stat().st_dev``) are deduplicated so a workspace and sstate dir on
     the same partition are measured once.
 
+    qcom builds inside ``qcom/``, which may be its own mount, so that directory
+    is measured in place of the workspace once it exists.
+
     ``removed_tree`` is a directory the caller is about to remove: the device
     that holds it, and any mount of the same btrfs pool, is not judged, because
     the removal frees space there.
     """
     sstate = os.environ.get("SSTATE_DIR") or cfg.sstate_dir
     dl = os.environ.get("DL_DIR") or cfg.dl_dir
+    workspace = cfg.bsp_root if cfg.bsp_family == "qcom" and cfg.bsp_root.exists() else cfg.workspace
     candidates = [
-        ("workspace", cfg.workspace),
+        ("workspace", workspace),
         *([("sstate", Path(sstate))] if sstate else []),
         *([("downloads", Path(dl))] if dl else []),
     ]
@@ -880,7 +884,7 @@ def check_nproc(cfg: BuildConfig) -> CheckResult:
         nproc, source = str(cfg.nproc), "from config.toml"
     else:
         nproc, source = str(os.cpu_count() or 16), "auto-detected; override with $NPROC"
-    overrides = _thread_var_overrides(cfg.bsp_root / "build" / "conf" / "local.conf")
+    overrides = _thread_var_overrides(cfg.bsp_root / cfg.build_dir_name / "conf" / "local.conf")
     threads_default = str(cfg.bb_number_threads) if cfg.bb_number_threads is not None else nproc
     make_default = f"-j {cfg.parallel_make}" if cfg.parallel_make is not None else f"-j {nproc}"
 
@@ -3488,7 +3492,7 @@ def _scan_hash_leak_conf_files(conf_dir: Path) -> list[Path]:
 
     kas may write the host-variable assignments into ``local.conf`` directly
     (``local_conf_header``) or into a sibling ``.conf``/``.inc`` include in the
-    same ``build/conf`` directory. Scanning the whole conf dir covers design
+    same ``conf`` directory. Scanning the whole conf dir covers design
     assumption A2's fallback without parsing every overlay reference.
     """
     files: list[Path] = []
@@ -3512,7 +3516,7 @@ def check_sstate_hash_leak(cfg: BuildConfig) -> CheckResult:
     Yocto computes sstate hashes from the variables a task depends on. If a
     host-varying variable (``DATETIME``, ``PWD``, ``USER``, ``HOME``,
     ``HOSTNAME``, ``BUILD_REPRODUCIBLE_BINARIES``) is assigned in
-    ``build/conf/local.conf`` (or a sibling conf-include/overlay) without a
+    ``<build dir>/conf/local.conf`` (or a sibling conf-include/overlay) without a
     matching ``[vardepsexclude]`` annotation, that variable leaks into the
     signature and breaks sstate reuse across builds and hosts.
 
@@ -3521,7 +3525,7 @@ def check_sstate_hash_leak(cfg: BuildConfig) -> CheckResult:
     ``local.conf`` does not exist yet (pre-sync).
     """
     name = "sstate-hash-leak"
-    conf_dir = cfg.bsp_root / "build" / "conf"
+    conf_dir = cfg.bsp_root / cfg.build_dir_name / "conf"
     local_conf = conf_dir / "local.conf"
     if not local_conf.is_file():
         return _skip(name, Severity.WARN, f"{local_conf} not present (pre-sync)")

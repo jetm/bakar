@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bakar import diagnostics
+from bakar.commands.graph import _find_buildhistory_depends_dot
 from bakar.config import BuildConfig
 from bakar.diagnostics import Severity, Status, check_disk_free
+from bakar.report import _parse_buildhistory
 from bakar.user_config import load_user_config
 
 if TYPE_CHECKING:
@@ -367,3 +369,84 @@ def test_user_config_rejects_zero_threshold(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match=re.escape(str(config_file))):
         load_user_config(config_file)
+
+
+def _qcom_cfg(workspace: Path, **overrides: Any) -> BuildConfig:
+    return _build_cfg(workspace, bsp_family="qcom", distro="qcom-wayland", machine="qcs6490", **overrides)
+
+
+def _seed_build_dirs(cfg: BuildConfig, relative: str, text: str) -> None:
+    """Write ``text`` to ``relative`` under the configured build directory only."""
+    target = cfg.bsp_root / cfg.build_dir_name / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+
+
+def test_qcom_disk_check_measures_qcom_directory_when_no_cache_dir_is_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A qcom/ mounted on its own full disk is judged, not the roomy workspace above it."""
+    monkeypatch.delenv("SSTATE_DIR", raising=False)
+    monkeypatch.delenv("DL_DIR", raising=False)
+    cfg = _qcom_cfg(tmp_path)
+    cfg.bsp_root.mkdir()
+    _patch_stat_distinct(monkeypatch)
+    monkeypatch.setattr(
+        diagnostics.shutil,
+        "disk_usage",
+        lambda path: _Usage(total=1000 * _GiB, used=0, free=1000 * _GiB if path == tmp_path else 0),
+    )
+
+    result = check_disk_free(cfg)
+
+    assert result.status is Status.FAIL
+    assert f"@{cfg.bsp_root} " in result.message
+
+
+def test_qcom_disk_check_measures_the_workspace_before_the_first_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SSTATE_DIR", raising=False)
+    monkeypatch.delenv("DL_DIR", raising=False)
+    _patch_disk(monkeypatch, free_gb=1.0)
+
+    result = check_disk_free(_qcom_cfg(tmp_path))
+
+    assert result.status is Status.FAIL
+    assert f"@{tmp_path} " in result.message
+
+
+def test_qcom_thread_count_reads_the_distro_build_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = _qcom_cfg(tmp_path)
+    _seed_build_dirs(cfg, "conf/local.conf", 'BB_NUMBER_THREADS = "3"\n')
+
+    result = diagnostics.check_nproc(cfg)
+
+    assert "3 (local.conf override) bitbake tasks" in result.message
+
+
+def test_qcom_hash_leak_scans_the_distro_build_directory(tmp_path: Path) -> None:
+    cfg = _qcom_cfg(tmp_path)
+    _seed_build_dirs(cfg, "conf/local.conf", 'FOO = "bar"\n')
+    _seed_build_dirs(cfg, "conf/extra.inc", 'DATETIME = "20260101"\n')
+
+    result = diagnostics.check_sstate_hash_leak(cfg)
+
+    assert result.status is Status.FAIL
+    assert "DATETIME" in result.message
+
+
+def test_qcom_report_parses_buildhistory_of_the_distro_build_directory(tmp_path: Path) -> None:
+    cfg = _qcom_cfg(tmp_path)
+    _seed_build_dirs(cfg, "buildhistory/metadata-revs", "meta = scarthgap:abc123\n")
+
+    assert _parse_buildhistory(cfg) is not None
+
+
+def test_qcom_graph_finds_buildhistory_of_the_distro_build_directory(tmp_path: Path) -> None:
+    cfg = _qcom_cfg(tmp_path)
+    _seed_build_dirs(cfg, "buildhistory/images/depends.dot", "digraph depends {}\n")
+
+    found = _find_buildhistory_depends_dot(cfg)
+
+    assert found == cfg.bsp_root / "build-qcom-wayland" / "buildhistory" / "images" / "depends.dot"
