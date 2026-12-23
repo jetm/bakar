@@ -8,6 +8,8 @@ from unittest import mock
 import pytest
 
 from bakar import feed as feed_mod
+from bakar import feed_selfcontained
+from tests._feed_sync_fakes import fake_createrepo
 
 pytestmark = pytest.mark.unit
 
@@ -18,9 +20,15 @@ def calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     deploy.mkdir()
     (deploy / "avocado-repo.map").write_text("repo=target/qemux86-64\n", encoding="utf-8")
     seen: list[str] = []
-    monkeypatch.setattr(feed_mod, "stage_build", lambda **_kw: Path("/staged"))
+
+    def stage(**_kw) -> Path:
+        staged = tmp_path / "staged"
+        (staged / "target" / "qemux86-64").mkdir(parents=True, exist_ok=True)
+        return staged
+
+    monkeypatch.setattr(feed_mod, "stage_build", stage)
     monkeypatch.setattr(feed_mod, "render_repo", lambda **kw: seen.append(kw["subpath"]))
-    monkeypatch.setattr(Path, "is_dir", lambda self: True)
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", fake_createrepo)
     return seen
 
 
@@ -63,7 +71,7 @@ def test_default_still_renders_snapshot_and_pointer(tmp_path, calls) -> None:
     result = feed_mod.sync_paths(roots=_roots(tmp_path), publish=_publish(tmp_path, snapshot="20260101T000000Z"))
 
     assert result["snapshot"] == "20260101T000000Z"
-    assert calls == ["target/qemux86-64", "snapshots/20260101T000000Z/target/qemux86-64"]
+    assert sorted(calls) == ["snapshots/20260101T000000Z/target/qemux86-64", "target/qemux86-64"]
     assert result["pointers"]
 
 

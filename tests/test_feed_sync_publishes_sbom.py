@@ -23,7 +23,9 @@ from pathlib import Path
 import pytest
 
 from bakar import feed as feed_mod
+from bakar import feed_selfcontained
 from bakar.feed_sbom import SBOM_DIR
+from tests._feed_sync_fakes import fake_createrepo
 
 pytestmark = pytest.mark.unit
 
@@ -49,7 +51,7 @@ def tree(tmp_path: Path) -> dict[str, Path]:
 
 
 @pytest.fixture
-def order(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record publication and pointer-write order without a real renderer."""
     seen: list[str] = []
 
@@ -66,10 +68,11 @@ def order(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(feed_mod.feed_sbom, "publish_sbom", publish)
     monkeypatch.setattr(feed_mod, "write_latest_pointer", pointer)
-    monkeypatch.setattr(feed_mod, "stage_build", lambda **_kw: Path("/staged"))
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    monkeypatch.setattr(feed_mod, "stage_build", lambda **_kw: staged)
     monkeypatch.setattr(feed_mod, "render_repo", lambda **_kw: None)
-    # A declared repo renders only when its staged directory exists.
-    monkeypatch.setattr(Path, "is_dir", lambda self: True)
+    monkeypatch.setattr(feed_selfcontained, "_run_createrepo", fake_createrepo)
     return seen
 
 
