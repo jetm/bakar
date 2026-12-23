@@ -132,3 +132,14 @@ def test_an_emptied_extension_directory_does_not_block_the_next_sync(world: Worl
     assert world.announced() == "S2"
     assert listed(world.channel / "target" / "ma-ext") == []
     assert feed_merge.read_published(world.channel, "target/ma-ext").exists
+
+
+def test_a_first_publish_onto_another_disk_arrives_whole(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    deploy = world.build("first", {SDK: ["tool"], TARGET: ["kernel"]})
+    (world.channel / TARGET).mkdir(parents=True)
+    _other_disk(monkeypatch, world.channel / TARGET)
+
+    world.sync(deploy, "S1")
+
+    assert listed(world.channel / TARGET) == [KERNEL]
+    assert not list((world.channel / TARGET).rglob("*.part"))

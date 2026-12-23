@@ -249,10 +249,9 @@ def clear_side(channel_dir: Path) -> None:
 
 
 def _move(source: Path, destination: Path) -> None:
-    """Rename ``source`` to ``destination``, copying first when they are on different file systems."""
+    """Move the file ``source`` to ``destination``, copying first when they are on different file systems."""
     try:
-        move = source.rename if source.is_dir() else source.replace
-        move(destination)
+        source.replace(destination)
     except OSError as exc:
         # A repository may be a link to, or a mount from, another disk than the channel.
         if exc.errno != errno.EXDEV:
@@ -260,11 +259,7 @@ def _move(source: Path, destination: Path) -> None:
     else:
         return
     temporary = destination.with_name(f".{destination.name}.part")
-    if source.is_dir():
-        shutil.rmtree(temporary, ignore_errors=True)
-        shutil.copytree(source, temporary)
-    else:
-        shutil.copy2(source, temporary)
+    shutil.copy2(source, temporary)
     temporary.replace(destination)
 
 
@@ -277,8 +272,15 @@ def publish(channel_dir: Path, repo: str) -> None:
             raise FeedMergeError(f"cannot publish {live.parent}: {new} has no index")
         if not _present(live):
             live.parent.mkdir(parents=True, exist_ok=True)
-            _move(new, live)
-            return
+            try:
+                new.rename(live)
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                # On another disk the files go in one at a time; the index still arrives last.
+                live.mkdir()
+            else:
+                return
         # The other names carry their content hash, so nothing the old index names is overwritten.
         for entry in new.iterdir():
             if entry.name != _INDEX:
