@@ -86,6 +86,10 @@ def _is_log_line(line: str) -> bool:
     return " " in stripped
 
 
+class UnparsableGraphError(ValueError):
+    """Dot text that pydot rejects, as opposed to a graph with nothing in it."""
+
+
 # ---------------------------------------------------------------------------
 # Graph construction
 # ---------------------------------------------------------------------------
@@ -310,9 +314,13 @@ def top_runtime_packages(depends_dot_text: str, top_n: int = 5) -> list[tuple[st
 
     Buildhistory's ``depends.dot`` is a package-level runtime-dependency
     graph; the most-depended-on packages have the highest in-degree.  Returns
-    an empty list - not raising - on empty or unparseable input.
+    an empty list on empty input.
+
+    Raises :class:`UnparsableGraphError` when the text cannot be parsed.
     """
-    graph, _parsed_ok = read_graph(depends_dot_text)
+    graph, parsed_ok = read_graph(depends_dot_text)
+    if not parsed_ok:
+        raise UnparsableGraphError("unparsable runtime dependency graph")
     if graph.number_of_nodes() == 0:
         return []
     simple: nx.DiGraph = nx.DiGraph()
@@ -339,16 +347,19 @@ def analyze(
 
     Callers pass the already-retrieved artifact text.  The
     returned dict carries ``package_count``, ``blast_radius``, ``longest_chain``,
-    ``cycle``, and ``critical`` keys.  A malformed or empty dot yields both an
-    empty PN graph and an empty task graph, so the numeric insights degrade to
-    0/empty rather than crashing.  ``longest_chain``/``cycle`` carry
+    ``cycle``, and ``critical`` keys.  An empty dot yields both an empty PN
+    graph and an empty task graph, so the numeric insights are 0/empty; a
+    malformed one raises :class:`UnparsableGraphError`, so it is never reported
+    as a graph without dependencies or cycles.  ``longest_chain``/``cycle`` carry
     ``<recipe>.<task>`` node names (computed over the task-level graph, which
     is a DAG on a real build); ``blast_radius``/``critical``/``direct_deps``
     carry bare recipe names (computed over the PN-collapsed graph, which is
     cyclic by construction on any real recipe set and therefore unsuitable
     for path/cycle questions).
     """
-    task_graph, _parsed_ok = read_graph(dot_text)
+    task_graph, parsed_ok = read_graph(dot_text)
+    if not parsed_ok:
+        raise UnparsableGraphError("unparsable task dependency graph")
     pn_graph = collapse_to_pn(task_graph)
     task_digraph = to_task_digraph(task_graph)
     direct = sorted(pn_graph.successors(target)) if target in pn_graph else []

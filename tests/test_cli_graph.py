@@ -504,6 +504,67 @@ def test_depth_flag_accepted(runner: _CliRunner, nxp_workspace: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# unparsable graphs
+# ---------------------------------------------------------------------------
+
+# Cut inside a quoted node name, as a truncated capture would be.
+_TASK_DEPENDS_TRUNCATED = 'digraph depends {\n"a.do_compile" -> "b.do_compile"\n"b.do_compile" -> "c.do_'
+
+
+def _payloads_with_dot(dot_text: str) -> list[tuple[str, int]]:
+    return [(_TOPDIR_OK, 0), (_BITBAKE_G_OK, 0), (dot_text, 0), (_PN_BUILDLIST_OK, 0)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_truncated_task_graph_is_an_error(runner: _CliRunner, nxp_workspace: Path, output_format: str) -> None:
+    """A truncated graph exits 1 with the file named on stderr and nothing on stdout."""
+    fake = _make_fake_capture(_payloads_with_dot(_TASK_DEPENDS_TRUNCATED), [])
+
+    result = _invoke_graph(runner, nxp_workspace, fake, "--format", output_format)
+
+    assert result.exit_code == 1, result.output
+    assert result.stdout == ""
+    assert "could not parse /build/task-depends.dot" in result.stderr
+    assert "no cycles" not in result.output
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_damaged_buildhistory_graph_warns_and_omits_section(
+    runner: _CliRunner, nxp_workspace: Path, tmp_path: Path, output_format: str
+) -> None:
+    """A damaged buildhistory ``depends.dot`` costs one warning and the runtime section only."""
+    bh_dot = tmp_path / "depends.dot"
+    bh_dot.write_text(_TASK_DEPENDS_TRUNCATED)
+    fake = _make_fake_capture(_acyclic_payloads(), [])
+
+    with patch("bakar.commands.graph._find_buildhistory_depends_dot", return_value=bh_dot):
+        result = _invoke_graph(runner, nxp_workspace, fake, "--format", output_format)
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr.count(f"could not parse {bh_dot}") == 1
+    assert "Top runtime packages" not in result.output
+    if output_format == "json":
+        doc = json.loads(result.stdout)
+        assert "top_runtime_packages" not in doc
+        assert doc["blast_radius"] == 2
+    else:
+        assert "packages in scope" in result.stderr
+
+
+@pytest.mark.unit
+def test_empty_graph_is_not_an_error(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """A graph that parses and holds no dependency still reports and exits 0."""
+    fake = _make_fake_capture(_payloads_with_dot("digraph depends {\n}\n"), [])
+
+    result = _invoke_graph(runner, nxp_workspace, fake, "--format", "json")
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["direct_deps"] == []
+
+
+# ---------------------------------------------------------------------------
 # colon-joined kas stack
 # ---------------------------------------------------------------------------
 

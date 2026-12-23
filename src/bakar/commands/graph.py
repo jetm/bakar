@@ -25,7 +25,9 @@ is appended; it is omitted without error when absent.
 
 For an unknown recipe or a failing ``bitbake -g``, the command exits non-zero
 and surfaces the bitbake error rather than printing empty graph data as
-success.
+success. A ``task-depends.dot`` that cannot be parsed is an error for ``text``
+and ``json``; an unparsable buildhistory graph only drops its section, with a
+warning.
 """
 
 from __future__ import annotations
@@ -52,7 +54,8 @@ from bakar.commands._helpers import (
     resolve_global_config,
 )
 from bakar.config import BSPSpec, ResolveRequest
-from bakar.graph_analyze import analyze, top_runtime_packages
+from bakar.fmt import neutralize
+from bakar.graph_analyze import UnparsableGraphError, analyze, top_runtime_packages
 from bakar.inspect_parse import parse_getvar_value
 from bakar.observability import RunLogger
 from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_capture
@@ -282,13 +285,24 @@ def graph(
                 console.print(buildlist_text)
             raise typer.Exit(code=rc_buildlist)
 
-    insights = analyze(dot_text, buildlist_text, recipe, depth=depth)
+    try:
+        insights = analyze(dot_text, buildlist_text, recipe, depth=depth)
+    except UnparsableGraphError:
+        console.print(f"[red]could not parse {neutralize(topdir)}/task-depends.dot[/]", highlight=False, soft_wrap=True)
+        raise typer.Exit(code=1) from None
 
     # Optional buildhistory runtime-dependency section (host-side read).
     runtime: list[tuple[str, int]] = []
     bh_dot = _find_buildhistory_depends_dot(cfg.bsp_root)
     if bh_dot is not None:
-        runtime = top_runtime_packages(bh_dot.read_text(errors="replace"))
+        try:
+            runtime = top_runtime_packages(bh_dot.read_text(errors="replace"))
+        except UnparsableGraphError:
+            console.print(
+                f"[yellow]could not parse {neutralize(bh_dot)}; runtime packages left out[/]",
+                highlight=False,
+                soft_wrap=True,
+            )
 
     if output_format is GraphFormat.json:
         doc = dict(insights)
