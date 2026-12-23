@@ -1,7 +1,7 @@
 """``bakar drift KAS --on HOST``: the same report, read from a host's release workspace.
 
 The host is stood in for by running the probe script through local ``bash -s``
-(the ssh seam is ``remote_dispatch._ssh_bash_capture``); the workspace check is
+(the ssh seam is ``dispatch_ssh._ssh_bash_capture``); the workspace check is
 stubbed the way the ``sync --on`` tests stub it.
 """
 
@@ -32,7 +32,7 @@ def _stub_doctor_checks(monkeypatch: pytest.MonkeyPatch):
 
 def _host(monkeypatch: pytest.MonkeyPatch, ws: Path) -> list[str]:
     """Route ``--on`` to a local bash; returns the scripts the 'host' ran."""
-    from bakar.steps import remote_dispatch
+    from bakar.steps import dispatch_ssh, remote_dispatch
     from bakar.user_config import UserConfig
 
     cfg = UserConfig(workspaces_releases={"wrynose": str(ws)})
@@ -44,7 +44,7 @@ def _host(monkeypatch: pytest.MonkeyPatch, ws: Path) -> list[str]:
         scripts.append(script)
         return subprocess.run(["bash", "-s"], input=script, capture_output=True, text=True, check=False)
 
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", fake_ssh)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", fake_ssh)
     return scripts
 
 
@@ -154,7 +154,7 @@ def test_drift_on_refuses_a_kas_file_that_is_not_meta_avocado(runner: CliRunner,
 def test_drift_on_unreachable_host_exits_2(
     runner: CliRunner, meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from bakar.steps import remote_dispatch
+    from bakar.steps import dispatch_ssh
 
     lay = meta_avocado_worktree_layout
     _patch_pins(monkeypatch, "0" * 40)
@@ -167,7 +167,7 @@ def test_drift_on_unreachable_host_exits_2(
     monkeypatch.setattr("bakar.commands._app.load_user_config", lambda *a, **k: cfg)
     monkeypatch.setattr("bakar.commands._helpers.run_all", lambda *a, **k: [])
     monkeypatch.setattr(
-        remote_dispatch,
+        dispatch_ssh,
         "_ssh_bash_capture",
         lambda *a, **k: subprocess.CompletedProcess(["ssh"], 255, "", "no route"),
     )

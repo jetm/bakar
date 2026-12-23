@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 import bakar.commands.status as status_cmd
 from bakar.commands._app import app
+from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
 
 if TYPE_CHECKING:
@@ -103,7 +104,7 @@ def _proc(code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedPr
 def test_on_host_sends_detail_and_fills_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(status_cmd, "_preflight", lambda host, *, transport_exit: None)
     mock = MagicMock(return_value=_proc(0, '{"state": "running", "host": null}\n'))
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     result = CliRunner().invoke(app, ["status", "run1", "--json", "--detail", "--on", "pc2"])
     assert result.exit_code == 0
     assert mock.call_args.args == ("pc2", "bakar status --json --detail -- run1\n")
@@ -112,7 +113,7 @@ def test_on_host_sends_detail_and_fills_host(monkeypatch: pytest.MonkeyPatch) ->
 
 def _version_env(monkeypatch: pytest.MonkeyPatch, remote: str, local: str) -> MagicMock:
     mock = MagicMock(side_effect=[_proc(0, remote + "\n"), _proc(0, '{"state": "running", "host": null}\n')])
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "_local_bakar_version", lambda: local)
     return mock
 

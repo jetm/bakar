@@ -1,4 +1,4 @@
-"""Bracketed text survives the markup-on prints in steps/remote_dispatch and steps/kas_build."""
+"""Bracketed text survives the markup-on prints in steps/dispatch_stop and steps/kas_build."""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ import pytest
 from rich.console import Console
 
 import bakar.steps.kas_build as step_kas
-import bakar.steps.remote_dispatch as remote_dispatch
 from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.output_mode import OutputMode
+from bakar.steps import dispatch_ssh, dispatch_stop
 from bakar.steps.kas_build import KasBuildContext, _PtyOutcome
 
 if TYPE_CHECKING:
@@ -27,10 +27,10 @@ TOKEN = "[/x] [build]"
 
 def test_stop_remote_dispatch_lists_bracketed_unit_names(monkeypatch: pytest.MonkeyPatch) -> None:
     buf = io.StringIO()
-    monkeypatch.setattr(remote_dispatch, "console", Console(file=buf, width=300, force_terminal=False))
-    monkeypatch.setattr(remote_dispatch, "_running_dispatch_units", lambda host: [f"unit-{TOKEN}", "other"])
+    monkeypatch.setattr(dispatch_ssh, "console", Console(file=buf, width=300, force_terminal=False))
+    monkeypatch.setattr(dispatch_stop, "_running_dispatch_units", lambda host: [f"unit-{TOKEN}", "other"])
 
-    assert remote_dispatch.stop_remote_dispatch("builder", force=False, grace_seconds=1.0) is False
+    assert dispatch_stop.stop_remote_dispatch("builder", force=False, grace_seconds=1.0) is False
 
     assert f"unit-{TOKEN}" in buf.getvalue()
 

@@ -38,7 +38,7 @@ REGISTRATION_ENV = "BAKAR_DETACH_UNIT"
 REMOVED_ENV: frozenset[str] = frozenset({"BAKAR_" + "CONTAINER", "BAKAR_" + "HOST_MODE"})
 
 # The one list of session variables forwarded into a detached unit; both
-# bakar.detach and steps/remote_dispatch.py read it from here.
+# bakar.detach and steps/dispatch_script.py read it from here.
 SESSION_FORWARD_VARS: tuple[str, ...] = (
     "SSH_AUTH_SOCK",
     "http_proxy",

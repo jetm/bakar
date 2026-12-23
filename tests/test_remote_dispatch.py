@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import itertools
 import os
 import re
 import shlex
@@ -25,13 +26,11 @@ from hypothesis import strategies as st
 
 from bakar import build_scope, observability
 from bakar.detach import escape_for_systemd_run
+from bakar.steps.dispatch_script import RemoteScriptSpec, build_remote_script, remote_log_expr
 from bakar.steps.remote_dispatch import (
     RSYNC_EXCLUDES,
-    RemoteScriptSpec,
     assert_safe_workspace,
-    build_remote_script,
     build_rsync_argv,
-    remote_log_expr,
     strip_dispatch_options,
 )
 
@@ -308,7 +307,7 @@ def test_fence_and_ids_compare_as_utc_in_the_repeated_hour(tmp_path: Path, monke
     # fence whatever the host's TZ says.
     monkeypatch.setenv("TZ", "America/New_York")
     monkeypatch.setattr(
-        rd,
+        dispatch_ssh,
         "_ssh_bash_capture",
         lambda host, script, *, batch_mode=True: subprocess.run(
             ["bash", "-s"], input=script, capture_output=True, text=True, check=False
@@ -316,7 +315,7 @@ def test_fence_and_ids_compare_as_utc_in_the_repeated_hour(tmp_path: Path, monke
     )
     _run_dir(tmp_path, "build", "20261101-061500-1")
     _run_dir(tmp_path, "build", "20261101-063500-2")
-    assert rd._discover_newest_run_id(HOST, tmp_path, "20261101-063000") == "20261101-063500-2"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path, "20261101-063000") == "20261101-063500-2"
 
 
 # ---------------------------------------------------------------------------
@@ -611,7 +610,17 @@ class FakeSubprocess:
         return proc
 
 
+from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh, dispatch_stop  # noqa: E402
 from bakar.steps import remote_dispatch as rd  # noqa: E402
+
+# The five modules a dispatch is built from.
+_DISPATCH_MODULES = (rd, dispatch_ssh, dispatch_script, dispatch_follow, dispatch_stop)
+
+
+def _patch_subprocess(monkeypatch: pytest.MonkeyPatch, fake: FakeSubprocess) -> None:
+    """Install ``fake`` in every dispatch module that starts a process, so none reaches a real ssh."""
+    for module in (rd, dispatch_ssh, dispatch_stop):
+        monkeypatch.setattr(module, "subprocess", fake)
 
 
 @pytest.fixture(autouse=True)
@@ -631,7 +640,7 @@ def _clean_bakar_kas_env(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def fake_sp(monkeypatch: pytest.MonkeyPatch) -> FakeSubprocess:
     fake = FakeSubprocess()
-    monkeypatch.setattr(rd, "subprocess", fake)
+    _patch_subprocess(monkeypatch, fake)
     return fake
 
 
@@ -953,13 +962,13 @@ def test_dispatch_popen_uses_replace_decode(fake_sp: FakeSubprocess) -> None:
 def test_dispatch_keyboard_interrupt_returns_130(
     fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(rd._stream_state, "unit_seen", False)
+    monkeypatch.setattr(dispatch_follow._stream_state, "unit_seen", False)
 
     def _interrupt(host: str, script: str):
-        rd._stream_state.unit_seen = True
+        dispatch_follow._stream_state.unit_seen = True
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(rd, "_stream_remote_build", _interrupt)
+    monkeypatch.setattr(dispatch_follow, "_stream_remote_build", _interrupt)
     rc = rd.dispatch_remote_build(
         HOST,
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "my.yml", "--on", HOST]),
@@ -979,8 +988,8 @@ def test_interrupt_before_any_unit_marker_does_not_promise_a_running_build(
     def _interrupt(host: str, script: str):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(rd, "_stream_remote_build", _interrupt)
-    assert rd.run_remote_build(HOST, "script", WS) == 130
+    monkeypatch.setattr(dispatch_follow, "_stream_remote_build", _interrupt)
+    assert dispatch_follow.run_remote_build(HOST, "script", WS) == 130
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "interrupted before the remote build detached" in out
@@ -992,18 +1001,18 @@ def test_interrupt_before_any_unit_marker_does_not_promise_a_running_build(
 def test_unit_seen_is_recorded_by_the_stream(fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_sp.popen_lines = ["BAKAR_DISPATCH_UNIT=bakar-dispatch-x\n", "BAKAR_DISPATCH_LOG=/tmp/x.log\n"]
     fake_sp.popen_rc = 1
-    monkeypatch.setattr(rd._stream_state, "unit_seen", False)
-    rd._stream_remote_build(HOST, "script")
-    assert rd._stream_state.unit_seen is True
+    monkeypatch.setattr(dispatch_follow._stream_state, "unit_seen", False)
+    dispatch_follow._stream_remote_build(HOST, "script")
+    assert dispatch_follow._stream_state.unit_seen is True
 
 
 def test_stream_without_unit_marker_leaves_unit_unseen(
     fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_sp.popen_lines = ["plain build output\n"]
-    monkeypatch.setattr(rd._stream_state, "unit_seen", False)
-    rd._stream_remote_build(HOST, "script")
-    assert rd._stream_state.unit_seen is False
+    monkeypatch.setattr(dispatch_follow._stream_state, "unit_seen", False)
+    dispatch_follow._stream_remote_build(HOST, "script")
+    assert dispatch_follow._stream_state.unit_seen is False
 
 
 # --- run-id lookup outcomes -----------------------------------------------------
@@ -1016,7 +1025,7 @@ def _lookup_returning(monkeypatch: pytest.MonkeyPatch, rc: int, stdout: str = ""
         scripts.append(script)
         return _Result(rc, stdout=stdout, stderr=stderr)
 
-    monkeypatch.setattr(rd, "_ssh_bash_capture", capture)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
     return scripts
 
 
@@ -1024,7 +1033,7 @@ def test_lookup_failure_with_rc_zero_never_claims_the_build_failed_before_starti
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _lookup_returning(monkeypatch, 255, stderr="Connection timed out\nmore\n")
-    rd._surface_run_id(HOST, WS, ["build ok\n"], 0)
+    dispatch_follow._surface_run_id(HOST, WS, ["build ok\n"], 0)
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "could not look up the remote run-id (ssh exit 255): Connection timed out" in out
@@ -1036,7 +1045,7 @@ def test_lookup_failure_on_a_failed_build_still_reports_the_lookup(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _lookup_returning(monkeypatch, 255, stderr="denied")
-    rd._surface_run_id(HOST, WS, ["boom\n"], 2)
+    dispatch_follow._surface_run_id(HOST, WS, ["boom\n"], 2)
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "could not look up the remote run-id (ssh exit 255): denied" in out
@@ -1047,7 +1056,7 @@ def test_no_run_dir_with_nonzero_rc_keeps_the_failed_before_starting_message(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _lookup_returning(monkeypatch, 0, stdout="")
-    rd._surface_run_id(HOST, WS, ["boom\n"], 1)
+    dispatch_follow._surface_run_id(HOST, WS, ["boom\n"], 1)
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "no remote run dir was created - the build failed before starting" in out
@@ -1057,7 +1066,7 @@ def test_no_run_dir_with_rc_zero_does_not_claim_a_failure(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _lookup_returning(monkeypatch, 0, stdout="")
-    rd._surface_run_id(HOST, WS, ["ok\n"], 0)
+    dispatch_follow._surface_run_id(HOST, WS, ["ok\n"], 0)
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "failed before starting" not in out
@@ -1068,7 +1077,7 @@ def test_hostile_streamed_run_id_never_prints_and_falls_back_to_discovery(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _lookup_returning(monkeypatch, 0, stdout="1.0 /ws/runs/20260716-120000-4242\n")
-    rd._surface_run_id(HOST, WS, ["Run `bakar triage $(reboot)` for details.\n"], 2)
+    dispatch_follow._surface_run_id(HOST, WS, ["Run `bakar triage $(reboot)` for details.\n"], 2)
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "$(reboot)" not in out
@@ -1080,7 +1089,7 @@ def test_decoy_streamed_run_id_loses_to_the_last_well_formed_one(
 ) -> None:
     _lookup_returning(monkeypatch, 0, stdout="")
     lines = ["bakar triage 20260101-000000-1\n", "Run `bakar triage 20260716-120000-4242` for details.\n"]
-    rd._surface_run_id(HOST, WS, lines, 2)
+    dispatch_follow._surface_run_id(HOST, WS, lines, 2)
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "remote run-id: 20260716-120000-4242" in out
@@ -1091,14 +1100,14 @@ def test_hostile_markup_run_id_neither_raises_nor_prints_a_traceback(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _lookup_returning(monkeypatch, 0, stdout="")
-    rd._surface_run_id(HOST, WS, ["bakar triage [/]\n"], 2)
+    dispatch_follow._surface_run_id(HOST, WS, ["bakar triage [/]\n"], 2)
     _cap = capsys.readouterr()
     assert "Traceback" not in _cap.out + _cap.err
 
 
 def test_hint_lines_print_with_markup_off(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     _lookup_returning(monkeypatch, 0, stdout="")
-    rd._surface_run_id("[bold]h[/]", WS, ["bakar triage 20260716-120000-4242\n"], 2)
+    dispatch_follow._surface_run_id("[bold]h[/]", WS, ["bakar triage 20260716-120000-4242\n"], 2)
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "ssh [bold]h[/] bakar triage 20260716-120000-4242" in out
@@ -1106,11 +1115,11 @@ def test_hint_lines_print_with_markup_off(monkeypatch: pytest.MonkeyPatch, capsy
 
 def test_lookup_that_hangs_is_a_lookup_failure(fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]) -> None:
     fake_sp.run_times_out = True
-    result = rd._discover_newest_run_id(HOST, WS)
-    assert isinstance(result, rd.RunLookupFailed)
+    result = dispatch_follow._discover_newest_run_id(HOST, WS)
+    assert isinstance(result, dispatch_follow.RunLookupFailed)
     assert result.rc == 255
     assert "no response within 60s" in result.detail
-    rd._surface_run_id(HOST, WS, ["ok\n"], 0)
+    dispatch_follow._surface_run_id(HOST, WS, ["ok\n"], 0)
     _cap = capsys.readouterr()
     assert "could not look up the remote run-id (ssh exit 255)" in _cap.out + _cap.err
     for _, kwargs in _ssh_runs(fake_sp):
@@ -1119,14 +1128,14 @@ def test_lookup_that_hangs_is_a_lookup_failure(fake_sp: FakeSubprocess, capsys: 
 
 def test_lookup_runs_under_batch_mode(fake_sp: FakeSubprocess) -> None:
     fake_sp.find_stdout = "1.0 /x/build/runs/20260716-000000-4242\n"
-    assert rd._discover_newest_run_id(HOST, WS) == "20260716-000000-4242"
+    assert dispatch_follow._discover_newest_run_id(HOST, WS) == "20260716-000000-4242"
     ((argv, _),) = _ssh_runs(fake_sp)
     assert "BatchMode=yes" in argv
 
 
 def test_lookup_matches_a_qcom_build_directory_not_only_build(monkeypatch: pytest.MonkeyPatch) -> None:
     scripts = _lookup_returning(monkeypatch, 0, stdout="1.0 /ws/build-qcom-wayland/runs/20260716-000000-4242\n")
-    assert rd._discover_newest_run_id(HOST, WS) == "20260716-000000-4242"
+    assert dispatch_follow._discover_newest_run_id(HOST, WS) == "20260716-000000-4242"
     assert "'*/runs/20*'" in scripts[0]
     assert "build/runs" not in scripts[0]
 
@@ -1143,8 +1152,8 @@ def test_lookup_find_pattern_finds_a_qcom_run_dir_on_a_real_tree(
         scripts.append(script)
         return subprocess.run(["bash", "-s"], input=script, capture_output=True, text=True, check=False)
 
-    monkeypatch.setattr(rd, "_ssh_bash_capture", capture)
-    assert rd._discover_newest_run_id(HOST, tmp_path) == "20260716-120000-4242"
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path) == "20260716-120000-4242"
 
 
 # --- C10: broken pipe on stdin.write ----------------------------------------
@@ -1263,7 +1272,7 @@ class _StderrVersionSubprocess(FakeSubprocess):
 
 def test_versions_printed_on_stderr_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _StderrVersionSubprocess("bakar 1.0 (aaaa)\n", "bakar 1.0 (bbbb)\n")
-    monkeypatch.setattr(rd, "subprocess", fake)
+    _patch_subprocess(monkeypatch, fake)
     assert rd._local_bakar_version() == "bakar 1.0 (aaaa)"
     assert rd.preflight_remote(HOST) == (True, "bakar 1.0 (bbbb)")
 
@@ -1273,7 +1282,7 @@ def test_stderr_version_mismatch_refuses_the_dispatch(
 ) -> None:
     # Reading stdout alone saw None on both sides, so this mismatch used to pass.
     fake = _StderrVersionSubprocess("bakar 1.0 (aaaa)\n", "bakar 0.9 (bbbb)\n")
-    monkeypatch.setattr(rd, "subprocess", fake)
+    _patch_subprocess(monkeypatch, fake)
     rc = rd.dispatch_remote_build(
         HOST,
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "my.yml", "--on", HOST]),
@@ -1438,7 +1447,7 @@ def test_dispatch_detached_lost_follower_says_the_build_survives(
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "--on", HOST]),
         rd.DispatchFlags(sccache_dist=False, assume_yes=True),
     )
-    assert rc == rd._DISPATCH_LOST_EXIT
+    assert rc == dispatch_follow._DISPATCH_LOST_EXIT
     assert rc != 255
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
@@ -1475,7 +1484,7 @@ def test_follower_broken_pipe_is_a_lost_stream_not_a_build_failure(
     # so this is the same lost-stream case as an absent sentinel, and the only
     # path that was previously untested.
     fake_sp.broken_pipe = True
-    _rc, tail, finished = rd._follow_remote_log(HOST, "u", "/run/user/1000/u.log")
+    _rc, tail, finished = dispatch_follow._follow_remote_log(HOST, "u", "/run/user/1000/u.log")
     assert finished is False
     assert tail == []
     _cap = capsys.readouterr()
@@ -1496,7 +1505,7 @@ def test_dispatch_malformed_rc_sentinel_is_a_lost_stream(fake_sp: FakeSubprocess
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "--on", HOST]),
         rd.DispatchFlags(sccache_dist=False, assume_yes=True),
     )
-    assert rc == rd._DISPATCH_LOST_EXIT
+    assert rc == dispatch_follow._DISPATCH_LOST_EXIT
 
 
 def test_follow_script_treats_an_activating_unit_as_live() -> None:
@@ -1505,7 +1514,7 @@ def test_follow_script_treats_an_activating_unit_as_live() -> None:
     # non-zero for `activating`, which declared a healthy build lost about four
     # seconds after dispatch. _running_dispatch_units already counts it as live
     # for the same reason.
-    script = rd.build_follow_script("u", "/run/user/1000/u.log")
+    script = dispatch_follow.build_follow_script("u", "/run/user/1000/u.log")
     assert "activating" in script
     assert "is-active --quiet" not in script
 
@@ -1513,10 +1522,10 @@ def test_follow_script_treats_an_activating_unit_as_live() -> None:
 def test_follow_script_does_not_conclude_gone_from_one_failed_probe() -> None:
     # The window between the unit exiting and the wrapper flushing the sentinel
     # reads as "gone" exactly once on a perfectly healthy build.
-    script = rd.build_follow_script("u", "/run/user/1000/u.log")
+    script = dispatch_follow.build_follow_script("u", "/run/user/1000/u.log")
     assert "misses=$((misses+1))" in script
-    assert f'[ "$misses" -ge {rd._FOLLOW_LIVENESS_MISSES} ]' in script
-    assert rd._FOLLOW_LIVENESS_MISSES > 1
+    assert f'[ "$misses" -ge {dispatch_follow._FOLLOW_LIVENESS_MISSES} ]' in script
+    assert dispatch_follow._FOLLOW_LIVENESS_MISSES > 1
 
 
 def test_follow_script_carries_the_launch_scripts_manager_bus_guards() -> None:
@@ -1524,7 +1533,7 @@ def test_follow_script_carries_the_launch_scripts_manager_bus_guards() -> None:
     # XDG_RUNTIME_DIR or a reachable manager bus the liveness signal cannot be
     # READ, which is not the same as the unit being gone - and a follower that
     # confuses the two declares a live build lost on every poll.
-    script = rd.build_follow_script("u", "/run/user/1000/u.log")
+    script = dispatch_follow.build_follow_script("u", "/run/user/1000/u.log")
     assert "XDG_RUNTIME_DIR:-" in script
     assert "probe=0" in script
 
@@ -1532,7 +1541,7 @@ def test_follow_script_carries_the_launch_scripts_manager_bus_guards() -> None:
 def test_follow_script_reports_a_malformed_sentinel_as_lost_not_as_an_exit_code() -> None:
     # The remote half of the case above: `${rc:-255}` turned an EMPTY sentinel
     # into the string "255", which the local side then read as a real exit code.
-    script = rd.build_follow_script("u", "/run/user/1000/u.log")
+    script = dispatch_follow.build_follow_script("u", "/run/user/1000/u.log")
     assert "BAKAR_DISPATCH_LOST=1" in script
     assert "${rc:-255}" not in script
 
@@ -1580,7 +1589,7 @@ def test_launch_buffer_stays_bounded_on_the_fallback_path(fake_sp: FakeSubproces
     # Yocto stream, bypassing the sibling deque(maxlen=200) whose comment is
     # exactly "cap memory on a long/verbose Yocto build stream".
     fake_sp.popen_lines = ["BAKAR_DISPATCH_START=20260716-120000\n", *[f"line {i}\n" for i in range(5000)]]
-    rc, captured, finished = rd._stream_remote_build(HOST, "script")
+    rc, captured, finished = dispatch_follow._stream_remote_build(HOST, "script")
     assert finished is True
     assert rc == 0
     # The dispatch-start fence survives (it rides the launch phase) while the
@@ -1665,7 +1674,7 @@ def test_dispatch_detached_keeps_the_dispatch_start_fence(
 
 def test_stop_remote_dispatch_signals_then_stops_running_units(fake_sp: FakeSubprocess) -> None:
     fake_sp.systemctl_stdout = "bakar-dispatch-20260716-120000-aabbcc.service loaded active running\n"
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
     stop_cmd = _last_remote_stdin(fake_sp)
     # SIGINT first (bitbake drains gracefully on it), `systemctl stop` only after
     # the grace period - the same ladder the local `bakar stop` walks.
@@ -1682,7 +1691,7 @@ def test_stop_script_is_delivered_over_bash_stdin_not_as_an_ssh_argument(fake_sp
     # buffer BEFORE executing, so nothing ran at all - not even the SIGINT. The
     # only kill path a detached build has was completely non-functional.
     fake_sp.systemctl_stdout = "bakar-dispatch-20260716-120000-aabbcc.service loaded active running\n"
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
     ssh_calls = [argv for argv in _run_call_argvs(fake_sp) if argv[0] == "ssh"]
     delivery = ssh_calls[-1]
     assert delivery == [*_SSH, *_BATCH, "--", HOST, "bash", "-s"]
@@ -1692,7 +1701,7 @@ def test_stop_script_is_delivered_over_bash_stdin_not_as_an_ssh_argument(fake_sp
 
 def test_stop_remote_dispatch_force_skips_the_grace_period(fake_sp: FakeSubprocess) -> None:
     fake_sp.systemctl_stdout = "bakar-dispatch-20260716-120000-aabbcc.service loaded active running\n"
-    assert rd.stop_remote_dispatch(HOST, force=True, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=True, grace_seconds=30) is True
     stop_cmd = _last_remote_stdin(fake_sp)
     assert "--signal=SIGINT" not in stop_cmd
     assert "systemctl --user stop" in stop_cmd
@@ -1702,7 +1711,7 @@ def test_stop_remote_dispatch_reports_when_nothing_is_running(
     fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_sp.systemctl_stdout = ""
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "no detached bakar build" in out
@@ -1713,7 +1722,7 @@ def test_stop_remote_dispatch_catches_a_still_starting_unit(fake_sp: FakeSubproc
     # Skipping it reports "nothing to stop" for a build that is about to run,
     # and the user reasonably concludes it is already gone.
     fake_sp.systemctl_stdout = "bakar-dispatch-20260716-120000-aabbcc.service loaded activating start\n"
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
 
 
 def test_stop_remote_dispatch_reads_the_active_column_not_the_description(fake_sp: FakeSubprocess) -> None:
@@ -1724,7 +1733,7 @@ def test_stop_remote_dispatch_reads_the_active_column_not_the_description(fake_s
         "bakar-dispatch-20260716-120000-aabbcc.service loaded inactive dead "
         "[systemd-run] bakar bitbake -c build active\n"
     )
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
 
 
 def test_stop_script_waits_unbounded_when_grace_is_zero() -> None:
@@ -1732,7 +1741,7 @@ def test_stop_script_waits_unbounded_when_grace_is_zero() -> None:
     # local stop honours it. A bounded loop with a 0 limit means the opposite -
     # no wait at all - so the SIGINT would be followed instantly by the hard
     # stop, costing the run log the graceful path exists to preserve.
-    script = rd.build_stop_units_script(["bakar-dispatch-u.service"], force=False, grace_seconds=0)
+    script = dispatch_stop.build_stop_units_script(["bakar-dispatch-u.service"], force=False, grace_seconds=0)
     assert "--signal=SIGINT" in script
     assert "-lt 0" not in script
     assert "waited" not in script
@@ -1742,19 +1751,19 @@ def test_stop_remote_dispatch_ignores_inactive_units(fake_sp: FakeSubprocess) ->
     # `list-units --all` lists a unit that has already exited too; stopping one
     # is a no-op that would report success for a build nobody stopped.
     fake_sp.systemctl_stdout = "bakar-dispatch-20260716-120000-aabbcc.service loaded inactive dead\n"
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
 
 
 def test_stop_remote_dispatch_rejects_hyphen_prefixed_host(fake_sp: FakeSubprocess) -> None:
     # Same injection guard the dispatch path carries: a leading '-' would parse
     # as an ssh option.
-    assert rd.stop_remote_dispatch("-oProxyCommand=evil", force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch("-oProxyCommand=evil", force=False, grace_seconds=30) is False
     assert fake_sp.calls == []
 
 
 def test_stop_remote_dispatch_ssh_failure_is_not_a_success(fake_sp: FakeSubprocess) -> None:
     fake_sp.systemctl_rc = 255
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
 
 
 _TWO_UNITS = (
@@ -1771,7 +1780,7 @@ def test_stop_remote_dispatch_refuses_to_kill_more_than_one_build(
     # advertises "the detached build", singular, and used to kill every one of
     # them with no confirmation.
     fake_sp.systemctl_stdout = _TWO_UNITS
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "aabbcc.service" in out
@@ -1783,7 +1792,7 @@ def test_stop_remote_dispatch_refuses_to_kill_more_than_one_build(
 
 def test_stop_remote_dispatch_all_opts_into_stopping_every_build(fake_sp: FakeSubprocess) -> None:
     fake_sp.systemctl_stdout = _TWO_UNITS
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30, stop_all=True) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30, stop_all=True) is True
     script = _last_remote_stdin(fake_sp)
     assert "aabbcc.service" in script
     assert "ddeeff.service" in script
@@ -1794,7 +1803,7 @@ def test_stop_script_still_waits_for_a_fractional_grace() -> None:
     # that never runs. The graceful wait was skipped entirely and the hard stop
     # landed a moment after the SIGINT, which is what `--timeout 0` documents and
     # the opposite of what a positive grace asks for.
-    script = rd.build_stop_units_script(["u.service"], force=False, grace_seconds=0.5)
+    script = dispatch_stop.build_stop_units_script(["u.service"], force=False, grace_seconds=0.5)
     assert "-lt 0 ]" not in script
     assert "waited=0" in script
     assert "sleep 0.5" in script
@@ -1804,7 +1813,7 @@ def test_stop_script_still_waits_for_a_fractional_grace() -> None:
 def test_stop_script_keeps_its_two_second_cadence_for_the_default_grace() -> None:
     # The fractional fix counts in tenths; the common 30s case must not turn into
     # 150 systemctl forks.
-    script = rd.build_stop_units_script(["u.service"], force=False, grace_seconds=30)
+    script = dispatch_stop.build_stop_units_script(["u.service"], force=False, grace_seconds=30)
     assert "sleep 2\n" in script
     assert "waited=$((waited+20))" in script
     assert "-lt 300 ]" in script
@@ -1818,8 +1827,8 @@ def test_stop_script_keeps_its_two_second_cadence_for_the_default_grace() -> Non
     [
         (
             "launch",
-            lambda: rd.build_remote_script(
-                rd.RemoteScriptSpec(
+            lambda: dispatch_script.build_remote_script(
+                dispatch_script.RemoteScriptSpec(
                     remote_argv=["build", "my.yml"],
                     cwd=Path("/tmp/ws"),
                     env_vars={"BAKAR_MACHINE": "imx8mp", "KAS_WORK_DIR": "/tmp/k"},
@@ -1828,10 +1837,16 @@ def test_stop_script_keeps_its_two_second_cadence_for_the_default_grace() -> Non
                 unit="bakar-dispatch-u9",
             ),
         ),
-        ("follow", lambda: rd.build_follow_script("bakar-dispatch-u9", "/run/user/1000/bakar-dispatch-u9.log")),
-        ("stop", lambda: rd.build_stop_units_script(["a.service", "b.service"], force=False, grace_seconds=30)),
-        ("stop-force", lambda: rd.build_stop_units_script(["a.service"], force=True, grace_seconds=30)),
-        ("stop-unbounded", lambda: rd.build_stop_units_script(["a.service"], force=False, grace_seconds=0)),
+        (
+            "follow",
+            lambda: dispatch_follow.build_follow_script("bakar-dispatch-u9", "/run/user/1000/bakar-dispatch-u9.log"),
+        ),
+        (
+            "stop",
+            lambda: dispatch_stop.build_stop_units_script(["a.service", "b.service"], force=False, grace_seconds=30),
+        ),
+        ("stop-force", lambda: dispatch_stop.build_stop_units_script(["a.service"], force=True, grace_seconds=30)),
+        ("stop-unbounded", lambda: dispatch_stop.build_stop_units_script(["a.service"], force=False, grace_seconds=0)),
     ],
 )
 def test_every_generated_script_is_valid_bash(name: str, script_factory) -> None:
@@ -1862,11 +1877,9 @@ def test_every_ssh_invocation_delivers_its_payload_via_bash_s() -> None:
     """
     import ast
 
-    from bakar.steps import remote_dispatch as rd
-
-    tree = ast.parse(Path(rd.__file__).read_text())
+    nodes = {m.__name__: list(ast.walk(ast.parse(Path(m.__file__).read_text()))) for m in _DISPATCH_MODULES}
     offenders: list[str] = []
-    for node in ast.walk(tree):
+    for node in itertools.chain.from_iterable(nodes.values()):
         if not isinstance(node, ast.Call):
             continue
         if getattr(node.func, "attr", None) not in {"run", "Popen"}:
@@ -1878,11 +1891,21 @@ def test_every_ssh_invocation_delivers_its_payload_via_bash_s() -> None:
             continue
         offenders.append(ast.unparse(node.args[0]))
     # Every ssh argv is built by `_ssh_argv`, whose call must name `bash -s`.
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_ssh_argv":
-            consts = [a.value for a in node.args if isinstance(a, ast.Constant)]
-            if "bash" not in consts or "-s" not in consts:
-                offenders.append(ast.unparse(node))
+    # Called bare inside dispatch_ssh and as `dispatch_ssh._ssh_argv` elsewhere.
+    callers: set[str] = set()
+    for name, module_nodes in nodes.items():
+        for node in module_nodes:
+            if isinstance(node, ast.Call) and "_ssh_argv" in (
+                getattr(node.func, "id", None),
+                getattr(node.func, "attr", None),
+            ):
+                callers.add(name)
+                consts = [a.value for a in node.args if isinstance(a, ast.Constant)]
+                if "bash" not in consts or "-s" not in consts:
+                    offenders.append(ast.unparse(node))
+
+    # Without this the walk could match nothing in a module and still pass.
+    assert callers == {dispatch_ssh.__name__, dispatch_stop.__name__, rd.__name__}
 
     assert offenders == [], (
         "ssh invocation(s) pass a command string to the remote LOGIN shell (fish) "
@@ -1925,7 +1948,7 @@ def test_every_dispatch_plan_has_no_deletes(segments: list[str], host: str, assu
     fake = FakeSubprocess()
     fake.find_stdout = "1.0 /x/build/runs/20260716-000000-4242\n"
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(rd, "subprocess", fake)
+        _patch_subprocess(mp, fake)
         mp.setattr(rd, "DispatchPlan", _Recording)
         ws = Path("/var/tmp/bakar-prop", *segments)
         rd.dispatch_remote_build(
@@ -1991,7 +2014,7 @@ def _check(monkeypatch: pytest.MonkeyPatch, stdout: str, rc: int = 0, stderr: st
         calls.append((host, script))
         return _Result(rc, stdout=stdout, stderr=stderr)
 
-    monkeypatch.setattr(rd, "_ssh_bash_capture", capture)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
     return calls
 
 
@@ -2103,10 +2126,10 @@ def _ssh_runs(fake: FakeSubprocess) -> list[tuple[list[str], dict]]:
 
 
 def test_every_ssh_argv_carries_keepalive_and_connect_bounds(fake_sp: FakeSubprocess) -> None:
-    rd._ssh_bash_capture(HOST, "true")
-    rd._ssh_bash_capture(HOST, "true", batch_mode=False)
+    dispatch_ssh._ssh_bash_capture(HOST, "true")
+    dispatch_ssh._ssh_bash_capture(HOST, "true", batch_mode=False)
     rd.preflight_remote(HOST)
-    rd._ssh_bash_popen(HOST)
+    dispatch_ssh._ssh_bash_popen(HOST)
     argvs = [a for _, a in fake_sp.calls]
     batch = ["-o", "BatchMode=yes"]
     # Options first, then the host, then the remote command - nothing in between.
@@ -2120,9 +2143,9 @@ def test_every_ssh_argv_carries_keepalive_and_connect_bounds(fake_sp: FakeSubpro
 
 
 def test_batch_mode_survives_where_it_was_set_and_stays_off_where_it_was_not(fake_sp: FakeSubprocess) -> None:
-    rd._ssh_bash_capture(HOST, "true")
-    rd._ssh_bash_capture(HOST, "true", batch_mode=False)
-    rd._ssh_bash_popen(HOST)
+    dispatch_ssh._ssh_bash_capture(HOST, "true")
+    dispatch_ssh._ssh_bash_capture(HOST, "true", batch_mode=False)
+    dispatch_ssh._ssh_bash_popen(HOST)
     rd.preflight_remote(HOST)
     (batched, _), (unbatched, _), (pre, _) = _ssh_runs(fake_sp)
     assert "BatchMode=yes" in batched
@@ -2140,7 +2163,7 @@ def test_rsync_argv_leaves_rsync_rsh_alone(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_ssh_bash_capture_timeout_is_overridable(fake_sp: FakeSubprocess) -> None:
-    rd._ssh_bash_capture(HOST, "true", timeout=600)
+    dispatch_ssh._ssh_bash_capture(HOST, "true", timeout=600)
     ((_, kwargs),) = _ssh_runs(fake_sp)
     assert kwargs["timeout"] == 600
 
@@ -2154,11 +2177,11 @@ def test_rsync_argv_passes_ssh_options_and_io_timeout(monkeypatch: pytest.Monkey
 
 
 def test_probes_carry_a_subprocess_timeout_and_the_stream_does_not(fake_sp: FakeSubprocess) -> None:
-    rd._ssh_bash_capture(HOST, "true")
+    dispatch_ssh._ssh_bash_capture(HOST, "true")
     rd.preflight_remote(HOST)
     for _, kwargs in _ssh_runs(fake_sp):
         assert kwargs["timeout"] == 60
-    rd._ssh_bash_popen(HOST)
+    dispatch_ssh._ssh_bash_popen(HOST)
     assert "timeout" not in fake_sp.popen_kwargs
 
 
@@ -2174,7 +2197,7 @@ def test_capture_timeout_takes_the_existing_failure_path(fake_sp: FakeSubprocess
     fake_sp.run_times_out = True
     with pytest.raises(rd.DispatchError, match=f"could not reach {HOST}"):
         rd.check_remote_workspace(HOST, "/ws", "wrynose")
-    assert rd._running_dispatch_units(HOST) is None
+    assert dispatch_stop._running_dispatch_units(HOST) is None
     # No write was attempted: only ssh probes ran, no rsync.
     assert not any(a[0] == "rsync" for _, a in fake_sp.calls)
 
@@ -2190,7 +2213,7 @@ def _real_find(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         scripts.append(script)
         return subprocess.run(["bash", "-s"], input=script, capture_output=True, text=True, check=False)
 
-    monkeypatch.setattr(rd, "_ssh_bash_capture", capture)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
     return scripts
 
 
@@ -2208,7 +2231,7 @@ def test_lookup_picks_the_greatest_id_not_the_newest_mtime(tmp_path: Path, monke
     # afterwards (its mtime is the newest on the host).
     _run_dir(tmp_path, "build", "20260716-120500-111", mtime=1_000)
     _run_dir(tmp_path, "build-qcom", "20260716-110000-222", mtime=9_000)
-    assert rd._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-111"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-111"
 
 
 def test_lookup_with_a_bumped_older_run_still_finds_this_dispatchs_run(
@@ -2217,20 +2240,20 @@ def test_lookup_with_a_bumped_older_run_still_finds_this_dispatchs_run(
     _real_find(monkeypatch)
     _run_dir(tmp_path, "build", "20260716-100000-1", mtime=9_000)
     _run_dir(tmp_path, "build", "20260716-120500-2", mtime=1_000)
-    assert rd._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-2"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-2"
 
 
 def test_lookup_returns_none_when_every_run_predates_the_fence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _real_find(monkeypatch)
     _run_dir(tmp_path, "build", "20260716-100000-1", mtime=9_000)
-    assert rd._discover_newest_run_id(HOST, tmp_path, "20260716-120000") is None
-    assert rd._discover_newest_run_id(HOST, tmp_path) == "20260716-100000-1"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path, "20260716-120000") is None
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path) == "20260716-100000-1"
 
 
 def test_lookup_fence_accepts_a_run_id_in_the_fence_second(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _real_find(monkeypatch)
     _run_dir(tmp_path, "build", "20260716-120000-77")
-    assert rd._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120000-77"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120000-77"
 
 
 def test_lookup_ignores_leftover_dirs_named_after_a_run_in_the_same_second(
@@ -2241,8 +2264,8 @@ def test_lookup_ignores_leftover_dirs_named_after_a_run_in_the_same_second(
     # Both sort after the real id as strings.
     _run_dir(tmp_path, "build", "20260716-120500-1.bak")
     _run_dir(tmp_path, "build", "20260716-120500-x-old")
-    assert rd._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-1"
-    assert rd._discover_newest_run_id(HOST, tmp_path) == "20260716-120500-1"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-1"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path) == "20260716-120500-1"
 
 
 def test_lookup_with_fence_reports_the_earliest_run_not_a_later_one(
@@ -2252,14 +2275,14 @@ def test_lookup_with_fence_reports_the_earliest_run_not_a_later_one(
     _run_dir(tmp_path, "build", "20260716-120500-111", mtime=1_000)
     # A later build in another build dir with the newest mtime.
     _run_dir(tmp_path, "build-qcom", "20260716-130000-222", mtime=9_000)
-    assert rd._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-111"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-111"
 
 
 def test_lookup_without_fence_still_reports_the_greatest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _real_find(monkeypatch)
     _run_dir(tmp_path, "build", "20260716-120500-111", mtime=9_000)
     _run_dir(tmp_path, "build-qcom", "20260716-130000-222", mtime=1_000)
-    assert rd._discover_newest_run_id(HOST, tmp_path) == "20260716-130000-222"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path) == "20260716-130000-222"
 
 
 def test_lookup_same_second_runs_report_the_name_that_sorts_first(
@@ -2268,7 +2291,7 @@ def test_lookup_same_second_runs_report_the_name_that_sorts_first(
     _real_find(monkeypatch)
     _run_dir(tmp_path, "build", "20260716-120500-9")
     _run_dir(tmp_path, "build-qcom", "20260716-120500-10")
-    assert rd._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-10"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path, "20260716-120000") == "20260716-120500-10"
 
 
 def test_lookup_does_not_walk_a_tmp_glibc_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2276,7 +2299,7 @@ def test_lookup_does_not_walk_a_tmp_glibc_tree(tmp_path: Path, monkeypatch: pyte
     _run_dir(tmp_path, "build-qcom", "20260716-120000-1")
     # A decoy that only a walk into the TMPDIR would find.
     _run_dir(tmp_path / "build-qcom", "tmp-glibc/work/x", "29990101-000000-9")
-    assert rd._discover_newest_run_id(HOST, tmp_path) == "20260716-120000-1"
+    assert dispatch_follow._discover_newest_run_id(HOST, tmp_path) == "20260716-120000-1"
     assert "-name 'tmp*' -prune" in scripts[0]
 
 
@@ -2284,11 +2307,11 @@ def test_lookup_timeout_is_reported_as_a_lookup_timeout_not_unreachable(
     fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_sp.run_times_out = True
-    result = rd._discover_newest_run_id(HOST, WS)
-    assert isinstance(result, rd.RunLookupFailed)
+    result = dispatch_follow._discover_newest_run_id(HOST, WS)
+    assert isinstance(result, dispatch_follow.RunLookupFailed)
     assert "lookup timed out" in result.detail
     assert "could not reach" not in result.detail
-    rd._surface_run_id(HOST, WS, ["ok\n"], 0)
+    dispatch_follow._surface_run_id(HOST, WS, ["ok\n"], 0)
     out = capsys.readouterr()
     assert "could not reach" not in out.out + out.err
 
@@ -2300,8 +2323,8 @@ def test_surface_run_id_passes_the_dispatch_start_as_the_fence(monkeypatch: pyte
         seen.append(not_before)
         return None
 
-    monkeypatch.setattr(rd, "_discover_newest_run_id", discover)
-    rd._surface_run_id(HOST, WS, ["BAKAR_DISPATCH_START=20260716-120000\n"], 0)
+    monkeypatch.setattr(dispatch_follow, "_discover_newest_run_id", discover)
+    dispatch_follow._surface_run_id(HOST, WS, ["BAKAR_DISPATCH_START=20260716-120000\n"], 0)
     assert seen == ["20260716-120000"]
 
 
@@ -2310,8 +2333,8 @@ def test_surface_run_id_passes_the_dispatch_start_as_the_fence(monkeypatch: pyte
 
 def test_capture_timeout_is_typed_and_keeps_the_probe_wording(fake_sp: FakeSubprocess) -> None:
     fake_sp.run_times_out = True
-    result = rd._ssh_bash_capture(HOST, "true", timeout=600)
-    assert isinstance(result, rd.CaptureTimedOut)
+    result = dispatch_ssh._ssh_bash_capture(HOST, "true", timeout=600)
+    assert isinstance(result, dispatch_ssh.CaptureTimedOut)
     assert result.returncode == 255
     assert result.timeout == 600
     assert f"could not reach {HOST}" in result.stderr
@@ -2328,8 +2351,8 @@ def test_capture_timeout_keeps_the_output_the_child_already_printed(
     ssh.write_text("#!/bin/sh\nprintf 'MOVED\\tr\\n\\377\\n'; printf 'warn\\n' >&2; exec sleep 30\n")
     ssh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    result = rd._ssh_bash_capture(HOST, "true", timeout=0.2)
-    assert isinstance(result, rd.CaptureTimedOut)
+    result = dispatch_ssh._ssh_bash_capture(HOST, "true", timeout=0.2)
+    assert isinstance(result, dispatch_ssh.CaptureTimedOut)
     assert result.returncode == 255
     assert result.stdout == "MOVED\tr\n�\n"
     assert result.child_stderr == "warn\n"
@@ -2344,9 +2367,9 @@ def test_capture_timeout_keeps_the_unreachable_text_on_its_own_line(
     def timed_out(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(argv, 1.0, output=None, stderr=partial)
 
-    monkeypatch.setattr(rd.subprocess, "run", timed_out)
-    result = rd._ssh_bash_capture(HOST, "true", timeout=1.0)
-    assert isinstance(result, rd.CaptureTimedOut)
+    monkeypatch.setattr(dispatch_ssh.subprocess, "run", timed_out)
+    result = dispatch_ssh._ssh_bash_capture(HOST, "true", timeout=1.0)
+    assert isinstance(result, dispatch_ssh.CaptureTimedOut)
     assert result.stderr == f"{joined}could not reach {HOST}: no response within 1s"
     assert result.child_stderr == (partial or b"").decode()
 
@@ -2355,11 +2378,11 @@ def test_interrupt_message_after_a_unit_marker_does_not_claim_it_is_running(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def _interrupt(host: str, script: str):
-        rd._stream_state.unit_seen = True
+        dispatch_follow._stream_state.unit_seen = True
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(rd, "_stream_remote_build", _interrupt)
-    assert rd.run_remote_build(HOST, "script", WS) == 130
+    monkeypatch.setattr(dispatch_follow, "_stream_remote_build", _interrupt)
+    assert dispatch_follow.run_remote_build(HOST, "script", WS) == 130
     cap = capsys.readouterr()
     out = cap.out + cap.err
     assert "a unit was requested" in out
@@ -2471,9 +2494,9 @@ def _detach_dispatch(fake_sp: FakeSubprocess, monkeypatch, statuses, hints=None)
     def follow(*args, **kwargs):  # pragma: no cover - failing is the assertion
         raise AssertionError("a detached dispatch must not follow the remote log")
 
-    monkeypatch.setattr(rd, "_ssh_bash_capture", capture)
-    monkeypatch.setattr(rd, "_follow_remote_log", follow)
-    monkeypatch.setattr(rd.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
+    monkeypatch.setattr(dispatch_follow, "_follow_remote_log", follow)
+    monkeypatch.setattr(dispatch_follow.time, "sleep", lambda _s: None)
     rc = rd.dispatch_remote_build(
         HOST,
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "--on", HOST, "--detach"]),
@@ -2533,7 +2556,7 @@ def test_detached_dispatch_without_markers_never_prints_a_handle(
     # A script that predates the refusal marker: the stream is the build's own.
     fake_sp.popen_lines = ["BAKAR_DISPATCH_START=20260716-120000\n", "NOTE: built in the foreground\n"]
     fake_sp.popen_rc = 4
-    monkeypatch.setattr(rd, "_ssh_bash_capture", lambda *a, **k: pytest.fail("no status poll without a unit"))
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda *a, **k: pytest.fail("no status poll without a unit"))
     rc = rd.dispatch_remote_build(
         HOST,
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "--on", HOST, "--detach"]),
@@ -2546,8 +2569,10 @@ def test_detached_dispatch_without_markers_never_prints_a_handle(
 
 
 def _report(monkeypatch, record):
-    monkeypatch.setattr(rd, "_poll_detached_status", lambda host, unit: rd.DetachedPoll(record, None))
-    return rd._report_detached(
+    monkeypatch.setattr(
+        dispatch_follow, "_poll_detached_status", lambda host, unit: dispatch_follow.DetachedPoll(record, None)
+    )
+    return dispatch_follow._report_detached(
         HOST,
         [f"BAKAR_DISPATCH_UNIT={_DETACH_UNIT}\n", f"BAKAR_DISPATCH_LOG=/run/user/1000/{_DETACH_UNIT}.log\n"],
         None,
@@ -2583,11 +2608,11 @@ def test_poll_detached_status_stops_at_the_deadline_when_every_capture_fails(
         now[0] += kwargs["timeout"]
         return subprocess.CompletedProcess(["ssh"], 255, stdout='{"state": "succeeded"}', stderr="down")
 
-    monkeypatch.setattr(rd, "_ssh_bash_capture", capture)
-    poll = rd._poll_detached_status(
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
+    poll = dispatch_follow._poll_detached_status(
         HOST, _DETACH_UNIT, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)
     )
-    assert poll == rd.DetachedPoll({}, "ssh exit 255: down")
+    assert poll == dispatch_follow.DetachedPoll({}, "ssh exit 255: down")
     assert max(timeouts) <= 15.0
     assert now[0] <= 60.0 + 1.0
 
@@ -2603,10 +2628,10 @@ def _report_polled(monkeypatch: pytest.MonkeyPatch, answers: list) -> int:
         rc, stdout, stderr = answer
         return subprocess.CompletedProcess(["ssh"], rc, stdout=stdout, stderr=stderr)
 
-    monkeypatch.setattr(rd, "_ssh_bash_capture", capture)
-    monkeypatch.setattr(rd.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(rd.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
-    return rd._report_detached(HOST, [f"BAKAR_DISPATCH_UNIT={_DETACH_UNIT}\n"], None)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
+    monkeypatch.setattr(dispatch_follow.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(dispatch_follow.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    return dispatch_follow._report_detached(HOST, [f"BAKAR_DISPATCH_UNIT={_DETACH_UNIT}\n"], None)
 
 
 @pytest.mark.parametrize(
@@ -2655,8 +2680,8 @@ def test_report_detached_ctrl_c_during_the_poll_exits_130(
     def interrupted(host, unit):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(rd, "_poll_detached_status", interrupted)
-    rc = rd._report_detached(HOST, [f"BAKAR_DISPATCH_UNIT={_DETACH_UNIT}\n"], None)
+    monkeypatch.setattr(dispatch_follow, "_poll_detached_status", interrupted)
+    rc = dispatch_follow._report_detached(HOST, [f"BAKAR_DISPATCH_UNIT={_DETACH_UNIT}\n"], None)
     cap = capsys.readouterr()
     assert rc == 130
     assert cap.out == ""
@@ -2701,7 +2726,7 @@ def test_detached_dispatch_refuses_a_host_without_user_units(
 ) -> None:
     fake_sp.popen_lines = ["BAKAR_DISPATCH_START=20260716-120000\n", "BAKAR_DISPATCH_NO_UNIT=1\n"]
     fake_sp.popen_rc = 97
-    monkeypatch.setattr(rd, "_ssh_bash_capture", lambda *a, **k: pytest.fail("no status poll without a unit"))
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda *a, **k: pytest.fail("no status poll without a unit"))
     rc = rd.dispatch_remote_build(
         HOST,
         rd.MirrorRequest(ws_root=WS, cwd=WS, local_args=["build", "--on", HOST, "--detach"]),
@@ -2749,7 +2774,7 @@ def test_hostile_unit_or_log_announcement_is_refused_and_never_printed(
 ) -> None:
     fake_sp.popen_lines = [unit_line, log_line]
     fake_sp.popen_rc = 0
-    rc, _lines, finished = rd._stream_remote_build(HOST, "script")
+    rc, _lines, finished = dispatch_follow._stream_remote_build(HOST, "script")
     out = capsys.readouterr()
     text = out.out + out.err
     assert rc != 0
@@ -2771,7 +2796,7 @@ def test_hostile_unit_announcement_dispatch_returns_lost_exit(
         rd.DispatchFlags(sccache_dist=False, assume_yes=True),
     )
     out = capsys.readouterr()
-    assert rc == rd._DISPATCH_LOST_EXIT
+    assert rc == dispatch_follow._DISPATCH_LOST_EXIT
     assert ";reboot" not in out.out + out.err
     assert "failed before starting" not in out.out + out.err
 
@@ -2785,7 +2810,7 @@ def test_hostile_decoy_unit_loses_to_the_last_announcement(
         "BAKAR_DISPATCH_LOG=/run/user/1000/bakar-dispatch-20260716-120000-aabbcc.log\n",
     ]
     fake_sp.popen_rc = 0
-    rc, _lines, finished = rd._stream_remote_build(HOST, "script", follow=False)
+    rc, _lines, finished = dispatch_follow._stream_remote_build(HOST, "script", follow=False)
     out = capsys.readouterr()
     assert (rc, finished) == (0, True)
     assert "bakar-dispatch-20260716-120000-aabbcc" in out.out + out.err
@@ -2793,18 +2818,18 @@ def test_hostile_decoy_unit_loses_to_the_last_announcement(
 
 
 def test_hostile_unit_in_report_detached_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
-    rc = rd._report_detached(HOST, ["BAKAR_DISPATCH_UNIT=x;reboot\n"], None)
+    rc = dispatch_follow._report_detached(HOST, ["BAKAR_DISPATCH_UNIT=x;reboot\n"], None)
     out = capsys.readouterr()
     assert rc != 0
     assert ";reboot" not in out.out + out.err
 
 
 def test_generated_unit_and_log_still_print(fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]) -> None:
-    unit = rd.dispatch_unit_name()
+    unit = dispatch_script.dispatch_unit_name()
     fake_sp.popen_lines = [f"BAKAR_DISPATCH_UNIT={unit}\n", f"BAKAR_DISPATCH_LOG=/run/user/1000/{unit}.log\n"]
     fake_sp.follow_lines = ["BAKAR_DISPATCH_RC=0\n"]
     fake_sp.popen_rc = 0
-    rd._stream_remote_build(HOST, "script")
+    dispatch_follow._stream_remote_build(HOST, "script")
     out = capsys.readouterr()
     assert unit in out.out + out.err
 
@@ -2817,7 +2842,7 @@ _BAD_SSH_HOSTS = ["-oProxyCommand=evil", "a b", "a\tb", "a\nb", ""]
 @pytest.mark.parametrize("host", _BAD_SSH_HOSTS)
 def test_ssh_argv_refuses_an_unsafe_host(host: str) -> None:
     with pytest.raises(ValueError, match="invalid host"):
-        rd._ssh_argv(host, "bash", "-s")
+        dispatch_ssh._ssh_argv(host, "bash", "-s")
 
 
 @pytest.mark.parametrize("host", _BAD_SSH_HOSTS)
@@ -2828,7 +2853,7 @@ def test_rsync_argv_refuses_an_unsafe_host(host: str) -> None:
 
 @pytest.mark.parametrize("batch_mode", [True, False])
 def test_ssh_argv_puts_double_dash_directly_before_the_host(batch_mode: bool) -> None:
-    argv = rd._ssh_argv(HOST, "bash", "-s", batch_mode=batch_mode)
+    argv = dispatch_ssh._ssh_argv(HOST, "bash", "-s", batch_mode=batch_mode)
     assert argv[argv.index(HOST) - 1] == "--"
     assert argv[-3:] == [HOST, "bash", "-s"]
 
@@ -2848,7 +2873,7 @@ def test_rsync_ssh_command_string_has_no_double_dash(monkeypatch: pytest.MonkeyP
 @pytest.mark.parametrize("host", _BAD_SSH_HOSTS[:4])
 def test_unsafe_host_spawns_nothing_through_ssh_bash_capture(fake_sp: FakeSubprocess, host: str) -> None:
     with pytest.raises(ValueError, match="invalid host"):
-        rd._ssh_bash_capture(host, "true")
+        dispatch_ssh._ssh_bash_capture(host, "true")
     assert fake_sp.calls == []
 
 
@@ -2903,7 +2928,7 @@ def test_check_remote_workspace_refuses_unsafe_host_as_dispatch_error(
 def test_stop_remote_dispatch_refuses_a_whitespace_host_without_a_traceback(
     fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], host: str
 ) -> None:
-    assert rd.stop_remote_dispatch(host, force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch(host, force=False, grace_seconds=30) is False
     assert fake_sp.calls == []
     assert "invalid host" in capsys.readouterr().err
 
@@ -2911,7 +2936,7 @@ def test_stop_remote_dispatch_refuses_a_whitespace_host_without_a_traceback(
 def test_stop_remote_dispatch_prints_a_bracketed_hyphen_host_literally(
     fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert rd.stop_remote_dispatch("-[/x]", force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch("-[/x]", force=False, grace_seconds=30) is False
     assert "[/x]" in capsys.readouterr().err
 
 
@@ -2927,7 +2952,7 @@ def test_streamed_run_id_followed_by_punctuation_is_still_surfaced(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tail: str
 ) -> None:
     _lookup_returning(monkeypatch, 0, stdout="")
-    rd._surface_run_id(HOST, WS, [f"see bakar triage 20260716-120000-4242{tail} thanks\n"], 2)
+    dispatch_follow._surface_run_id(HOST, WS, [f"see bakar triage 20260716-120000-4242{tail} thanks\n"], 2)
     _cap = capsys.readouterr()
     assert "remote run-id: 20260716-120000-4242" in _cap.out + _cap.err
 
@@ -2941,7 +2966,7 @@ def test_stop_remote_dispatch_drops_a_malformed_unit_name(
 ) -> None:
     good = "bakar-dispatch-20260716-120000-aabbcc.service"
     fake_sp.systemctl_stdout = f"{bad} loaded active running\n{good} loaded active running\n"
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
     out = capsys.readouterr()
     assert bad not in out.out + out.err
     assert bad not in _last_remote_stdin(fake_sp)
@@ -2950,7 +2975,7 @@ def test_stop_remote_dispatch_drops_a_malformed_unit_name(
 
 def test_stop_remote_dispatch_with_only_a_malformed_unit_stops_nothing(fake_sp: FakeSubprocess) -> None:
     fake_sp.systemctl_stdout = "evil[/x].service loaded active running\n"
-    assert rd.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
     assert not any("bash" in argv for argv in _run_call_argvs(fake_sp)[1:])
 
 
@@ -2961,7 +2986,7 @@ def test_stop_remote_dispatch_with_a_bracketed_host_does_not_raise(
     fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], stdout: str
 ) -> None:
     fake_sp.systemctl_stdout = stdout
-    rd.stop_remote_dispatch("h[/x]", force=False, grace_seconds=30)
+    dispatch_stop.stop_remote_dispatch("h[/x]", force=False, grace_seconds=30)
     assert "h[/x]" in capsys.readouterr().err
 
 
@@ -2969,7 +2994,7 @@ def test_stop_remote_dispatch_query_failure_with_a_bracketed_host_does_not_raise
     fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_sp.systemctl_rc = 255
-    assert rd.stop_remote_dispatch("h[/x]", force=False, grace_seconds=30) is False
+    assert dispatch_stop.stop_remote_dispatch("h[/x]", force=False, grace_seconds=30) is False
     assert "h[/x]" in capsys.readouterr().err
 
 
@@ -2990,13 +3015,13 @@ def _ssh_stand_in(monkeypatch: pytest.MonkeyPatch, *, returncode: int) -> None:
         "sys.stdout.buffer.write(b'out \\xff\\n'); sys.stderr.buffer.write(b'err \\xff\\n'); "
         f"sys.exit({returncode})"
     )
-    monkeypatch.setattr(rd, "_ssh_argv", lambda host, *remote, batch_mode=True: [sys.executable, "-c", child])
+    monkeypatch.setattr(dispatch_ssh, "_ssh_argv", lambda host, *remote, batch_mode=True: [sys.executable, "-c", child])
 
 
 def test_ssh_bash_capture_replaces_undecodable_output(monkeypatch: pytest.MonkeyPatch) -> None:
     _ssh_stand_in(monkeypatch, returncode=0)
 
-    result = rd._ssh_bash_capture(HOST, "true\n")
+    result = dispatch_ssh._ssh_bash_capture(HOST, "true\n")
 
     assert (result.returncode, result.stdout, result.stderr) == (0, "out \ufffd\n", "err \ufffd\n")
 
@@ -3012,6 +3037,6 @@ def test_preflight_remote_replaces_undecodable_output(
 
 def test_ssh_bash_capture_refuses_an_unencodable_script_before_ssh_runs(fake_sp: FakeSubprocess) -> None:
     with pytest.raises(UnicodeEncodeError):
-        rd._ssh_bash_capture(HOST, "ls /tmp/\udcff\n")
+        dispatch_ssh._ssh_bash_capture(HOST, "ls /tmp/\udcff\n")
 
     assert fake_sp.calls == []

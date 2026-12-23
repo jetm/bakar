@@ -1,7 +1,7 @@
 """CLI wiring tests for ``bakar build --on <host>`` remote dispatch.
 
 These exercise the ``build()`` command's early ``--on`` interception with the
-ssh/rsync subprocess mocked (``bakar.steps.remote_dispatch.subprocess``) and no
+ssh/rsync subprocess mocked (``subprocess`` in ``remote_dispatch`` and ``dispatch_ssh``) and no
 live host. The forwarded argv is ``sys.argv[1:]`` (design D2), so the ``--on``
 tests monkeypatch ``sys.argv`` to a realistic invocation.
 
@@ -25,6 +25,7 @@ import pytest
 
 from bakar.cli import app
 from bakar.commands import build as build_cmd
+from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
 
 if TYPE_CHECKING:
@@ -138,7 +139,9 @@ class FakeSubprocess:
 @pytest.fixture
 def fake_sp(monkeypatch: pytest.MonkeyPatch) -> FakeSubprocess:
     fake = FakeSubprocess()
-    monkeypatch.setattr(rd, "subprocess", fake)
+    # Every dispatch module that starts a process on the build path.
+    for module in (rd, dispatch_ssh):
+        monkeypatch.setattr(module, "subprocess", fake)
     return fake
 
 

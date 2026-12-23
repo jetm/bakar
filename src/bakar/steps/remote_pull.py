@@ -27,7 +27,8 @@ from typing import TYPE_CHECKING, Any
 from bakar.feed_mirror_paths import UnsafePathError, resolve_destination
 from bakar.proc_tree import terminate_group
 from bakar.ssh_host import require_ssh_host
-from bakar.steps.remote_dispatch import RSYNC_IO_TIMEOUT_SECONDS, SSH_BOUND_OPTS
+from bakar.steps.dispatch_ssh import SSH_BOUND_OPTS
+from bakar.steps.remote_dispatch import RSYNC_IO_TIMEOUT_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Callable

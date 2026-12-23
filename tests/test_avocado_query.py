@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bakar.steps import avocado_dispatch as ad
-from bakar.steps import remote_dispatch
+from bakar.steps import dispatch_ssh
 from tests.test_avocado_dispatch import HOST, WORKSPACE, Recorder
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ class Host:
         self.result: subprocess.CompletedProcess[str] | type[BaseException] = subprocess.CompletedProcess(
             ["ssh"], 0, "value\n", "warn\n"
         )
-        delivery_capture = remote_dispatch._ssh_bash_capture
+        delivery_capture = dispatch_ssh._ssh_bash_capture
 
         def capture(host: str, script: str, **kw: Any) -> subprocess.CompletedProcess[str]:
             if script.startswith("cd "):
@@ -41,7 +41,7 @@ class Host:
                 return self.result
             return delivery_capture(host, script, **kw)
 
-        monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", capture)
+        monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
 
 
 @pytest.fixture
@@ -128,7 +128,7 @@ def test_ssh_failure_is_transport(rec: Recorder, host: Host, checkout: Path) -> 
 
 
 def test_capture_timeout_is_timeout_naming_the_bound(rec: Recorder, host: Host, checkout: Path) -> None:
-    timed_out = remote_dispatch.CaptureTimedOut(["ssh"], 255, stdout="partial", stderr="could not reach")
+    timed_out = dispatch_ssh.CaptureTimedOut(["ssh"], 255, stdout="partial", stderr="could not reach")
     timed_out.timeout = 900.0
     host.result = timed_out
     outcome = ad.dispatch_query(HOST, _request(checkout))

@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from bakar import detach_records
 from bakar.cli import app
 from bakar.commands import status as status_mod
+from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
 from tests.conftest import SAMPLE_EVENTS_JSONL
 
@@ -71,7 +72,7 @@ def _proc(code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedPr
 def capture(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(status_mod, "_preflight", lambda host, *, transport_exit: None)
     mock = MagicMock(return_value=_proc(0, '{"run_id": "r"}\n'))
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     return mock
 
 
@@ -118,7 +119,7 @@ def test_on_refuses_manifest_and_workspace_before_ssh(capture: MagicMock, tmp_pa
 
 
 def test_on_unreachable_host_exits_2(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rd, "_ssh_bash_capture", MagicMock(return_value=_proc(255, "", "ssh: no host")))
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", MagicMock(return_value=_proc(255, "", "ssh: no host")))
     monkeypatch.setattr(rd, "check_versions", lambda version, *, assume_yes: True)
     result = runner.invoke(app, ["report", "r", "--on", "no-such-host.invalid"])
     assert result.exit_code == 2

@@ -24,7 +24,7 @@ from bakar.commands._helpers import (
 )
 from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.fmt import fmt_duration, neutralize
-from bakar.steps import remote_dispatch
+from bakar.steps import dispatch_stop
 
 # Matches config.py's stop_grace_seconds default. A remote stop resolves no
 # BuildConfig - the build is on the other host - so the configured value is not
@@ -284,7 +284,7 @@ def stop(
     # be, having lost the dispatching terminal.
     if on is not None:
         grace = timeout if timeout is not None else _REMOTE_STOP_GRACE_SECONDS
-        if not remote_dispatch.stop_remote_dispatch(on, force=force, grace_seconds=grace, stop_all=all_units):
+        if not dispatch_stop.stop_remote_dispatch(on, force=force, grace_seconds=grace, stop_all=all_units):
             raise typer.Exit(code=1)
         return
 

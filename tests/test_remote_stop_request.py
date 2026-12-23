@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar import detach_records, observability
-from bakar.steps.remote_dispatch import build_stop_units_script
+from bakar.steps.dispatch_stop import build_stop_units_script
 
 if TYPE_CHECKING:
     from pathlib import Path

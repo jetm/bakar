@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pytest
 
 from bakar.commands import status as status_mod
-from bakar.steps import remote_dispatch as rd
+from bakar.steps import dispatch_ssh
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -95,11 +95,11 @@ class FakePopen:
 @pytest.fixture
 def popen(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[FakePopen]]:
     cls = type("P", (FakePopen,), {"instances": [], "lines": []})
-    monkeypatch.setattr(rd.subprocess, "Popen", cls)
-    monkeypatch.setattr(rd, "_STREAM_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(rd, "stdout_reader_gone", lambda fd=1: False)
+    monkeypatch.setattr(dispatch_ssh.subprocess, "Popen", cls)
+    monkeypatch.setattr(dispatch_ssh, "_STREAM_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(dispatch_ssh, "stdout_reader_gone", lambda fd=1: False)
     silenced: list[bool] = []
-    monkeypatch.setattr(rd, "_silence_stdout", lambda: silenced.append(True))
+    monkeypatch.setattr(dispatch_ssh, "_silence_stdout", lambda: silenced.append(True))
     cls.silenced = silenced
     yield cls
     for proc in cls.instances:
@@ -114,7 +114,7 @@ def no_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_argv_is_bash_s_over_batch_ssh(popen: type[FakePopen], no_preflight: None) -> None:
     status_mod.stream_on_host("pc3", "log", ["--which", "kas"], transport_exit=2)
     (proc,) = popen.instances
-    assert proc.argv == ["ssh", *rd.SSH_BOUND_OPTS, "-o", "BatchMode=yes", "--", "pc3", "bash", "-s"]
+    assert proc.argv == ["ssh", *dispatch_ssh.SSH_BOUND_OPTS, "-o", "BatchMode=yes", "--", "pc3", "bash", "-s"]
     assert proc.kwargs["stdin"] is subprocess.PIPE
     assert proc.kwargs["stdout"] is subprocess.PIPE
     assert proc.kwargs["stderr"] is None
@@ -150,7 +150,7 @@ def test_stdout_lines_stream_in_order(
 def test_child_exit_status_is_returned(popen: type[FakePopen], no_preflight: None) -> None:
     popen.returncode = 1
     assert status_mod.stream_on_host("pc3", "log", [], transport_exit=2) == 1
-    assert rd.stream_bash_script("pc3", "true\n") == 1
+    assert dispatch_ssh.stream_bash_script("pc3", "true\n") == 1
 
 
 def test_transport_failure_returns_transport_exit(
@@ -164,7 +164,7 @@ def test_transport_failure_returns_transport_exit(
 def test_broken_pipe_returns_255_without_reading(popen: type[FakePopen], capsys: pytest.CaptureFixture[str]) -> None:
     popen.broken = True
     popen.lines = ["never\n"]
-    assert rd.stream_bash_script("pc3", "bakar log\n") == 255
+    assert dispatch_ssh.stream_bash_script("pc3", "bakar log\n") == 255
     out, err = capsys.readouterr()
     assert out == ""
     assert "connection to pc3 lost before the script was delivered" in err
@@ -175,9 +175,9 @@ def _interrupting_select(*_a: Any, **_k: Any) -> Any:
 
 
 def test_ctrl_c_terminates_child_and_reraises(popen: type[FakePopen], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rd.select, "select", _interrupting_select)
+    monkeypatch.setattr(dispatch_ssh.select, "select", _interrupting_select)
     with pytest.raises(KeyboardInterrupt):
-        rd.stream_bash_script("pc3", "bakar log\n")
+        dispatch_ssh.stream_bash_script("pc3", "bakar log\n")
     (proc,) = popen.instances
     assert proc.terminated
     assert not proc.killed
@@ -185,10 +185,10 @@ def test_ctrl_c_terminates_child_and_reraises(popen: type[FakePopen], monkeypatc
 
 
 def test_ctrl_c_kills_child_that_ignores_terminate(popen: type[FakePopen], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rd.select, "select", _interrupting_select)
+    monkeypatch.setattr(dispatch_ssh.select, "select", _interrupting_select)
     popen.hang_on_terminate = True
     with pytest.raises(KeyboardInterrupt):
-        rd.stream_bash_script("pc3", "bakar log\n")
+        dispatch_ssh.stream_bash_script("pc3", "bakar log\n")
     (proc,) = popen.instances
     assert proc.terminated
     assert proc.killed
@@ -212,8 +212,8 @@ def test_closed_local_stdout_returns_zero_and_terminates_child(
     popen.lines = ["one\n"]
     popen.quiet = True
     popen.returncode = 7
-    monkeypatch.setattr(rd.sys, "stdout", _ClosedStdout())
-    assert rd.stream_bash_script("pc3", "bakar log\n") == 0
+    monkeypatch.setattr(dispatch_ssh.sys, "stdout", _ClosedStdout())
+    assert dispatch_ssh.stream_bash_script("pc3", "bakar log\n") == 0
     (proc,) = popen.instances
     assert proc.terminated
     assert popen.silenced == [True]
@@ -224,8 +224,8 @@ def test_reader_gone_on_quiet_remote_returns_zero_and_terminates_child(
 ) -> None:
     popen.quiet = True
     popen.returncode = 7
-    monkeypatch.setattr(rd, "stdout_reader_gone", lambda fd=1: True)
-    assert rd.stream_bash_script("pc3", "bakar log\n") == 0
+    monkeypatch.setattr(dispatch_ssh, "stdout_reader_gone", lambda fd=1: True)
+    assert dispatch_ssh.stream_bash_script("pc3", "bakar log\n") == 0
     (proc,) = popen.instances
     assert proc.terminated
     assert popen.silenced == [True]
@@ -233,7 +233,7 @@ def test_reader_gone_on_quiet_remote_returns_zero_and_terminates_child(
 
 def test_stream_that_ends_normally_does_not_terminate_child(popen: type[FakePopen]) -> None:
     popen.lines = ["x\n"]
-    assert rd.stream_bash_script("pc3", "true\n") == 0
+    assert dispatch_ssh.stream_bash_script("pc3", "true\n") == 0
     (proc,) = popen.instances
     assert not proc.terminated
     assert popen.silenced == []
@@ -244,8 +244,8 @@ def test_reader_gone_kills_child_that_ignores_terminate(
 ) -> None:
     popen.quiet = True
     popen.hang_on_terminate = True
-    monkeypatch.setattr(rd, "stdout_reader_gone", lambda fd=1: True)
-    assert rd.stream_bash_script("pc3", "bakar log\n") == 0
+    monkeypatch.setattr(dispatch_ssh, "stdout_reader_gone", lambda fd=1: True)
+    assert dispatch_ssh.stream_bash_script("pc3", "bakar log\n") == 0
     (proc,) = popen.instances
     assert proc.terminated
     assert proc.killed
@@ -254,7 +254,7 @@ def test_reader_gone_kills_child_that_ignores_terminate(
 def test_ctrl_c_propagates_through_stream_on_host(
     popen: type[FakePopen], no_preflight: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rd.select, "select", _interrupting_select)
+    monkeypatch.setattr(dispatch_ssh.select, "select", _interrupting_select)
     with pytest.raises(KeyboardInterrupt):
         status_mod.stream_on_host("pc3", "log", [], transport_exit=2)
     assert popen.instances[0].terminated
@@ -268,7 +268,7 @@ def test_preflight_refusal_never_starts_ssh(popen: type[FakePopen], monkeypatch:
 
 def test_dash_host_is_refused_before_ssh(popen: type[FakePopen], monkeypatch: pytest.MonkeyPatch) -> None:
     capture = []
-    monkeypatch.setattr(rd, "_ssh_bash_capture", lambda *a, **k: capture.append(a))
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda *a, **k: capture.append(a))
     assert status_mod.stream_on_host("-oProxyCommand=x", "log", [], transport_exit=2) == 2
     assert capture == []
     assert popen.instances == []

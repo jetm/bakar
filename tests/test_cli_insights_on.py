@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 from bakar import detach_records
 from bakar.cli import app
 from bakar.commands import status as status_mod
+from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
 
 if TYPE_CHECKING:
@@ -77,7 +78,7 @@ def _proc(code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedPr
 def capture(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(status_mod, "_preflight", lambda host, *, transport_exit: None)
     mock = MagicMock(return_value=_proc(0, "insights out\n"))
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     return mock
 
 
@@ -142,7 +143,7 @@ def test_on_quotes_the_run_id(capture: MagicMock) -> None:
 
 def test_on_without_run_id_exits_2_before_ssh(monkeypatch: pytest.MonkeyPatch) -> None:
     mock = MagicMock()
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "preflight_remote", mock)
     result = runner.invoke(app, ["insights", "--on", "pc2"])
     assert result.exit_code == 2
@@ -152,7 +153,7 @@ def test_on_without_run_id_exits_2_before_ssh(monkeypatch: pytest.MonkeyPatch) -
 
 def test_on_with_workspace_is_refused_before_ssh(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     mock = MagicMock()
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "preflight_remote", mock)
     result = runner.invoke(app, ["insights", "r", "--on", "pc2", "-w", str(tmp_path)])
     assert result.exit_code == 2
@@ -162,7 +163,7 @@ def test_on_with_workspace_is_refused_before_ssh(monkeypatch: pytest.MonkeyPatch
 
 def test_on_with_manifest_is_refused_before_ssh(monkeypatch: pytest.MonkeyPatch) -> None:
     mock = MagicMock()
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "preflight_remote", mock)
     result = runner.invoke(app, ["insights", "r", "--on", "pc2", "-f", "m.yml"])
     assert result.exit_code == 2
@@ -172,7 +173,7 @@ def test_on_with_manifest_is_refused_before_ssh(monkeypatch: pytest.MonkeyPatch)
 
 def test_on_unreachable_host_exits_2_naming_255(monkeypatch: pytest.MonkeyPatch) -> None:
     mock = MagicMock(return_value=_proc(255, "", "ssh: Could not resolve hostname"))
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "check_versions", lambda version, *, assume_yes: True)
     result = runner.invoke(app, ["insights", "r", "--on", "no-such-host.invalid"])
     assert result.exit_code == 2

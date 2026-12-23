@@ -17,7 +17,7 @@ from hypothesis import strategies as st
 from bakar import bsp_detect as bsp_detect_mod
 from bakar.release_workspace import sanitize_delivered_name
 from bakar.steps import avocado_dispatch as ad
-from bakar.steps import layer_delivery, layer_delivery_remote, remote_dispatch
+from bakar.steps import dispatch_follow, dispatch_ssh, layer_delivery, layer_delivery_remote, remote_dispatch
 from bakar.steps.repo_reuse import PATCHES_BLOCKING
 
 pytestmark = pytest.mark.unit
@@ -133,9 +133,9 @@ class Recorder:
         monkeypatch.setattr(layer_delivery, "snapshot_untracked_paths", untracked, raising=False)
         monkeypatch.delenv("BAKAR_REPO_POLICY", raising=False)
         monkeypatch.setattr(ad.subprocess, "run", run)
-        monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", capture)
-        monkeypatch.setattr(remote_dispatch, "_stream_remote_build", stream)
-        monkeypatch.setattr(remote_dispatch, "_surface_run_id", surface)
+        monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
+        monkeypatch.setattr(dispatch_follow, "_stream_remote_build", stream)
+        monkeypatch.setattr(dispatch_follow, "_surface_run_id", surface)
         monkeypatch.setattr(ad.socket, "gethostname", lambda: "pc1")
         monkeypatch.setattr("typer.confirm", no_prompt)
         monkeypatch.setattr("builtins.input", no_prompt)
@@ -370,11 +370,11 @@ def test_ensure_script_gets_the_long_timeout(checkout: Path, monkeypatch: pytest
             seen.update(kw)
         return subprocess.CompletedProcess(["ssh"], 0, "", "")
 
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", capture)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
     _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
     assert rec.push_env is not None
     assert seen["timeout"] == remote_dispatch.DELIVERY_SCRIPT_TIMEOUT_SECONDS
-    assert remote_dispatch.DELIVERY_SCRIPT_TIMEOUT_SECONDS > remote_dispatch.PROBE_TIMEOUT_SECONDS
+    assert remote_dispatch.DELIVERY_SCRIPT_TIMEOUT_SECONDS > dispatch_ssh.PROBE_TIMEOUT_SECONDS
 
 
 def test_push_failure_stops_before_ensure(rec: Recorder, checkout: Path) -> None:
@@ -559,11 +559,11 @@ def test_interrupted_stream_returns_130(
 ) -> None:
     # run_remote_build resets the unit-seen flag before streaming, so the stream
     # itself must record that a unit was announced; monkeypatch restores the flag.
-    monkeypatch.setattr(remote_dispatch._stream_state, "unit_seen", False)
+    monkeypatch.setattr(dispatch_follow._stream_state, "unit_seen", False)
 
     class _InterruptAfterUnit(KeyboardInterrupt):
         def __init__(self) -> None:
-            remote_dispatch._stream_state.unit_seen = True
+            dispatch_follow._stream_state.unit_seen = True
             super().__init__()
 
     rec.stream = _InterruptAfterUnit
@@ -578,7 +578,7 @@ def test_interrupted_stream_returns_130(
 def test_lost_stream_skips_run_id(rec: Recorder, checkout: Path) -> None:
     rec.stream = (255, [], False)
     rc = _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
-    assert rc == remote_dispatch._DISPATCH_LOST_EXIT
+    assert rc == dispatch_follow._DISPATCH_LOST_EXIT
     assert "surface" not in rec.names()
 
 
@@ -821,7 +821,7 @@ def test_env_ssh_command_wins_without_asking_git(tmp_path: Path, monkeypatch: py
 
 
 def test_push_ssh_command_is_built_from_the_shared_bounds() -> None:
-    expected = " ".join(["ssh", *remote_dispatch.SSH_BOUND_OPTS, "-o", "BatchMode=yes"])
+    expected = " ".join(["ssh", *dispatch_ssh.SSH_BOUND_OPTS, "-o", "BatchMode=yes"])
     assert expected == ad._PUSH_SSH_COMMAND
 
 
@@ -833,11 +833,11 @@ def test_delivery_script_timeout_says_the_host_answered_and_the_script_may_still
     def capture(host: str, script: str, **_kw: Any) -> subprocess.CompletedProcess[str]:
         if script.startswith("bakar settings get "):
             return subprocess.CompletedProcess(["ssh"], 0, "", "")
-        timed_out = remote_dispatch.CaptureTimedOut(["ssh"], 255, "", "could not reach pc2: no response within 600s")
+        timed_out = dispatch_ssh.CaptureTimedOut(["ssh"], 255, "", "could not reach pc2: no response within 600s")
         timed_out.timeout = 600.0
         return timed_out
 
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", capture)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
     rc = _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
     out = capsys.readouterr().err
     assert rc == 255
@@ -1153,7 +1153,7 @@ class LayerRec:
         self.rec = rec
         self.repo_rc = 0
         self.repo_script = ""
-        inner = remote_dispatch._ssh_bash_capture
+        inner = dispatch_ssh._ssh_bash_capture
 
         def capture(host: str, script: str, **kw: Any) -> subprocess.CompletedProcess[str]:
             if "git init -q --bare" in script:
@@ -1162,7 +1162,7 @@ class LayerRec:
                 return subprocess.CompletedProcess(["ssh"], self.repo_rc, "", "not bare")
             return inner(host, script, **kw)
 
-        monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", capture)
+        monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
 
 
 @pytest.fixture
@@ -1709,7 +1709,7 @@ def test_capability_probe_failure_with_a_bracketed_host_does_not_raise(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(
-        remote_dispatch, "_ssh_bash_capture", lambda host, cmd, **kw: subprocess.CompletedProcess(["ssh"], 255, "", "")
+        dispatch_ssh, "_ssh_bash_capture", lambda host, cmd, **kw: subprocess.CompletedProcess(["ssh"], 255, "", "")
     )
     assert ad._check_remote_capability("h[/x]", "some.key") is False
     assert "h[/x]" in capsys.readouterr().err

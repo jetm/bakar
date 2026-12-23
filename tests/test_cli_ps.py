@@ -21,7 +21,7 @@ from bakar import build_stop, launch_record
 from bakar.cli import app
 from bakar.commands import status as status_mod
 from bakar.run_discovery import RunCandidate, RunRoot
-from bakar.steps import remote_dispatch as rd
+from bakar.steps import dispatch_ssh
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
@@ -454,7 +454,7 @@ def remote(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     mock = MagicMock(
         return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout='[{"run_id": "r"}]\n', stderr="")
     )
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     return mock
 
 

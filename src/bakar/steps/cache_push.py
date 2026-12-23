@@ -28,7 +28,8 @@ from typing import TYPE_CHECKING, Any
 from bakar import probes
 from bakar.ssh_host import require_ssh_host
 from bakar.steps.cache_queue import is_unsafe_name
-from bakar.steps.remote_dispatch import RSYNC_IO_TIMEOUT_SECONDS, SSH_BOUND_OPTS
+from bakar.steps.dispatch_ssh import SSH_BOUND_OPTS
+from bakar.steps.remote_dispatch import RSYNC_IO_TIMEOUT_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable

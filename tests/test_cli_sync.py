@@ -719,7 +719,7 @@ def test_sync_kas_on_runs_script_on_host(
 ) -> None:
     import subprocess
 
-    from bakar.steps import remote_dispatch
+    from bakar.steps import dispatch_ssh, remote_dispatch
     from bakar.user_config import UserConfig
 
     lay = meta_avocado_worktree_layout
@@ -735,7 +735,7 @@ def test_sync_kas_on_runs_script_on_host(
         scripts.append(script)
         return subprocess.run(["bash", "-s"], input=script, capture_output=True, text=True, check=False)
 
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", fake_ssh)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", fake_ssh)
 
     result = runner.invoke(app, ["sync", str(lay.kas_yaml), "--on", "pc2"])
 
@@ -790,7 +790,7 @@ def test_sync_non_meta_avocado_kas_refused(runner: CliRunner, tmp_path: Path) ->
 def test_sync_on_missing_workspace_refused(
     runner: CliRunner, meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from bakar.steps import remote_dispatch
+    from bakar.steps import dispatch_ssh, remote_dispatch
     from bakar.user_config import UserConfig
 
     lay = meta_avocado_worktree_layout
@@ -803,7 +803,7 @@ def test_sync_on_missing_workspace_refused(
 
     monkeypatch.setattr(remote_dispatch, "check_remote_workspace", missing)
     ran: list[str] = []
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", lambda *a, **k: ran.append("ssh"))
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda *a, **k: ran.append("ssh"))
 
     result = runner.invoke(app, ["sync", str(lay.kas_yaml), "--on", "pc2"])
 
@@ -955,7 +955,7 @@ def test_sync_revert_restores_local(runner: CliRunner, tmp_path: Path) -> None:
 def test_sync_revert_on_host(runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import subprocess
 
-    from bakar.steps import remote_dispatch
+    from bakar.steps import dispatch_ssh
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -967,7 +967,7 @@ def test_sync_revert_on_host(runner: CliRunner, tmp_path: Path, monkeypatch: pyt
         seen.append(host)
         return subprocess.run(["bash", "-s"], input=script, capture_output=True, text=True, check=False)
 
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", fake_ssh)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", fake_ssh)
 
     result = runner.invoke(app, ["sync", "--revert", str(record), "--on", "pc2"])
 

@@ -75,7 +75,7 @@ def _end_abandoned_build(proc: subprocess.Popen[Any], run_dir: Path) -> bool:
 def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> int:
     """Run ``argv`` streaming stdout to the operator and ``log_path``.
 
-    Non-PTY ``Popen`` mirroring ``remote_dispatch._stream_remote_build``:
+    Non-PTY ``Popen`` mirroring ``dispatch_follow._stream_remote_build``:
     stdout is read line-by-line, echoed live, and mirrored into the run log.
     ``errors="replace"`` matches kas_build's decode convention so a non-UTF-8
     byte in Yocto output cannot crash the stream. Returns the bitbake exit code.

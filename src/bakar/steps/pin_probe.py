@@ -19,7 +19,7 @@ import shlex
 import signal
 import subprocess
 
-from bakar.steps import remote_dispatch, repo_reuse
+from bakar.steps import dispatch_ssh, repo_reuse
 from bakar.steps.repo_reuse import PinnedRepo, RepoFacts
 
 _FIELDS = 9
@@ -185,11 +185,11 @@ def run_bash(script: str, *, host: str | None, timeout: float) -> tuple[int, str
     if host is None:
         return _run_local_bash(script, timeout=timeout)
     try:
-        result = remote_dispatch._ssh_bash_capture(host, script, timeout=timeout)
+        result = dispatch_ssh._ssh_bash_capture(host, script, timeout=timeout)
     except ValueError as exc:
         # An unsafe host never reached ssh; read it as a failed transport.
         return 255, "", str(exc), False
-    if isinstance(result, remote_dispatch.CaptureTimedOut):
+    if isinstance(result, dispatch_ssh.CaptureTimedOut):
         # Its stderr ends in a "could not reach" text, which is wrong for a script that ran.
         return 255, result.stdout or "", result.child_stderr, True
     return result.returncode, result.stdout or "", result.stderr or "", False
@@ -223,8 +223,8 @@ def _run_local_bash(script: str, *, timeout: float) -> tuple[int, str, str, bool
                 # A descendant that left the group still holds a pipe. The drain's
                 # own timeout carries everything read so far, the drain window included.
                 proc.kill()
-                out = remote_dispatch.decode_partial(drain_exc.stdout)
-                err = remote_dispatch.decode_partial(drain_exc.stderr)
+                out = dispatch_ssh.decode_partial(drain_exc.stdout)
+                err = dispatch_ssh.decode_partial(drain_exc.stderr)
             return 255, out or "", err or "", True
         except BaseException:
             # A Ctrl-C never reaches the new session, so the script would outlive

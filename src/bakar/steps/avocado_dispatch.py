@@ -35,7 +35,16 @@ from bakar.release_workspace import (
     parse_repo_policy,
     worktree_build_dir_name,
 )
-from bakar.steps import kas_pins, layer_delivery, layer_delivery_remote, pin_probe, repo_reuse
+from bakar.steps import (
+    dispatch_follow,
+    dispatch_script,
+    dispatch_ssh,
+    kas_pins,
+    layer_delivery,
+    layer_delivery_remote,
+    pin_probe,
+    repo_reuse,
+)
 from bakar.steps import remote_dispatch as rd
 
 if TYPE_CHECKING:
@@ -43,7 +52,7 @@ if TYPE_CHECKING:
 
     from bakar.bsp_detect import LayerRepo, LinkedWorktree
 
-console = rd.console
+console = dispatch_ssh.console
 
 # Answered only by a bakar that carries release-workspace dispatch: an older one
 # exits non-zero on the unknown key, and it would also ignore BAKAR_REPO_POLICY.
@@ -56,7 +65,7 @@ _PIN_CHECK_ON_HOST_NOTE = "the shared-clone pin check runs on the host when the 
 # How many untracked paths the plan names before summarising the rest.
 _PLAN_UNTRACKED_SHOWN = 20
 # Bounds the delivery push so a dead link ends it through the keepalive instead of hanging.
-_PUSH_SSH_COMMAND = shlex.join(["ssh", *rd.SSH_BOUND_OPTS, "-o", "BatchMode=yes"])
+_PUSH_SSH_COMMAND = shlex.join(["ssh", *dispatch_ssh.SSH_BOUND_OPTS, "-o", "BatchMode=yes"])
 
 
 def _sync_repair(kas_yaml: Path, host: str) -> str:
@@ -202,7 +211,7 @@ def _check_remote_capability(host: str, capability_key: str) -> bool:
     clones to their pins. Asking for a setting only this change added is a
     read-only probe that such a bakar fails.
     """
-    result = rd._ssh_bash_capture(host, f"bakar settings get {shlex.quote(capability_key)}\n")
+    result = dispatch_ssh._ssh_bash_capture(host, f"bakar settings get {shlex.quote(capability_key)}\n")
     if result.returncode == 0:
         return True
     if result.returncode == 255:
@@ -616,7 +625,7 @@ def _deliver(
         return 0
 
     if target.ensure_repo_script is not None:
-        created = rd._ssh_bash_capture(host, target.ensure_repo_script)
+        created = dispatch_ssh._ssh_bash_capture(host, target.ensure_repo_script)
         if created.returncode != 0:
             console.print(
                 f"[red]could not prepare the repository {escape(remote_repo)} on {escape(host)}:[/] "
@@ -669,8 +678,8 @@ def _deliver(
         # which differs from it when the checkout is reached through a symlink.
         source_path_aliases=(str(checkout),),
     )
-    ensured = rd._ssh_bash_capture(host, script, timeout=rd.DELIVERY_SCRIPT_TIMEOUT_SECONDS)
-    if isinstance(ensured, rd.CaptureTimedOut):
+    ensured = dispatch_ssh._ssh_bash_capture(host, script, timeout=rd.DELIVERY_SCRIPT_TIMEOUT_SECONDS)
+    if isinstance(ensured, dispatch_ssh.CaptureTimedOut):
         # Only the local ssh was killed. The host answered the preflight, so
         # "could not reach" would be false, and the script may still be running.
         console.print(
@@ -703,10 +712,10 @@ def _deliver(
 
 def _remote_script_spec(
     request: AvocadoDispatchRequest, delivered: _Delivered, *, sccache_off: bool, detach: bool
-) -> rd.RemoteScriptSpec:
+) -> dispatch_script.RemoteScriptSpec:
     """The command the host runs in the delivered worktree: argv, environment and the build guard."""
     target = delivered.target
-    return rd.RemoteScriptSpec(
+    return dispatch_script.RemoteScriptSpec(
         remote_argv=delivered.remote_argv,
         cwd=delivered.target_dir,
         # Recorded absolute: a later `feed describe` runs from the login directory, not target_dir.
@@ -741,13 +750,13 @@ def _dispatch(
     delivered = _deliver(host, request, flags, make_target)
     if isinstance(delivered, int):
         return delivered
-    remote_script = rd.build_remote_script(
+    remote_script = dispatch_script.build_remote_script(
         _remote_script_spec(request, delivered, sccache_off=not flags.sccache_dist, detach=flags.detach)
     )
     # Run ids are looked up under this dispatch's build directory: the release
     # workspace holds the runs of every worktree, and a concurrent one would
     # otherwise be named.
-    return rd.run_remote_build(
+    return dispatch_follow.run_remote_build(
         host,
         remote_script,
         request.workspace / delivered.target.build_dir,
@@ -858,9 +867,11 @@ def dispatch_query(
         return QueryOutcome(kind="preflight", rc=2)
     if isinstance(delivered, int):
         return QueryOutcome(kind="transport" if delivered == _SSH_FAILURE_EXIT else "refused", rc=delivered)
-    script = rd.build_query_script(_remote_script_spec(query_request, delivered, sccache_off=True, detach=False))
-    result = rd._ssh_bash_capture(host, script, timeout=QUERY_CAPTURE_TIMEOUT_SECONDS)
-    if isinstance(result, rd.CaptureTimedOut):
+    script = dispatch_script.build_query_script(
+        _remote_script_spec(query_request, delivered, sccache_off=True, detach=False)
+    )
+    result = dispatch_ssh._ssh_bash_capture(host, script, timeout=QUERY_CAPTURE_TIMEOUT_SECONDS)
+    if isinstance(result, dispatch_ssh.CaptureTimedOut):
         return QueryOutcome(
             kind="timeout",
             rc=result.returncode,

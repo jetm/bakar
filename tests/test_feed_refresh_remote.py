@@ -21,7 +21,8 @@ from bakar.commands._feed_refresh_remote import RemotePlan, plan_remote_refresh,
 from bakar.feed_delta import RecipeEntry
 from bakar.feed_describe import BuildDescription, DescribedFile, LayerCommit
 from bakar.feed_pins import DeliveredVerdict
-from bakar.steps.remote_dispatch import CaptureTimedOut
+from bakar.steps import remote_dispatch
+from bakar.steps.dispatch_ssh import CaptureTimedOut
 from bakar.steps.remote_pull import PullRefused
 from tests._feed_world import World, make_rpm
 
@@ -797,7 +798,7 @@ def _completed(stdout: str = "", stderr: str = "", code: int = 0) -> subprocess.
 
 def _ssh(monkeypatch: pytest.MonkeyPatch, result: Any) -> FakeSsh:
     fake = FakeSsh(result)
-    monkeypatch.setattr(remote_mod.remote_dispatch, "_ssh_bash_capture", fake)
+    monkeypatch.setattr(remote_mod.dispatch_ssh, "_ssh_bash_capture", fake)
     return fake
 
 
@@ -882,7 +883,7 @@ def test_ssh_describe_forwards_a_typed_release_only_when_given(monkeypatch: pyte
         seen.append(script)
         raise RuntimeError("stop")
 
-    monkeypatch.setattr(remote_mod.remote_dispatch, "_ssh_bash_capture", fake_capture)
+    monkeypatch.setattr(remote_mod.dispatch_ssh, "_ssh_bash_capture", fake_capture)
     for release in ("2025.1", None):
         with pytest.raises(RuntimeError):
             remote_mod._ssh_describe("pc2", "RUN", ["htop"], release)
@@ -933,7 +934,7 @@ def test_ssh_describe_refuses_an_unsafe_host_instead_of_raising_value_error(bad:
 def test_an_unsafe_host_is_refused_by_the_real_preflight_before_describe(
     world: World, host: Host, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
-    monkeypatch.setattr(remote_mod, "preflight_or_report", remote_mod.remote_dispatch.preflight_or_report)
+    monkeypatch.setattr(remote_mod, "preflight_or_report", remote_dispatch.preflight_or_report)
 
     def no_describe(*_a: object, **_k: object) -> BuildDescription:
         raise AssertionError("describe ran for an unsafe host")

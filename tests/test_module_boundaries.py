@@ -285,6 +285,86 @@ STOP_RE_EXPORTED_NAMES: tuple[str, ...] = (
     "_ERROR",
 )
 
+# Names that moved off ``bakar.steps.remote_dispatch``. It reads them through the
+# ``dispatch_*`` module objects, so none may reappear on it: a stale patch there
+# would leave a test running real ssh. ``subprocess`` cannot be pinned (the rsync
+# and preflight calls stayed), so tests replace it in every module that uses it.
+RELOCATED_DISPATCH_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.steps.remote_dispatch", name)
+    for name in (
+        # dispatch_ssh
+        "console",
+        "_STREAM_POLL_SECONDS",
+        "_STREAM_CHUNK_BYTES",
+        "_echo",
+        "SSH_BOUND_OPTS",
+        "PROBE_TIMEOUT_SECONDS",
+        "_ssh_argv",
+        "_unreachable",
+        "CaptureTimedOut",
+        "decode_partial",
+        "_ssh_bash_capture",
+        "stream_bash_script",
+        "_ssh_bash_popen",
+        "_silence_stdout",
+        "stdout_reader_gone",
+        # dispatch_script
+        "_NO_UNIT_MARKER",
+        "_NO_UNIT_EXIT",
+        "_DISPATCH_UNIT_NAME_RE",
+        "_DISPATCH_LOG_DIR_EXPR",
+        "remote_log_expr",
+        "dispatch_unit_name",
+        "RemoteScriptSpec",
+        "_guarded_bakar_command",
+        "build_query_script",
+        "build_remote_script",
+        # dispatch_follow
+        "_RUN_ID_RE",
+        "_RUN_DIR_NAME_RE",
+        "_DISPATCH_START_RE",
+        "_DISPATCH_UNIT_RE",
+        "_DISPATCH_LOG_RE",
+        "_DISPATCH_RC_RE",
+        "_DISPATCH_WARN_RE",
+        "_NO_UNIT_REFUSED_EXIT",
+        "_DISPATCH_NO_UNIT_RE",
+        "_DISPATCH_LOST_RE",
+        "_FOLLOW_POLL_SECONDS",
+        "_FOLLOW_SENTINEL_GRACE_SECONDS",
+        "_FOLLOW_DRAIN_SECONDS",
+        "_FOLLOW_LIVENESS_MISSES",
+        "_FOLLOW_LOST_RC",
+        "_DISPATCH_LOST_EXIT",
+        "_DISPATCH_LOG_PATH_RE",
+        "_first_match",
+        "_last_match",
+        "build_follow_script",
+        "_follow_remote_log",
+        "_StreamState",
+        "_stream_state",
+        "_print_refused_announcement",
+        "_stream_remote_build",
+        "RunLookupFailed",
+        "_discover_newest_run_id",
+        "_surface_run_id",
+        "_DETACH_POLL_SECONDS",
+        "_DETACH_POLL_BUDGET_SECONDS",
+        "_DETACH_CAPTURE_TIMEOUT_SECONDS",
+        "_DETACH_UNCONFIRMED_EXIT",
+        "DetachedPoll",
+        "_ssh_failure",
+        "_poll_detached_status",
+        "_report_detached",
+        "run_remote_build",
+        # dispatch_stop
+        "_running_dispatch_units",
+        "_stop_request_lines",
+        "build_stop_units_script",
+        "stop_remote_dispatch",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -333,6 +413,10 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/kas_overlay.py",
     "src/bakar/steps/kas_pty.py",
     "src/bakar/steps/build_ui_phase.py",
+    "src/bakar/steps/dispatch_ssh.py",
+    "src/bakar/steps/dispatch_script.py",
+    "src/bakar/steps/dispatch_follow.py",
+    "src/bakar/steps/dispatch_stop.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -443,6 +527,15 @@ def test_relocated_stop_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_STOP_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_dispatch_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_DISPATCH_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -703,6 +796,23 @@ def test_stop_split_outs_do_not_import_the_stop_module(module: str) -> None:
             sys.executable,
             "-c",
             f"import sys, {module}\nassert not {{'bakar.build_stop', 'bakar.diagnostics'}} & set(sys.modules)",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("module", ["dispatch_ssh", "dispatch_script", "dispatch_follow", "dispatch_stop"])
+def test_dispatch_split_outs_do_not_import_remote_dispatch(module: str) -> None:
+    """``remote_dispatch`` imports three of them, so none may load it."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import sys, bakar.steps.{module}\nassert 'bakar.steps.remote_dispatch' not in sys.modules",
         ],
         capture_output=True,
         text=True,

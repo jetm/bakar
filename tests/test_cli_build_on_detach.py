@@ -12,6 +12,7 @@ import pytest
 from bakar.cli import app
 from bakar.commands import build as build_cmd
 from bakar.steps import avocado_dispatch as ad
+from bakar.steps import dispatch_follow, dispatch_script
 from bakar.steps import remote_dispatch as rd
 from tests.test_avocado_dispatch import HOST, Recorder, checkout, rec  # noqa: F401
 
@@ -74,10 +75,10 @@ def test_detach_is_not_forwarded_to_the_remote_from_meta_avocado(
     checkout: Path,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    specs: list[rd.RemoteScriptSpec] = []
-    real_build = rd.build_remote_script
+    specs: list[dispatch_script.RemoteScriptSpec] = []
+    real_build = dispatch_script.build_remote_script
 
-    def spy(spec: rd.RemoteScriptSpec) -> str:
+    def spy(spec: dispatch_script.RemoteScriptSpec) -> str:
         specs.append(spec)
         return real_build(spec)
 
@@ -87,8 +88,8 @@ def test_detach_is_not_forwarded_to_the_remote_from_meta_avocado(
         runs.append((args, kwargs))
         return 0
 
-    monkeypatch.setattr(rd, "build_remote_script", spy)
-    monkeypatch.setattr(rd, "run_remote_build", fake_run)
+    monkeypatch.setattr(dispatch_script, "build_remote_script", spy)
+    monkeypatch.setattr(dispatch_follow, "run_remote_build", fake_run)
     hints = lambda h, r, host: [h]  # noqa: E731
     kas = str(checkout / "kas" / "machine" / "m.yml")
     flags = rd.DispatchFlags(sccache_dist=False, assume_yes=True, detach=True, hint_lines=hints)

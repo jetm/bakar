@@ -56,7 +56,7 @@ def test_failure_keeps_the_triage_hint(monkeypatch) -> None:
 
 
 def test_failure_line_keeps_the_triage_id_on_one_line_at_80_columns(monkeypatch) -> None:
-    """``remote_dispatch._RUN_ID_RE`` reads the id off one line of an 80-column non-TTY console."""
+    """``dispatch_follow._RUN_ID_RE`` reads the id off one line of an 80-column non-TTY console."""
     import re
 
     buf = StringIO()

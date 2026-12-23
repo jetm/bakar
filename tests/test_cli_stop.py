@@ -315,7 +315,7 @@ def test_stop_on_host_stops_the_remote_dispatch(runner: _CliRunner, monkeypatch:
         calls.append((host, force, grace_seconds))
         return True
 
-    monkeypatch.setattr(stop_cmd.remote_dispatch, "stop_remote_dispatch", _rec)
+    monkeypatch.setattr(stop_cmd.dispatch_stop, "stop_remote_dispatch", _rec)
 
     def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("--on must not signal a local build")
@@ -335,7 +335,7 @@ def test_stop_on_host_needs_no_workspace(runner: _CliRunner, monkeypatch: pytest
     where someone reaches for it, having lost the terminal that dispatched.
     """
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(stop_cmd.remote_dispatch, "stop_remote_dispatch", lambda host, **k: True)
+    monkeypatch.setattr(stop_cmd.dispatch_stop, "stop_remote_dispatch", lambda host, **k: True)
 
     result = runner.invoke(app, ["stop", "--on", "pc2"])
 
@@ -346,7 +346,7 @@ def test_stop_on_host_exits_nonzero_when_nothing_was_running(
     runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(stop_cmd.remote_dispatch, "stop_remote_dispatch", lambda host, **k: False)
+    monkeypatch.setattr(stop_cmd.dispatch_stop, "stop_remote_dispatch", lambda host, **k: False)
 
     result = runner.invoke(app, ["stop", "--on", "pc2"])
 
@@ -357,7 +357,7 @@ def test_stop_on_host_forwards_force(runner: _CliRunner, monkeypatch: pytest.Mon
     calls: list[tuple[str, bool, float]] = []
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
-        stop_cmd.remote_dispatch,
+        stop_cmd.dispatch_stop,
         "stop_remote_dispatch",
         lambda host, *, force=False, grace_seconds=0, stop_all=False: (
             calls.append((host, force, grace_seconds)),
@@ -379,7 +379,7 @@ def test_stop_on_host_defaults_to_a_single_build(runner: _CliRunner, monkeypatch
     """
     seen: list[bool] = []
     monkeypatch.setattr(
-        stop_cmd.remote_dispatch,
+        stop_cmd.dispatch_stop,
         "stop_remote_dispatch",
         lambda host, *, force=False, grace_seconds=0, stop_all=False: (seen.append(stop_all), True)[1],
     )

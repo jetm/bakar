@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from bakar.cli import app
 from bakar.commands import status as status_mod
+from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
 
 if TYPE_CHECKING:
@@ -27,7 +28,7 @@ def _proc(code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedPr
 def capture(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(status_mod, "_preflight", lambda host, *, transport_exit: None)
     mock = MagicMock(return_value=_proc(0, '{"state": "succeeded"}\n'))
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     return mock
 
 
@@ -81,7 +82,7 @@ def test_dash_handle_cannot_become_a_remote_flag(capture: MagicMock, cmd: str) -
 
 def test_hyphen_host_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     mock = MagicMock()
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "preflight_remote", mock)
     for cmd in ("status", "wait"):
         result = runner.invoke(app, [cmd, "run1", "--on", "-oProxyCommand=x"])
@@ -92,7 +93,7 @@ def test_hyphen_host_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
 @pytest.mark.parametrize("cmd", ["status", "wait"])
 def test_whitespace_host_refused_without_a_traceback(monkeypatch: pytest.MonkeyPatch, cmd: str) -> None:
     mock = MagicMock()
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "preflight_remote", mock)
     result = runner.invoke(app, [cmd, "run1", "--on", "a b"])
     assert result.exit_code == 2
@@ -103,7 +104,7 @@ def test_whitespace_host_refused_without_a_traceback(monkeypatch: pytest.MonkeyP
 
 def test_workspace_with_on_is_refused_before_ssh(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     mock = MagicMock()
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "preflight_remote", mock)
     for cmd in ("status", "wait"):
         result = runner.invoke(app, [cmd, "run1", "--on", "pc2", "-w", str(tmp_path)])
@@ -116,7 +117,7 @@ def test_workspace_with_on_is_refused_before_ssh(monkeypatch: pytest.MonkeyPatch
 def _probe_then(monkeypatch: pytest.MonkeyPatch, probe: subprocess.CompletedProcess[str]) -> MagicMock:
     """Every ssh call is the preflight probe's answer; a status call would show in call_count."""
     mock = MagicMock(return_value=probe)
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "check_versions", lambda version, *, assume_yes: True)
     return mock
 
@@ -162,7 +163,7 @@ def test_hash_only_mismatch_warns_and_continues(monkeypatch: pytest.MonkeyPatch,
     probe = _proc(0, "bakar 0.39.0 (aaaaaaaaaaaa)\n")
     query = _proc(0, '{"state": "succeeded"}\n')
     mock = MagicMock(side_effect=[probe, query])
-    monkeypatch.setattr(rd, "_ssh_bash_capture", mock)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     monkeypatch.setattr(rd, "_local_bakar_version", lambda: "bakar 0.39.0 (bbbbbbbbbbbb)")
     result = runner.invoke(app, [cmd, "run1", "--json", "--on", "pc2"])
     assert result.exit_code == 0
@@ -258,7 +259,7 @@ def test_no_global_flags_when_none_typed(capture: MagicMock, monkeypatch: pytest
 
 
 def test_capture_timeout_names_the_bound_and_keeps_transport_exit(capture: MagicMock) -> None:
-    timed_out = rd.CaptureTimedOut([], 255, stdout="", stderr="could not reach pc2: no response within 30s")
+    timed_out = dispatch_ssh.CaptureTimedOut([], 255, stdout="", stderr="could not reach pc2: no response within 30s")
     timed_out.timeout = 30.0
     capture.return_value = timed_out
     result = runner.invoke(app, ["status", "run1", "--on", "pc2"])

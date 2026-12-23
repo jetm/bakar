@@ -52,8 +52,9 @@ from bakar.feed_pins import (
 )
 from bakar.gitutil import run_git
 from bakar.release_workspace import ReleaseRoutingError
-from bakar.steps import kas_pins, remote_dispatch
-from bakar.steps.remote_dispatch import CaptureTimedOut, preflight_or_report
+from bakar.steps import dispatch_ssh, kas_pins
+from bakar.steps.dispatch_ssh import CaptureTimedOut
+from bakar.steps.remote_dispatch import preflight_or_report
 from bakar.steps.remote_pull import PullRefused, make_staging, pull_files, validate_description
 
 if TYPE_CHECKING:
@@ -192,7 +193,7 @@ def _ssh_describe(host: str, run_id: str, recipes: Sequence[str], release: str |
     if release:
         argv += ["--release", release]
     try:
-        result = remote_dispatch._ssh_bash_capture(host, shlex.join(argv) + "\n", timeout=DESCRIBE_TIMEOUT_SECONDS)
+        result = dispatch_ssh._ssh_bash_capture(host, shlex.join(argv) + "\n", timeout=DESCRIBE_TIMEOUT_SECONDS)
     except ValueError as exc:
         raise _refuse(str(exc)) from exc
     if isinstance(result, CaptureTimedOut):

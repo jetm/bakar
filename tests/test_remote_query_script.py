@@ -1,4 +1,4 @@
-"""Tests for ``remote_dispatch.build_query_script``: the host script that runs one command in a delivered worktree.
+"""Tests for ``dispatch_script.build_query_script``: the host script that runs one command in a delivered worktree.
 
 The script text is run under bash against a temporary git repository standing in for the delivered
 worktree, with a fake ``bakar`` first on PATH.
@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bakar.steps.dispatch_script import RemoteScriptSpec, build_query_script, build_remote_script
 from bakar.steps.layer_delivery_remote import EXIT_MOVED, EXIT_NO_BUILD_LOCK, build_guard, build_lock_path
-from bakar.steps.remote_dispatch import RemoteScriptSpec, build_query_script, build_remote_script
 
 if TYPE_CHECKING:
     from pathlib import Path

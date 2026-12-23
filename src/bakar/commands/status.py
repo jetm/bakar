@@ -355,6 +355,7 @@ def _preflight(host: str, *, transport_exit: int) -> int | None:
     ``transport_exit``; a bakar that is missing or differs from the local one is
     a refusal (exit 2) because the caller must install bakar there.
     """
+    from bakar.steps import dispatch_ssh
     from bakar.steps import remote_dispatch as rd
 
     try:
@@ -362,7 +363,7 @@ def _preflight(host: str, *, transport_exit: int) -> int | None:
     except ValueError as exc:
         print(f"bakar: {exc}", file=sys.stderr)
         return EXIT_REFUSED
-    proc = rd._ssh_bash_capture(host, _PROBE_SCRIPT)
+    proc = dispatch_ssh._ssh_bash_capture(host, _PROBE_SCRIPT)
     if proc.returncode == SSH_TRANSPORT_FAILURE:
         _report_transport(host, proc)
         return transport_exit
@@ -484,7 +485,7 @@ def run_on_host(
     ``on_record`` receives the parsed record last, after the remote's stdout and
     stderr were mirrored, when the remote printed one; it never changes the result.
     """
-    from bakar.steps import remote_dispatch as rd
+    from bakar.steps import dispatch_ssh
 
     if workspace is not None:
         print(f"bakar {command}: -w/--workspace cannot be combined with --on", file=sys.stderr)
@@ -495,8 +496,8 @@ def run_on_host(
     words = ["bakar", *_typed_global_flags(command), command, *options]
     if handle is not None:
         words += ["--", handle]
-    proc = rd._ssh_bash_capture(host, shlex.join(words) + "\n", timeout=capture_timeout)
-    if isinstance(proc, rd.CaptureTimedOut):
+    proc = dispatch_ssh._ssh_bash_capture(host, shlex.join(words) + "\n", timeout=capture_timeout)
+    if isinstance(proc, dispatch_ssh.CaptureTimedOut):
         print(f"bakar {command}: {host} did not finish within {proc.timeout:g}s", file=sys.stderr)
         return transport_exit
     if proc.returncode == SSH_TRANSPORT_FAILURE:
@@ -533,12 +534,12 @@ def stream_on_host(host: str, command: str, options: list[str], *, transport_exi
     transport (ssh exit 255) returns ``transport_exit``. A ``KeyboardInterrupt``
     propagates to the caller after the ssh child is stopped.
     """
-    from bakar.steps import remote_dispatch as rd
+    from bakar.steps import dispatch_ssh
 
     refused = _preflight(host, transport_exit=transport_exit)
     if refused is not None:
         return refused
-    code = rd.stream_bash_script(host, shlex.join(["bakar", command, *options]) + "\n")
+    code = dispatch_ssh.stream_bash_script(host, shlex.join(["bakar", command, *options]) + "\n")
     if code == SSH_TRANSPORT_FAILURE:
         print(f"bakar {command}: ssh to {host} failed (exit {SSH_TRANSPORT_FAILURE})", file=sys.stderr)
         return transport_exit

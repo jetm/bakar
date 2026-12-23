@@ -30,7 +30,7 @@ from bakar.commands import _feed_refresh as refresh
 from bakar.commands import _feed_refresh_remote as remote_mod
 from bakar.commands import app
 from bakar.feed_describe import DescribedFile
-from bakar.steps import remote_dispatch, remote_pull
+from bakar.steps import dispatch_ssh, remote_pull
 from tests.test_feed_describe import RUN_ID, Host, git_repo
 
 if TYPE_CHECKING:
@@ -152,7 +152,7 @@ class FakeHost:
                 desc = self.mutate(desc)
             return subprocess.CompletedProcess(argv, 0, stdout=feed_describe.encode(desc) + "\n", stderr="")
 
-        monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", fake_capture)
+        monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", fake_capture)
 
     @property
     def ssh_runs(self) -> int:

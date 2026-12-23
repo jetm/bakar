@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from bakar.steps import pin_probe, remote_dispatch
+from bakar.steps import dispatch_ssh, pin_probe
 from bakar.steps.pin_probe import PinProbeIncomplete, parse_distances, parse_probe, probe_host, probe_script
 from bakar.steps.repo_reuse import PinnedRepo, RepoFacts, gather_local_facts, pinned_entries
 
@@ -177,9 +177,9 @@ def test_probe_skips_non_hex_pins(tmp_path: Path) -> None:
 
 
 def test_probe_host_timeout_is_incomplete(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    timed_out = remote_dispatch.CaptureTimedOut(["ssh"], 255, stdout="", stderr="timed out")
+    timed_out = dispatch_ssh.CaptureTimedOut(["ssh"], 255, stdout="", stderr="timed out")
     timed_out.timeout = 12.0
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", lambda host, script, **kw: timed_out)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda host, script, **kw: timed_out)
     entries = [PinnedRepo("r", "u", "abcd", tmp_path / "r", None)]
     with pytest.raises(PinProbeIncomplete, match="builder"):
         probe_host("builder", entries)
@@ -195,7 +195,7 @@ def test_run_bash_local_timeout_keeps_partial_output() -> None:
 
 @pytest.mark.parametrize(("value", "text"), [(b"part\xff\n", "part�\n"), ("part\n", "part\n"), (None, "")])
 def test_timeout_output_decodes_bytes_str_or_none(value: bytes | str | None, text: str) -> None:
-    assert remote_dispatch.decode_partial(value) == text
+    assert dispatch_ssh.decode_partial(value) == text
 
 
 def test_run_bash_local_timeout_with_an_escaped_descendant_still_returns(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -322,7 +322,7 @@ def test_run_bash_host_timeout_keeps_partial_stdout(tmp_path: Path, monkeypatch:
 
 def test_probe_host_nonzero_exit_is_incomplete(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     failed = subprocess.CompletedProcess(["ssh"], 255, stdout="", stderr="no route")
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", lambda host, script, **kw: failed)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda host, script, **kw: failed)
     with pytest.raises(PinProbeIncomplete, match="no route"):
         probe_host("builder", [PinnedRepo("r", "u", "abcd", tmp_path / "r", None)])
 

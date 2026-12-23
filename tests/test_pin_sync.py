@@ -343,7 +343,7 @@ def test_parse_sync_drops_rows_and_notes_with_an_index_outside_the_entries(bad: 
 
 
 def test_run_host_uses_module_attribute(monkeypatch: pytest.MonkeyPatch) -> None:
-    from bakar.steps import remote_dispatch
+    from bakar.steps import dispatch_ssh
 
     seen: dict = {}
 
@@ -351,7 +351,7 @@ def test_run_host_uses_module_attribute(monkeypatch: pytest.MonkeyPatch) -> None
         seen.update(host=host, kwargs=kwargs)
         return subprocess.CompletedProcess([], 0, stdout="out", stderr="err")
 
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", fake)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", fake)
     assert pin_sync.run_host("h", "true") == (0, "out", "err")
     assert seen["kwargs"]["timeout"] == 3600.0
 
@@ -852,10 +852,10 @@ def test_render_sync_names_the_workspace_in_the_restart_advice() -> None:
 
 
 def test_sync_timeout_on_a_host_says_it_may_still_run_there(monkeypatch: pytest.MonkeyPatch) -> None:
-    from bakar.steps import remote_dispatch
+    from bakar.steps import dispatch_ssh
 
-    timed_out = remote_dispatch.CaptureTimedOut(["ssh"], 255, stdout="BAKAR_SYNC_REVERT\t/r.tsv\n", stderr="x")
-    monkeypatch.setattr(remote_dispatch, "_ssh_bash_capture", lambda host, script, **kw: timed_out)
+    timed_out = dispatch_ssh.CaptureTimedOut(["ssh"], 255, stdout="BAKAR_SYNC_REVERT\t/r.tsv\n", stderr="x")
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda host, script, **kw: timed_out)
     rc, out, err = pin_sync.run_host("pc2", "true")
     report = parse_sync(out, [], {}, rc)
     assert report.revert_path == "/r.tsv"
