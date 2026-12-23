@@ -14,6 +14,12 @@ imx-A.B.C-X.Y.Z to a newer version), ``.repo/`` still looks
 belong to the old manifest. Without a mismatch check we skip ``repo
 sync`` and silently build against the wrong tree.
 
+Qualcomm path
+-------------
+
+Same ``repo`` state as NXP, read from ``qcom/``. The manifest puts the
+layers under ``qcom/layers/`` instead of ``sources/``.
+
 TI path
 -------
 
@@ -151,17 +157,16 @@ def find_sha_drift(workspace: Path, pins: list[tuple[str, str]]) -> list[tuple[s
 class WorkspaceState:
     """Snapshot of what already exists in the workspace.
 
-    Fields prefixed by ``repo_`` are NXP-specific (Google ``repo`` is
-    not used on the TI side); they default to ``None`` / ``False`` /
-    ``()`` for TI and the per-BSP doctor checks read them only when
-    ``bsp_family == "nxp"``.
+    Fields prefixed by ``repo_`` describe the Google ``repo`` checkout of
+    NXP and Qualcomm; TI does not use ``repo``, so they are ``None`` /
+    ``False`` / ``()`` there.
     """
 
-    bsp_family: Literal["nxp", "ti"]
+    bsp_family: Literal["nxp", "ti", "qcom"]
     repo_initialized: bool
     sources_populated: bool
     bblayers_present: bool
-    # Manifest/branch consistency (NXP only; ``None`` on TI)
+    # Manifest/branch consistency (NXP and Qualcomm; ``None`` on TI)
     repo_manifest_include: str | None
     repo_manifests_branch: str | None
     requested_manifest: str
@@ -170,14 +175,14 @@ class WorkspaceState:
 
     @property
     def repo_broken(self) -> bool:
-        """`.repo/` exists but we cannot read the tracked manifest. NXP only.
+        """`.repo/` exists but we cannot read the tracked manifest. NXP and Qualcomm only.
 
         TI has no `.repo/` semantics (the layertool clones bitbake et al.
         directly into ``ti/sources/``), so the manifest-include /
         manifests-branch fields are intentionally ``None`` and must not
         flag the workspace as broken.
         """
-        if self.bsp_family != "nxp":
+        if self.bsp_family == "ti":
             return False
         return self.repo_initialized and self.repo_manifest_include is None
 
@@ -198,7 +203,9 @@ class WorkspaceState:
 
     @property
     def needs_repo_sync(self) -> bool:
-        if not (self.repo_initialized and self.sources_populated):
+        # Qualcomm always syncs: its pins sit in included manifests, which the drift
+        # check does not read, so a half-synced tree would pass for a synced one.
+        if self.bsp_family == "qcom" or not (self.repo_initialized and self.sources_populated):
             return True
         return self.needs_full_reinit or bool(self.sha_drift)
 
@@ -215,23 +222,28 @@ def detect(cfg: BuildConfig) -> WorkspaceState:
     """Inspect the workspace and return a state snapshot.
 
     Does not mutate anything; safe to call repeatedly. Branches on
-    ``cfg.bsp_family``: NXP reads ``.repo/`` and parses the manifest
-    XML; TI looks for the oe-layertool tree and the populated
-    ``sources/oe-core/`` checkout.
+    ``cfg.bsp_family``: NXP and Qualcomm read ``.repo/`` in their own
+    directory and parse the manifest XML; TI looks for the oe-layertool
+    tree and the populated ``sources/oe-core/`` checkout.
     """
     if cfg.bsp_family == "ti":
         return _detect_ti(cfg)
+    if cfg.bsp_family == "qcom":
+        return _detect_repo(cfg, "qcom", layers_dir="layers")
     return _detect_nxp(cfg)
 
 
 def _detect_nxp(cfg: BuildConfig) -> WorkspaceState:
-    ws = cfg.workspace
-    nxp = ws / "nxp"
-    repo_dir = nxp / ".repo"
-    sources_dir = nxp / "sources"
-    # A single path-only heuristic: if sources/poky/oe-init-build-env exists
-    # after a repo sync, the workspace is fully populated.
-    sources_populated = (sources_dir / "poky" / "oe-init-build-env").is_file()
+    return _detect_repo(cfg, "nxp", layers_dir="sources")
+
+
+def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir: str) -> WorkspaceState:
+    """State of the ``repo`` checkout in ``<workspace>/<family>``."""
+    root = cfg.workspace / family
+    repo_dir = root / ".repo"
+    # A single path-only heuristic: if poky/oe-init-build-env exists after a
+    # repo sync, the workspace is fully populated.
+    sources_populated = (root / layers_dir / "poky" / "oe-init-build-env").is_file()
 
     include = read_repo_manifest_include(repo_dir) if repo_dir.is_dir() else None
     branch = read_repo_manifests_branch(repo_dir) if repo_dir.is_dir() else None
@@ -241,10 +253,10 @@ def _detect_nxp(cfg: BuildConfig) -> WorkspaceState:
     drift: tuple[tuple[str, str, str], ...] = ()
     if sources_populated and cfg.manifest_path.is_file():
         pins = parse_manifest_pins(cfg.manifest_path)
-        drift = tuple(find_sha_drift(nxp, pins))
+        drift = tuple(find_sha_drift(root, pins))
 
     return WorkspaceState(
-        bsp_family="nxp",
+        bsp_family=family,
         repo_initialized=repo_dir.is_dir(),
         sources_populated=sources_populated,
         bblayers_present=cfg.bblayers_conf.is_file(),

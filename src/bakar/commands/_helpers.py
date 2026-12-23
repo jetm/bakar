@@ -348,8 +348,9 @@ def _refuse_clean_if_blocked(cfg: BuildConfig, bsp: BspModel | None, *, tmpdir_o
 
     The checks get the tree to remove, so a link that goes with it neither
     causes a refusal nor hides one the full gate would raise after the removal.
-    Given that tree, the disk check skips only the device the removal frees and
-    the uninative check deletes no cache entry.
+    Given that tree, the disk check skips what the removal frees (its device and
+    any mount of the same btrfs pool) and the uninative checks delete no cache
+    entry and publish no ceiling record.
     """
     from bakar.commands import console
 

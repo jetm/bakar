@@ -46,16 +46,21 @@ def _print_dry_run(cfg, family) -> None:
     the workspace is already initialised with the right manifest/branch); TI
     emits the ``oe-layertool-setup.sh`` invocation unconditionally. Qualcomm
     runs ``repo`` in ``<ws>/qcom``, with ``repo init`` when ``.repo/`` is missing
-    there or the workspace state calls for a full re-init.
+    there or the workspace state calls for a full re-init, and nothing when the
+    workspace is already synced.
     """
     nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
     sync_cmd = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
     if family == "qcom":
-        init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest}"
-        # The condition the real sync runs ``repo init`` on.
-        needs_init = detect(cfg).needs_full_reinit or not (cfg.bsp_root / ".repo").is_dir()
-        steps = f"{init} && {sync_cmd}" if needs_init else sync_cmd
-        command = f"cd {shlex.quote(str(cfg.bsp_root))} && {steps}"
+        state = detect(cfg)
+        if state.needs_repo_sync:
+            init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest}"
+            # The condition the real sync runs ``repo init`` on.
+            needs_init = state.needs_full_reinit or not state.repo_initialized
+            steps = f"{init} && {sync_cmd}" if needs_init else sync_cmd
+            command = f"cd {shlex.quote(str(cfg.bsp_root))} && {steps}"
+        else:
+            command = "(already synced)"
     elif family == "nxp":
         state = detect(cfg)
         if state.needs_full_reinit:

@@ -16,7 +16,6 @@ sync.py is skipped, avoiding the need to patch setup_env too).
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -381,6 +380,18 @@ def test_sync_dry_run_masks_repo_url_credentials(
 _QCOM_MANIFEST = "qcom-6.6.119-QLI.1.8-Ver.1.1_qim-product-sdk-2.3.1.xml"
 
 
+def _qcom_repo(workspace: Path, *, manifest: str = _QCOM_MANIFEST, populated: bool = True) -> Path:
+    """An initialized ``<ws>/qcom`` tracking ``manifest``; return that directory."""
+    root = workspace / "qcom"
+    (root / ".repo" / "manifests.git").mkdir(parents=True)
+    (root / ".repo" / "manifest.xml").write_text(f'<manifest><include name="{manifest}"/></manifest>\n')
+    (root / ".repo" / "manifests.git" / "config").write_text("\tmerge = refs/heads/qcom-linux-scarthgap\n")
+    if populated:
+        (root / "layers" / "poky").mkdir(parents=True)
+        (root / "layers" / "poky" / "oe-init-build-env").write_text("")
+    return root
+
+
 @pytest.mark.parametrize("initialized", [False, True])
 def test_sync_dry_run_qualcomm_previews_repo_in_the_qcom_dir(
     runner: CliRunner,
@@ -392,7 +403,7 @@ def test_sync_dry_run_qualcomm_previews_repo_in_the_qcom_dir(
     monkeypatch.chdir(fake_workspace)
     monkeypatch.setenv("NPROC", "4")
     if initialized:
-        (fake_workspace / "qcom" / ".repo").mkdir(parents=True)
+        _qcom_repo(fake_workspace, populated=False)
 
     result = runner.invoke(app, ["sync", "--manifest", _QCOM_MANIFEST, "--dry-run"])
 
@@ -1179,10 +1190,52 @@ def test_sync_dry_run_qualcomm_previews_the_init_of_a_full_reinit(
 ) -> None:
     """The real sync forces ``repo init`` on a full re-init, although ``.repo/`` is there."""
     monkeypatch.chdir(fake_workspace)
-    (fake_workspace / "qcom" / ".repo").mkdir(parents=True)
-    monkeypatch.setattr("bakar.commands.sync.detect", lambda _cfg: SimpleNamespace(needs_full_reinit=True))
+    _qcom_repo(fake_workspace, manifest="qcom-older.xml")
 
     result = runner.invoke(app, ["sync", "--manifest", _QCOM_MANIFEST, "--dry-run"])
 
     assert result.exit_code == 0, result.output
     assert " repo init -u " in result.stderr
+
+
+def test_sync_dry_run_qualcomm_skips_repo_when_already_synced(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(fake_workspace)
+    _qcom_repo(fake_workspace)
+
+    result = runner.invoke(app, ["sync", "--manifest", _QCOM_MANIFEST, "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr.splitlines() == ["command: (already synced)"]
+
+
+def test_sync_qualcomm_changed_manifest_inits_and_drops_stale_conf(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A changed manifest runs ``repo init`` first; the old build configuration is regenerated."""
+    monkeypatch.chdir(fake_workspace)
+    root = _qcom_repo(fake_workspace, manifest="qcom-older.xml")
+    (root / "setup-environment").write_text("")
+    bblayers = root / "build-qcom-wayland" / "conf" / "bblayers.conf"
+    bblayers.parent.mkdir(parents=True)
+    bblayers.write_text("# stale\n")
+    repo_calls: list[str] = []
+
+    # ``subprocess`` is one shared module, so this one fake serves every step.
+    def _run(argv: list[str], **_kwargs: Any) -> MagicMock:
+        if argv[0] == "repo":
+            repo_calls.append(argv[1])
+        elif argv[0] == "bash" and "setup-environment" in argv[-1]:
+            assert not bblayers.exists(), "stale bblayers.conf survived the re-init"
+            bblayers.parent.mkdir(parents=True, exist_ok=True)
+            bblayers.write_text("# fresh\n")
+        return _fake_completed()
+
+    monkeypatch.setattr("bakar.steps.repo.subprocess.run", _run)
+
+    result = runner.invoke(app, ["sync", "--manifest", _QCOM_MANIFEST])
+
+    assert result.exit_code == 0, result.output
+    assert repo_calls == ["init", "sync"]
+    assert bblayers.read_text() == "# fresh\n"
