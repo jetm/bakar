@@ -59,11 +59,15 @@ repos:
         entry: tombi format
         language: system
         types: [toml]
+        # uv writes uv.lock with 4-space arrays and rewrites it on every lock or
+        # run; tombi's 2-space form would flip it back on each commit.
+        exclude: ^uv\.lock$
       - id: tombi-lint
         name: tombi lint
         entry: tombi lint
         language: system
         types: [toml]
+        exclude: ^uv\.lock$
       - id: pre-commit-autoupdate
         name: Update pre-commit hooks
         entry: pre-commit autoupdate
