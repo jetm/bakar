@@ -23,11 +23,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar import fmt
+from bakar.commands import app
 from bakar.config import BuildConfig
 from bakar.steps.kas_dryrun import KasBuildArgs, generate_dry_run_script
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from typer.testing import CliRunner
 
     from bakar.vendor_config import BspFamily
 
@@ -439,3 +442,65 @@ def test_qualcomm_script_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Qualcomm"):
         _script(cfg, kas_yaml, overlay)
+
+
+@pytest.mark.parametrize("family", ["nxp", "ti", "generic"])
+def test_script_without_sync_has_no_sync_step(tmp_path: Path, family: BspFamily) -> None:
+    """``sync=False`` drops the step and the demand for the repo URL only that step reads."""
+    cfg, kas_yaml, overlay = _prepare(tmp_path, family)
+    cfg = replace(cfg, repo_url="https://repouser:repopw@git.example/m.git")
+    script = generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay, sync=False))
+
+    assert "# Sync step" not in script
+    assert "BAKAR_REPO_URL" not in script
+    for command in ("repo init", "repo sync", "oe-layertool", "kas checkout"):
+        assert command not in script, script
+    assert "# Build step\nkas build " in script
+
+
+def _build_script(runner: CliRunner, *argv: str) -> str:
+    result = runner.invoke(app, ["build", *argv, "--dry-run-script", "-"])
+    assert result.exit_code == 0, result.output
+    return result.output
+
+
+@pytest.mark.parametrize("skip", [[], ["--skip-sync"]])
+def test_build_script_of_a_kas_file_has_no_sync_step(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch, skip: list[str]
+) -> None:
+    """``bakar build <yaml>`` never syncs, so its script must not reset the checkouts."""
+    monkeypatch.chdir(fake_workspace)
+    kas_yaml = fake_workspace / "nxp" / "my.yml"
+    kas_yaml.write_text("header:\n  version: 14\nmachine: imx8mp-var-dart\n", encoding="utf-8")
+
+    script = _build_script(runner, str(kas_yaml), *skip)
+
+    assert "# bsp_family: nxp" in script
+    assert "repo sync" not in script
+    assert "# Sync step" not in script
+
+
+@pytest.mark.parametrize("synced", [False, True])
+def test_manifest_build_script_keeps_the_sync_step(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch, synced: bool
+) -> None:
+    """The script keeps the step whatever state the checkouts are in when it is written."""
+    monkeypatch.chdir(fake_workspace)
+    if synced:
+        (fake_workspace / "nxp" / ".repo").mkdir()
+        (fake_workspace / "nxp" / "sources").mkdir()
+
+    script = _build_script(runner, "--manifest", "imx-6.6.52-2.2.2.xml")
+
+    assert "repo sync" in script
+
+
+def test_manifest_build_script_with_skip_sync_has_no_sync_step(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(fake_workspace)
+
+    script = _build_script(runner, "--manifest", "imx-6.6.52-2.2.2.xml", "--skip-sync")
+
+    assert "# bsp_family: nxp" in script
+    assert "repo sync" not in script

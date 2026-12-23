@@ -15,7 +15,7 @@ from rich.table import Table
 
 import bakar.commands._app as _state
 from bakar import feed_ready
-from bakar.bsp_detect import is_meta_avocado_yaml, machine_from_yaml
+from bakar.bsp_detect import is_meta_avocado_yaml, machine_from_stack
 from bakar.commands import _build_dispatch, _detach_cmd, _helpers, _hints
 from bakar.commands._app import app, console
 
@@ -603,7 +603,7 @@ def build(
     # family default ("generic") would otherwise land the artifacts path on a
     # nonexistent deploy/images/generic dir.
     if main_yaml is not None and machine is None:
-        machine = machine_from_yaml(main_yaml)
+        machine = machine_from_stack([main_yaml, *user_extras])
 
     ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family, strict_routing=True)
 
@@ -660,6 +660,8 @@ def build(
                     extra_overlays=extra_overlays,
                     keep_going=keep_going,
                     target=target,
+                    # A kas file build leaves the checkouts to kas, and a sync step would reset them.
+                    sync=not (byo_form or skip_sync),
                 ),
             )
         except ValueError as exc:

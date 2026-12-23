@@ -25,13 +25,17 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class KasBuildArgs:
-    """The kas YAML, overlay chain and build flags that make up one ``kas build`` command line."""
+    """The kas YAML, overlay chain and build flags that make up one ``kas build`` command line.
+
+    ``sync`` is False when the build it describes syncs nothing: a script then has no sync step.
+    """
 
     kas_yaml: Path
     overlay_source: Path
     extra_overlays: list[Path] | None = None
     keep_going: bool = False
     target: str | None = None
+    sync: bool = True
 
 
 def _friendly_overlay_path(path: Path, root: Path) -> str:
@@ -132,7 +136,7 @@ def _demanded(name: str) -> str:
     return f'"${{{name}:?holds a credential and was left out of this script; set it first}}"'
 
 
-def _shell_export_lines(cfg: BuildConfig) -> list[str]:
+def _shell_export_lines(cfg: BuildConfig, *, sync: bool) -> list[str]:
     """Return ``export KEY="value"`` lines for the build environment.
 
     Mirrors the env :func:`_build_env` hands to kas, with
@@ -144,7 +148,8 @@ def _shell_export_lines(cfg: BuildConfig) -> list[str]:
     A value :func:`_script_leaves_out` names holds a credential and is not
     written: the line demands the variable from the caller instead. An empty
     value holds none. A comment above the exports names what was left out,
-    including the ``BAKAR_REPO_URL`` of :func:`_sync_step_lines`.
+    including the ``BAKAR_REPO_URL`` of :func:`_sync_step_lines` when ``sync``
+    puts that step in the script.
     """
     lines: list[str] = []
     left_out: list[str] = []
@@ -154,7 +159,7 @@ def _shell_export_lines(cfg: BuildConfig) -> list[str]:
             lines.append(f"export {key}={_demanded(key)}")
         else:
             lines.append(f"export {key}={shlex.quote(value)}")
-    if cfg.bsp_family == "nxp" and _script_leaves_out("BAKAR_REPO_URL", cfg.repo_url):
+    if sync and cfg.bsp_family == "nxp" and _script_leaves_out("BAKAR_REPO_URL", cfg.repo_url):
         left_out.append("BAKAR_REPO_URL")
     if left_out:
         lines.insert(0, f"# Set before running, left out because they hold a credential: {', '.join(left_out)}")
@@ -199,10 +204,12 @@ def generate_dry_run_script(
     The script starts with a ``#!/usr/bin/env bash`` shebang, ``set -euo
     pipefail``, and provenance comments (the generating command and the
     resolved ``cfg.bsp_family``). It exports the same env vars
+    resolved ``cfg.bsp_family``). It exports the same env vars
     :func:`_build_env` produces, runs the family-correct sync step
     (``repo`` for nxp, oe-layertool for ti, ``kas checkout`` for
-    bbsetup/generic), then the family-agnostic ``kas build`` step
-    assembled from the same kas colon-arg the preview path shows.
+    bbsetup/generic) unless ``args.sync`` is False, then the family-agnostic
+    ``kas build`` step assembled from the same kas colon-arg the preview path
+    shows.
 
     ``$`` is escaped to ``\\$`` inside emitted env values so the script
     passes ``bash -n`` and the host environment captured at generation time
@@ -245,11 +252,9 @@ def generate_dry_run_script(
         f"# bsp_family: {cfg.bsp_family}",
         "",
         "# Environment",
-        *_shell_export_lines(cfg),
+        *_shell_export_lines(cfg, sync=args.sync),
         "",
-        "# Sync step",
-        *_sync_step_lines(cfg, kas_arg),
-        "",
+        *(["# Sync step", *_sync_step_lines(cfg, kas_arg), ""] if args.sync else []),
         "# Build step",
         build_line,
         "",
