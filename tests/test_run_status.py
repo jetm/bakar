@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 import bakar.commands.status as status_cmd
 from bakar.commands._app import app
+from bakar.observability import frontend_alive
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -457,7 +458,8 @@ def test_frontend_alive_requires_a_bakar_cmdline(tmp_path: Path, monkeypatch: py
     import os
 
     real_read = status_cmd.Path.read_bytes
-    cmdlines = {os.getpid(): b"/usr/bin/python\x00bakar\x00build\x00"}
+    other = os.getpid() + 1
+    cmdlines = {other: b"/usr/bin/python\x00bakar\x00build\x00"}
 
     def fake_read(self: Path) -> bytes:
         parts = self.parts
@@ -469,10 +471,27 @@ def test_frontend_alive_requires_a_bakar_cmdline(tmp_path: Path, monkeypatch: py
         return real_read(self)
 
     monkeypatch.setattr(status_cmd.Path, "read_bytes", fake_read)
-    assert status_cmd._frontend_alive(tmp_path / f"20261019-120001-{os.getpid()}") is True
-    cmdlines[os.getpid()] = b"/usr/bin/sleep\x00 1\x00"
-    assert status_cmd._frontend_alive(tmp_path / f"20261019-120001-{os.getpid()}") is False
+    assert status_cmd._frontend_alive(tmp_path / f"20261019-120001-{other}") is True
+    cmdlines[other] = b"/usr/bin/sleep\x00 1\x00"
+    assert status_cmd._frontend_alive(tmp_path / f"20261019-120001-{other}") is False
     assert status_cmd._frontend_alive(tmp_path / "20261019-120001-999999999") is False
+
+
+def test_a_dead_run_carrying_the_calling_pid_is_not_running(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # In a container every bakar can be pid 1, so the reader and the dead run share it.
+    real_read = status_cmd.Path.read_bytes
+
+    def fake_read(self: Path) -> bytes:
+        if self.parts[1:] == ("proc", str(os.getpid()), "cmdline"):
+            return b"/usr/bin/python\x00bakar\x00status\x00"
+        return real_read(self)
+
+    monkeypatch.setattr(status_cmd.Path, "read_bytes", fake_read)
+    monkeypatch.setattr(status_cmd, "_frontend_alive", frontend_alive)
+    run = _run_dir(env, f"20261019-120001-{os.getpid()}")
+    rec = status_cmd.compute_status(run.name)
+    assert rec is not None
+    assert rec.state == "unknown"
 
 
 def test_unusable_runtime_dir_reports_unresolved_with_a_reason(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:

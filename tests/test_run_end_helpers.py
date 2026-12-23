@@ -91,7 +91,8 @@ def test_frontend_pid_comes_from_the_last_hyphen_segment() -> None:
 
 def test_frontend_alive_is_false_without_bakar_in_the_cmdline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     real_read = observability.Path.read_bytes
-    cmdlines = {os.getpid(): b"/usr/bin/sleep\x00600\x00"}
+    other = os.getpid() + 1
+    cmdlines = {other: b"/usr/bin/sleep\x00600\x00"}
 
     def fake_read(self: Path) -> bytes:
         parts = self.parts
@@ -103,7 +104,7 @@ def test_frontend_alive_is_false_without_bakar_in_the_cmdline(tmp_path: Path, mo
         return real_read(self)
 
     monkeypatch.setattr(observability.Path, "read_bytes", fake_read)
-    run_dir = tmp_path / f"20261019-120001-{os.getpid()}"
+    run_dir = tmp_path / f"20261019-120001-{other}"
     assert frontend_alive(run_dir) is False
-    cmdlines[os.getpid()] = b"/usr/bin/python\x00bakar\x00build\x00"
+    cmdlines[other] = b"/usr/bin/python\x00bakar\x00build\x00"
     assert frontend_alive(run_dir) is True

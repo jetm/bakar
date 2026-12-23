@@ -733,10 +733,12 @@ def frontend_alive(run_dir: Path) -> bool:
     """True while the run's front-end process is alive and is a bakar process.
 
     The cmdline check guards against the pid having been reused by something
-    unrelated after the front end died.
+    unrelated after the front end died. The calling process's own pid never
+    counts: it is not that run's front end, and in a container every bakar can
+    be pid 1.
     """
     pid = frontend_pid(run_dir.name)
-    if pid is None or pid <= 0:
+    if pid is None or pid <= 0 or pid == os.getpid():
         return False
     try:
         cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
