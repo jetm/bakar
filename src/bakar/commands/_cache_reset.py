@@ -19,7 +19,13 @@ import typer
 import bakar.commands._app as _state
 from bakar.commands._app import console
 from bakar.commands._helpers import _find_workspace_from_cwd
-from bakar.commands._tree_removal import _cache_inside_reason, _print_leftover, _remove_tree_report, _sweep_dead_trash
+from bakar.commands._tree_removal import (
+    _cache_inside_reason,
+    _print_leftover,
+    _remove_tree_report,
+    _sweep_dead_trash,
+    _unplaceable_reason,
+)
 from bakar.commands._workspace import _is_workspace_root
 from bakar.config import shared_ccache_dir
 from bakar.diagnostics import markup_safe
@@ -312,14 +318,23 @@ def _build_dir_setting(override: Path | None) -> str:
 
 
 def _full_reset_refusal(
-    *, sstate: tuple[str, Path], build: tuple[str, list[Path]], ccache: tuple[str, Path | None]
+    *,
+    sstate: tuple[str, Path],
+    build: tuple[str, list[Path]],
+    ccache: tuple[str, Path | None],
+    client_caches: list[Path],
 ) -> str | None:
     """Why the first unsafe directory is refused, or None.
 
-    Each argument pairs the setting's name with what it resolved to. A ccache
+    Each pair holds the setting's name and what it resolved to; ``client_caches``
+    are the sccache client directories, which no setting names. A ccache
     root that is a symlink is left to :func:`_wipe_local_dir`, which refuses it
-    at its own step after the others ran.
+    at its own step after the others ran, except when the downloads lie in its target.
     """
+    # First: resolving a relative path below would judge a directory the build never uses.
+    unplaceable = _unplaceable_reason(*sstate)
+    if unplaceable is not None:
+        return unplaceable
     build_setting, build_dirs = build
     ws = _reset_workspace_from_cwd()
     workspace = [ws] if ws is not None else []
@@ -342,9 +357,13 @@ def _full_reset_refusal(
                     f"{build_setting} {_link_desc(b)} is not empty and is not a BitBake build directory "
                     "(name it with --build-dir to remove it anyway)"
                 )
-    # The sstate directory is emptied anyway; the downloads are not the reset's to delete.
+    # The caches are emptied anyway; the downloads are not the reset's to delete.
     user_cfg = _state._USER_CONFIG
-    return _cache_inside_reason(build_dirs, {"DL_DIR": user_cfg.dl_dir if user_cfg is not None else None})
+    return _cache_inside_reason(
+        build_dirs,
+        {"DL_DIR": user_cfg.dl_dir if user_cfg is not None else None},
+        emptied=[sstate[1], *([ccache_dir] if ccache_dir is not None else []), *client_caches],
+    )
 
 
 def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
@@ -580,16 +599,17 @@ def _run_full_reset(
     # A secondary node would resolve a relative path against its own login directory.
     build_dirs = [b.absolute() for b in _resolve_build_dirs(build_dir_override)]
     ccache = _resolve_ccache_dir(ccache_override)
+    cache_dirs = _sccache_client_cache_dirs()
     refusal = _full_reset_refusal(
         sstate=("--sstate-dir" if sstate_override is not None else _sstate_setting(), sstate),
         build=(_build_dir_setting(build_dir_override), build_dirs),
         ccache=("--ccache-dir" if ccache_override is not None else "ccache_dir", ccache),
+        client_caches=cache_dirs,
     )
     if refusal is not None:
         console.print(f"[red]refusing --full:[/] {neutralize(refusal)}; nothing was removed", highlight=False)
         raise typer.Exit(code=2)
     reset_cmd = _reset_dist_server_cmd()
-    cache_dirs = _sccache_client_cache_dirs()
     # The bitbake-prserv binary lives under the workspace root (sources/poky/bitbake,
     # sources/bitbake, or a sibling bitbake/ - see hashserv._find_binary), not inside a
     # build-* dir, so a workspace-root binary_root is required for the nxp/ti cluster

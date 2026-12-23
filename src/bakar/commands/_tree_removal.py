@@ -14,6 +14,8 @@ from bakar.diagnostics import markup_safe
 from bakar.fmt import neutralize
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from bakar.config import BuildConfig
     from bakar.steps.kas_lock import GateVerdict
 
@@ -178,7 +180,19 @@ def _sweep_dead_trash(*parents: Path) -> None:
                 console.print(f"[yellow]stale trash remains at {neutralize(entry)}[/]", highlight=False)
 
 
-def _cache_inside_reason(trees: list[Path], configured: dict[str, str | None]) -> str | None:
+def _unplaceable_reason(setting: str, path: Path) -> str | None:
+    """Why nothing here can say which directory *path* names, or None.
+
+    BitBake expands ``${TOPDIR}`` and resolves from the build directory, not from here.
+    """
+    if path.is_absolute() and "${" not in str(path):
+        return None
+    return f"cannot tell where {setting} {path} points; set it to an absolute path without variables"
+
+
+def _cache_inside_reason(
+    trees: list[Path], configured: dict[str, str | None], *, emptied: Sequence[Path] = ()
+) -> str | None:
     """Why removing ``trees`` would take a configured cache directory along, or None.
 
     ``configured`` maps ``SSTATE_DIR``/``DL_DIR`` to the config value; a
@@ -188,6 +202,8 @@ def _cache_inside_reason(trees: list[Path], configured: dict[str, str | None]) -
 
     Both the written and the resolved path of the cache count. Of a tree only
     the parent is resolved: a tree that is a link loses the link, not its target.
+    ``emptied`` names directories whose contents go instead, through a link too,
+    so those are resolved in full.
     A path that cannot be resolved (a dead mount) is a reason too, because
     nothing then says where the files are.
     """
@@ -198,32 +214,45 @@ def _cache_inside_reason(trees: list[Path], configured: dict[str, str | None]) -
             caches.append((name, Path(env)))
         elif value:
             caches.append((name.lower(), Path(value)))
-    if not caches or not trees:
+    if not caches or not (trees or emptied):
         return None
 
-    def inside(setting: str, cache: Path, tree: Path) -> str:
-        return f"{setting} {cache} is {'the directory' if cache == tree else 'inside'} {tree}"
-
-    # BitBake expands ${TOPDIR} and resolves from the build directory, not from here.
-    for setting, cache in caches:
-        if not cache.is_absolute() or "${" in str(cache):
-            return f"cannot tell where {setting} {cache} points; set it to an absolute path without variables"
+    def inside(setting: str, cache: Path, tree: str, *, same: bool) -> str:
+        return (
+            f"{setting} {cache} is {'the directory' if same else 'inside'} {tree}; "
+            "move the cache directory out and point the setting to its new place"
+        )
 
     for setting, cache in caches:
-        for tree in trees:
-            written = bounded_probe._lexical_normalize(cache)
-            if written.is_relative_to(bounded_probe._lexical_normalize(tree)):
-                return inside(setting, cache, tree)
+        reason = _unplaceable_reason(setting, cache)
+        if reason is not None:
+            return reason
+
+    for setting, cache in caches:
+        written = bounded_probe._lexical_normalize(cache)
+        for tree in (*trees, *emptied):
+            root = bounded_probe._lexical_normalize(tree)
+            if written.is_relative_to(root):
+                return inside(setting, cache, str(tree), same=written == root)
 
     # Bounded: a cache on a dead mount must not hang the clean.
-    resolved = bounded_probe._resolve_bounded([*(c for _, c in caches), *(t.parent for t in trees)])
+    resolved = bounded_probe._resolve_bounded([*(c for _, c in caches), *(t.parent for t in trees), *emptied])
+    roots: list[tuple[Path, Path | None, str]] = []
+    for tree in trees:
+        real_parent = resolved[tree.parent]
+        real_tree = None if real_parent is None else bounded_probe._lexical_normalize(real_parent / tree.name)
+        roots.append((tree, real_tree, str(tree)))
+    for tree in emptied:
+        real_tree = resolved[tree]
+        linked = real_tree is not None and real_tree != bounded_probe._lexical_normalize(tree)
+        roots.append((tree, real_tree, f"{tree} -> {real_tree}" if linked else str(tree)))
     for setting, cache in caches:
-        for tree in trees:
-            real_cache, real_parent = resolved[cache], resolved[tree.parent]
-            if real_cache is None or real_parent is None:
+        real_cache = resolved[cache]
+        for tree, real_tree, shown in roots:
+            if real_cache is None or real_tree is None:
                 return f"cannot tell whether {setting} {cache} is inside {tree}: the path could not be resolved"
-            if real_cache.is_relative_to(bounded_probe._lexical_normalize(real_parent / tree.name)):
-                return inside(setting, cache, tree)
+            if real_cache.is_relative_to(real_tree):
+                return inside(setting, cache, shown, same=real_cache == real_tree)
     return None
 
 
@@ -235,8 +264,7 @@ def _refuse_if_cache_inside(cfg: BuildConfig, tree: Path) -> None:
     if reason is None:
         return
     console.print(
-        f"[red]refusing to remove {neutralize(tree)}:[/] {neutralize(reason)}; nothing was removed. "
-        "Move the cache directory out and point the setting to its new place.",
+        f"[red]refusing to remove {neutralize(tree)}:[/] {neutralize(reason)}; nothing was removed.",
         highlight=False,
         soft_wrap=True,
     )

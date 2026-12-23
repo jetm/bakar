@@ -25,6 +25,7 @@ from typer.testing import CliRunner
 import bakar.commands._cache_reset as cache_reset
 from bakar.cli import app
 from bakar.commands._cache_reset import _empty_dir_in_place
+from bakar.commands._tree_removal import _cache_inside_reason
 from bakar.sccache_cluster import _parse_dist_status_servers, _resolve_secondaries
 from bakar.user_config import UserConfig
 
@@ -1356,6 +1357,126 @@ def test_full_refuses_a_download_dir_inside_a_build_dir(
     _assert_refused(result, calls, f"{setting} {value} is inside {build}")
     assert (downloads / "keep").exists()
     assert sstate.is_dir()
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["same", "inside"])
+@pytest.mark.parametrize("linked", [None, "root", "downloads"])
+@pytest.mark.parametrize("emptied", ["sstate", "ccache", ".cache/sccache", ".cache/sccache-dist-client"])
+def test_full_refuses_a_download_dir_in_an_emptied_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, emptied: str, linked: str | None, *, nested: bool
+) -> None:
+    """Downloads in a shared directory survive, also when a link leads to that directory or to them."""
+    sstate, calls = _guard_env(tmp_path, monkeypatch)
+    root = tmp_path / emptied
+    if linked == "root":
+        real = tmp_path / "disk" / "cache"
+        real.mkdir(parents=True)
+        if root == sstate:
+            root = tmp_path / "sstate-link"
+            monkeypatch.setenv("SSTATE_DIR", str(root))
+        root.parent.mkdir(exist_ok=True)
+        root.symlink_to(real)
+    else:
+        real = root
+        real.mkdir(parents=True, exist_ok=True)
+    downloads = real / "a" / "downloads" if nested else real
+    downloads.mkdir(parents=True, exist_ok=True)
+    (downloads / "keep").write_text("keep")
+    value = downloads
+    if linked == "downloads":
+        value = tmp_path / "alias"
+        value.symlink_to(downloads)
+    monkeypatch.setenv("DL_DIR", str(value))
+
+    where = f"{root} -> {real}" if linked == "root" else str(root)
+    relation = "inside" if nested else "the directory"
+    for mode in ("--dry-run", "-y"):
+        result = runner.invoke(app, ["clean-cache", "--full", "--ccache-dir", str(tmp_path / "ccache"), mode])
+        _assert_refused(result, calls, f"DL_DIR {value} is {relation} {where}", "move the cache directory out")
+    assert (downloads / "keep").exists()
+    assert (sstate / "sentinel").exists()
+
+
+def test_full_judges_the_configured_download_dir_only_without_the_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty DL_DIR leaves the configured directory in effect; a set one replaces it."""
+    sstate, calls = _guard_env(tmp_path, monkeypatch)
+    downloads = sstate / "downloads"
+    monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(dl_dir=str(downloads)))
+    monkeypatch.setenv("DL_DIR", "")
+
+    refused = runner.invoke(app, ["clean-cache", "--full", "--dry-run"])
+
+    _assert_refused(refused, calls, f"dl_dir {downloads} is inside {sstate}")
+
+    monkeypatch.setenv("DL_DIR", str(tmp_path / "downloads"))
+    accepted = runner.invoke(app, ["clean-cache", "--full", "--dry-run"])
+    assert accepted.exit_code == 0, accepted.output
+
+
+def test_full_keeps_a_download_dir_beside_the_emptied_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sibling whose name starts like the sstate directory's is outside, and the reset runs."""
+    sstate, _calls = _guard_env(tmp_path, monkeypatch)
+    downloads = tmp_path / "sstate-downloads"
+    downloads.mkdir()
+    (downloads / "keep").write_text("keep")
+    monkeypatch.setenv("DL_DIR", str(downloads))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert (downloads / "keep").exists()
+    assert list(sstate.iterdir()) == []
+
+
+@pytest.mark.parametrize("value", ["cache/sstate", "${TOPDIR}/../sstate-cache", "~/sstate", "/srv/${DISTRO}/sstate"])
+@pytest.mark.parametrize("source", ["SSTATE_DIR", "sstate_dir", "--sstate-dir"])
+def test_full_refuses_an_sstate_dir_it_cannot_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, value: str
+) -> None:
+    """The build expands the setting from its own directory, so the reset would create and empty another one."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    options: list[str] = []
+    monkeypatch.delenv("SSTATE_DIR")
+    if source == "SSTATE_DIR":
+        monkeypatch.setenv("SSTATE_DIR", value)
+    elif source == "sstate_dir":
+        monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(sstate_dir=value))
+    else:
+        options = ["--sstate-dir", value]
+    # A missing check must fail this test without creating a directory outside tmp_path.
+    monkeypatch.setattr("bakar.commands._cache_reset._empty_dir_in_place", lambda p: calls.append([str(p)]) or [])
+
+    result = runner.invoke(app, ["clean-cache", "--full", *options, "-y"])
+
+    _assert_refused(result, calls, f"cannot tell where {source} {value} points")
+    assert list((tmp_path / "neutral").iterdir()) == []
+
+
+@pytest.mark.parametrize(("value", "advised"), [("inside", True), ("${TOPDIR}/downloads", False)])
+def test_guard_advises_moving_only_a_cache_inside_the_tree(tmp_path: Path, value: str, *, advised: bool) -> None:
+    """A setting that cannot be placed names no directory to move."""
+    build = tmp_path / "build"
+    setting = str(build / "downloads") if value == "inside" else value
+
+    reason = _cache_inside_reason([build], {"DL_DIR": setting})
+
+    assert reason is not None
+    assert ("move the cache directory out" in reason) is advised
+
+
+def test_guard_keeps_a_cache_in_the_target_of_a_linked_build_dir(tmp_path: Path) -> None:
+    """Removing a linked tree drops the link only, while emptying a linked directory reaches its target."""
+    target = tmp_path / "target"
+    downloads = target / "downloads"
+    downloads.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    configured: dict[str, str | None] = {"DL_DIR": str(downloads)}
+
+    assert _cache_inside_reason([link], configured) is None
+    assert _cache_inside_reason([], configured, emptied=[link]) is not None
 
 
 def test_full_refuses_dir_containing_a_qcom_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
