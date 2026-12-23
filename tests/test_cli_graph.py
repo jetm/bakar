@@ -554,6 +554,22 @@ def test_damaged_buildhistory_graph_warns_and_omits_section(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("output_format", ["text", "json"])
+@pytest.mark.parametrize("dot_text", ["", "  \n\n"], ids=["zero-byte", "whitespace"])
+def test_empty_task_graph_file_is_an_error(
+    runner: _CliRunner, nxp_workspace: Path, dot_text: str, output_format: str
+) -> None:
+    """A file that holds no graph exits 1 with the file named on stderr and nothing on stdout."""
+    fake = _make_fake_capture(_payloads_with_dot(dot_text), [])
+
+    result = _invoke_graph(runner, nxp_workspace, fake, "--format", output_format)
+
+    assert result.exit_code == 1, result.output
+    assert result.stdout == ""
+    assert "could not parse /build/task-depends.dot" in result.stderr
+
+
+@pytest.mark.unit
 def test_empty_graph_is_not_an_error(runner: _CliRunner, nxp_workspace: Path) -> None:
     """A graph that parses and holds no dependency still reports and exits 0."""
     fake = _make_fake_capture(_payloads_with_dot("digraph depends {\n}\n"), [])

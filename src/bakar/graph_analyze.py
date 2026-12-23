@@ -87,7 +87,7 @@ def _is_log_line(line: str) -> bool:
 
 
 class UnparsableGraphError(ValueError):
-    """Dot text that pydot rejects, as opposed to a graph with nothing in it."""
+    """Text that holds no usable graph, as opposed to a graph with nothing in it."""
 
 
 # ---------------------------------------------------------------------------
@@ -347,10 +347,10 @@ def analyze(
 
     Callers pass the already-retrieved artifact text.  The
     returned dict carries ``package_count``, ``blast_radius``, ``longest_chain``,
-    ``cycle``, and ``critical`` keys.  An empty dot yields both an empty PN
-    graph and an empty task graph, so the numeric insights are 0/empty; a
-    malformed one raises :class:`UnparsableGraphError`, so it is never reported
-    as a graph without dependencies or cycles.  ``longest_chain``/``cycle`` carry
+    ``cycle``, and ``critical`` keys.  A graph without edges yields 0/empty
+    insights.  Empty, whitespace-only or malformed text raises
+    :class:`UnparsableGraphError`, so it is never reported as a graph without
+    dependencies or cycles.  ``longest_chain``/``cycle`` carry
     ``<recipe>.<task>`` node names (computed over the task-level graph, which
     is a DAG on a real build); ``blast_radius``/``critical``/``direct_deps``
     carry bare recipe names (computed over the PN-collapsed graph, which is
@@ -358,7 +358,8 @@ def analyze(
     for path/cycle questions).
     """
     task_graph, parsed_ok = read_graph(dot_text)
-    if not parsed_ok:
+    # read_graph accepts empty input because insights reads it as "no capture".
+    if not parsed_ok or not dot_text.strip():
         raise UnparsableGraphError("unparsable task dependency graph")
     pn_graph = collapse_to_pn(task_graph)
     task_digraph = to_task_digraph(task_graph)

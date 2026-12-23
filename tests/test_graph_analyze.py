@@ -15,6 +15,7 @@ import networkx as nx
 import pytest
 
 from bakar.graph_analyze import (
+    UnparsableGraphError,
     _is_log_line,
     _strip_kas_preamble,
     analyze,
@@ -400,7 +401,12 @@ class TestAnalyze:
         assert result["blast_radius"] == 2
         assert result["depth"] == 1
 
-    def test_empty_dot_does_not_crash(self, buildlist_text: str) -> None:
-        result = analyze("", buildlist_text, "busybox")
+    @pytest.mark.parametrize("empty", ["", "   \n\t\n"])
+    def test_text_holding_no_graph_is_unparsable(self, empty: str, buildlist_text: str) -> None:
+        with pytest.raises(UnparsableGraphError):
+            analyze(empty, buildlist_text, "busybox")
+
+    def test_graph_without_edges_is_still_a_graph(self, buildlist_text: str) -> None:
+        result = analyze("digraph depends {\n}\n", buildlist_text, "busybox")
         assert result["blast_radius"] == 0
         assert result["cycle"] == []
