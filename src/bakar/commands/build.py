@@ -661,6 +661,13 @@ def build(
             Path(dry_run_script).write_text(script)
         raise typer.Exit(code=0)
 
+    # Each of these can exit 2, so they run before --clean removes anything.
+    feed_request = _resolve_feed_request(
+        cfg, feed=feed, dry_run=dry_run, release=feed_release, channel=feed_channel, clean=clean
+    )
+    cve_request = _resolve_cve_request(cve=cve, dry_run=dry_run)
+    sbom_request = _resolve_sbom_request(cfg, sbom=sbom, dry_run=dry_run)
+
     if clean and not dry_run:
         _clean_build_dir(cfg)
 
@@ -674,9 +681,9 @@ def build(
         keep_going=keep_going,
         skip_sync=skip_sync,
         target=target,
-        feed=_resolve_feed_request(cfg, feed=feed, dry_run=dry_run, release=feed_release, channel=feed_channel),
-        cve=_resolve_cve_request(cve=cve, dry_run=dry_run),
-        sbom=_resolve_sbom_request(cfg, sbom=sbom, dry_run=dry_run),
+        feed=feed_request,
+        cve=cve_request,
+        sbom=sbom_request,
         feed_selection=feed_selection,
     )
 

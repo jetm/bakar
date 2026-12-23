@@ -19,7 +19,7 @@ import pytest
 
 import bakar.commands._app as _state
 import bakar.steps.kas_build as step_kas
-from bakar import launch_record, lock_gate
+from bakar import feed_ops, launch_record, lock_gate, sbom_publish
 from bakar.cli import app
 from bakar.commands import _build_flavors as flavors_cmd
 from bakar.commands import build as build_cmd
@@ -1373,3 +1373,100 @@ def test_multi_release_clean_dry_run_deletes_nothing(
     assert result.exit_code == 0, result.output
     assert len(ran) == 2, result.output
     assert cleaned == []
+
+
+# ---------------------------------------------------------------------------
+# A refused request is refused before --clean removes anything
+# ---------------------------------------------------------------------------
+
+
+def _feed_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, missing: str | None = None) -> None:
+    """Satisfy the feed's host tools (all but ``missing``) and layer scripts; the other checks stay real."""
+    scripts = tmp_path / "meta-avocado" / "scripts"
+    scripts.mkdir(parents=True)
+    for name in ("render-pool-local.py", "repo-stage-rpms.sh"):
+        (scripts / name).write_text("#!/bin/sh\n")
+        (scripts / name).chmod(0o755)
+    monkeypatch.setattr("shutil.which", lambda tool, *a, **k: None if tool == missing else f"/usr/bin/{tool}")
+    monkeypatch.setattr(feed_ops.feed, "meta_avocado_scripts", lambda _yaml: scripts)
+
+
+def _built_workspace(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> tuple[Path, list[Any]]:
+    """Leave a file below ``build/`` and record every build step that is reached.
+
+    ``_feed_host`` puts a meta-avocado checkout into the workspace, so ``my.yml``
+    builds below ``build-my/``.
+    """
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    sentinel = workspace / "build-my" / "build" / "keep.txt"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("keep")
+    reached: list[Any] = []
+    monkeypatch.setattr(build_cmd, "_run_byo_build", lambda _cfg, _log, ctx: reached.append(ctx))
+    return sentinel, reached
+
+
+@pytest.mark.parametrize("flag", ["--sbom", "--feed"])
+def test_build_clean_refused_request_removes_nothing(
+    runner: _CliRunner,
+    workspace: Path,
+    generic_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flag: str,
+) -> None:
+    """Without the SBOM filter, or without ``createrepo_c``, the build directory survives the exit 2."""
+    _feed_host(monkeypatch, workspace, missing="createrepo_c")
+    sentinel, reached = _built_workspace(monkeypatch, workspace)
+
+    result = runner.invoke(app, ["build", str(generic_yaml), "--clean", flag])
+
+    assert result.exit_code == 2, result.output
+    assert f"{flag} cannot run" in result.output
+    assert sentinel.read_text() == "keep"
+    assert reached == []
+
+
+def test_build_clean_with_satisfied_requests_removes_the_build_dir(
+    runner: _CliRunner,
+    workspace: Path,
+    generic_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _feed_host(monkeypatch, workspace)
+    publish = sbom_publish.sbom_lib_dir(workspace) / "avocado_sbom" / "publish.py"
+    publish.parent.mkdir(parents=True)
+    publish.write_text("")
+    sentinel, reached = _built_workspace(monkeypatch, workspace)
+
+    result = runner.invoke(app, ["build", str(generic_yaml), "--clean", "--sbom", "--feed"])
+
+    assert result.exit_code == 0, result.output
+    assert not sentinel.exists(), result.output
+    assert len(reached) == 1
+    assert reached[0].sbom is not None
+    assert reached[0].feed is not None
+
+
+@pytest.mark.parametrize("clean_flags", [[], ["--clean"]])
+def test_build_typed_feed_pair_is_checked_only_against_output_that_is_kept(
+    runner: _CliRunner,
+    workspace: Path,
+    generic_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clean_flags: list[str],
+) -> None:
+    """Output that ``--clean`` is about to remove does not contradict a typed release."""
+    _feed_host(monkeypatch, workspace)
+    sentinel, reached = _built_workspace(monkeypatch, workspace)
+    images = sentinel.parent / "tmp" / "deploy" / "images" / "qemux86-64"
+    images.mkdir(parents=True)
+    (images / "image-qemux86-64.testdata.json").write_text('{"DISTRO_CODENAME": "2026/edge"}')
+    rpm = sentinel.parent / "tmp" / "deploy" / "rpm"
+    rpm.mkdir()
+    (rpm / "avocado-repo.map").write_text("repo=target/qemux86-64\n")
+
+    result = runner.invoke(app, ["build", str(generic_yaml), *clean_flags, "--feed", "--feed-release", "2025"])
+
+    assert result.exit_code == (0 if clean_flags else 2), result.output
+    assert sentinel.exists() is (not clean_flags)
+    assert len(reached) == len(clean_flags)
