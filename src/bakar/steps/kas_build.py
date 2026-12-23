@@ -772,8 +772,13 @@ def _build_kas_arg(
     kas_yaml: Path,
     overlay_source: Path,
     extra_overlays: list[Path] | None = None,
+    warn: Callable[[str], object] | None = None,
 ) -> str:
-    """Resolve the kas YAML + overlay colon-arg, handling the meta-avocado wrapper path."""
+    """Resolve the kas YAML + overlay colon-arg, handling the meta-avocado wrapper path.
+
+    ``warn`` goes to every :func:`materialize_overlay` call, which reports a
+    failed cluster probe through it.
+    """
     # The cache-classify overlay is the one unconditional entry in
     # _tuning_extra_overlays - every build references it, so materialize it
     # unconditionally too, unlike the two gated layers below.
@@ -790,13 +795,13 @@ def _build_kas_arg(
     layer = _layer_reuse_entry(kas_yaml)
     if layer is not None:
         _setup_meta_avocado_build_dir(cfg)
-        overlay_rel = materialize_overlay(cfg, overlay_source)
-        extra_overlay_rels = [materialize_overlay(cfg, p) for p in extra_overlays or []]
+        overlay_rel = materialize_overlay(cfg, overlay_source, warn=warn)
+        extra_overlay_rels = [materialize_overlay(cfg, p, warn=warn) for p in extra_overlays or []]
         return str(_dump_layer_entry(cfg, layer, overlay_rel, extra_overlay_rels))
     if cfg.is_meta_avocado:
         _setup_meta_avocado_build_dir(cfg)
-        overlay_rel = materialize_overlay(cfg, overlay_source)
-        extra_overlay_rels = [materialize_overlay(cfg, p) for p in extra_overlays or []]
+        overlay_rel = materialize_overlay(cfg, overlay_source, warn=warn)
+        extra_overlay_rels = [materialize_overlay(cfg, p, warn=warn) for p in extra_overlays or []]
         entry = _entry_without_bakar_sections(kas_yaml)
         try:
             wrapper = _write_meta_avocado_wrapper(cfg, entry)
@@ -821,9 +826,9 @@ def _build_kas_arg(
                 entry.unlink(missing_ok=True)
         return str(dump)
     kas_yaml_rel = _resolve_user_yaml(cfg, kas_yaml)
-    overlay_rel = materialize_overlay(cfg, overlay_source)
+    overlay_rel = materialize_overlay(cfg, overlay_source, warn=warn)
     if extra_overlays:
-        extra_rels = [materialize_overlay(cfg, p) for p in extra_overlays]
+        extra_rels = [materialize_overlay(cfg, p, warn=warn) for p in extra_overlays]
         return ":".join([str(kas_yaml_rel), str(overlay_rel), *[str(r) for r in extra_rels]])
     return f"{kas_yaml_rel}:{overlay_rel}"
 
@@ -1109,7 +1114,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
     _record_build_paths(cfg, log)
     _record_build_config(cfg, log)
     cfg.measurements_dir.mkdir(parents=True, exist_ok=True)
-    kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, extra_overlays)
+    kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, extra_overlays, log.warn)
     if cfg.is_meta_avocado:
         n_overlays = len([kas_yaml, overlay_source, *(extra_overlays or [])])
         log.info(f"kas dump: flattened {n_overlays} overlays -> {_friendly_overlay_path(Path(kas_arg), cfg.workspace)}")
@@ -1379,7 +1384,7 @@ def run_shell_live(ctx: KasBuildContext, command: str) -> int:
 
     _record_build_paths(cfg, log)
     _record_build_config(cfg, log)
-    kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
+    kas_arg = _build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays, log.warn)
     exe = "kas"
     cmd = [exe, "shell", kas_arg, "-c", command]
     # A live `bakar bitbake` is a real build; scope it like run_build (no-op when
@@ -1662,6 +1667,7 @@ def _build_env(
     *,
     ensure_hashserv: bool = True,
     eventlog_path: str | None = None,
+    warn: Callable[[str], object] | None = None,
 ) -> dict[str, str]:
     """Return the environment to hand to kas.
 
@@ -1680,6 +1686,10 @@ def _build_env(
     with the obmalloc atfork patch) without reinstalling bakar under it.
     When None, the buildtools SDK python is used, or ``sys.executable``
     when ``ensure_hashserv`` is False and no SDK is provisioned.
+
+    ``warn`` is called once for each persistent service (hashserv, prserv) that
+    should serve this build and does not, provided the workspace's BitBake is
+    synced. Only callers that start a live build pass it.
     """
     passthrough = {
         k: v
@@ -1794,6 +1804,13 @@ def _build_env(
         )
         if url is not None:
             passthrough["BB_HASHSERVE"] = url
+        # A caller's exported BB_HASHSERVE reaches BitBake, so no per-build server then.
+        elif warn is not None and not passthrough.get("BB_HASHSERVE") and hashserv.binary_available(cfg.bsp_root):
+            log_path = neutralize(cfg.hashserv_state_key / ".bakar" / "hashserv.stderr")
+            warn(
+                "persistent hashserv is not serving this build, which uses BitBake's own per-build server; "
+                f"see {log_path}"
+            )
     # Persistent, cluster-reachable PR service.
     # sets PRSERV_HOST=localhost:0, a per-build autostart whose DB sits under the
     # volatile PERSISTENT_DIR (TMPDIR/cache); a wiped build tree then resets PRs
@@ -1819,6 +1836,13 @@ def _build_env(
         )
         if prserv_addr is not None:
             passthrough["PRSERV_HOST"] = prserv_addr
+        elif warn is not None and hashserv.binary_available(cfg.bsp_root):
+            log_path = neutralize(cfg.prserv_state_key / ".bakar" / "prserv.stderr")
+            warn(
+                "persistent prserv is not serving this build, which uses BitBake's own per-build server, "
+                "so package revisions can go backwards after the build directory is wiped; "
+                f"see {log_path}"
+            )
     # Persistent sccache server: pre-start one detached server so
     # it survives bitbake's per-task process-group teardown. Without it the
     # first task's auto-started server dies with that task, churning fallbacks

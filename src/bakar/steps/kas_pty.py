@@ -297,7 +297,9 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                 # scope_env re-adds the user-bus vars systemd-run needs (a no-op
                 # for an unscoped launch); the curated _build_env otherwise omits
                 # them. See bakar.build_scope.scope_env.
-                env=build_scope.scope_env(kas_build._build_env(cfg, eventlog_path=str(log.eventlog_path)), cfg),
+                env=build_scope.scope_env(
+                    kas_build._build_env(cfg, eventlog_path=str(log.eventlog_path), warn=log.warn), cfg
+                ),
                 start_new_session=True,
                 close_fds=True,
             )

@@ -23,6 +23,7 @@ import os
 import re
 import socket
 import subprocess
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -38,6 +39,7 @@ from bakar.bsp_model import get_model
 from bakar.config import GENERATED_BUILD_YAML, BuildConfig
 from bakar.native_ledger import CaptureResult
 from bakar.observability import RunLogger
+from bakar.steps import kas_build, kas_overlay, kas_pty
 from bakar.steps.kas_build import (
     KasBuildContext,
     KasSubcommand,
@@ -47,6 +49,7 @@ from bakar.steps.kas_build import (
     _autocalibrate_psi,
     _build_env,
     _build_fail_reason,
+    _build_kas_arg,
     _entry_without_bakar_sections,
     _find_oe_eventlog,
     _finish_step,
@@ -2282,3 +2285,173 @@ def test_regenerate_yaml_artifact_line_goes_to_stderr(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "INFO     artifact:" in captured.err
+
+
+# ---------------------------------------------------------------------------
+# a build that runs without its persistent services or its cluster
+# ---------------------------------------------------------------------------
+
+_SERVICES = ("hashserv", "prserv")
+
+
+def _stub_services(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    synced: bool | None = True,
+    hashserv_url: str | None = None,
+    prserv_addr: str | None = None,
+) -> tuple[BuildConfig, list[str]]:
+    """Return a cfg plus the list of started services; no daemon is ever spawned.
+
+    ``synced=None`` leaves the real BitBake lookup in place.
+    """
+    monkeypatch.delenv("BB_HASHSERVE", raising=False)
+    started: list[str] = []
+    for service, answer in (("hashserv", hashserv_url), ("prserv", prserv_addr)):
+
+        def _ensure(*_a: object, _service: str = service, _answer: str | None = answer, **_kw: object) -> str | None:
+            started.append(_service)
+            return _answer
+
+        monkeypatch.setattr(f"bakar.steps.kas_build.{service}.ensure_running", _ensure)
+    if synced is not None:
+        monkeypatch.setattr("bakar.steps.kas_build.hashserv.binary_available", lambda _root: synced)
+    return replace(_make_nxp_cfg(tmp_path), use_hashequiv=True, bb_hashserve=None, prserv_host=None), started
+
+
+def test_build_env_warns_once_per_unserved_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg, _started = _stub_services(monkeypatch, tmp_path)
+    warnings: list[str] = []
+
+    env = _build_env(cfg, warn=warnings.append)
+
+    assert "BB_HASHSERVE" not in env
+    assert "PRSERV_HOST" not in env
+    assert len(warnings) == 2
+    hash_warning, pr_warning = warnings
+    assert "BitBake's own per-build server" in hash_warning
+    assert str(cfg.hashserv_state_key / ".bakar" / "hashserv.stderr") in hash_warning
+    assert "BitBake's own per-build server" in pr_warning
+    assert "go backwards after the build directory is wiped" in pr_warning
+    assert str(cfg.prserv_state_key / ".bakar" / "prserv.stderr") in pr_warning
+
+
+def test_build_env_is_silent_when_both_services_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg, _started = _stub_services(
+        monkeypatch, tmp_path, hashserv_url="ws://localhost:8686", prserv_addr="localhost:8687"
+    )
+    warnings: list[str] = []
+
+    _build_env(cfg, warn=warnings.append)
+
+    assert warnings == []
+
+
+def test_build_env_is_silent_before_bitbake_is_synced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg, started = _stub_services(monkeypatch, tmp_path, synced=None)
+    warnings: list[str] = []
+
+    _build_env(cfg, warn=warnings.append)
+
+    assert started == list(_SERVICES)
+    assert warnings == []
+
+
+def test_build_env_is_silent_with_central_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg, started = _stub_services(monkeypatch, tmp_path)
+    cfg = replace(cfg, bb_hashserve="ws://central:8686", prserv_host="central:8585")
+    warnings: list[str] = []
+
+    _build_env(cfg, warn=warnings.append)
+
+    assert started == []
+    assert warnings == []
+
+
+def test_build_env_without_hashequiv_warns_about_prserv_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg, started = _stub_services(monkeypatch, tmp_path)
+    warnings: list[str] = []
+
+    _build_env(replace(cfg, use_hashequiv=False), warn=warnings.append)
+
+    assert started == ["prserv"]
+    assert len(warnings) == 1
+    assert "prserv.stderr" in warnings[0]
+
+
+def test_build_env_keeps_quiet_about_an_exported_hash_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller's BB_HASHSERVE is what BitBake uses, so there is no per-build server to report."""
+    cfg, _started = _stub_services(monkeypatch, tmp_path, prserv_addr="localhost:8687")
+    monkeypatch.setenv("BB_HASHSERVE", "ws://elsewhere:8686")
+    warnings: list[str] = []
+
+    _build_env(cfg, warn=warnings.append)
+
+    assert warnings == []
+
+
+def test_build_env_query_and_dry_run_do_not_warn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg, started = _stub_services(monkeypatch, tmp_path)
+    warnings: list[str] = []
+
+    _build_env(cfg, ensure_hashserv=False, warn=warnings.append)
+
+    assert started == []
+    assert warnings == []
+
+
+def test_build_env_without_warn_stays_silent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, started = _stub_services(monkeypatch, tmp_path)
+
+    _build_env(cfg)
+
+    assert started == list(_SERVICES)
+    captured = capsys.readouterr()
+    assert "per-build server" not in captured.out + captured.err
+
+
+def test_run_pty_with_ui_passes_the_run_log_warn_to_build_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[object] = []
+
+    class _StopError(Exception):
+        pass
+
+    def _fake_env(_cfg: object, **kwargs: object) -> dict[str, str]:
+        seen.append(kwargs.get("warn"))
+        raise _StopError
+
+    monkeypatch.setattr(kas_build, "_build_env", _fake_env)
+    cfg = _make_nxp_cfg(tmp_path)
+    unused_ui: Any = SimpleNamespace()
+    with RunLogger(runs_dir=cfg.runs_dir) as log:
+        ctx = kas_pty._PtyCtx(cmd=["true"], cfg=cfg, log=log, ui=unused_ui, stop_event=threading.Event())
+        with pytest.raises(_StopError):
+            kas_pty._run_pty_with_ui(ctx)
+
+    assert seen == [log.warn]
+
+
+def test_build_kas_arg_reports_a_failed_cluster_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        kas_overlay, "probe_cluster", lambda _url: SimpleNamespace(reachable=False, capacity=None, error="refused")
+    )
+    cfg = replace(
+        _make_nxp_cfg(tmp_path), sccache_dist=True, ccache=False, sccache_scheduler_url="http://localhost:10600"
+    )
+    kas_yaml = cfg.bsp_root / "build.yml"
+    kas_yaml.write_text("header:\n  version: 14\n")
+    # Only a bakar-tuning- overlay gets the literal parallelism, hence the probe.
+    overlay = tmp_path / "bakar-tuning-test.yml"
+    overlay.write_text(
+        "header:\n  version: 14\nlocal_conf_header:\n  perf: |\n"
+        "    PARALLEL_MAKE = \"-j ${@os.environ.get('BAKAR_PARALLEL_MAKE', '1')}\"\n"
+    )
+    warnings: list[str] = []
+
+    _build_kas_arg(cfg, kas_yaml, overlay, None, warnings.append)
+
+    assert len(warnings) == 1
+    assert "refused" in warnings[0]
