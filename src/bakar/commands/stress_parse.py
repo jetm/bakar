@@ -13,10 +13,10 @@ from rich.table import Table
 from rich.text import Text
 
 import bakar.commands._app as _state
-from bakar.bsp_detect import machine_from_yaml
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
+    _apply_machine_flag,
     _combine_overlays_with_tuning,
     _dispatch_bsp,
     _dispatch_from_yaml,
@@ -198,11 +198,8 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
     else:
         family, bsp = _dispatch_bsp(manifest)
 
-    # BYO kas YAMLs carry the real MACHINE; without an explicit --machine the
-    # family default ("generic") would otherwise land the artifacts path on a
-    # nonexistent deploy/images/generic dir.
-    if main_yaml is not None and machine is None:
-        machine = machine_from_yaml(main_yaml)
+    if main_yaml is not None and machine is not None:
+        _apply_machine_flag(machine)
 
     ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family)
     cfg = resolve_global_config(
@@ -211,6 +208,7 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
             bsp_family=family,
             spec=BSPSpec(machine=machine, image=image, manifest=manifest, repo_branch=branch),
             kas_yaml=main_yaml,
+            kas_extras=tuple(user_extras),
             user_config=_state._USER_CONFIG,
         )
     )

@@ -1111,10 +1111,10 @@ def meta_avocado_build_dir_name(kas_yaml: Path, template: str | None, *, strict:
 
 @dataclass(frozen=True, kw_only=True)
 class ResolveRequest:
-    """The nine :func:`resolve` inputs, packed into one argument.
+    """The ten :func:`resolve` inputs, packed into one argument.
 
     ``kw_only=True`` keeps the guard the old ``def resolve(*, ...)`` signature
-    carried: nine fields, seven of them defaulting to ``None``, are exactly the
+    carried: ten fields, seven of them defaulting to ``None``, are exactly the
     shape where a positional transposition is silent. Matches
     :class:`BSPSpec`, which is kw-only for the same reason.
 
@@ -1126,7 +1126,7 @@ class ResolveRequest:
     :class:`bakar.steps.stress_parse.StressParseContext`.
 
     A dropped or renamed field is caught by
-    ``test_resolve_request_carries_the_nine_former_parameters``; a transposed
+    ``test_resolve_request_carries_the_ten_parameters``; a transposed
     one by ``test_resolve_reads_every_request_field``, which gives each field a
     distinct value. No two fields share a ``(type, default)`` pair - a swap
     between such a pair would be invisible to that test - and
@@ -1138,6 +1138,8 @@ class ResolveRequest:
     bsp_family: Literal["nxp", "ti", "generic", "bbsetup", "qcom"] | None = None
     spec: BSPSpec | None = None
     kas_yaml: Path | None = None
+    # The files after ``kas_yaml`` in an ``a.yml:b.yml`` stack, in kas order.
+    kas_extras: tuple[Path, ...] = ()
     user_config: UserConfig | None = None
     workspace_config: WorkspaceConfig | None = None
     preset: PresetEntry | None = None
@@ -1183,6 +1185,10 @@ def resolve(request: ResolveRequest) -> BuildConfig:
     machine/distro/image placeholders, no manifest/branch inference);
     the real machine/distro come from the bitbake-setup config
     translation step, not from this resolver.
+
+    With ``kas_yaml`` set, the machine is the one kas builds: an exported
+    ``KAS_MACHINE``, else ``spec.machine``, else the last file of ``kas_yaml``
+    and ``kas_extras`` that names one, else the configured value.
 
     ``family_is_explicit`` (default ``True``) marks whether ``bsp_family``
     came from an explicit user flag. When a caller-supplied ``bsp_family``
@@ -1295,23 +1301,19 @@ def resolve(request: ResolveRequest) -> BuildConfig:
 
     resolved_mold, resolved_mold_mode, resolved_mold_extra_excluded_pn = _resolve_mold(user_config=user_config)
 
-    # A BYO kas YAML declares its own machine, so read it rather than letting the
-    # family default answer. For the generic family that default is the literal
-    # "generic" (see _FamilyDefaults), and the machine decides which MACHINE the
-    # build runs and which deploy tree it writes - so a command that resolved "generic"
-    # operated on a different machine than the build it was following up on, against
-    # a deploy tree that had never held a full image. `bakar build` avoided this by
-    # threading machine_from_yaml() into its own BSPSpec; nothing else did, which
-    # made build the odd one out instead of the reference.
-    #
-    # Slotted into spec.machine's position rather than lower in the chain, because
-    # that is exactly where build put it - matching build is the point, and a
-    # different rank here would trade one disagreement for a subtler one.
-    yaml_machine: str | None = None
-    if spec.machine is None and kas_yaml is not None:
-        from bakar.bsp_detect import machine_from_yaml
-
-        yaml_machine = machine_from_yaml(kas_yaml)
+    # kas takes the machine of a kas file build from KAS_MACHINE or its files, never
+    # from bakar's configuration, so those outrank every configured tier. Without
+    # them the generic family resolves the literal "generic" (see _FamilyDefaults),
+    # a machine with no deploy tree. Resolved here and not in the callers, so that
+    # every command names the machine `bakar build` builds. A manifest build has no
+    # kas_yaml and keeps its configured machine.
+    requested_machine = spec.machine
+    if kas_yaml is not None:
+        requested_machine = (
+            os.environ.get("KAS_MACHINE")
+            or spec.machine
+            or bsp_detect.machine_from_stack([kas_yaml, *request.kas_extras])
+        )
 
     if sccache_dist_override is not None:
         resolved_sccache_dist = sccache_dist_override
@@ -1337,7 +1339,7 @@ def resolve(request: ResolveRequest) -> BuildConfig:
         workspace=workspace.resolve(),
         bsp_family=bsp_family,
         machine=pick(
-            spec.machine or yaml_machine,
+            requested_machine,
             "BAKAR_MACHINE",
             FallbackTiers(
                 workspace=fd.ws_machine,

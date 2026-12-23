@@ -26,11 +26,11 @@ from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar import bounded_probe, feed_ops, lock_gate
-from bakar.bsp_detect import machine_from_stack
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
 from bakar.commands._feed_ready_build import verify_narrowing
 from bakar.commands._helpers import (
+    _apply_machine_flag,
     _combine_overlays_with_tuning,
     _dispatch_bsp,
     _dispatch_from_yaml,
@@ -469,17 +469,6 @@ def _run_manifest_build(
     _finish_build(cfg, log, rc, cfg.machine if ctx.family == "qcom" else feed_ops.built_machine(cfg))
 
 
-def _apply_machine_flag(machine: str) -> None:
-    """Make ``--machine`` the machine of a kas file build.
-
-    kas takes the machine from its files or from ``KAS_MACHINE``, never from
-    bakar's flag, so without this the flag would name a machine that is not built.
-    """
-    if os.environ.get("KAS_MACHINE") != machine:
-        console.print(f"--machine: building {neutralize(machine)}, passed to kas as KAS_MACHINE", highlight=False)
-    os.environ["KAS_MACHINE"] = machine
-
-
 def _is_multi_release(preset: object) -> bool:
     """Return True when a preset expands to more than one release."""
     from bakar.preset_config import PresetEntry
@@ -567,15 +556,15 @@ def _run_single_preset_release(
             workspace=ws,
             bsp_family=family,
             spec=BSPSpec(
-                machine=ctx.machine
-                or spec.machine
-                or (machine_from_stack([main_yaml, *user_extras]) if main_yaml is not None else None),
+                # resolve() ranks a kas file's own machine above the preset's.
+                machine=ctx.machine if byo_form else ctx.machine or spec.machine,
                 distro=ctx.distro or spec.distro,
                 image=ctx.image or spec.image,
                 manifest=spec.manifest,
                 repo_branch=ctx.branch or spec.branch,
             ),
             kas_yaml=main_yaml,
+            kas_extras=tuple(user_extras),
             user_config=_state._USER_CONFIG,
             preset=active_preset,
         )

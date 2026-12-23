@@ -88,6 +88,7 @@ __all__ = [
     "Status",
     "WorkspaceOption",
     "_SstateRender",
+    "_apply_machine_flag",
     "_bbsetup_workspace",
     "_bsp_from_cwd",
     "_combine_overlays_with_tuning",
@@ -180,6 +181,23 @@ def resolve_global_config(request: ResolveRequest) -> BuildConfig:
     return _global_flags.apply_mold_overrides(cfg)
 
 
+def _apply_machine_flag(machine: str) -> None:
+    """Make ``--machine`` the machine of a kas file build.
+
+    kas takes the machine from its files or from ``KAS_MACHINE``, never from
+    bakar's flag, so without this the flag would name a machine that is not built.
+    """
+    # Local: tests/test_module_boundaries.py keeps ``os`` and ``neutralize`` off this module.
+    import os
+
+    from bakar.commands import console
+    from bakar.fmt import neutralize
+
+    if os.environ.get("KAS_MACHINE") != machine:
+        console.print(f"--machine: building {neutralize(machine)}, passed to kas as KAS_MACHINE", highlight=False)
+    os.environ["KAS_MACHINE"] = machine
+
+
 @dataclass(frozen=True)
 class QueryTarget:
     """What a query command runs kas against: the configuration and its overlays."""
@@ -209,6 +227,8 @@ def resolve_query_target(
     from bakar.config import BSPSpec, ResolveRequest
 
     stack = normalize_stack_dispatch(kas_yaml, manifest)
+    if stack.kas_yaml is not None and machine is not None:
+        _apply_machine_flag(machine)
     ws = _resolve_workspace(workspace, kas_yaml=stack.kas_yaml, family=stack.family, strict_routing=strict_routing)
     cfg = resolve_global_config(
         ResolveRequest(
@@ -216,6 +236,7 @@ def resolve_query_target(
             bsp_family=stack.family,
             spec=BSPSpec(manifest=stack.manifest, machine=machine),
             kas_yaml=stack.kas_yaml,
+            kas_extras=tuple(stack.extras),
             user_config=_state._USER_CONFIG,
         )
     )

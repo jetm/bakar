@@ -15,7 +15,7 @@ from rich.table import Table
 
 import bakar.commands._app as _state
 from bakar import feed_ready
-from bakar.bsp_detect import is_meta_avocado_yaml, machine_from_stack
+from bakar.bsp_detect import is_meta_avocado_yaml
 from bakar.commands import _build_dispatch, _detach_cmd, _helpers, _hints
 from bakar.commands._app import app, console
 
@@ -31,7 +31,6 @@ from bakar.commands._build_common import (  # noqa: F401
     _plain_render_console,
 )
 from bakar.commands._build_flavors import (
-    _apply_machine_flag,
     _BbsetupCtx,
     _BuildCtx,
     _is_multi_release,
@@ -73,6 +72,7 @@ from bakar.commands._feed_ready_build import feed_recipe_refusal, write_overlay
 from bakar.commands._global_flags import global_sccache_dist_override, global_sccache_scheduler
 from bakar.commands._helpers import (
     WorkspaceOption,
+    _apply_machine_flag,
     _bbsetup_workspace,
     _combine_overlays_with_tuning,
     _dispatch_bsp,
@@ -601,14 +601,8 @@ def build(
     else:
         family, bsp = _dispatch_bsp(manifest)
 
-    # BYO kas YAMLs carry the real MACHINE; without an explicit --machine the
-    # family default ("generic") would otherwise land the artifacts path on a
-    # nonexistent deploy/images/generic dir.
-    if main_yaml is not None:
-        if machine is None:
-            machine = machine_from_stack([main_yaml, *user_extras])
-        else:
-            _apply_machine_flag(machine)
+    if main_yaml is not None and machine is not None:
+        _apply_machine_flag(machine)
 
     ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family, strict_routing=True)
 
@@ -631,6 +625,7 @@ def build(
                 repo_branch=branch,
             ),
             kas_yaml=main_yaml,
+            kas_extras=tuple(user_extras),
             user_config=_state._USER_CONFIG,
             preset=active_preset,
         )

@@ -18,14 +18,22 @@ for the same reason.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 import pytest
+import typer
+from typer.testing import CliRunner
 
+from bakar.cli import app
+from bakar.commands._build_flavors import _ReleaseCtx, _run_single_preset_release
 from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.preset_config import PresetEntry
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from bakar.config import BspFamily, BuildConfig
 
 pytestmark = pytest.mark.unit
 
@@ -98,3 +106,189 @@ def test_bitbake_and_build_agree_on_resolved_tmpdir(avocado_yaml: Path, tmp_path
 
     assert bitbake_shape.machine == build_shape.machine
     assert bitbake_shape.resolved_tmpdir == build_shape.resolved_tmpdir
+
+
+BASE = "qemux86-64"
+OVERLAY = "qemuarm64"
+FLAG = "qemuriscv64"
+EXPORTED = "qemuarm"
+PRESET = "preset-board"
+
+
+def _kas_file(path: Path, machine: str | None) -> Path:
+    path.write_text("header:\n  version: 14\n" + (f"machine: {machine}\n" if machine else ""))
+    return path
+
+
+@pytest.fixture
+def stack(tmp_path: Path) -> list[Path]:
+    """Three files: the second one names the machine kas builds, the last names none."""
+    names = (("base", BASE), ("overlay", OVERLAY), ("plain", None))
+    return [_kas_file(tmp_path / f"{name}.yml", machine) for name, machine in names]
+
+
+@pytest.fixture
+def resolved(monkeypatch: pytest.MonkeyPatch) -> list[BuildConfig]:
+    """Configs a command resolved; the command exits right after the first one, before any launch."""
+    seen: list[BuildConfig] = []
+
+    def capture(request: ResolveRequest) -> BuildConfig:
+        seen.append(resolve(request))
+        raise typer.Exit(code=0)
+
+    monkeypatch.setattr("bakar.config.resolve", capture)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        ((EXPORTED, FLAG, 3), EXPORTED),
+        ((None, FLAG, 3), FLAG),
+        (("", FLAG, 3), FLAG),
+        ((None, None, 3), OVERLAY),
+        ((None, None, 1), BASE),
+    ],
+)
+def test_kas_file_machine_order(
+    stack: list[Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sources: tuple[str | None, str | None, int],
+    expected: str,
+) -> None:
+    """KAS_MACHINE, then the flag, then the last file naming one; every configured tier ranks below them."""
+    exported, flag, files = sources
+    if exported is not None:
+        monkeypatch.setenv("KAS_MACHINE", exported)
+    monkeypatch.setenv("BAKAR_MACHINE", "configured-board")
+    cfg = resolve(
+        ResolveRequest(
+            workspace=tmp_path,
+            bsp_family="generic",
+            spec=BSPSpec(machine=flag),
+            kas_yaml=stack[0],
+            kas_extras=tuple(stack[1:files]),
+            preset=PresetEntry(name="p", family="generic", machine=PRESET, kas_yaml=str(stack[0])),
+        )
+    )
+
+    assert cfg.machine == expected
+
+
+def test_configured_machine_answers_when_no_kas_file_names_one(
+    stack: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BAKAR_MACHINE", "configured-board")
+    cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family="generic", kas_yaml=stack[2]))
+
+    assert cfg.machine == "configured-board"
+
+
+@pytest.mark.parametrize("family", ["nxp", "ti", "qcom", "bbsetup"])
+def test_a_build_without_a_kas_file_ignores_kas_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: BspFamily
+) -> None:
+    before = resolve(ResolveRequest(workspace=tmp_path, bsp_family=family)).machine
+    monkeypatch.setenv("KAS_MACHINE", EXPORTED)
+
+    assert resolve(ResolveRequest(workspace=tmp_path, bsp_family=family)).machine == before
+    flagged = ResolveRequest(workspace=tmp_path, bsp_family=family, spec=BSPSpec(machine=FLAG))
+    assert resolve(flagged).machine == FLAG
+
+
+_WITH_FLAG = [
+    ["build"],
+    ["stress-parse"],
+    ["getvar", "MACHINE"],
+    ["bitbake", "busybox"],
+    ["clean-recipe", "busybox"],
+    ["rebuild", "busybox"],
+    ["inspect", "busybox"],
+    ["graph", "busybox"],
+    ["diffsigs", "busybox", "do_compile"],
+]
+_WITHOUT_FLAG = [["dump"], ["show"], ["layers", "inspect"], ["layers", "status"]]
+
+
+@pytest.mark.parametrize("command", [*_WITH_FLAG, *_WITHOUT_FLAG], ids=" ".join)
+def test_every_command_resolves_the_machine_of_the_whole_stack(
+    stack: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: list[BuildConfig], command: list[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(app, [*command, ":".join(map(str, stack))])
+
+    assert [cfg.machine for cfg in resolved] == [OVERLAY], result.output
+    assert "KAS_MACHINE" not in os.environ
+
+
+@pytest.mark.parametrize("command", _WITH_FLAG, ids=" ".join)
+def test_the_machine_flag_is_exported_to_kas(
+    stack: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: list[BuildConfig], command: list[str]
+) -> None:
+    """The flag also replaces an exported KAS_MACHINE, so the config and kas agree."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KAS_MACHINE", EXPORTED)
+
+    result = CliRunner().invoke(app, [*command, ":".join(map(str, stack)), "--machine", FLAG])
+
+    assert [cfg.machine for cfg in resolved] == [FLAG], result.output
+    assert os.environ["KAS_MACHINE"] == FLAG
+
+
+@pytest.mark.parametrize("command", _WITH_FLAG, ids=" ".join)
+def test_the_machine_flag_of_a_manifest_run_is_not_exported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: list[BuildConfig], command: list[str]
+) -> None:
+    (tmp_path / "nxp").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(app, [*command, "-f", "imx-6.6.52-2.2.2.xml", "--machine", FLAG])
+
+    assert [(cfg.bsp_family, cfg.machine) for cfg in resolved] == [("nxp", FLAG)], result.output
+    assert "KAS_MACHINE" not in os.environ
+
+
+def _release(root: Path, machine: str | None) -> _ReleaseCtx:
+    return _ReleaseCtx(
+        workspace_root=root,
+        machine=machine,
+        distro=None,
+        image=None,
+        branch=None,
+        skip_sync=True,
+        dry_run=True,
+        keep_going=False,
+        clean=False,
+        show_layers=False,
+        sstate_mirror=None,
+    )
+
+
+@pytest.mark.parametrize(("flag", "expected"), [(None, OVERLAY), (FLAG, FLAG)])
+def test_a_preset_release_builds_the_machine_of_its_kas_stack(
+    stack: list[Path], tmp_path: Path, resolved: list[BuildConfig], flag: str | None, expected: str
+) -> None:
+    """kas never sees the preset's machine, so a kas file naming one wins over it."""
+    preset = PresetEntry(name="p", family="generic", machine=PRESET, kas_yamls=[":".join(map(str, stack)), "other.yml"])
+
+    with pytest.raises(typer.Exit):
+        _run_single_preset_release(preset, 0, ctx=_release(tmp_path, flag))
+
+    assert [cfg.machine for cfg in resolved] == [expected]
+
+
+def test_a_manifest_preset_release_keeps_the_preset_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: list[BuildConfig]
+) -> None:
+    monkeypatch.setenv("KAS_MACHINE", EXPORTED)
+    monkeypatch.setenv("BAKAR_MACHINE", "configured-board")
+    preset = PresetEntry(
+        name="p", family="nxp", machine=PRESET, manifests=["imx-6.6.52-2.2.2.xml"], branches=["imx-linux-scarthgap"]
+    )
+
+    with pytest.raises(typer.Exit):
+        _run_single_preset_release(preset, 0, ctx=_release(tmp_path, None))
+
+    assert [cfg.machine for cfg in resolved] == [PRESET]

@@ -195,6 +195,7 @@ _EXPECTED_FIELDS = (
     "bsp_family",
     "spec",
     "kas_yaml",
+    "kas_extras",
     "user_config",
     "workspace_config",
     "preset",
@@ -203,8 +204,8 @@ _EXPECTED_FIELDS = (
 )
 
 
-def test_resolve_request_carries_the_nine_former_parameters() -> None:
-    """The repack must neither drop nor rename one of the nine inputs."""
+def test_resolve_request_carries_the_ten_parameters() -> None:
+    """The repack must neither drop nor rename one of the ten inputs."""
     assert tuple(f.name for f in dataclasses.fields(ResolveRequest)) == _EXPECTED_FIELDS
 
 
@@ -270,6 +271,12 @@ def test_resolve_reads_every_request_field(tmp_path, monkeypatch) -> None:
     assert cfg.rm_work is True, "workspace_config"
     assert cfg.machine == "preset-machine", "preset"
     assert cfg.sccache_dist is True, "sccache_dist_override"
+
+    # Resolved on its own: a machine named here outranks the preset's one checked above.
+    extra = tmp_path / "extra.yml"
+    extra.write_text("header:\n  version: 14\nmachine: extra-machine\n")
+    cfg = resolve(ResolveRequest(workspace=workspace, bsp_family="ti", kas_yaml=kas_yaml, kas_extras=(extra,)))
+    assert cfg.machine == "extra-machine", "kas_extras"
 
 
 def test_family_is_explicit_false_defers_to_the_preset_family(tmp_path) -> None:
