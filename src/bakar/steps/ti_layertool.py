@@ -57,7 +57,7 @@ def _build_layertool_cmd(cfg: BuildConfig, *, force_init: bool = False) -> list[
     ti_root = cfg.workspace / "ti"
     layertool_dir = ti_root / "oe-layertool"
     config_path = ti_root / "oe-layertool" / "configs" / "variscite" / cfg.manifest
-    dl_dir = os.environ.get("DL_DIR", "/tmp/yocto-downloads")
+    dl_dir = os.environ.get("DL_DIR") or "/tmp/yocto-downloads"
     config_rel = str(config_path.relative_to(layertool_dir))
     cmd: list[str] = [
         "bash",

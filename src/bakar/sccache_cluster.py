@@ -34,6 +34,9 @@ _DIST_STATUS_RETRIES = 3
 RESET_BUSY = 75
 RESET_UNKNOWN = 76
 
+# Emptied on every node by ``_reset_dist_server_cmd``: the toolchains, then the build tree.
+SCCACHE_DIST_DIRS = (Path("/var/cache/sccache-dist/toolchains"), Path("/var/cache/sccache-dist/build"))
+
 _BUILD_PROGRAMS = ("bitbake", "bitbake-worker", "bitbake-server")
 _MARKER = "bakar-build:"
 
@@ -208,9 +211,10 @@ def _reset_dist_server_cmd() -> str:
     explicitly and restart the service so its in-memory toolchain refs match the
     wiped disk.
     """
+    toolchains, build = SCCACHE_DIST_DIRS
     return (
-        "sudo rm -rf /var/cache/sccache-dist/toolchains /var/cache/sccache-dist/build "
-        "&& sudo mkdir -p /var/cache/sccache-dist/toolchains /var/cache/sccache-dist/build/toolchains "
+        f"sudo rm -rf {toolchains} {build} "
+        f"&& sudo mkdir -p {toolchains} {build}/toolchains "
         "&& sudo systemctl restart sccache-server"
     )
 

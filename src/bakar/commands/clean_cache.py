@@ -20,7 +20,7 @@ from typing import Annotated
 
 import typer
 
-from bakar.commands import _cache_prune, _cache_reset
+from bakar.commands import _cache_prune, _cache_reset, _tree_removal
 from bakar.commands._app import app, console
 from bakar.commands._cache_reset import _resolve_ccache_dir, _resolve_sstate_dir
 from bakar.fmt import neutralize
@@ -209,6 +209,16 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
     cutoff_ts = time.time() - ctx.older_than * 86_400
     if ctx.sstate:
         sstate_effective = _resolve_sstate_dir(ctx.sstate_dir)
+        # A typed path is relative to the shell; BitBake resolves a setting from the build directory.
+        if sstate_effective is not None and ctx.sstate_dir is None:
+            unplaceable = _tree_removal._unplaceable_reason(_cache_reset._sstate_setting(), sstate_effective)
+            if unplaceable is not None:
+                console.print(
+                    f"[red]refusing to prune:[/] {neutralize(unplaceable)}; nothing was removed",
+                    highlight=False,
+                    soft_wrap=True,
+                )
+                raise typer.Exit(code=2)
         if sstate_effective is None:
             console.print(
                 "[red]SSTATE_DIR not set.[/] Export it as an env var or add "

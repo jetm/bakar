@@ -233,11 +233,14 @@ def _build_env(
     # build agree on the empty case.
     if not passthrough.get("NPROC"):
         passthrough["NPROC"] = str(cfg.nproc if cfg.nproc is not None else (os.cpu_count() or 16))
-    # Cache dirs: config value is a fallback; a live env var wins via setdefault.
-    if cfg.dl_dir is not None:
-        passthrough.setdefault("DL_DIR", cfg.dl_dir)
-    if cfg.sstate_dir is not None:
-        passthrough.setdefault("SSTATE_DIR", cfg.sstate_dir)
+    # Cache dirs: config value is a fallback; a live env var wins. An empty value
+    # counts as unset, as in clean-cache and the doctor, so the build never gets an
+    # empty directory. SSTATE_MIRRORS is no directory: an empty export still wins.
+    for name, configured in (("DL_DIR", cfg.dl_dir), ("SSTATE_DIR", cfg.sstate_dir)):
+        if not passthrough.get(name):
+            passthrough.pop(name, None)
+            if configured:
+                passthrough[name] = configured
     if cfg.sstate_mirrors is not None:
         passthrough.setdefault("SSTATE_MIRRORS", cfg.sstate_mirrors)
     if cfg.sstate_mirror_url is not None:

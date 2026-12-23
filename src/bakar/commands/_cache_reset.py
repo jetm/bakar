@@ -34,6 +34,7 @@ from bakar.fsremove import _with_residue, parallel_apply
 from bakar.sccache_cluster import (
     RESET_BUSY,
     RESET_UNKNOWN,
+    SCCACHE_DIST_DIRS,
     _remote_reset_cmd,
     _reset_dist_server_cmd,
     _resolve_secondaries,
@@ -362,7 +363,12 @@ def _full_reset_refusal(
     return _cache_inside_reason(
         build_dirs,
         {"DL_DIR": user_cfg.dl_dir if user_cfg is not None else None},
-        emptied=[sstate[1], *([ccache_dir] if ccache_dir is not None else []), *client_caches],
+        emptied=[
+            sstate[1],
+            *([ccache_dir] if ccache_dir is not None else []),
+            *client_caches,
+            *SCCACHE_DIST_DIRS,
+        ],
     )
 
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,7 +27,12 @@ import bakar.commands._cache_reset as cache_reset
 from bakar.cli import app
 from bakar.commands._cache_reset import _empty_dir_in_place
 from bakar.commands._tree_removal import _cache_inside_reason
-from bakar.sccache_cluster import _parse_dist_status_servers, _resolve_secondaries
+from bakar.sccache_cluster import (
+    SCCACHE_DIST_DIRS,
+    _parse_dist_status_servers,
+    _reset_dist_server_cmd,
+    _resolve_secondaries,
+)
 from bakar.user_config import UserConfig
 
 if TYPE_CHECKING:
@@ -1859,7 +1865,7 @@ def test_full_node_that_refuses_its_own_reset_is_not_reset(
 
 def test_full_guards_the_node_reset_and_force_does_not_ask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A checked reset sends the guarded command; ``--force`` asks nobody and sends the plain one."""
-    from bakar.sccache_cluster import _remote_reset_cmd, _reset_dist_server_cmd
+    from bakar.sccache_cluster import _remote_reset_cmd
 
     build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, ""), "node-b": (0, _BUSY, "")})
     reset_cmd = _reset_dist_server_cmd()
@@ -2260,3 +2266,100 @@ def test_a_build_starting_after_the_last_local_step_skips_the_secondaries(
     assert result.exit_code == 1, result.output
     assert _reset_nodes(calls) == []
     assert verified == [None], "the server was restarted before the build was found"
+
+
+@pytest.mark.parametrize("root", SCCACHE_DIST_DIRS, ids=lambda p: p.name)
+@pytest.mark.parametrize("nested", [False, True], ids=["same", "inside"])
+def test_full_refuses_a_download_dir_in_a_server_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: Path, *, nested: bool
+) -> None:
+    """The server reset empties these fixed directories, so downloads there would go too."""
+    sstate, calls = _guard_env(tmp_path, monkeypatch)
+    downloads = root / "downloads" if nested else root
+    monkeypatch.setenv("DL_DIR", str(downloads))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    relation = "inside" if nested else "the directory"
+    _assert_refused(result, calls, f"DL_DIR {downloads} is {relation} {root}")
+    assert (sstate / "sentinel").exists()
+
+
+def test_server_reset_command_names_exactly_the_checked_dirs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refusal check and the command share one list, so neither can cover less than the other."""
+
+    def _paths() -> list[Path]:
+        first_step = _reset_dist_server_cmd().split(" && ")[0]
+        return [Path(word) for word in first_step.split() if word.startswith("/")]
+
+    assert _paths() == list(SCCACHE_DIST_DIRS)
+
+    moved = (Path("/srv/a"), Path("/srv/b"))
+    monkeypatch.setattr("bakar.sccache_cluster.SCCACHE_DIST_DIRS", moved)
+    assert _paths() == list(moved)
+
+
+# ---------------------------------------------------------------------------
+# The age prune refuses a setting it cannot place
+# ---------------------------------------------------------------------------
+
+
+def _stale_file(directory: Path) -> Path:
+    """Create *directory* with one 60-day-old sstate file."""
+    directory.mkdir(parents=True)
+    stale = directory / "sstate-old.tar.zst"
+    stale.write_text("old")
+    then = time.time() - 60 * 86_400
+    os.utime(stale, (then, then))
+    return stale
+
+
+@pytest.mark.parametrize("exists", [True, False], ids=["exists", "absent"])
+@pytest.mark.parametrize("value", ["cache/sstate", "${TOPDIR}/sstate", "{tmp}/${DISTRO}/sstate"])
+@pytest.mark.parametrize("source", ["SSTATE_DIR", "sstate_dir"])
+def test_prune_refuses_an_sstate_setting_it_cannot_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, value: str, *, exists: bool
+) -> None:
+    """The build resolves the setting elsewhere, so a matching directory here is not its cache."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    value = value.replace("{tmp}", str(tmp_path))
+    if source == "SSTATE_DIR":
+        monkeypatch.setenv("SSTATE_DIR", value)
+    else:
+        monkeypatch.delenv("SSTATE_DIR", raising=False)
+        monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(sstate_dir=value))
+    stale = _stale_file(cwd / value) if exists else None
+
+    # The ccache half must not run either.
+    evicted: list[object] = []
+    ccache = tmp_path / "ccache"
+    ccache.mkdir()
+    monkeypatch.setattr("bakar.commands.clean_cache.shutil.which", lambda _n: "/usr/bin/ccache")
+    monkeypatch.setattr("bakar.commands._cache_prune._ccache_size_kib", lambda _d: 1)
+    monkeypatch.setattr("bakar.commands._cache_prune._ccache_evict", lambda *a: evicted.append(a))
+
+    result = runner.invoke(app, ["clean-cache", "--ccache-dir", str(ccache), "--yes"])
+
+    assert result.exit_code == 2, result.output
+    assert _flat(f"refusing to prune: cannot tell where {source} {value} points") in _flat(result.output)
+    assert "nothingwasremoved" in _flat(result.output)
+    assert stale is None or stale.exists()
+    assert evicted == []
+
+
+def test_prune_accepts_a_typed_relative_sstate_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A path typed on the command line is relative to the shell, whatever the setting holds."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SSTATE_DIR", "${TOPDIR}/sstate")
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    stale = _stale_file(cwd / "cache" / "sstate")
+
+    result = runner.invoke(app, ["clean-cache", "--no-ccache", "--sstate-dir", "cache/sstate", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert not stale.exists()
