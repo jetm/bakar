@@ -640,25 +640,6 @@ def _fstab_nfs_entry_for_target(fstab_text: str, target: Path) -> tuple[str, str
     return (best[0], best[1])
 
 
-def fstab_nfs_entry(fstab_text: str, path: Path) -> tuple[str, str] | None:
-    """Longest-prefix ``/etc/fstab`` NFS entry covering ``path``.
-
-    ``path`` is resolved with :func:`_resolve_bounded` - the same bounded,
-    symlink-following child process :func:`_mount_entry_in` uses - so a
-    symlinked cache directory whose target is declared NFS in fstab is still
-    reported as declared-NFS. A resolution child that hangs past the deadline
-    surfaces here as ``None`` ("no covering NFS entry"), matching this
-    function's existing not-covered contract rather than adding a new state;
-    :func:`assess_cache_mounts` treats that ambiguity as a probe problem
-    (``unresponsive``) instead of trusting a bare ``None`` as "confirmed not
-    NFS" for its own blocking decision.
-    """
-    target = _resolve_one_bounded(path, deadline_s=CACHE_PROBE_DEADLINE_S)
-    if target is None:
-        return None
-    return _fstab_nfs_entry_for_target(fstab_text, target)
-
-
 def probe_statfs(paths: Sequence[Path], *, deadline_s: float) -> dict[Path, tuple[CacheMountState, str]]:
     """Bounded, concurrent readiness probe for ``paths``.
 

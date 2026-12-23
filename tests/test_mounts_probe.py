@@ -2,7 +2,7 @@
 
 Covers ``probe_statfs``'s concurrent, deadline-bounded child processes (ready,
 unresponsive, error, missing, and the forced ``LC_ALL=C`` locale), the
-``/etc/fstab`` NFS-declaration reader ``fstab_nfs_entry``, and
+``/etc/fstab`` NFS-declaration reader ``_fstab_nfs_entry_for_target``, and
 :meth:`CacheMountStatus.blocking` via ``assess_cache_mounts``.
 """
 
@@ -20,7 +20,6 @@ from bakar.mounts import (
     CacheMountStatus,
     _mount_entry_in,
     assess_cache_mounts,
-    fstab_nfs_entry,
     is_path_on_nfs,
     probe_statfs,
 )
@@ -122,18 +121,18 @@ def test_probe_statfs_forces_lc_all_c(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert "No such file or directory" in detail
 
 
-# --- fstab_nfs_entry ---------------------------------------------------------
+# --- _fstab_nfs_entry_for_target ---------------------------------------------
 
 
 def test_fstab_nfs_entry_resolves_via_parent_mountpoint() -> None:
     fstab = "nas:/export /mnt/share nfs4 rw,hard,timeo=600 0 0\n"
-    entry = fstab_nfs_entry(fstab, Path("/mnt/share/sstate"))
+    entry = mounts_module._fstab_nfs_entry_for_target(fstab, Path("/mnt/share/sstate"))
     assert entry == ("nas:/export", "/mnt/share")
 
 
 def test_fstab_nfs_entry_skips_commented_line() -> None:
     fstab = "# nas:/export /mnt/share nfs4 rw,hard,timeo=600 0 0\n"
-    entry = fstab_nfs_entry(fstab, Path("/mnt/share/sstate"))
+    entry = mounts_module._fstab_nfs_entry_for_target(fstab, Path("/mnt/share/sstate"))
     assert entry is None
 
 
@@ -176,20 +175,9 @@ def test_is_path_on_nfs_never_stats_the_input_path(monkeypatch: pytest.MonkeyPat
     assert is_path_on_nfs(Path("/mnt/share/sstate")) is True
 
 
-def test_fstab_nfs_entry_never_stats_the_input_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Same guarantee for ``fstab_nfs_entry``."""
-    monkeypatch.setattr(Path, "resolve", _boom)
-    monkeypatch.setattr(Path, "stat", _boom)
-    monkeypatch.setattr(Path, "lstat", _boom)
-
-    fstab = "nas:/export /mnt/share nfs4 rw,hard,timeo=600 0 0\n"
-    entry = fstab_nfs_entry(fstab, Path("/mnt/share/sstate"))
-    assert entry == ("nas:/export", "/mnt/share")
-
-
 def test_fstab_nfs_entry_skips_blank_lines() -> None:
     fstab = "\n   \nnas:/export /mnt/share nfs4 rw,hard,timeo=600 0 0\n"
-    entry = fstab_nfs_entry(fstab, Path("/mnt/share/sstate"))
+    entry = mounts_module._fstab_nfs_entry_for_target(fstab, Path("/mnt/share/sstate"))
     assert entry == ("nas:/export", "/mnt/share")
 
 
@@ -197,13 +185,13 @@ def test_fstab_nfs_entry_is_component_wise_not_string_prefix() -> None:
     """``/mnt/share`` must not match ``/mnt/shared-other/x`` - covering is
     component-wise (``is_relative_to``), not a string prefix test."""
     fstab = "nas:/export /mnt/share nfs4 rw 0 0\n"
-    entry = fstab_nfs_entry(fstab, Path("/mnt/shared-other/x"))
+    entry = mounts_module._fstab_nfs_entry_for_target(fstab, Path("/mnt/shared-other/x"))
     assert entry is None
 
 
 def test_fstab_nfs_entry_ignores_non_nfs_covering_entry() -> None:
     fstab = "/dev/sda1 /mnt/share ext4 defaults 0 1\n"
-    entry = fstab_nfs_entry(fstab, Path("/mnt/share/sstate"))
+    entry = mounts_module._fstab_nfs_entry_for_target(fstab, Path("/mnt/share/sstate"))
     assert entry is None
 
 
@@ -212,13 +200,13 @@ def test_fstab_nfs_entry_longer_non_nfs_entry_wins_over_shorter_nfs_entry() -> N
     test: a local mount nested under an NFS share makes paths beneath it local,
     so the shorter NFS entry must not be reported for them."""
     fstab = "nas:/export /mnt/share nfs4 rw 0 0\n/dev/sdb1 /mnt/share/local ext4 defaults 0 2\n"
-    assert fstab_nfs_entry(fstab, Path("/mnt/share/local/cache")) is None
-    assert fstab_nfs_entry(fstab, Path("/mnt/share/sstate")) == ("nas:/export", "/mnt/share")
+    assert mounts_module._fstab_nfs_entry_for_target(fstab, Path("/mnt/share/local/cache")) is None
+    assert mounts_module._fstab_nfs_entry_for_target(fstab, Path("/mnt/share/sstate")) == ("nas:/export", "/mnt/share")
 
 
 def test_fstab_nfs_entry_longer_nfs_entry_wins_over_shorter_local_entry() -> None:
     fstab = "/dev/sda1 /mnt ext4 defaults 0 1\nnas:/export /mnt/share nfs rw 0 0\n"
-    assert fstab_nfs_entry(fstab, Path("/mnt/share/sstate")) == ("nas:/export", "/mnt/share")
+    assert mounts_module._fstab_nfs_entry_for_target(fstab, Path("/mnt/share/sstate")) == ("nas:/export", "/mnt/share")
 
 
 # --- assess_cache_mounts / CacheMountStatus.blocking -------------------------
@@ -311,7 +299,7 @@ def test_assess_cache_mounts_unresponsive_still_names_the_server(
 ) -> None:
     """An unresponsive target now still runs the mount/fstab lookups.
 
-    ``_mount_entry_in``/``fstab_nfs_entry`` normalize their input path with
+    ``_mount_entry_in``/``_fstab_nfs_entry_for_target`` take paths normalized by
     :func:`bakar.mounts._lexical_normalize`, which touches no filesystem
     state at all - so there is no hang risk left to defend against by
     skipping them for an unresponsive/errored target, and running them
@@ -746,22 +734,6 @@ def test_mount_entry_for_target_matches_escaped_space_mountpoint() -> None:
 def test_fstab_nfs_entry_for_target_matches_escaped_space_mountpoint() -> None:
     fstab = "nas:/export /mnt/yocto\\040cache nfs4 rw,hard,timeo=600 0 0\n"
     entry = mounts_module._fstab_nfs_entry_for_target(fstab, Path("/mnt/yocto cache/sstate"))
-    assert entry == ("nas:/export", "/mnt/yocto cache")
-
-
-def test_fstab_nfs_entry_public_wrapper_matches_escaped_space_mountpoint(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Same guarantee through the public, resolving entry point."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    stub = bin_dir / "realpath"
-    stub.write_text("#!/bin/sh\nshift\nprintf '%s\\n' \"$1\"\n")
-    stub.chmod(0o755)
-    _prepend_path(monkeypatch, bin_dir)
-
-    fstab = "nas:/export /mnt/yocto\\040cache nfs4 rw,hard,timeo=600 0 0\n"
-    entry = fstab_nfs_entry(fstab, Path("/mnt/yocto cache/sstate"))
     assert entry == ("nas:/export", "/mnt/yocto cache")
 
 
