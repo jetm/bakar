@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_compose_source import ComposeError, parse_primary, read_source
+from bakar.feed_compose_source import ComposeError, package_path, parse_primary, primary_xml, read_source
 from tests._feed_compose_src import Pkg, snapshot_tree, write_repo
 
 if TYPE_CHECKING:
@@ -279,3 +279,38 @@ def test_source_tree_is_unchanged(tmp_path: Path) -> None:
     read_source(tmp_path)
     read_source(tmp_path, ["m1"])
     assert snapshot_tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("compress", [True, False])
+def test_primary_xml_returns_the_decompressed_listing(tmp_path: Path, *, compress: bool) -> None:
+    repo = write_repo(tmp_path, "target/m1", [Pkg(name="a")], compress=compress)
+    xml = primary_xml(repo, "target/m1")
+    assert [e.name for e in parse_primary(xml)] == ["a"]
+
+
+def test_primary_xml_refuses_more_bytes_than_the_declared_open_size(tmp_path: Path) -> None:
+    repo = write_repo(tmp_path, "target/m1", [Pkg(name="a")])
+    listing = repo / "repodata" / "primary.xml.gz"
+    declared = len(gzip.decompress(listing.read_bytes()))
+    listing.write_bytes(gzip.compress(gzip.decompress(listing.read_bytes()) + b" "))
+    with pytest.raises(ComposeError, match=rf"target/m1.*exceeds {declared} bytes"):
+        primary_xml(repo, "target/m1")
+
+
+@pytest.mark.parametrize("part", ["repodata", "repodata/repomd.xml", "repodata/primary.xml.gz"])
+def test_primary_xml_never_follows_a_link(tmp_path: Path, part: str) -> None:
+    repo = write_repo(tmp_path, "target/m1", [Pkg(name="a")])
+    path = repo / part
+    real = path.rename(tmp_path / "moved")
+    path.symlink_to(real)
+    with pytest.raises(ComposeError, match=r"target/m1"):
+        primary_xml(repo, "target/m1")
+
+
+@pytest.mark.parametrize("pooled", [True, False])
+def test_package_path_returns_the_file_an_entry_names(tmp_path: Path, *, pooled: bool) -> None:
+    repo = write_repo(tmp_path, "target/m1", [Pkg(name="a")], pooled=pooled)
+    (entry,) = parse_primary(primary_xml(repo, "target/m1"))
+    path = package_path(tmp_path, entry, "target/m1")
+    assert path.read_bytes() == b"a"
+    assert path.is_relative_to(tmp_path / "_pkgs" if pooled else repo)

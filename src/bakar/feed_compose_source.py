@@ -201,8 +201,12 @@ def _wanted(machines: Iterable[str]) -> frozenset[str]:
     return frozenset(wanted)
 
 
-def primary_entries(repo_dir: Path, repo: str) -> list[PrimaryEntry]:
-    """Read one repository's primary listing, refusing a symlinked or unreadable one."""
+def primary_xml(repo_dir: Path, repo: str) -> bytes:
+    """Return one repository's decompressed primary listing, no larger than its declared open size.
+
+    A symlinked ``repodata`` or metadata file is refused. ``repo_dir`` itself is
+    the caller's to vouch for.
+    """
     repodata = repo_dir / _REPODATA
     if _is_link(repodata):
         raise ComposeError(f"repository {repo!r}: {repodata} is a symlink")
@@ -226,13 +230,23 @@ def primary_entries(repo_dir: Path, repo: str) -> list[PrimaryEntry]:
         raise ComposeError(f"repository {repo!r}: cannot decompress primary listing {meta.href}: {exc}") from None
     if len(xml) > limit:
         raise ComposeError(f"repository {repo!r}: primary listing {meta.href} exceeds {limit} bytes decompressed")
+    return xml
+
+
+def primary_entries(repo_dir: Path, repo: str) -> list[PrimaryEntry]:
+    """Read one repository's primary listing, refusing a symlinked or unreadable one."""
+    xml = primary_xml(repo_dir, repo)
     try:
         return parse_primary(xml)
     except ComposeError as exc:
         raise ComposeError(f"repository {repo!r}: {exc}") from None
 
 
-def _package_path(channel_dir: Path, entry: PrimaryEntry, repo: str) -> Path:
+def package_path(channel_dir: Path, entry: PrimaryEntry, repo: str) -> Path:
+    """Return the regular file ``entry`` names, never through a link.
+
+    The file is confined to its repository or the channel's pool.
+    """
     label = f"package {entry.name!r} in repository {repo!r}"
     try:
         relative = confine_package_href(entry.href, repo=repo, base=entry.base)
@@ -276,7 +290,7 @@ def read_source(channel_dir: Path, machines: Iterable[str] = ()) -> list[SourceP
             continue
         repos += 1
         for entry in primary_entries(repo_dir, repo):
-            path = _package_path(channel_dir, entry, repo)
+            path = package_path(channel_dir, entry, repo)
             key = (entry.name, entry.epoch, entry.version, entry.release, entry.arch)
             package = SourcePackage(
                 name=entry.name,
