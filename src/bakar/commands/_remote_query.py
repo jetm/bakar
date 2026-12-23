@@ -198,6 +198,7 @@ def run_on_host(
     stderr were mirrored, when the remote printed one; it never changes the result.
     """
     from bakar.steps import dispatch_ssh, host_copy
+    from bakar.steps.host_copy_script import COPY_USE_LOCK_WAIT_SECONDS
 
     if workspace is not None:
         print(f"bakar {command}: -w/--workspace cannot be combined with --on", file=sys.stderr)
@@ -208,6 +209,9 @@ def run_on_host(
     words = ["bakar", *_typed_global_flags(command), command, *options]
     if handle is not None:
         words += ["--", handle]
+    # A copy's script first waits for its lock, and says so itself when it gives up.
+    if capture_timeout is not None and host_bakar.copy_dir is not None:
+        capture_timeout += COPY_USE_LOCK_WAIT_SECONDS
     proc = dispatch_ssh._ssh_bash_capture(host, host_bakar.script(shlex.join(words)), timeout=capture_timeout)
     if isinstance(proc, dispatch_ssh.CaptureTimedOut):
         print(f"bakar {command}: {host} did not finish within {proc.timeout:g}s", file=sys.stderr)

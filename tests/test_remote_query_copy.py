@@ -60,6 +60,7 @@ class Remote:
         self.installs = 0
         self.answers: list[subprocess.CompletedProcess[str]] = []
         self.scripts: list[str] = []
+        self.timeouts: list[object] = []
         self.stream_status = 0
 
     def probe(self, host: str) -> CopyProbe:
@@ -70,8 +71,9 @@ class Remote:
         self.installs += 1
         return self.install_failure
 
-    def capture(self, host: str, script: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def capture(self, host: str, script: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
         self.scripts.append(script)
+        self.timeouts.append(kwargs.get("timeout"))
         return self.answers.pop(0)
 
     def stream(self, host: str, script: str) -> int:
@@ -261,3 +263,40 @@ def test_ps_installs_the_copy_once(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert first.stderr.startswith("installing bakar ")
     assert (second.exit_code, second.stdout, second.stderr) == (0, "copy bakar\n", "")
     assert len(host.uv_calls("tool", "install")) == 1
+
+
+def _timed_out() -> subprocess.CompletedProcess[str]:
+    result = dispatch_ssh.CaptureTimedOut(["ssh"], 255, "", "could not reach pc2: no response within 60s")
+    result.timeout = 60.0
+    return result
+
+
+@pytest.mark.parametrize(("found", "limit"), [(READY, 90.0), (UNAVAILABLE, 30.0)])
+def test_a_query_from_a_copy_outlasts_the_wait_for_its_lock(remote: Remote, found: CopyProbe, limit: float) -> None:
+    remote.found = found
+    remote.answers = [_proc(0, RECORD)] if found is READY else [_proc(0, f"{LOCAL}\n"), _proc(0, RECORD)]
+
+    result = runner.invoke(app, ["status", "run1", "--json", "--on", "pc2"])
+
+    assert result.exit_code == 0
+    assert remote.timeouts[-1] == limit
+
+
+def test_a_slow_look_for_a_copy_is_not_called_an_ssh_failure(remote: Remote, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host_copy, "probe", probe)
+    remote.answers = [_timed_out()]
+
+    result = runner.invoke(app, ["status", "run1", "--on", "pc2"])
+
+    assert result.exit_code == 2
+    assert result.stderr == "pc2 did not answer the look for a copy of bakar within 60s\n"
+
+
+def test_a_slow_check_of_the_hosts_own_bakar_is_not_called_an_ssh_failure(remote: Remote) -> None:
+    remote.found = UNAVAILABLE
+    remote.answers = [_timed_out()]
+
+    result = runner.invoke(app, ["status", "run1", "--on", "pc2"])
+
+    assert result.exit_code == 2
+    assert result.stderr == "pc2 did not answer the check of its bakar within 60s\n"
