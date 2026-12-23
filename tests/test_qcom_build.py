@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from bakar import build_scope
+from bakar import build_scope, build_stop
 from bakar.commands.build import _BuildCtx, _run_manifest_build
 from bakar.config import (
     DEFAULT_QCOM_MANIFEST,
@@ -30,6 +30,7 @@ from bakar.observability import RunLogger
 from bakar.steps import qcom_build as qcom_build_step
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
@@ -56,7 +57,10 @@ def _qcom_cfg(workspace: Path) -> BuildConfig:
 class _FakePopen:
     """Stand-in for ``subprocess.Popen`` with an iterable ``stdout`` and ``wait``."""
 
-    def __init__(self, argv: list[str], returncode: int, output_lines: list[str], **kwargs: Any) -> None:
+    # Above the kernel's pid ceiling, so no real process or group can have it.
+    pid = 2**31 - 1
+
+    def __init__(self, argv: list[str], returncode: int, output_lines: Iterable[str], **kwargs: Any) -> None:
         self.args = argv
         self.kwargs = kwargs
         self._returncode = returncode
@@ -69,10 +73,10 @@ class _FakePopen:
 class _PopenRecorder:
     """Records the argv and kwargs of every ``subprocess.Popen`` call."""
 
-    def __init__(self, returncode: int = 0, output_lines: tuple[str, ...] = ()) -> None:
+    def __init__(self, returncode: int = 0, output_lines: Iterable[str] = ()) -> None:
         self.calls: list[tuple[list[str], dict]] = []
         self._rc = returncode
-        self._lines = list(output_lines)
+        self._lines = output_lines
 
     def __call__(self, argv: list[str], **kwargs: Any) -> _FakePopen:
         self.calls.append((argv, kwargs))
@@ -416,6 +420,129 @@ def test_qcom_build_dry_run_takes_no_gate_or_marker(tmp_path: Path, monkeypatch:
     assert rc == 0
     gate.assert_not_called()
     assert not build_stop.lock_marker_path(cfg).exists()
+
+
+# ---------------------------------------------------------------------------
+# qcom_build.run - event-log passthrough, launch record and interrupt
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("inherited", "expected"),
+    [
+        (None, ["BB_DEFAULT_EVENTLOG"]),
+        ("SSTATE_DIR DL_DIR", ["SSTATE_DIR", "DL_DIR", "BB_DEFAULT_EVENTLOG"]),
+        ("BB_DEFAULT_EVENTLOG DL_DIR", ["BB_DEFAULT_EVENTLOG", "DL_DIR"]),
+    ],
+)
+def test_qcom_build_lets_the_event_log_variable_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inherited: str | None, expected: list[str]
+) -> None:
+    """BitBake drops variables that are not listed, so the event-log path must be listed too."""
+    _no_buildtools(monkeypatch)
+    if inherited is None:
+        monkeypatch.delenv("BB_ENV_PASSTHROUGH_ADDITIONS", raising=False)
+    else:
+        monkeypatch.setenv("BB_ENV_PASSTHROUGH_ADDITIONS", inherited)
+    recorder = _PopenRecorder()
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
+
+    qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
+
+    assert recorder.env["BB_ENV_PASSTHROUGH_ADDITIONS"].split() == expected
+
+
+@pytest.mark.parametrize("returncode", [0, 2])
+def test_qcom_build_records_the_launch_only_while_streaming(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncode: int
+) -> None:
+    """The record names the child's own group while it streams and is gone after success and failure."""
+    _no_buildtools(monkeypatch)
+    seen: list[build_stop.LaunchRecord] = []
+
+    def lines() -> Iterator[str]:
+        seen.append(build_stop.read_launch_record(tmp_path))
+        yield "NOTE: Executing Tasks\n"
+
+    recorder = _PopenRecorder(returncode=returncode, output_lines=lines())
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
+
+    rc = qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
+
+    assert rc == returncode
+    assert seen == [build_stop.LaunchRecord(pgid=_FakePopen.pid, mode="host", leader="bitbake")]
+    assert recorder.calls[0][1]["start_new_session"] is True
+    assert not (tmp_path / "build.pid").exists()
+    assert not (tmp_path / "build.meta.json").exists()
+
+
+class _ScriptedLines:
+    """Output whose reader raises each exception item and can then read on, as a real pipe can."""
+
+    def __init__(self, *items: str | BaseException) -> None:
+        self._items = iter(items)
+
+    def __iter__(self) -> Iterator[str]:
+        return self
+
+    def __next__(self) -> str:
+        item = next(self._items)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+def test_qcom_build_removes_the_launch_record_when_the_stream_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record written at launch does not outlive a stream that breaks."""
+    _no_buildtools(monkeypatch)
+    recorder = _PopenRecorder(output_lines=_ScriptedLines(OSError("stream broke")))
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
+    removed: list[bool] = []
+    real_remove = build_stop.remove_pid
+
+    def recording_remove(run_dir: Path) -> None:
+        removed.append((run_dir / "build.pid").exists())
+        real_remove(run_dir)
+
+    monkeypatch.setattr(build_stop, "remove_pid", recording_remove)
+
+    with pytest.raises(OSError, match="stream broke"):
+        qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
+
+    assert removed == [True]
+    assert not (tmp_path / "build.pid").exists()
+    assert not (tmp_path / "build.meta.json").exists()
+
+
+@pytest.mark.parametrize("group_gone", [False, True])
+@pytest.mark.parametrize("interrupts", [1, 2])
+def test_qcom_build_interrupt_signals_the_child_and_drains_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupts: int, *, group_gone: bool
+) -> None:
+    """Every Ctrl-C is forwarded once, and BitBake's shutdown output and exit code still arrive."""
+    _no_buildtools(monkeypatch)
+    lines = _ScriptedLines("NOTE: before\n", *[KeyboardInterrupt() for _ in range(interrupts)], "NOTE: shutting down\n")
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", _PopenRecorder(returncode=130, output_lines=lines))
+    stopped: list[int] = []
+
+    def fake_stop(proc: _FakePopen) -> None:
+        stopped.append(proc.pid)
+        if group_gone:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(build_stop, "stop_running_proc", fake_stop)
+
+    try:
+        rc = qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
+    except KeyboardInterrupt:
+        pytest.fail("the interrupt escaped the stream")
+
+    assert rc == 130
+    assert stopped == [_FakePopen.pid] * interrupts
+    assert (tmp_path / "kas.log").read_text(encoding="utf-8") == "NOTE: before\nNOTE: shutting down\n"
+    assert not (tmp_path / "build.pid").exists()
 
 
 # ---------------------------------------------------------------------------

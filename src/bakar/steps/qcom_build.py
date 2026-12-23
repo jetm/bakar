@@ -16,7 +16,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from bakar import build_scope
+from bakar import build_scope, build_stop
 from bakar.fmt import neutralize
 from bakar.steps.kas_lock import (
     LockHeldByPeerError,
@@ -41,7 +41,14 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
     stdout is read line-by-line, echoed live, and mirrored into the run log.
     ``errors="replace"`` matches kas_build's decode convention so a non-UTF-8
     byte in Yocto output cannot crash the stream. Returns the bitbake exit code.
+
+    The child leads its own process group, recorded in the run dir while it
+    runs so ``bakar stop`` can target it. The terminal's Ctrl-C therefore no
+    longer reaches it: each one is forwarded and the stream is read on, because
+    bitbake finishes its running tasks after the first and drops them after the
+    second.
     """
+    run_dir = log_path.parent
     proc = subprocess.Popen(
         argv,
         cwd=cwd,
@@ -51,18 +58,30 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
         text=True,
         encoding="utf-8",
         errors="replace",
+        start_new_session=True,
     )
     assert proc.stdout is not None  # PIPE is set above
-    with log_path.open("w", encoding="utf-8") as fh:
-        for line in proc.stdout:
-            # The echoed stream is diagnostics, so it goes to stderr like every
-            # other human-facing line (see ``commands/_app.py``). The kas
-            # families never write build output to stdout, and a family that
-            # did would make `bakar build > payload` mean two different things
-            # depending on which BSP the workspace holds.
-            print(line, end="", file=sys.stderr)
-            fh.write(line)
-    return proc.wait()
+    try:
+        build_stop.write_launch_record(run_dir, pgid=proc.pid, mode="host", leader="bitbake")
+        with log_path.open("w", encoding="utf-8") as fh:
+            while True:
+                try:
+                    for line in proc.stdout:
+                        # The echoed stream is diagnostics, so it goes to stderr like every
+                        # other human-facing line (see ``commands/_app.py``). The kas
+                        # families never write build output to stdout, and a family that
+                        # did would make `bakar build > payload` mean two different things
+                        # depending on which BSP the workspace holds.
+                        print(line, end="", file=sys.stderr)
+                        fh.write(line)
+                    return proc.wait()
+                except KeyboardInterrupt:
+                    try:
+                        build_stop.stop_running_proc(proc)
+                    except ProcessLookupError:
+                        pass  # the build ended before the signal
+    finally:
+        build_stop.remove_pid(run_dir)
 
 
 def run(
@@ -94,6 +113,11 @@ def run(
     # host build, so bitbake writes the host path directly.
     env = qcom_env(cfg)
     env["BB_DEFAULT_EVENTLOG"] = str(log.run_dir / "bitbake_eventlog.json")
+    # bitbake drops every environment variable that is not listed here.
+    passthrough = env.get("BB_ENV_PASSTHROUGH_ADDITIONS", "").split()
+    if "BB_DEFAULT_EVENTLOG" not in passthrough:
+        passthrough.append("BB_DEFAULT_EVENTLOG")
+    env["BB_ENV_PASSTHROUGH_ADDITIONS"] = " ".join(passthrough)
     # Self-scope the build in a transient systemd user scope like the kas path
     # (build_scope.wrap_build_command), so qcom builds get the cgroup
     # memory/CPU/IO ceilings and survive session teardown. No-op when scoping is
