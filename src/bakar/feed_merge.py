@@ -206,7 +206,9 @@ def read_published(channel_dir: Path, repo: str) -> Published:
             if not _present(repo_dir / _REPODATA):
                 # A reset deletes the repository's directory; one that lost only its metadata is damaged.
                 # Announced only: a first publish that failed leaves the directory and an unannounced copy.
-                if _present(repo_dir) and _announced_snapshot(channel_dir, repo):
+                # An empty copy, which every sync writes for an extension repository, holds nothing to lose.
+                copy = _announced_snapshot(channel_dir, repo)
+                if _present(repo_dir) and copy and _entries(copy, repo):
                     raise _refusal(channel_dir, repo, "its metadata is gone and an announced snapshot holds it")
                 return Published({}, warning=recovered)
             if _held_by_a_snapshot(channel_dir, repo):

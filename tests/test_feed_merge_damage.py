@@ -120,3 +120,15 @@ def test_an_extension_that_cannot_be_created_is_only_a_warning(tmp_path: Path, m
 
     assert warning is not None
     assert "denied" in warning
+
+
+def test_an_emptied_extension_directory_does_not_block_the_next_sync(world: World) -> None:
+    deploy = world.build("first", {"sdk/all": ["tool"], "target/ma": ["kernel"]})
+    world.sync(deploy, "S1")
+    shutil.rmtree(world.channel / "target" / "ma-ext" / "repodata")
+
+    world.sync(deploy, "S2")
+
+    assert world.announced() == "S2"
+    assert listed(world.channel / "target" / "ma-ext") == []
+    assert feed_merge.read_published(world.channel, "target/ma-ext").exists
