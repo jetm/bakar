@@ -1808,3 +1808,35 @@ def test_sccache_class_wraps_rustc_via_non_sccache_stem_shim() -> None:
     assert 'exec sccache "$@"' in text
     assert "appendVarFlag('do_compile', 'prefuncs', ' sccache_write_rustc_shim')" in text
     assert "appendVarFlag('do_install', 'prefuncs', ' sccache_write_rustc_shim')" in text
+
+
+_LOAD_ERROR = (
+    "sccache: error: Failed to load config file\n"
+    "sccache: caused by: Failed to load toml config file from /home/u/.config/sccache/config\n"
+    "sccache: caused by: TOML parse error at line 2, column 17\n"
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        '2 | scheduler_url = "user:s3cret@h"\n  |   ^^^\nurl not http or https',
+        '3 | ret@h:1"  # s3cret\n  |   ^\nkey with no value, expected `=`',
+        '2 | rewrite_includes_only = "x"\ninvalid type: string "s3cret", expected a boolean',
+        '2 | "s3cret" = 1\nunknown field `s3cret`, expected one of `auth`',
+        '5 | token = "s3cret\n  |   ^\ninvalid basic string',
+    ],
+)
+def test_sccache_guard_shows_nothing_from_a_config_sccache_cannot_load(
+    monkeypatch: pytest.MonkeyPatch, quoted: str
+) -> None:
+    """sccache repeats the file in the quoted line and in its reason, so neither is shown."""
+    status = _completed(rc=2, stderr=_LOAD_ERROR + "  |\n" + quoted)
+
+    out = _run_sccache_guard(monkeypatch, {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example"}, status=status)
+
+    assert "s3cret" not in out
+    assert "h:1" not in out
+    assert "sccache could not load its config file (at line 2, column 17)" in out
+    assert "sccache --show-stats" in out

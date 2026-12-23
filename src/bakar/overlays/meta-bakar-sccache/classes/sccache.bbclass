@@ -327,6 +327,14 @@ sccache_dist_summary[eventmask] = "bb.event.BuildStarted bb.event.BuildCompleted
 # a class cannot import bakar.
 def sccache_mask_credentials(text, urls):
     import re
+    # A config sccache cannot load comes back quoted, in the line it names and
+    # again in the reason, with whatever password or token sits there. Which part
+    # is secret cannot be told from the text, so keep only the position.
+    if 'Failed to load config file' in text:
+        at = re.search(r'at line \d+,? column \d+', text)
+        return ('sccache could not load its config file%s. Its error quotes the file, so it '
+                'is not shown here; run `sccache --show-stats` to read it.'
+                % (' (%s)' % at.group() if at else ''))
     creds = set()
     for url in urls:
         if isinstance(url, str) and '@' in url:
