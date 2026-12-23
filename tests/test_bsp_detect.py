@@ -21,6 +21,7 @@ from bakar.bsp_detect import (
     detect_kas_workspace,
     is_bbsetup_workspace,
     is_meta_avocado_yaml,
+    machine_from_stack,
     machine_from_yaml,
 )
 from bakar.kas_wrapper import meta_avocado_pin_text, meta_avocado_wrapper_text
@@ -932,3 +933,13 @@ def test_read_kas_repos_unparseable_raises_routing_error_naming_path(tmp_path: P
     with pytest.raises(ReleaseRoutingError) as exc:
         _read_kas_repos(path, tmp_path)
     assert str(path) in str(exc.value)
+
+
+def test_machine_from_stack_takes_the_last_file_that_names_one(tmp_path: Path) -> None:
+    files = []
+    for name, body in (("a", "machine: qemux86-64\n"), ("b", "machine: qemuarm64\n"), ("c", "")):
+        path = tmp_path / f"{name}.yml"
+        path.write_text(f"header:\n  version: 14\n{body}")
+        files.append(path)
+
+    assert machine_from_stack(files) == "qemuarm64"

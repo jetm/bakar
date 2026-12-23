@@ -88,6 +88,7 @@ SCRUBBED_ENV_NAMES: frozenset[str] = frozenset(
         "SSTATE_MIRRORS",
         "BUILD_DIR",
         "KAS_CONTAINER_ENGINE",
+        "KAS_MACHINE",
         "KAS_TASK",
         "SCCACHE_SERVER_PORT",
         "SCCACHE_ERROR_LOG",

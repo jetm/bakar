@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -476,7 +477,8 @@ def test_an_unreadable_pair_keeps_the_build_successful(monkeypatch, finish, rele
 
     assert done.pairs == []
     assert "the feed was not updated: unreadable testdata" in done.printed
-    assert f"`bakar feed sync {options}m.yml`" in done.printed
+    assert f"`bakar feed sync {options}--workspace " in done.printed
+    assert " m.yml`" in done.printed
 
 
 def test_a_codename_of_the_finished_build_cannot_write_control_characters(cfg, finish) -> None:
@@ -486,7 +488,45 @@ def test_a_codename_of_the_finished_build_cannot_write_control_characters(cfg, f
 
     assert done.pairs == []
     assert "\x1b]0;" not in done.raw
-    assert "--channel [red]edge" in done.printed
+    assert "--channel '[red]edge'" in done.printed
+
+
+def test_the_repeat_hint_names_the_built_workspace_quoted_for_a_shell(cfg, finish, tmp_path) -> None:
+    """Without ``--workspace`` the printed command publishes whatever tree the CWD walk finds."""
+    _declare_codename(cfg, "2026/edge")
+    cfg.workspace = tmp_path / "my ws; [red]" / ("long-component-" * 8)
+    kas_yaml = tmp_path / "my machine.yml"
+
+    done = finish(build_mod._FeedRequest(kas_yaml=kas_yaml, release="2025", channel=None))
+
+    hint = next(line for line in _plain(done.raw).splitlines() if "bakar feed sync" in line)
+    words = shlex.split(hint.split("`")[1])
+    assert words[words.index("--workspace") + 1] == str(cfg.workspace)
+    assert words[-1] == str(kas_yaml)
+
+
+@pytest.mark.parametrize("sboms", [None, [], [Path("image.spdx.json")]])
+def test_the_repeat_hint_says_when_it_does_not_publish_the_inventory(monkeypatch, capsys, cfg, log_stub, sboms) -> None:
+    """``bakar feed sync`` has no way to take the inventory, so repeating it drops the SBOM."""
+    failing = create_autospec(feed_ops.sync_then_index, side_effect=OSError("disk full"))
+    monkeypatch.setattr(feed_ops, "sync_then_index", failing)
+
+    request = build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release="dev", channel="local")
+    build_mod._sync_feed(cfg, log_stub, request, sboms=sboms)
+
+    printed = " ".join(_plain(capsys.readouterr().err).split())
+    assert ("will not publish the SBOM inventory" in printed) is bool(sboms)
+
+
+def test_the_refusal_before_the_build_names_flags_of_build(capsys, ready_host, cfg) -> None:
+    """``bakar build`` has no ``--release``, so the hint of ``feed sync`` cannot be repeated here."""
+    _declare_codename(cfg, "2026/edge")
+
+    printed = _refusal(capsys, cfg, release="2025")
+
+    assert "-> pass --feed-release 2026 --feed-channel edge" in printed
+    assert "--release " not in printed
+    assert "--channel " not in printed
 
 
 def test_a_sync_still_requires_package_output(ready_host, cfg) -> None:
@@ -543,3 +583,31 @@ def test_feed_with_remote_dispatch_is_refused(tmp_path: Path) -> None:
     result = CliRunner().invoke(app, ["build", str(yaml), "--feed", "--on", "pc2"])
     assert result.exit_code == 2
     assert "cannot be combined with --on" in _plain(result.output)
+
+
+def test_an_exported_machine_decides_whose_codename_is_read(cfg, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``KAS_MACHINE`` overrides the kas files, so older output of the configured machine is not this build's."""
+    _declare_codename(cfg, "2024/edge")
+    images = cfg.resolved_tmpdir / "deploy" / "images" / "qemuarm64"
+    images.mkdir(parents=True)
+    (images / "image-qemuarm64.testdata.json").write_text(json.dumps({"DISTRO_CODENAME": "2026/edge"}))
+    monkeypatch.setenv("KAS_MACHINE", "qemuarm64")
+
+    assert feed_ops.declared_release_channel(cfg) == ("2026", "edge")
+
+
+def test_an_exported_machine_is_the_one_checked_before_the_build(
+    cfg, ready_host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare_codename(cfg, "2024/edge")
+    images = cfg.resolved_tmpdir / "deploy" / "images" / "qemuarm64"
+    images.mkdir(parents=True)
+    (images / "image-qemuarm64.testdata.json").write_text(json.dumps({"DISTRO_CODENAME": "2026/edge"}))
+    monkeypatch.setenv("KAS_MACHINE", "qemuarm64")
+
+    request = build_mod._resolve_feed_request(
+        cfg, feed=True, dry_run=False, release="2026", channel="edge", clean=False
+    )
+
+    assert request is not None
+    assert (request.release, request.channel) == ("2026", "edge")

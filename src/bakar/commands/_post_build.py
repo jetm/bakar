@@ -7,6 +7,7 @@ drives once the build has succeeded.
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -303,7 +304,13 @@ def _resolve_feed_request(
         kept_release, kept_channel, _ = feed_ops.default_release_channel(cfg, release, channel)
         check = feed_preflight.check_release_channel(feed_ops.deploy_dir(cfg), kept_release, kept_channel)
         if check.status is Status.FAIL:
-            results.append(check)
+            # The check words its hint for ``feed sync``; ``build`` has other flags.
+            declared_release, declared_channel = feed_ops.declared_release_channel(cfg)
+            hint = (
+                f"pass --feed-release {shlex.quote(str(declared_release))} "
+                f"--feed-channel {shlex.quote(str(declared_channel))}"
+            )
+            results.append(replace(check, fix_hint=hint))
     if feed_preflight.blocking(results):
         console.print("[red]--feed cannot run: the feed prerequisites are not met.[/]")
         for result in results:
@@ -364,16 +371,31 @@ def _sync_feed(cfg, log, request: _FeedRequest, *, sboms: list[Path] | None = No
         reason = feed_ops.describe_failure(exc)
         log.step_fail(_STEP_FEED_SYNC, reason=reason)
         console.print(f"[yellow]build succeeded but the feed was not updated:[/] {neutralize(reason)}", highlight=False)
-        options = "".join(
-            f"{flag} {neutralize(value)} "
-            for flag, value in (("--release", release), ("--channel", channel))
+        # Quoted for the shell, since the line is meant to be pasted and the pair
+        # can come from a file of the build tree. ``--workspace`` is named because
+        # without it ``feed sync`` walks up from the CWD and may publish another tree.
+        words = [
+            word
+            for flag, value in (
+                ("--release", release),
+                ("--channel", channel),
+                ("--workspace", cfg.workspace.absolute()),
+            )
             if value is not None
-        )
+            for word in (flag, shlex.quote(str(value)))
+        ]
+        words.append(shlex.quote(str(request.kas_yaml)))
         console.print(
-            f"Re-run `bakar feed sync {options}{neutralize(request.kas_yaml)}` once the cause is fixed; "
+            f"Re-run `bakar feed sync {neutralize(' '.join(words))}` once the cause is fixed; "
             "the build output is untouched.",
             highlight=False,
+            soft_wrap=True,
         )
+        if sboms:
+            console.print(
+                "That command will not publish the SBOM inventory; run this build again with --feed --sbom for that.",
+                highlight=False,
+            )
         return
     log.step_ok(_STEP_FEED_SYNC)
     console.print(
