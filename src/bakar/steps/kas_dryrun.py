@@ -211,10 +211,17 @@ def generate_dry_run_script(
     referenced by its destination path without copying it.
 
     Raises:
-        ValueError: for meta-avocado workspaces, where the kas colon-arg is
-            computed by ``kas dump`` at build time and cannot be represented
-            as a static string without filesystem side effects.
+        ValueError: for Qualcomm, whose build runs bitbake under
+            ``setup-environment`` rather than kas, and for meta-avocado
+            workspaces, where the kas colon-arg is computed by ``kas dump`` at
+            build time and cannot be represented as a static string without
+            filesystem side effects.
     """
+    if cfg.bsp_family == "qcom":
+        raise ValueError(
+            "bakar cannot generate a dry-run script for Qualcomm builds: they run bitbake "
+            "under setup-environment, not kas. Use 'bakar sync --dry-run' to preview the sync."
+        )
     if cfg.is_meta_avocado:
         raise ValueError(
             "bakar cannot generate a dry-run script for meta-avocado workspaces: "

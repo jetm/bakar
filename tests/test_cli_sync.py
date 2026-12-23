@@ -16,6 +16,7 @@ sync.py is skipped, avoiding the need to patch setup_env too).
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -375,6 +376,50 @@ def test_sync_dry_run_masks_repo_url_credentials(
     assert result.exit_code == 0, result.output
     assert f"repo init -u {shown} -b " in result.stderr
     assert "user:pw" not in result.output
+
+
+_QCOM_MANIFEST = "qcom-6.6.119-QLI.1.8-Ver.1.1_qim-product-sdk-2.3.1.xml"
+
+
+@pytest.mark.parametrize("initialized", [False, True])
+def test_sync_dry_run_qualcomm_previews_repo_in_the_qcom_dir(
+    runner: CliRunner,
+    fake_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    initialized: bool,
+) -> None:
+    """Qualcomm syncs with ``repo`` in ``<ws>/qcom``; ``repo init`` runs only when ``.repo/`` is missing."""
+    monkeypatch.chdir(fake_workspace)
+    monkeypatch.setenv("NPROC", "4")
+    if initialized:
+        (fake_workspace / "qcom" / ".repo").mkdir(parents=True)
+
+    result = runner.invoke(app, ["sync", "--manifest", _QCOM_MANIFEST, "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    init = f"repo init -u https://github.com/quic-yocto/qcom-manifest -b qcom-linux-scarthgap -m {_QCOM_MANIFEST} && "
+    sync_cmd = "repo sync -j 4 --force-sync --no-clone-bundle"
+    steps = sync_cmd if initialized else init + sync_cmd
+    assert result.stderr.splitlines() == [f"command: cd {fake_workspace / 'qcom'} && {steps}"]
+
+
+@pytest.mark.parametrize("command", ["sync", "build"])
+def test_qualcomm_dry_run_script_is_refused(
+    runner: CliRunner,
+    fake_workspace: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    """Neither command writes a script for Qualcomm; both say why and exit 2."""
+    monkeypatch.chdir(fake_workspace)
+    script_path = tmp_path / "out.sh"
+
+    result = runner.invoke(app, [command, "--manifest", _QCOM_MANIFEST, "--dry-run-script", str(script_path)])
+
+    assert result.exit_code == 2, result.output
+    assert "Qualcomm" in result.output
+    assert not script_path.exists()
 
 
 def test_sync_ctx_carries_every_flag_unchanged(
@@ -1127,3 +1172,17 @@ def test_sync_on_whitespace_host_is_a_one_line_refusal_without_ssh(
     assert isinstance(result.exception, SystemExit)
     assert "whitespace" in _norm(result.output)
     assert "Traceback" not in result.output
+
+
+def test_sync_dry_run_qualcomm_previews_the_init_of_a_full_reinit(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real sync forces ``repo init`` on a full re-init, although ``.repo/`` is there."""
+    monkeypatch.chdir(fake_workspace)
+    (fake_workspace / "qcom" / ".repo").mkdir(parents=True)
+    monkeypatch.setattr("bakar.commands.sync.detect", lambda _cfg: SimpleNamespace(needs_full_reinit=True))
+
+    result = runner.invoke(app, ["sync", "--manifest", _QCOM_MANIFEST, "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert " repo init -u " in result.stderr

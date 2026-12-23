@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,12 +44,20 @@ def _print_dry_run(cfg, family) -> None:
     what a real sync would invoke. NXP checks workspace state and emits only
     the steps that a real sync would execute (``repo init`` is skipped when
     the workspace is already initialised with the right manifest/branch); TI
-    emits the ``oe-layertool-setup.sh`` invocation unconditionally.
+    emits the ``oe-layertool-setup.sh`` invocation unconditionally. Qualcomm
+    runs ``repo`` in ``<ws>/qcom``, with ``repo init`` when ``.repo/`` is missing
+    there or the workspace state calls for a full re-init.
     """
-    if family == "nxp":
+    nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
+    sync_cmd = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
+    if family == "qcom":
+        init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest}"
+        # The condition the real sync runs ``repo init`` on.
+        needs_init = detect(cfg).needs_full_reinit or not (cfg.bsp_root / ".repo").is_dir()
+        steps = f"{init} && {sync_cmd}" if needs_init else sync_cmd
+        command = f"cd {shlex.quote(str(cfg.bsp_root))} && {steps}"
+    elif family == "nxp":
         state = detect(cfg)
-        nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
-        sync_cmd = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
         if state.needs_full_reinit:
             init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest} --config-name"
             command = f"{init} && {sync_cmd}"

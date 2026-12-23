@@ -431,3 +431,11 @@ def test_script_demands_a_value_with_a_password_parameter_or_header(
 
     assert "hunter2" not in script
     assert f"export BAKAR_DL_MIRROR_URL={_placeholder('BAKAR_DL_MIRROR_URL')}" in script.splitlines()
+
+
+def test_qualcomm_script_is_refused(tmp_path: Path) -> None:
+    """The Qualcomm build runs bitbake under ``setup-environment``; a ``kas`` script would build the wrong way."""
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "qcom")
+
+    with pytest.raises(ValueError, match="Qualcomm"):
+        _script(cfg, kas_yaml, overlay)
