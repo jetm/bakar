@@ -17,8 +17,9 @@
 #  setup       - host-provisioning planner and its action classes
 #  insights    - per-dimension build analysers behind `bakar insights`
 #  feed        - package-feed publishing pipeline
-#  lock_authority - build_stop.py: per-run process lifecycle and the shared
-#                bitbake lock-ownership gate, consulted by both steps and
+#  lock_authority - build_stop.py, launch_record.py, lock_gate.py: per-run
+#                process lifecycle, the launch record and the shared bitbake
+#                lock-ownership gate, consulted by both steps and
 #                commands. Sits OUTSIDE the layers order for that reason.
 #  commands    - CLI orchestrators (import everything)
 #  tests       - tests/**, exempt: never a violation source
@@ -160,26 +161,30 @@ paths = ["src/bakar/diagnostics.py"]
 name = "lock_authority"
 paths = [
   "src/bakar/build_stop.py",
+  # The launch record and the lock gate, split out of build_stop.py, which
+  # imports both. Neither may import build_stop or diagnostics.
+  "src/bakar/launch_record.py",
+  "src/bakar/lock_gate.py",
   # Workspace-wide run discovery, split out of build_stop.py. Not in foundation:
-  # it reads the lock gate (build_stop.lock_mutation_guard) and the launch
-  # record, so it imports the stop module and is not an import-free leaf. It
-  # stays here beside build_stop.py instead.
+  # it reads the lock gate (lock_gate.lock_mutation_guard) and the launch
+  # record, so it is not an import-free leaf. It stays here beside them
+  # instead.
   "src/bakar/run_discovery.py",
 ]
-# build_stop.py: per-run build-process lifecycle + the shared bitbake
-# lock-ownership gate (lock_mutation_guard). It matched no group before this
-# change, leaving its edges silently ungoverned. Like `model` and `core`, it is
+# build_stop.py: per-run build-process lifecycle, with the shared bitbake
+# lock-ownership gate (lock_gate.lock_mutation_guard) beside it. It once matched
+# no group, leaving its edges silently ungoverned. Like `model` and `core`, it is
 # placed in its own group OUTSIDE the layers order so its genuinely cross-layer
 # edges are ungoverned (SUGGESTION) rather than false-positive CRITICAL layer
 # violations, instead of leaving it unclassified by accident.
 #
-# build_stop.lock_mutation_guard calls ``mounts.is_path_on_nfs`` through the
-# ``bakar.mounts`` module. ``mounts`` imports nothing from bakar, so build_stop
+# lock_gate.lock_mutation_guard calls ``mounts.is_path_on_nfs`` through the
+# ``bakar.mounts`` module. ``mounts`` imports nothing from bakar, so lock_gate
 # imports it at module level and closes no cycle: the old
 # probes -> build_stop -> diagnostics -> probes cycle, which a function-body
 # import of ``diagnostics.is_path_on_nfs`` used to break, no longer exists.
 # Tests that need to stub the NFS probe patch ``bakar.mounts.is_path_on_nfs``,
-# the one name build_stop looks up. See build_stop.lock_mutation_guard's
+# the one name lock_gate looks up. See lock_gate.lock_mutation_guard's
 # docstring for the argument.
 #
 # This comment used to describe the cycle as diagnostics -> build_stop, via a
@@ -261,7 +266,7 @@ exempt = true  # never a violation source
 # analysis may import foundation only
 # setup / insights / feed may import foundation only
 # foundation may not import anything above it (bsp_model ref is deferred, ungoverned)
-# model (bsp_model) and lock_authority (build_stop) sit OUTSIDE the order - see
+# model (bsp_model) and lock_authority (build_stop and its split-outs) sit OUTSIDE the order - see
 # their module comments above.
 #
 # TWO layers rules rather than one seven-entry order. A `layers` order is TOTAL:

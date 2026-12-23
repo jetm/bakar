@@ -19,6 +19,7 @@ import pytest
 
 import bakar.commands._app as _state
 import bakar.steps.kas_build as step_kas
+from bakar import launch_record, lock_gate
 from bakar.cli import app
 from bakar.commands import _build_flavors as flavors_cmd
 from bakar.commands import build as build_cmd
@@ -1069,9 +1070,7 @@ def test_run_build_invokes_check_unclean_stop(
     recorded: list[Path] = []
 
     monkeypatch.setattr(step_kas.build_stop, "check_unclean_stop", lambda bsp_root, console: recorded.append(bsp_root))
-    monkeypatch.setattr(
-        step_kas, "clear_stale_bitbake_locks", lambda cfg: step_kas.build_stop.LockClearOutcome(removed=[])
-    )
+    monkeypatch.setattr(step_kas, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(step_kas, "_run_pty_with_ui", lambda *a, **kw: _PtyOutcome(rc=0))
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
@@ -1102,12 +1101,10 @@ def test_run_build_writes_then_removes_build_pid(
     def rec_remove(run_dir):
         calls.append(("remove", 0))
 
-    monkeypatch.setattr(step_kas.build_stop, "write_pid", rec_write)
-    monkeypatch.setattr(step_kas.build_stop, "remove_pid", rec_remove)
+    monkeypatch.setattr(launch_record, "write_pid", rec_write)
+    monkeypatch.setattr(launch_record, "remove_pid", rec_remove)
     monkeypatch.setattr(step_kas.build_stop, "check_unclean_stop", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        step_kas, "clear_stale_bitbake_locks", lambda cfg: step_kas.build_stop.LockClearOutcome(removed=[])
-    )
+    monkeypatch.setattr(step_kas, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     # Not exercising the cache-mount/daemon-state launch gate here - it probes
     # real subprocesses via bakar.mounts, which would otherwise pick up the
     # fake Popen patched below onto the shared subprocess module.
@@ -1290,19 +1287,19 @@ def test_build_clean_refuses_when_a_peer_holds_the_marker(
     """
     from pathlib import Path as _Path
 
-    import bakar.build_stop as build_stop
+    from bakar import lock_gate
 
     _stub_user_config_loader(monkeypatch, hashserv=False)
 
     seen: list[BuildConfig] = []
     marker = _Path(workspace) / "build" / "bakar-lock-owner.marker"
-    refusal = build_stop.LockRefusal(reason="peer-held", host="pc2", marker=marker)
+    refusal = lock_gate.LockRefusal(reason="peer-held", host="pc2", marker=marker)
 
-    def fake_guard(cfg: BuildConfig) -> build_stop.LockRefusal:
+    def fake_guard(cfg: BuildConfig) -> lock_gate.LockRefusal:
         seen.append(cfg)
         return refusal
 
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", fake_guard)
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", fake_guard)
 
     started: list[str] = []
     monkeypatch.setattr(build_cmd.step_kas, "run_build", lambda *a, **kw: started.append("run_build") or 0)

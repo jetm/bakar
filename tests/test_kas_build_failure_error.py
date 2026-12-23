@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bakar import launch_record, lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_build
@@ -115,12 +116,10 @@ def test_run_build_zero_exit_writes_no_step_fail(tmp_path: Path, monkeypatch: py
 @pytest.mark.unit
 def test_run_build_through_real_pty_pump_records_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Drive the real _run_pty_with_ui so the streaming seam itself is covered."""
-    monkeypatch.setattr(kas_build.build_stop, "write_pid", lambda run_dir, pgid: None)
-    monkeypatch.setattr(kas_build.build_stop, "remove_pid", lambda run_dir: None)
+    monkeypatch.setattr(launch_record, "write_pid", lambda run_dir, pgid: None)
+    monkeypatch.setattr(launch_record, "remove_pid", lambda run_dir: None)
     monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        kas_build, "clear_stale_bitbake_locks", lambda cfg: kas_build.build_stop.LockClearOutcome(removed=[])
-    )
+    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
     monkeypatch.setattr(kas_build, "_build_env", lambda cfg, **_kw: {})
 
@@ -153,12 +152,10 @@ def test_run_build_through_real_pty_pump_records_error(tmp_path: Path, monkeypat
 @pytest.mark.unit
 def test_run_shell_live_through_real_pty_pump_records_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The live-shell fallback step_fail carries the captured line the same way."""
-    monkeypatch.setattr(kas_build.build_stop, "write_pid", lambda run_dir, pgid: None)
-    monkeypatch.setattr(kas_build.build_stop, "remove_pid", lambda run_dir: None)
+    monkeypatch.setattr(launch_record, "write_pid", lambda run_dir, pgid: None)
+    monkeypatch.setattr(launch_record, "remove_pid", lambda run_dir: None)
     monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        kas_build, "clear_stale_bitbake_locks", lambda cfg: kas_build.build_stop.LockClearOutcome(removed=[])
-    )
+    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
     monkeypatch.setattr(kas_build, "_build_env", lambda cfg, **_kw: {})
 

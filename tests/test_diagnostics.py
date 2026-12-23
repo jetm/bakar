@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from bakar import build_stop, diagnostics
+from bakar import diagnostics, lock_gate
 from bakar.config import BuildConfig
 from bakar.diagnostics import (
     SHARED_CHECKS,
@@ -492,7 +492,7 @@ def test_check_bitbake_locks_reports_removal(tmp_path: Path, monkeypatch: pytest
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(removed=[lock], note="PID gone"),
+        lambda _cfg: lock_gate.LockClearOutcome(removed=[lock], note="PID gone"),
     )
 
     result = check_bitbake_locks(cfg)
@@ -510,7 +510,7 @@ def test_check_bitbake_locks_no_stale_state(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(removed=[]),
+        lambda _cfg: lock_gate.LockClearOutcome(removed=[]),
     )
 
     result = check_bitbake_locks(cfg)
@@ -526,8 +526,8 @@ def test_check_bitbake_locks_held_locally(tmp_path: Path, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(
-            removed=[], refusal=build_stop.LockRefusal(reason="held-locally", pid=12345)
+        lambda _cfg: lock_gate.LockClearOutcome(
+            removed=[], refusal=lock_gate.LockRefusal(reason="held-locally", pid=12345)
         ),
     )
 
@@ -545,8 +545,8 @@ def test_check_bitbake_locks_peer_held(tmp_path: Path, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(
-            removed=[], refusal=build_stop.LockRefusal(reason="peer-held", host="pc2-gene-x670e")
+        lambda _cfg: lock_gate.LockClearOutcome(
+            removed=[], refusal=lock_gate.LockRefusal(reason="peer-held", host="pc2-gene-x670e")
         ),
     )
 
@@ -568,7 +568,7 @@ def test_check_bitbake_locks_unattributable(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
         # Parametrized str passed where a Literal is declared.
-        lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=build_stop.LockRefusal(reason=reason)),  # ty: ignore[invalid-argument-type]
+        lambda _cfg: lock_gate.LockClearOutcome(removed=[], refusal=lock_gate.LockRefusal(reason=reason)),  # ty: ignore[invalid-argument-type]
     )
 
     result = check_bitbake_locks(cfg)
@@ -589,8 +589,8 @@ def test_check_bitbake_locks_peer_held_names_marker_and_manual_clear(
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(
-            removed=[], refusal=build_stop.LockRefusal(reason="peer-held", host="pc2", marker=marker)
+        lambda _cfg: lock_gate.LockClearOutcome(
+            removed=[], refusal=lock_gate.LockRefusal(reason="peer-held", host="pc2", marker=marker)
         ),
     )
 
@@ -614,8 +614,8 @@ def test_check_bitbake_locks_unattributable_names_marker_and_manual_clear(
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(
-            removed=[], refusal=build_stop.LockRefusal(reason="unattributable", marker=marker)
+        lambda _cfg: lock_gate.LockClearOutcome(
+            removed=[], refusal=lock_gate.LockRefusal(reason="unattributable", marker=marker)
         ),
     )
 
@@ -642,7 +642,7 @@ def test_check_bitbake_locks_no_local_probe(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(removed=[]),
+        lambda _cfg: lock_gate.LockClearOutcome(removed=[]),
     )
 
     with patch("os.kill") as mock_kill, patch.object(Path, "unlink") as mock_unlink:

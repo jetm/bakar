@@ -302,8 +302,8 @@ def _dead_pid(env: dict[str, str]) -> int:
 
 def stop_scenario(env: dict[str, str], ws: Path) -> tuple[bool, str]:
     launch = (
-        "import sys; from pathlib import Path; from bakar import build_stop;"
-        "build_stop.write_launch_record(Path(sys.argv[1]), pgid=int(sys.argv[2]), mode='host')"
+        "import sys; from pathlib import Path; from bakar import launch_record;"
+        "launch_record.write_launch_record(Path(sys.argv[1]), pgid=int(sys.argv[2]), mode='host')"
     )
     problems: list[str] = []
 

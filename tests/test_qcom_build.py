@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rich.console import Console
 
-from bakar import build_scope, build_stop
+from bakar import build_scope, build_stop, launch_record, lock_gate
 from bakar.commands.build import _BuildCtx, _run_manifest_build
 from bakar.config import (
     DEFAULT_QCOM_MANIFEST,
@@ -325,11 +325,9 @@ def _local_filesystem(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_qcom_marker_path_is_the_distro_build_directory(tmp_path: Path) -> None:
     """The marker sits in ``build-<distro>`` beside the ``bitbake.lock`` bitbake creates."""
-    from bakar import build_stop
-
     cfg = _qcom_cfg(tmp_path)
 
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
 
     build_dir = tmp_path / cfg.workspace_subdir / "build-qcom-wayland"
     assert marker.parent == build_dir
@@ -340,12 +338,10 @@ def test_qcom_build_writes_the_marker_around_the_stream(tmp_path: Path, monkeypa
     """The marker exists, naming this host, while bitbake streams, and is gone afterwards."""
     import socket
 
-    from bakar import build_stop
-
     _no_buildtools(monkeypatch)
     cfg = _qcom_cfg(tmp_path)
     log = _FakeLogger(tmp_path)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     seen: list[str | None] = []
 
     def fake_stream(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> int:
@@ -365,12 +361,10 @@ def test_qcom_build_refuses_on_a_peer_held_lock_without_starting_bitbake(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A foreign-host marker refuses the run with step_fail and never starts bitbake."""
-    from bakar import build_stop
-
     _no_buildtools(monkeypatch)
     cfg = _qcom_cfg(tmp_path)
     log = _FakeLogger(tmp_path)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.parent.mkdir(parents=True)
     marker.write_text("some-peer-node\n")
     recorder = _PopenRecorder(returncode=0)
@@ -390,15 +384,13 @@ def test_qcom_build_refuses_on_a_peer_held_lock_without_starting_bitbake(
 
 def test_qcom_build_refuses_when_the_marker_claim_finds_a_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A peer that appears after the gate passed still stops the launch via the marker claim."""
-    from bakar import build_stop
-
     _no_buildtools(monkeypatch)
     cfg = _qcom_cfg(tmp_path)
     log = _FakeLogger(tmp_path)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.parent.mkdir(parents=True)
     marker.write_text("late-peer\n")
-    monkeypatch.setattr(qcom_build_step, "clear_stale_bitbake_locks", lambda _cfg: build_stop.LockClearOutcome([]))
+    monkeypatch.setattr(qcom_build_step, "clear_stale_bitbake_locks", lambda _cfg: lock_gate.LockClearOutcome([]))
     recorder = _PopenRecorder(returncode=0)
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
@@ -411,8 +403,6 @@ def test_qcom_build_refuses_when_the_marker_claim_finds_a_peer(tmp_path: Path, m
 
 def test_qcom_build_dry_run_takes_no_gate_or_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A dry run neither consults the lock gate nor touches the marker."""
-    from bakar import build_stop
-
     _no_buildtools(monkeypatch)
     cfg = _qcom_cfg(tmp_path)
     log = _FakeLogger(tmp_path)
@@ -424,7 +414,7 @@ def test_qcom_build_dry_run_takes_no_gate_or_marker(tmp_path: Path, monkeypatch:
 
     assert rc == 0
     gate.assert_not_called()
-    assert not build_stop.lock_marker_path(cfg).exists()
+    assert not lock_gate.lock_marker_path(cfg).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -440,7 +430,7 @@ def test_qcom_build_warns_about_an_interrupted_run_but_not_its_own(
     cfg = _qcom_cfg(tmp_path)
     interrupted = cfg.runs_dir / "20260618-120000"
     interrupted.mkdir(parents=True)
-    build_stop.write_pid(interrupted, _FakePopen.pid)
+    launch_record.write_pid(interrupted, _FakePopen.pid)
     own = cfg.runs_dir / "20260618-130000"
     own.mkdir()
     log = _FakeLogger(own)
@@ -565,10 +555,10 @@ def test_qcom_build_records_the_launch_only_while_streaming(
 ) -> None:
     """The record names the child's own group while it streams and is gone after success and failure."""
     _no_buildtools(monkeypatch)
-    seen: list[build_stop.LaunchRecord] = []
+    seen: list[launch_record.LaunchRecord] = []
 
     def lines() -> Iterator[str]:
-        seen.append(build_stop.read_launch_record(tmp_path))
+        seen.append(launch_record.read_launch_record(tmp_path))
         yield "NOTE: Executing Tasks\n"
 
     recorder = _PopenRecorder(returncode=returncode, output_lines=lines())
@@ -577,7 +567,7 @@ def test_qcom_build_records_the_launch_only_while_streaming(
     rc = qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
 
     assert rc == returncode
-    assert seen == [build_stop.LaunchRecord(pgid=_FakePopen.pid, mode="host", leader="bitbake")]
+    assert seen == [launch_record.LaunchRecord(pgid=_FakePopen.pid, mode="host", leader="bitbake")]
     assert recorder.calls[0][1]["start_new_session"] is True
     assert not (tmp_path / "build.pid").exists()
     assert not (tmp_path / "build.meta.json").exists()
@@ -607,13 +597,13 @@ def test_qcom_build_removes_the_launch_record_when_the_stream_raises(
     recorder = _PopenRecorder(output_lines=_ScriptedLines(OSError("stream broke")))
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
     removed: list[bool] = []
-    real_remove = build_stop.remove_pid
+    real_remove = launch_record.remove_pid
 
     def recording_remove(run_dir: Path) -> None:
         removed.append((run_dir / "build.pid").exists())
         real_remove(run_dir)
 
-    monkeypatch.setattr(build_stop, "remove_pid", recording_remove)
+    monkeypatch.setattr(launch_record, "remove_pid", recording_remove)
 
     with pytest.raises(OSError, match="stream broke"):
         qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
@@ -733,8 +723,6 @@ def test_manifest_nxp_branch_still_runs_kas(tmp_path: Path) -> None:
 
 
 def test_qcom_build_unexpected_oserror_records_step_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from bakar import build_stop
-
     _no_buildtools(monkeypatch)
     cfg = _qcom_cfg(tmp_path)
     log = _FakeLogger(tmp_path)
@@ -748,7 +736,7 @@ def test_qcom_build_unexpected_oserror_records_step_fail(tmp_path: Path, monkeyp
     fails = [ev for ev in log.events if ev[0] == "step_fail"]
     assert len(fails) == 1
     assert fails[0][2]["exit_code"] == 1
-    assert not build_stop.lock_marker_path(cfg).exists()
+    assert not lock_gate.lock_marker_path(cfg).exists()
 
 
 def test_qcom_build_unexpected_oserror_text_is_escaped_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

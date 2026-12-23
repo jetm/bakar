@@ -1,8 +1,8 @@
 """Workspace-wide run discovery.
 
 Finds the build runs under a workspace and decides which are live. It imports
-``bakar.build_stop`` as a module, never by from-import, so that patches of the
-stop module's names keep intercepting discovery at call time.
+``bakar.launch_record`` and ``bakar.lock_gate`` as modules, never by from-import,
+so that patches of their names keep intercepting discovery at call time.
 
 ``bakar stop`` (and ``bakar ps``) needs to see every family root in a
 workspace, not just the one CLI args happened to resolve. This module defines
@@ -19,7 +19,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from bakar import build_stop
+from bakar import launch_record, lock_gate
 from bakar.config import BSPSpec, ResolveRequest, resolve
 
 if TYPE_CHECKING:
@@ -76,7 +76,7 @@ class SkippedRoot:
     """A candidate root excluded from discovery by the NFS lock-ownership gate."""
 
     root: RunRoot
-    refusal: build_stop.LockRefusal
+    refusal: lock_gate.LockRefusal
 
 
 @dataclass(frozen=True)
@@ -231,7 +231,7 @@ def enumerate_workspace_runs(path: Path, *, user_config: UserConfig | None = Non
             # fully silent.
             _logger.warning("skipping root %s: config resolution failed: %s", root.bsp_root, exc)
             continue
-        refusal = build_stop.lock_mutation_guard(cfg)
+        refusal = lock_gate.lock_mutation_guard(cfg)
         if refusal is not None:
             skipped.append(SkippedRoot(root=root, refusal=refusal))
             continue
@@ -248,15 +248,15 @@ def is_candidate_live(candidate: RunCandidate) -> bool:
     """Report whether ``candidate`` is a currently live build.
 
     The launch record parses as ``mode="host"`` and
-    :func:`build_stop.is_build_running` confirms a live, cmdline-verified PGID.
+    :func:`launch_record.is_build_running` confirms a live, cmdline-verified PGID.
     Any other recorded mode (including one naming a removed mode) is not live.
     Extracted from :func:`live_workspace_runs` so a caller in another module
     can evaluate a single candidate's liveness without going through the whole
     enumerate-and-filter pipeline.
     """
-    record = build_stop.read_launch_record(candidate.run_dir)
+    record = launch_record.read_launch_record(candidate.run_dir)
     if record.mode == "host":
-        alive, _pgid, cmdline_ok = build_stop.is_build_running(candidate.run_dir)
+        alive, _pgid, cmdline_ok = launch_record.is_build_running(candidate.run_dir)
         return alive and cmdline_ok
     return False
 
@@ -265,10 +265,10 @@ def live_workspace_runs(path: Path, *, user_config: UserConfig | None = None) ->
     """Live-only filter over :func:`enumerate_workspace_runs`'s candidates.
 
     A candidate is live when its launch record parses as ``mode="host"`` and
-    :func:`build_stop.is_build_running` confirms a live, cmdline-verified PGID.
+    :func:`launch_record.is_build_running` confirms a live, cmdline-verified PGID.
 
     A candidate whose launch record is malformed or unreadable is excluded
-    rather than raising: :func:`build_stop.read_launch_record` already degrades
+    rather than raising: :func:`launch_record.read_launch_record` already degrades
     gracefully for that case (see its own docstring), so it never produces
     an entry this loop would need to special-case.
 

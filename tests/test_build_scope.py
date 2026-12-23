@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import bakar.steps.kas_build as step_kas
-from bakar import build_scope
+from bakar import build_scope, lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.output_mode import OutputMode
@@ -428,9 +428,7 @@ def _capture_pty_ctx(
         captured.append(ctx)
         return _PtyOutcome(rc=0)
 
-    monkeypatch.setattr(
-        step_kas, "clear_stale_bitbake_locks", lambda cfg: step_kas.build_stop.LockClearOutcome(removed=[])
-    )
+    monkeypatch.setattr(step_kas, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(step_kas.build_stop, "check_unclean_stop", lambda *a, **kw: None)
     monkeypatch.setattr(step_kas, "persist_run_artifacts", lambda *a, **kw: None)
     monkeypatch.setattr(step_kas, "_run_pty_with_ui", fake_pty)

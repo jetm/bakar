@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 from rich.markup import escape
 
-from bakar import build_stop, mounts, observability, proc_tree
+from bakar import launch_record, lock_gate, mounts, observability, proc_tree
 from bakar.fmt import neutralize
 
 if TYPE_CHECKING:
@@ -88,7 +88,7 @@ _EMPTY_LOCK_RECENT_RUN_S = 300.0
 
 # The two files a launch record is made of. A run directory holding neither has
 # no record, so the scan passes over it without reading or querying anything.
-_LAUNCH_RECORD_FILES = (build_stop._META_FILENAME, build_stop._PID_FILENAME)
+_LAUNCH_RECORD_FILES = (launch_record._META_FILENAME, launch_record._PID_FILENAME)
 
 
 def _run_dirs_newest_first(cfg: BuildConfig) -> list[Path]:
@@ -137,9 +137,9 @@ class _RecordState:
 
 def _launch_record_state(run_dir: Path) -> _RecordState:
     """:class:`_RecordState` for the launch record in ``run_dir``."""
-    alive, pgid, cmdline_ok = build_stop.is_build_running(run_dir)
+    alive, pgid, cmdline_ok = launch_record.is_build_running(run_dir)
     seed_pgid = pgid if alive and pgid is not None and pgid > 0 else None
-    record = build_stop.read_launch_record(run_dir)
+    record = launch_record.read_launch_record(run_dir)
     report_pid = seed_pgid or record.pgid or _run_id_pid(run_dir)
     # A live record with no pid anywhere (a sidecar without pgid, a run
     # directory not named by RunLogger) cannot be named; RunLogger and
@@ -204,8 +204,8 @@ def _scan_launch_records(run_dirs: list[Path]) -> tuple[Path | None, _RecordStat
     for run_dir in run_dirs:
         if not _has_launch_record(run_dir):
             continue
-        for bad in build_stop.unreadable_launch_files(run_dir):
-            build_stop._say(f"warning: ignoring unreadable launch record {bad}")
+        for bad in launch_record.unreadable_launch_files(run_dir):
+            lock_gate._say(f"warning: ignoring unreadable launch record {bad}")
         state = _launch_record_state(run_dir)
         if state.live:
             return run_dir, state
@@ -221,7 +221,7 @@ def _empty_lock_starter_pid(cfg: BuildConfig, run_dirs: list[Path]) -> int | Non
     caller's own (its id does not carry ``os.getpid()``) started within
     :data:`_EMPTY_LOCK_RECENT_RUN_S` and its pid is still alive.
     """
-    if build_stop.read_marker_owner(cfg) != socket.gethostname():
+    if lock_gate.read_marker_owner(cfg) != socket.gethostname():
         return None
     own = os.getpid()
     run_dir = next((d for d in run_dirs if _run_id_pid(d) != own), None)
@@ -240,7 +240,7 @@ def local_build_holder(cfg: BuildConfig) -> int | None:
     """Pid of a live local build holding this build directory, else None.
 
     Non-mutating probe for destructive callers:
-    :func:`build_stop.lock_mutation_guard` never reports ``held-locally``, so
+    :func:`lock_gate.lock_mutation_guard` never reports ``held-locally``, so
     this layers an activity probe on top. It fails closed: a live launch
     record under ``cfg.runs_dir`` is a holder whether or not ``bitbake.lock``
     exists yet (kas writes the record before bitbake creates the lock), and a
@@ -277,7 +277,7 @@ def local_build_holder(cfg: BuildConfig) -> int | None:
     return None
 
 
-def _live_launch_refusal(cfg: BuildConfig) -> build_stop.LockRefusal | None:
+def _live_launch_refusal(cfg: BuildConfig) -> lock_gate.LockRefusal | None:
     """A ``held-locally`` refusal naming the live build recorded under ``cfg.runs_dir``, else None.
 
     A live launch record means a build of this workspace is running even when
@@ -287,10 +287,10 @@ def _live_launch_refusal(cfg: BuildConfig) -> build_stop.LockRefusal | None:
     run_dir, state = _scan_launch_records(_run_dirs_newest_first(cfg))
     if run_dir is None:
         return None
-    return build_stop.LockRefusal(reason="held-locally", pid=state.report_pid, detail="")
+    return lock_gate.LockRefusal(reason="held-locally", pid=state.report_pid, detail="")
 
 
-def clear_stale_bitbake_locks(cfg: BuildConfig) -> build_stop.LockClearOutcome:
+def clear_stale_bitbake_locks(cfg: BuildConfig) -> lock_gate.LockClearOutcome:
     """Ownership-aware removal of stale bitbake lock and socket files.
 
     BitBake writes its PID into ``<build>/bitbake.lock`` at startup and
@@ -301,7 +301,7 @@ def clear_stale_bitbake_locks(cfg: BuildConfig) -> build_stop.LockClearOutcome:
     fleet node, so ownership is checked BEFORE absence/staleness in every
     branch below (never the reverse):
 
-    1. The ownership marker (:func:`build_stop.lock_marker_path`) names a
+    1. The ownership marker (:func:`lock_gate.lock_marker_path`) names a
        PEER host -> refuse (``peer-held``); nothing is touched.
     2. The marker names THIS host and ``bitbake.lock`` is absent -> remove
        leftover sockets and this node's own marker.
@@ -345,24 +345,24 @@ def clear_stale_bitbake_locks(cfg: BuildConfig) -> build_stop.LockClearOutcome:
         return removed
 
     def _remove_own_marker() -> None:
-        marker = build_stop.lock_marker_path(cfg)
+        marker = lock_gate.lock_marker_path(cfg)
         try:
             marker.unlink(missing_ok=True)
         except OSError as exc:
             raise LockMarkerFileError(marker, exc, "remove the marker") from exc
 
-    owner = build_stop.read_marker_owner(cfg)
+    owner = lock_gate.read_marker_owner(cfg)
     local_host = socket.gethostname()
 
     if owner is not None and owner != local_host:
         # Row 1: foreign marker - touch NOTHING.
-        return build_stop.LockClearOutcome(
+        return lock_gate.LockClearOutcome(
             removed=[],
-            refusal=build_stop.LockRefusal(
+            refusal=lock_gate.LockRefusal(
                 reason="peer-held",
                 host=owner,
                 detail=f"lock marker names {escape(owner)}",
-                marker=build_stop.lock_marker_path(cfg),
+                marker=lock_gate.lock_marker_path(cfg),
             ),
         )
 
@@ -372,29 +372,29 @@ def clear_stale_bitbake_locks(cfg: BuildConfig) -> build_stop.LockClearOutcome:
             # Row 2.
             live_refusal = _live_launch_refusal(cfg)
             if live_refusal is not None:
-                return build_stop.LockClearOutcome(removed=[], refusal=live_refusal)
+                return lock_gate.LockClearOutcome(removed=[], refusal=live_refusal)
             removed = _remove_all()
             _remove_own_marker()
-            return build_stop.LockClearOutcome(removed=removed)
+            return lock_gate.LockClearOutcome(removed=removed)
         # Row 3.
         pid = proc_tree.read_lock_pid(lock)
         if pid is None:
             # Lock is mid-startup - this node's own build. Leave it intact.
-            return build_stop.LockClearOutcome(removed=[])
+            return lock_gate.LockClearOutcome(removed=[])
         if _lock_pid_is_live_bitbake(pid):
             if _lock_holder_has_activity(build_dir):
-                return build_stop.LockClearOutcome(
-                    removed=[], refusal=build_stop.LockRefusal(reason="held-locally", pid=pid)
+                return lock_gate.LockClearOutcome(
+                    removed=[], refusal=lock_gate.LockRefusal(reason="held-locally", pid=pid)
                 )
             # Live but idle (bare cookerdaemon, no worker/client activity) - the
             # server still owns this lock; leave it for bitbake's reconnect.
-            return build_stop.LockClearOutcome(removed=[])
+            return lock_gate.LockClearOutcome(removed=[])
         live_refusal = _live_launch_refusal(cfg)
         if live_refusal is not None:
-            return build_stop.LockClearOutcome(removed=[], refusal=live_refusal)
+            return lock_gate.LockClearOutcome(removed=[], refusal=live_refusal)
         removed = _remove_all()
         _remove_own_marker()
-        return build_stop.LockClearOutcome(removed=removed)
+        return lock_gate.LockClearOutcome(removed=removed)
 
     # owner is None: marker absent or garbled.
     nfs = mounts.is_path_on_nfs(build_dir)
@@ -403,37 +403,37 @@ def clear_stale_bitbake_locks(cfg: BuildConfig) -> build_stop.LockClearOutcome:
     if lock.exists():
         if shared_or_unknown:
             # Row 4.
-            return build_stop.LockClearOutcome(
+            return lock_gate.LockClearOutcome(
                 removed=[],
-                refusal=build_stop.LockRefusal(
+                refusal=lock_gate.LockRefusal(
                     reason="unattributable",
                     detail="lock present, no reliable owner, shared/unverifiable filesystem",
-                    marker=build_stop.lock_marker_path(cfg),
+                    marker=lock_gate.lock_marker_path(cfg),
                 ),
             )
         # Row 5: confirmed-local, today's probe.
         pid = proc_tree.read_lock_pid(lock)
         if pid is None:
             # Mid-startup lock on a confirmed-local fs - leave it intact.
-            return build_stop.LockClearOutcome(removed=[])
+            return lock_gate.LockClearOutcome(removed=[])
         if _lock_pid_is_live_bitbake(pid):
             if _lock_holder_has_activity(build_dir):
-                return build_stop.LockClearOutcome(
-                    removed=[], refusal=build_stop.LockRefusal(reason="held-locally", pid=pid)
+                return lock_gate.LockClearOutcome(
+                    removed=[], refusal=lock_gate.LockRefusal(reason="held-locally", pid=pid)
                 )
             # Live but idle (bare cookerdaemon, no worker/client activity) - the
             # server still owns this lock; leave it for bitbake's reconnect.
-            return build_stop.LockClearOutcome(removed=[])
+            return lock_gate.LockClearOutcome(removed=[])
         live_refusal = _live_launch_refusal(cfg)
         if live_refusal is not None:
-            return build_stop.LockClearOutcome(removed=[], refusal=live_refusal)
+            return lock_gate.LockClearOutcome(removed=[], refusal=live_refusal)
         removed = _remove_all()
-        return build_stop.LockClearOutcome(removed=removed)
+        return lock_gate.LockClearOutcome(removed=removed)
 
     if not shared_or_unknown:
         # Row 6: confirmed-local, lock absent - today's unconditional orphan-socket removal.
         removed = _remove_all()
-        return build_stop.LockClearOutcome(removed=removed)
+        return lock_gate.LockClearOutcome(removed=removed)
 
     # Row 7: shared/unverifiable, lock absent - absence never justifies deletion here.
     leftover = [p for p in sockets if p.exists() or p.is_socket()]
@@ -443,7 +443,7 @@ def clear_stale_bitbake_locks(cfg: BuildConfig) -> build_stop.LockClearOutcome:
         if leftover
         else ""
     )
-    return build_stop.LockClearOutcome(removed=[], note=note)
+    return lock_gate.LockClearOutcome(removed=[], note=note)
 
 
 class LockHeldByPeerError(Exception):
@@ -536,7 +536,7 @@ class LockMarkerFileError(LockUnattributableError):
         published = "nothing was published" if action == "publish the marker" else "the marker was left as it was"
         self.args = (
             f"cannot {action} for bitbake lock ownership marker {marker}: {_errno_text(cause)}; {published}. "
-            f"{build_stop.manual_clear_hint(marker)}",
+            f"{lock_gate.manual_clear_hint(marker)}",
         )
 
 
@@ -666,7 +666,7 @@ def _replace_marker(marker: Path, local_host: str) -> None:
 def _claim_existing_marker(cfg: BuildConfig, marker: Path, local_host: str) -> None:
     """Take over an ownership marker that already exists, or refuse.
 
-    Every decision comes from one :func:`build_stop.read_marker` classification
+    Every decision comes from one :func:`lock_gate.read_marker` classification
     per read, so the torn/garbled rules live in one place. Returns once the
     marker holds ``local_host``; raises when it cannot be attributed to this host.
 
@@ -684,10 +684,10 @@ def _claim_existing_marker(cfg: BuildConfig, marker: Path, local_host: str) -> N
       non-exclusively; still not created -> :class:`LockUnattributableError`.
     """
     for _attempt in range(_MARKER_CREATE_ATTEMPTS):
-        state, owner = build_stop.read_marker(cfg)
+        state, owner = lock_gate.read_marker(cfg)
         if state in ("unreadable", "empty"):
             time.sleep(_MARKER_REREAD_DELAY_S)
-            state, owner = build_stop.read_marker(cfg)
+            state, owner = lock_gate.read_marker(cfg)
         if state == "absent":
             if _create_marker_exclusive(marker, local_host):
                 return
@@ -697,7 +697,7 @@ def _claim_existing_marker(cfg: BuildConfig, marker: Path, local_host: str) -> N
         if state == "owner" and owner == local_host:
             return
         if state in ("unreadable", "empty"):
-            refusal = build_stop.lock_mutation_guard(cfg)
+            refusal = lock_gate.lock_mutation_guard(cfg)
             if refusal is not None:
                 if refusal.reason == "peer-held" and refusal.host:
                     raise LockHeldByPeerError(refusal.host, marker=marker)
@@ -720,7 +720,7 @@ def peer_lock_reason(exc: LockHeldByPeerError) -> str:
         return neutralize(exc)
     reason = f"bitbake lock claimed by peer host {neutralize(exc.host)} during acquire; aborting before launch"
     if exc.marker is not None:
-        reason += f" {neutralize(build_stop.manual_clear_hint(exc.marker))}"
+        reason += f" {neutralize(lock_gate.manual_clear_hint(exc.marker))}"
     return reason
 
 
@@ -747,7 +747,7 @@ def lock_owner_marker(cfg: BuildConfig, log: RunLogger) -> Generator[None]:
     up), the marker is left in place so the next run's row-3 recovery in
     :func:`clear_stale_bitbake_locks` can reclaim it.
     """
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     try:
         marker.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -766,9 +766,9 @@ def lock_owner_marker(cfg: BuildConfig, log: RunLogger) -> Generator[None]:
                 log.warn(f"could not remove bitbake lock ownership marker {neutralize(marker)}: {neutralize(exc)}")
 
 
-def _lock_refusal_message(refusal: build_stop.LockRefusal) -> str:
+def _lock_refusal_message(refusal: lock_gate.LockRefusal) -> str:
     """Markup-escaped, human-readable description of a lock refusal for logging."""
-    hint = f" {escape(build_stop.manual_clear_hint(refusal.marker))}" if refusal.marker is not None else ""
+    hint = f" {escape(lock_gate.manual_clear_hint(refusal.marker))}" if refusal.marker is not None else ""
     if refusal.reason == "peer-held":
         host = escape(refusal.host) if refusal.host else "another host"
         return f"bitbake lock held by peer host {host}; refusing to start.{hint}"
@@ -814,32 +814,32 @@ def removal_gate_verdict(cfg: BuildConfig) -> GateVerdict:
     """Decide whether anything may be removed from ``cfg``'s build directory.
 
     The single non-exiting core shared by the command layer's removal gate and
-    stress-parse's per-iteration gate. :func:`build_stop.lock_mutation_guard`
+    stress-parse's per-iteration gate. :func:`lock_gate.lock_mutation_guard`
     never reports a build running on THIS node, so every non-peer verdict also
     consults :func:`local_build_holder`. An ``unattributable`` or
     ``shared-inaction`` verdict is re-read once after ``_MARKER_REREAD_DELAY_S``
     so a single failed or torn marker read cannot pass for "no owner".
     """
-    refusal = build_stop.lock_mutation_guard(cfg)
+    refusal = lock_gate.lock_mutation_guard(cfg)
     if refusal is not None and refusal.reason in ("unattributable", "shared-inaction"):
         time.sleep(_MARKER_REREAD_DELAY_S)
-        refusal = build_stop.lock_mutation_guard(cfg)
+        refusal = lock_gate.lock_mutation_guard(cfg)
     reason = refusal.reason if refusal is not None else ""
     detail = refusal.detail if refusal is not None and refusal.detail else ""
     if refusal is not None and refusal.reason == "peer-held":
         host = neutralize(refusal.host) if refusal.host else "another host"
-        marker = refusal.marker if refusal.marker is not None else build_stop.lock_marker_path(cfg)
+        marker = refusal.marker if refusal.marker is not None else lock_gate.lock_marker_path(cfg)
         return GateVerdict(
             kind="peer-held",
             label=f"build owned by {host}",
-            refusal=f" (marker {neutralize(marker)}). {neutralize(build_stop.manual_clear_hint(marker))}",
+            refusal=f" (marker {neutralize(marker)}). {neutralize(lock_gate.manual_clear_hint(marker))}",
             reason=reason,
             detail=detail,
         )
     pid = local_build_holder(cfg)
     if pid is not None:
-        marker = build_stop.lock_marker_path(cfg)
-        hint = f" {neutralize(build_stop.manual_clear_hint(marker))}" if marker.exists() else ""
+        marker = lock_gate.lock_marker_path(cfg)
+        hint = f" {neutralize(lock_gate.manual_clear_hint(marker))}" if marker.exists() else ""
         return GateVerdict(
             kind="held-locally",
             pid=pid,
@@ -849,7 +849,7 @@ def removal_gate_verdict(cfg: BuildConfig) -> GateVerdict:
             detail=detail,
         )
     if refusal is not None and refusal.reason in ("unattributable", "shared-inaction"):
-        marker = refusal.marker if refusal.marker is not None else build_stop.lock_marker_path(cfg)
+        marker = refusal.marker if refusal.marker is not None else lock_gate.lock_marker_path(cfg)
         return GateVerdict(
             kind="warn",
             label="cannot attribute the build lock",

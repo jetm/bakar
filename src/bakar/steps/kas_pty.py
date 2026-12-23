@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 
 from rich.live import Live
 
-from bakar import build_scope, build_stop, journal
+from bakar import build_scope, build_stop, journal, launch_record
 from bakar.cache_render import (
     build_end_summary_plain,
     build_end_summary_rich,
@@ -314,7 +314,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
             # Persist the build PGID so `bakar stop` can target this run.
             # proc.pid is the PGID because start_new_session=True above makes
             # the child a process-group leader.
-            build_stop.write_launch_record(log.run_dir, pgid=proc.pid, mode="host")
+            launch_record.write_launch_record(log.run_dir, pgid=proc.pid, mode="host")
 
             live_frozen = False
             # Rich's Live.stop() sets vertical_overflow="visible" so its final
@@ -700,7 +700,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
         # A second Ctrl-C leaves the wait while the build still runs, and
         # `bakar stop` needs the record to find it.
         if child is None or child.poll() is not None:
-            build_stop.remove_pid(log.run_dir)
+            launch_record.remove_pid(log.run_dir)
         if slave_fd != -1:
             try:
                 os.close(slave_fd)

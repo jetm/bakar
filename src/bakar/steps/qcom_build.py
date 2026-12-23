@@ -21,7 +21,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from bakar import build_scope, build_stop, proc_tree
+from bakar import build_scope, build_stop, launch_record, proc_tree
 from bakar.fmt import neutralize
 from bakar.steps.kas_lock import (
     LockHeldByPeerError,
@@ -103,7 +103,7 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
     )
     assert proc.stdout is not None  # PIPE is set above
     try:
-        build_stop.write_launch_record(run_dir, pgid=proc.pid, mode="host", leader="bitbake")
+        launch_record.write_launch_record(run_dir, pgid=proc.pid, mode="host", leader="bitbake")
         with log_path.open("w", encoding="utf-8") as fh:
             echoing = True
             while True:
@@ -137,7 +137,7 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
     finally:
         # A build that survived the kill keeps its record, for `bakar stop`.
         if finished or _end_abandoned_build(proc, run_dir):
-            build_stop.remove_pid(run_dir)
+            launch_record.remove_pid(run_dir)
 
 
 def run(

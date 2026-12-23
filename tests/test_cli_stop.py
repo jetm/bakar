@@ -423,7 +423,7 @@ def test_run_option_unmatched_id_surfaces_peer_held_root(
     ti_root = run_discovery.RunRoot(
         bsp_root=workspace / "ti", family="ti", resolve_workspace=workspace, resolve_family="ti"
     )
-    refusal = stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2")
+    refusal = stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2")
     skipped_root = run_discovery.SkippedRoot(root=ti_root, refusal=refusal)
 
     monkeypatch.setattr(
@@ -482,8 +482,8 @@ def test_run_option_stops_matched_live_run_directly(
     nfs_probe(False)
 
     run_dir = workspace / "nxp" / "build" / "runs" / "20260617-120000"
-    stop_cmd.build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    stop_cmd.launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 4242, True))
 
     calls: list[tuple[Path, bool, float]] = []
 
@@ -514,8 +514,8 @@ def test_stop_no_args_single_live_build_stops_it_directly(
     nfs_probe(False)
 
     run_dir = workspace / "nxp" / "build" / "runs" / "20260617-120000"
-    stop_cmd.build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    stop_cmd.launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 4242, True))
 
     calls: list[tuple[Path, bool, float]] = []
 
@@ -556,8 +556,8 @@ def test_stop_no_args_single_live_build_honors_user_config_stop_grace_seconds(
     nfs_probe(False)
 
     run_dir = workspace / "nxp" / "build" / "runs" / "20260617-120000"
-    stop_cmd.build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    stop_cmd.launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 4242, True))
 
     calls: list[tuple[Path, float]] = []
 
@@ -588,7 +588,7 @@ def test_stop_no_args_peer_held_root_surfaced_before_falling_through(
     ti_root = run_discovery.RunRoot(
         bsp_root=workspace / "ti", family="ti", resolve_workspace=workspace, resolve_family="ti"
     )
-    refusal = stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2")
+    refusal = stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2")
     skipped_root = run_discovery.SkippedRoot(root=ti_root, refusal=refusal)
 
     monkeypatch.setattr(
@@ -625,9 +625,9 @@ def test_stop_no_args_two_live_builds_refuses_and_lists(
     run_a = workspace / "nxp" / "build" / "runs" / "20260617-120000"
     run_b = workspace / "nxp" / "build" / "runs" / "20260617-130000"
     run_b.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(run_a, pgid=111, mode="host")
-    stop_cmd.build_stop.write_launch_record(run_b, pgid=222, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 111, True))
+    stop_cmd.launch_record.write_launch_record(run_a, pgid=111, mode="host")
+    stop_cmd.launch_record.write_launch_record(run_b, pgid=222, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 111, True))
 
     def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("two or more live builds must not be auto-stopped")
@@ -662,9 +662,9 @@ def test_stop_no_args_two_live_builds_tty_prompts_and_stops_chosen(
     run_a = workspace / "nxp" / "build" / "runs" / "20260617-120000"
     run_b = workspace / "nxp" / "build" / "runs" / "20260617-130000"
     run_b.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(run_a, pgid=111, mode="host")
-    stop_cmd.build_stop.write_launch_record(run_b, pgid=222, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 111, True))
+    stop_cmd.launch_record.write_launch_record(run_a, pgid=111, mode="host")
+    stop_cmd.launch_record.write_launch_record(run_b, pgid=222, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 111, True))
 
     calls: list[tuple[Path, bool, float]] = []
 
@@ -702,9 +702,9 @@ def test_stop_no_args_two_live_builds_tty_invalid_choice_exits_nonzero(
     run_a = workspace / "nxp" / "build" / "runs" / "20260617-120000"
     run_b = workspace / "nxp" / "build" / "runs" / "20260617-130000"
     run_b.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(run_a, pgid=111, mode="host")
-    stop_cmd.build_stop.write_launch_record(run_b, pgid=222, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 111, True))
+    stop_cmd.launch_record.write_launch_record(run_a, pgid=111, mode="host")
+    stop_cmd.launch_record.write_launch_record(run_b, pgid=222, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 111, True))
 
     def _boom(*a: Any, **k: Any) -> bool:
         raise AssertionError("an invalid choice must not stop any build")
@@ -752,9 +752,9 @@ def test_no_bulk_stop_and_isolation_between_concurrent_builds(
     run_a = workspace / "nxp" / "build" / "runs" / "20260617-120000"
     run_b = workspace / "nxp" / "build" / "runs" / "20260617-130000"
     run_b.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(run_a, pgid=111, mode="host")
-    stop_cmd.build_stop.write_launch_record(run_b, pgid=222, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 111, True))
+    stop_cmd.launch_record.write_launch_record(run_a, pgid=111, mode="host")
+    stop_cmd.launch_record.write_launch_record(run_b, pgid=222, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 111, True))
     monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
     monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _boom)
 
@@ -768,8 +768,8 @@ def test_no_bulk_stop_and_isolation_between_concurrent_builds(
     # --- Part 2: stopping one of three live builds leaves the other two alone. ---
     run_c = workspace / "nxp" / "build" / "runs" / "20260617-140000"
     run_c.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(run_c, pgid=333, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 111, True))
+    stop_cmd.launch_record.write_launch_record(run_c, pgid=333, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 111, True))
 
     before_b = _snapshot_run_dir(run_b)
     before_c = _snapshot_run_dir(run_c)
@@ -987,7 +987,7 @@ def test_host_wide_candidates_combines_topdirs_and_filters_mode_and_liveness(
     dead_host = run_discovery.RunCandidate(run_dir=topdir_a / "runs" / "dead-run", root=root_a, cfg=cfg_a)
     live_host_b = run_discovery.RunCandidate(run_dir=topdir_b / "runs" / "host-run-b", root=root_b, cfg=cfg_b)
     skipped_root = run_discovery.SkippedRoot(
-        root=root_b, refusal=stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2")
+        root=root_b, refusal=stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2")
     )
 
     def _fake_enumerate(path: Path, **_kw: Any) -> run_discovery.RunScan:
@@ -1000,11 +1000,11 @@ def test_host_wide_candidates_combines_topdirs_and_filters_mode_and_liveness(
     monkeypatch.setattr(run_discovery, "is_candidate_live", lambda c: c.run_dir in live_set)
 
     records = {
-        live_host.run_dir: stop_cmd.build_stop.LaunchRecord(pgid=0, mode="host"),
-        dead_host.run_dir: stop_cmd.build_stop.LaunchRecord(pgid=0, mode="host"),
-        live_host_b.run_dir: stop_cmd.build_stop.LaunchRecord(pgid=0, mode="host"),
+        live_host.run_dir: stop_cmd.launch_record.LaunchRecord(pgid=0, mode="host"),
+        dead_host.run_dir: stop_cmd.launch_record.LaunchRecord(pgid=0, mode="host"),
+        live_host_b.run_dir: stop_cmd.launch_record.LaunchRecord(pgid=0, mode="host"),
     }
-    monkeypatch.setattr(stop_cmd.build_stop, "read_launch_record", lambda rd: records[rd])
+    monkeypatch.setattr(stop_cmd.launch_record, "read_launch_record", lambda rd: records[rd])
 
     candidates, skipped = stop_cmd._host_wide_candidates()
 
@@ -1038,8 +1038,8 @@ def _stage_host_wide_run(
     topdir = tmp_path / "peer-workspace" / "nxp"
     run_dir = topdir / "build" / "runs" / run_id
     run_dir.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    stop_cmd.launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(
         stop_cmd.proc_tree,
         "_discover_host_cookers",
@@ -1151,7 +1151,7 @@ def test_run_option_host_wide_fallback_surfaces_peer_held_root(
     )
 
     root = run_discovery.RunRoot(bsp_root=topdir, family="nxp", resolve_workspace=topdir.parent, resolve_family="nxp")
-    refusal = stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2")
+    refusal = stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2")
     skipped_root = run_discovery.SkippedRoot(root=root, refusal=refusal)
     monkeypatch.setattr(
         run_discovery,
@@ -1276,7 +1276,7 @@ def test_no_run_host_wide_fallback_peer_held_root_is_diagnosed_not_dropped(
         root = run_discovery.RunRoot(
             bsp_root=bsp_root, family="nxp", resolve_workspace=bsp_root.parent, resolve_family="nxp"
         )
-        refusal = stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2")
+        refusal = stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2")
         skipped_root = run_discovery.SkippedRoot(root=root, refusal=refusal)
         monkeypatch.setattr(
             run_discovery,
@@ -1407,9 +1407,9 @@ def test_no_run_host_wide_fallback_multiple_candidates_non_interactive_lists_and
     run_b = topdir_b / "runs" / "20260617-160000"
     run_a.mkdir(parents=True)
     run_b.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(run_a, pgid=111, mode="host")
-    stop_cmd.build_stop.write_launch_record(run_b, pgid=222, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    stop_cmd.launch_record.write_launch_record(run_a, pgid=111, mode="host")
+    stop_cmd.launch_record.write_launch_record(run_b, pgid=222, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(
         stop_cmd.proc_tree,
         "_discover_host_cookers",
@@ -1449,9 +1449,9 @@ def test_no_run_host_wide_fallback_multiple_candidates_interactive_confirms_pick
     run_b = topdir_b / "runs" / "20260617-160000"
     run_a.mkdir(parents=True)
     run_b.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(run_a, pgid=111, mode="host")
-    stop_cmd.build_stop.write_launch_record(run_b, pgid=222, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    stop_cmd.launch_record.write_launch_record(run_a, pgid=111, mode="host")
+    stop_cmd.launch_record.write_launch_record(run_b, pgid=222, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(
         stop_cmd.proc_tree,
         "_discover_host_cookers",
@@ -1504,7 +1504,7 @@ def test_no_run_host_wide_fallback_surfaces_peer_held_root_on_zero_candidates(
     )
 
     root = run_discovery.RunRoot(bsp_root=topdir, family="nxp", resolve_workspace=topdir.parent, resolve_family="nxp")
-    refusal = stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2")
+    refusal = stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2")
     skipped_root = run_discovery.SkippedRoot(root=root, refusal=refusal)
     monkeypatch.setattr(
         run_discovery,
@@ -1546,7 +1546,7 @@ def test_run_option_unmatched_id_peer_held_refusal_names_marker(
     )
     marker = workspace / "ti" / "build" / ".bakar-build-owner"
     # Parametrized str passed where a Literal is declared.
-    refusal = stop_cmd.build_stop.LockRefusal(reason=reason, host="pc2", marker=marker)  # ty: ignore[invalid-argument-type]
+    refusal = stop_cmd.lock_gate.LockRefusal(reason=reason, host="pc2", marker=marker)  # ty: ignore[invalid-argument-type]
     skipped_root = run_discovery.SkippedRoot(root=ti_root, refusal=refusal)
     monkeypatch.setattr(
         run_discovery,
@@ -1572,7 +1572,7 @@ def test_stop_no_args_peer_held_refusal_names_marker(
         bsp_root=workspace / "ti", family="ti", resolve_workspace=workspace, resolve_family="ti"
     )
     marker = workspace / "ti" / "build" / ".bakar-build-owner"
-    refusal = stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2", marker=marker)
+    refusal = stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2", marker=marker)
     skipped_root = run_discovery.SkippedRoot(root=ti_root, refusal=refusal)
     monkeypatch.setattr(
         run_discovery,
@@ -1605,7 +1605,7 @@ def test_no_run_host_wide_fallback_peer_held_refusal_names_marker(
     )
     root = run_discovery.RunRoot(bsp_root=topdir, family="nxp", resolve_workspace=topdir.parent, resolve_family="nxp")
     marker = topdir / "build" / ".bakar-build-owner"
-    refusal = stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2", marker=marker)
+    refusal = stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2", marker=marker)
     skipped_root = run_discovery.SkippedRoot(root=root, refusal=refusal)
     monkeypatch.setattr(
         run_discovery,
@@ -1697,8 +1697,8 @@ def test_stop_explicit_workspace_scopes_discovery_even_with_a_live_build_elsewhe
     peer_topdir = tmp_path / "peer-workspace" / "nxp"
     peer_run_dir = peer_topdir / "build" / "runs" / "20260617-150000"
     peer_run_dir.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(peer_run_dir, pgid=4242, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    stop_cmd.launch_record.write_launch_record(peer_run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     nfs_probe(False)
 
     def _boom() -> dict[Path, frozenset[int]]:
@@ -1742,8 +1742,8 @@ def test_stop_no_args_workspace_scoped_sole_live_build_unchanged_by_host_wide_ch
     nfs_probe(False)
 
     run_dir = workspace / "nxp" / "build" / "runs" / "20260617-120000"
-    stop_cmd.build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    stop_cmd.launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 4242, True))
 
     def _boom_candidates() -> Any:
         raise AssertionError("workspace-scoped sole-live-build path must not call _host_wide_candidates")
@@ -1796,9 +1796,9 @@ def test_run_option_host_wide_fallback_refuses_ambiguous_match(
     run_dir_b = topdir_b / "runs" / run_id
     run_dir_a.mkdir(parents=True)
     run_dir_b.mkdir(parents=True)
-    stop_cmd.build_stop.write_launch_record(run_dir_a, pgid=4242, mode="host")
-    stop_cmd.build_stop.write_launch_record(run_dir_b, pgid=5252, mode="host")
-    monkeypatch.setattr(stop_cmd.build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    stop_cmd.launch_record.write_launch_record(run_dir_a, pgid=4242, mode="host")
+    stop_cmd.launch_record.write_launch_record(run_dir_b, pgid=5252, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(
         stop_cmd.proc_tree,
         "_discover_host_cookers",
@@ -1834,7 +1834,7 @@ def test_print_skipped_root_refusal_prints_bracketed_host_and_root_verbatim(
     root = run_discovery.RunRoot(
         bsp_root=tmp_path / "[wip]" / "nxp", family="nxp", resolve_workspace=tmp_path, resolve_family="nxp"
     )
-    refusal = stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2[/]", marker=tmp_path / "m")
+    refusal = stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2[/]", marker=tmp_path / "m")
     stop_cmd._print_skipped_root(run_discovery.SkippedRoot(root=root, refusal=refusal))
     out = buf.getvalue()
     assert f"{tmp_path}/[wip]/nxp" in out
@@ -1847,7 +1847,7 @@ def test_print_skipped_root_shared_inaction_prints_no_manual_clear_hint(
     """A shared-inaction refusal must not suggest deleting the marker."""
     buf = _capture_console(monkeypatch, width=400)
     root = run_discovery.RunRoot(bsp_root=tmp_path, family="nxp", resolve_workspace=tmp_path, resolve_family="nxp")
-    refusal = stop_cmd.build_stop.LockRefusal(reason="shared-inaction", marker=tmp_path / "m")
+    refusal = stop_cmd.lock_gate.LockRefusal(reason="shared-inaction", marker=tmp_path / "m")
     stop_cmd._print_skipped_root(run_discovery.SkippedRoot(root=root, refusal=refusal))
     assert "by hand" not in buf.getvalue()
 
@@ -1858,7 +1858,7 @@ def test_print_skipped_root_long_marker_path_not_wrapped(tmp_path: Path, monkeyp
     marker = tmp_path / ("d" * 100) / ".marker"
     assert len(str(marker)) >= 108
     root = run_discovery.RunRoot(bsp_root=tmp_path, family="nxp", resolve_workspace=tmp_path, resolve_family="nxp")
-    refusal = stop_cmd.build_stop.LockRefusal(reason="peer-held", host="pc2", marker=marker)
+    refusal = stop_cmd.lock_gate.LockRefusal(reason="peer-held", host="pc2", marker=marker)
     stop_cmd._print_skipped_root(run_discovery.SkippedRoot(root=root, refusal=refusal))
     assert str(marker) in buf.getvalue()
 
@@ -1880,7 +1880,7 @@ def test_print_skipped_root_prints_bracketed_names_verbatim(
         resolve_family="ti",
     )
     # Parametrized str passed where a Literal is declared.
-    refusal = stop_cmd.build_stop.LockRefusal(reason=reason, host="pc[/x]")  # ty: ignore[invalid-argument-type]
+    refusal = stop_cmd.lock_gate.LockRefusal(reason=reason, host="pc[/x]")  # ty: ignore[invalid-argument-type]
     stop_cmd._print_skipped_root(run_discovery.SkippedRoot(root=root, refusal=refusal))
     out = buf.getvalue()
     assert "/ws/[/x]/bsp" in out.replace("\n", "")

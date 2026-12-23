@@ -489,13 +489,13 @@ def test_sync_clean_refuses_when_a_peer_holds_the_marker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``sync --clean`` reaches the live-build gate: no sync starts, the build dir survives."""
-    from bakar import build_stop
+    from bakar import lock_gate
 
     build_dir = fake_workspace / "nxp" / "build"
     (build_dir / "tmp").mkdir(parents=True)
     marker = build_dir / ".bakar-lock-marker"
-    refusal = build_stop.LockRefusal(reason="peer-held", host="pc2", marker=marker)
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: refusal)
+    refusal = lock_gate.LockRefusal(reason="peer-held", host="pc2", marker=marker)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: refusal)
     monkeypatch.chdir(fake_workspace)
     monkeypatch.setattr("bakar.commands.sync.detect", lambda cfg: _state_needing_sync("nxp"))
 

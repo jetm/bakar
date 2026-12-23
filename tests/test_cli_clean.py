@@ -112,11 +112,11 @@ def test_clean_all_does_not_stop_shared_daemon(
 def test_clean_refuses_before_stopping_hashserv_when_a_peer_holds_the_marker(
     runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from bakar import build_stop, hashserv
+    from bakar import hashserv, lock_gate
 
     marker = workspace / "nxp" / "build" / ".bakar-lock-marker"
-    refusal = build_stop.LockRefusal(reason="peer-held", host="pc2", marker=marker)
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: refusal)
+    refusal = lock_gate.LockRefusal(reason="peer-held", host="pc2", marker=marker)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: refusal)
     stop_calls: list[str] = []
     monkeypatch.setattr(hashserv, "stop", lambda root: stop_calls.append(str(root)) or True)
 
@@ -133,7 +133,7 @@ def test_clean_all_proceeds_when_the_gate_has_no_refusal(
 ) -> None:
     from bakar import hashserv
 
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: None)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: None)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: None)
     stop_calls: list[str] = []
     monkeypatch.setattr(hashserv, "stop", lambda root: stop_calls.append(str(root)) or True)
@@ -150,7 +150,7 @@ def test_clean_refuses_when_a_local_build_is_live(
 ) -> None:
     from bakar import hashserv
 
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: None)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: None)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: 4242)
     stop_calls: list[str] = []
     monkeypatch.setattr(hashserv, "stop", lambda root: stop_calls.append(str(root)) or True)
@@ -166,15 +166,15 @@ def test_clean_refuses_when_a_local_build_is_live(
 def test_clean_consults_the_gate_once_and_warns_once_when_unattributable(
     runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from bakar import build_stop, hashserv
+    from bakar import hashserv, lock_gate
 
     guard_calls: list[object] = []
 
-    def _guard(cfg: object) -> build_stop.LockRefusal:
+    def _guard(cfg: object) -> lock_gate.LockRefusal:
         guard_calls.append(cfg)
-        return build_stop.LockRefusal(reason="unattributable", marker=workspace / "nxp" / "build" / "marker")
+        return lock_gate.LockRefusal(reason="unattributable", marker=workspace / "nxp" / "build" / "marker")
 
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", _guard)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", _guard)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: None)
     monkeypatch.setattr(hashserv, "stop", lambda root: True)
 

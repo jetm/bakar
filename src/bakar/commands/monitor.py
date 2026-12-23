@@ -30,7 +30,6 @@ from rich.text import Text
 
 import bakar.commands._app as _state
 from bakar import hashserv, prserv
-from bakar.build_stop import is_build_running
 from bakar.cache_render import (
     cache_backend_badge,
     ccache_doc,
@@ -59,6 +58,7 @@ from bakar.commands.log import _resolve_run_dir
 from bakar.config import BSPSpec, BuildConfig, ResolveRequest
 from bakar.diagnostics import split_host_port
 from bakar.eventlog import IncrementalEventLog, running_from_rows
+from bakar.launch_record import is_build_running
 from bakar.observability import frontend_alive, last_record_at, run_ended_at
 from bakar.output_mode import OutputMode, resolve_output_mode
 from bakar.probes import probe_build_daemon, probe_ccache, probe_cluster

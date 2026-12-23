@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import build_stop, observability
+from bakar import launch_record, lock_gate, observability
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_lock
@@ -80,7 +80,7 @@ def _break_read(monkeypatch: pytest.MonkeyPatch, marker: Path) -> None:
 
 def test_marker_created_with_full_content_and_no_temp_left(env: tuple[BuildConfig, Path, RunLogger]) -> None:
     cfg, build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     assert kas_lock._create_marker_exclusive(marker, "this-host") is True
     assert marker.read_text() == "this-host"
     assert [p.name for p in build.iterdir()] == [marker.name]
@@ -105,7 +105,7 @@ def test_marker_never_created_empty_via_open_x(
 
 def test_existing_marker_reports_false(env: tuple[BuildConfig, Path, RunLogger]) -> None:
     cfg, build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
     assert kas_lock._create_marker_exclusive(marker, "this-host") is False
     assert marker.read_text() == "peer"
@@ -116,7 +116,7 @@ def test_link_error_with_marker_naming_this_host_is_success(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     real_link = os.link
 
     def lost_reply(src: os.PathLike[str], dst: os.PathLike[str]) -> None:
@@ -134,7 +134,7 @@ def test_link_failure_without_host_naming_marker_raises_unsupported(
 ) -> None:
     """A link failure that did not publish the marker is a clear refusal, never a raw OSError."""
     cfg, build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
 
     def fail(src: os.PathLike[str], dst: os.PathLike[str]) -> None:
         raise OSError(err, "no links")
@@ -153,7 +153,7 @@ def test_link_lost_reply_with_other_host_marker_is_refused(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
 
     def fail(src: os.PathLike[str], dst: os.PathLike[str]) -> None:
@@ -167,7 +167,7 @@ def test_link_lost_reply_with_other_host_marker_is_refused(
 
 def test_foreign_marker_still_refused(env: tuple[BuildConfig, Path, RunLogger]) -> None:
     cfg, _build, log = env
-    build_stop.lock_marker_path(cfg).write_text("peer")
+    lock_gate.lock_marker_path(cfg).write_text("peer")
     with pytest.raises(LockHeldByPeerError) as ei, lock_owner_marker(cfg, log):
         pass
     assert not isinstance(ei.value, LockUnattributableError)
@@ -178,7 +178,7 @@ def test_own_marker_is_replaced(env: tuple[BuildConfig, Path, RunLogger], monkey
     cfg, build, log = env
     _on_nfs(monkeypatch, True)
     (build / "bitbake.lock").write_text("1\n")
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("this-host")
     with lock_owner_marker(cfg, log):
         assert marker.read_text() == "this-host"
@@ -186,7 +186,7 @@ def test_own_marker_is_replaced(env: tuple[BuildConfig, Path, RunLogger], monkey
 
 def test_exit_leaves_marker_a_peer_overwrote_during_the_body(env: tuple[BuildConfig, Path, RunLogger]) -> None:
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     with lock_owner_marker(cfg, log):
         marker.write_text("peer")
     assert marker.read_text() == "peer"
@@ -196,7 +196,7 @@ def test_exit_leaves_unreadable_marker(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     with lock_owner_marker(cfg, log):
         _break_read(monkeypatch, marker)
     assert marker.exists()
@@ -204,7 +204,7 @@ def test_exit_leaves_unreadable_marker(
 
 def test_exit_removes_own_marker_when_lock_absent(env: tuple[BuildConfig, Path, RunLogger]) -> None:
     cfg, build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     with lock_owner_marker(cfg, log):
         assert marker.read_text() == "this-host"
     assert not marker.exists()
@@ -217,7 +217,7 @@ def test_unreadable_marker_on_nfs_with_lock_refuses(
     cfg, build, log = env
     _on_nfs(monkeypatch, True)
     (build / "bitbake.lock").write_text("1\n")
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
     _break_read(monkeypatch, marker)
     entered = False
@@ -237,7 +237,7 @@ def test_empty_marker_on_unverifiable_fs_with_lock_refuses(
     cfg, build, log = env
     _on_nfs(monkeypatch, None)
     (build / "bitbake.lock").write_text("1\n")
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("")
     with pytest.raises(LockUnattributableError), lock_owner_marker(cfg, log):
         pass
@@ -250,7 +250,7 @@ def test_unreadable_marker_on_local_fs_is_replaced(
     cfg, build, log = env
     _on_nfs(monkeypatch, False)
     (build / "bitbake.lock").write_text("1\n")
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
     _break_read(monkeypatch, marker)
     with lock_owner_marker(cfg, log):
@@ -265,7 +265,7 @@ def test_unreadable_marker_on_nfs_without_lock_is_refused(
     """Absence of bitbake.lock on NFS proves nothing (negative-lookup caching), so it must not license an overwrite."""
     cfg, _build, log = env
     _on_nfs(monkeypatch, True)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("")
     entered = False
     with pytest.raises(LockUnattributableError), lock_owner_marker(cfg, log):
@@ -279,7 +279,7 @@ def test_broken_read_marker_on_nfs_without_lock_is_refused(
 ) -> None:
     cfg, _build, log = env
     _on_nfs(monkeypatch, True)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
     _break_read(monkeypatch, marker)
     with pytest.raises(LockUnattributableError), lock_owner_marker(cfg, log):
@@ -293,7 +293,7 @@ def test_empty_marker_on_unverifiable_fs_without_lock_is_refused(
 ) -> None:
     cfg, _build, log = env
     _on_nfs(monkeypatch, None)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("")
     with pytest.raises(LockUnattributableError), lock_owner_marker(cfg, log):
         pass
@@ -306,9 +306,9 @@ def test_peer_write_between_reread_and_guard_is_honoured(
     """The two classifying reads see an empty marker; the guard's own read sees the peer's name."""
     cfg, _build, log = env
     _on_nfs(monkeypatch, True)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
-    real = build_stop.read_marker
+    real = lock_gate.read_marker
     calls: list[int] = []
 
     def late_visibility(c: BuildConfig) -> tuple[str, str | None]:
@@ -317,7 +317,7 @@ def test_peer_write_between_reread_and_guard_is_honoured(
             return "empty", None
         return real(c)
 
-    monkeypatch.setattr(build_stop, "read_marker", late_visibility)
+    monkeypatch.setattr(lock_gate, "read_marker", late_visibility)
     entered = False
     with pytest.raises(LockHeldByPeerError) as ei, lock_owner_marker(cfg, log):
         entered = True
@@ -333,7 +333,7 @@ def test_garbled_marker_on_confirmed_local_fs_is_replaced(
     cfg, build, log = env
     _on_nfs(monkeypatch, False)
     (build / "bitbake.lock").write_text("1\n")
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("a\nb\x00")
     with lock_owner_marker(cfg, log):
         assert marker.read_text() == "this-host"
@@ -343,9 +343,9 @@ def test_marker_vanished_after_failed_create_is_recreated_exclusively(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
-    real = build_stop.read_marker
+    real = lock_gate.read_marker
     reads: list[int] = []
 
     def vanish(c: BuildConfig) -> tuple[str, str | None]:
@@ -353,7 +353,7 @@ def test_marker_vanished_after_failed_create_is_recreated_exclusively(
         marker.unlink(missing_ok=True)
         return real(c)
 
-    monkeypatch.setattr(build_stop, "read_marker", vanish)
+    monkeypatch.setattr(lock_gate, "read_marker", vanish)
     with lock_owner_marker(cfg, log):
         assert marker.read_text() == "this-host"
     assert reads == [1]
@@ -364,9 +364,9 @@ def test_marker_absent_but_never_creatable_retries_then_refuses(
 ) -> None:
     """A read that keeps saying absent while the create keeps losing never falls through to a replace."""
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
-    monkeypatch.setattr(build_stop, "read_marker", lambda _c: ("absent", None))
+    monkeypatch.setattr(lock_gate, "read_marker", lambda _c: ("absent", None))
     creates: list[int] = []
     real_create = kas_lock._create_marker_exclusive
 
@@ -387,7 +387,7 @@ def test_garbled_marker_on_nfs_with_lock_is_replaced(
     cfg, build, log = env
     _on_nfs(monkeypatch, True)
     (build / "bitbake.lock").write_text("1\n")
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("a\nb\x00")
     with lock_owner_marker(cfg, log):
         assert marker.read_text() == "this-host"
@@ -399,7 +399,7 @@ def test_marker_readable_on_reread_is_honoured(
     cfg, build, log = env
     _on_nfs(monkeypatch, True)
     (build / "bitbake.lock").write_text("1\n")
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("")
 
     def fill(_s: float) -> None:
@@ -418,20 +418,20 @@ def test_marker_readable_on_reread_is_honoured(
 )
 def test_read_marker_state(env: tuple[BuildConfig, Path, RunLogger], content: str, state: str) -> None:
     cfg, _build, _log = env
-    assert build_stop.read_marker(cfg)[0] == "absent"
-    build_stop.lock_marker_path(cfg).write_text(content)
-    assert build_stop.read_marker(cfg)[0] == state
+    assert lock_gate.read_marker(cfg)[0] == "absent"
+    lock_gate.lock_marker_path(cfg).write_text(content)
+    assert lock_gate.read_marker(cfg)[0] == state
 
 
 def test_read_marker_state_unreadable(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
     _break_read(monkeypatch, marker)
-    assert build_stop.read_marker(cfg)[0] == "unreadable"
-    assert build_stop.read_marker_owner(cfg) is None
+    assert lock_gate.read_marker(cfg)[0] == "unreadable"
+    assert lock_gate.read_marker_owner(cfg) is None
 
 
 @pytest.mark.parametrize("umask", [0o022, 0o077, 0o002])
@@ -450,7 +450,7 @@ def test_created_marker_mode_matches_open_x(tmp_path: Path, umask: int) -> None:
 
 def test_replaced_marker_mode_honours_umask(env: tuple[BuildConfig, Path, RunLogger]) -> None:
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("a\nb")
     old = os.umask(0o022)
     try:
@@ -468,11 +468,11 @@ def test_unattributable_marker_at_capture_site_logs_manual_clear(
     cfg, build, log = env
     _on_nfs(monkeypatch, True)
     (build / "bitbake.lock").write_text("1\n")
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
     _break_read(monkeypatch, marker)
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg, **_kw: None)
-    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: build_stop.LockClearOutcome(removed=[]))
+    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: lock_gate.LockClearOutcome(removed=[]))
     failures: list[str] = []
     monkeypatch.setattr(log, "step_fail", lambda _step, reason="", **_kw: failures.append(reason))
     kas_yaml = cfg.bsp_root / "kas.yml"
@@ -585,7 +585,7 @@ def test_link_lost_reply_with_unreadable_marker_counts_as_created(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     _lost_reply_link(monkeypatch)
     _break_read(monkeypatch, marker)
     entered = False
@@ -598,7 +598,7 @@ def test_link_lost_reply_outcome_unprovable_is_refused_with_marker_named(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     _lost_reply_link(monkeypatch)
     _break_read(monkeypatch, marker)
     real_stat = os.stat
@@ -624,7 +624,7 @@ def test_temp_unlink_failure_never_replaces_the_result(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     _failing_unlink_of(monkeypatch, f".{marker.name}.")
     assert kas_lock._create_marker_exclusive(marker, "this-host") is True
 
@@ -645,7 +645,7 @@ def test_replace_lost_reply_is_refused_as_unknown_outcome(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("bad host!\n\x01")
 
     def fail(_src: object, _dst: object) -> None:
@@ -663,7 +663,7 @@ def test_exit_unlink_failure_is_logged_and_swallowed(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     warnings: list[str] = []
     monkeypatch.setattr(log, "warn", lambda msg, **_f: warnings.append(msg))
     with lock_owner_marker(cfg, log):
@@ -676,7 +676,7 @@ def test_link_failure_proven_not_landed_names_marker_and_manual_clear(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
 
     def fail(_src: object, _dst: object) -> None:
         raise OSError(errno.EIO, "reply lost")
@@ -692,7 +692,7 @@ def test_peer_held_refusal_carries_clear_hint(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("pc1")
     monkeypatch.setattr(socket, "gethostname", lambda: "pc2")
     _on_nfs(monkeypatch, True)
@@ -711,26 +711,26 @@ def test_lock_mutation_guard_refusal_carries_clear_hint(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     _on_nfs(monkeypatch, True)
 
     # No marker, lock present, shared filesystem: unattributable.
     (build / "bitbake.lock").write_text("123\n")
-    refusal = build_stop.lock_mutation_guard(cfg)
+    refusal = lock_gate.lock_mutation_guard(cfg)
     assert refusal is not None
     assert refusal.reason == "unattributable"
     assert refusal.marker == marker
 
     # No marker, no lock, shared filesystem: shared-inaction.
     (build / "bitbake.lock").unlink()
-    refusal = build_stop.lock_mutation_guard(cfg)
+    refusal = lock_gate.lock_mutation_guard(cfg)
     assert refusal is not None
     assert refusal.reason == "shared-inaction"
     assert refusal.marker == marker
 
     # Foreign marker: peer-held.
     marker.write_text("pc1")
-    refusal = build_stop.lock_mutation_guard(cfg)
+    refusal = lock_gate.lock_mutation_guard(cfg)
     assert refusal is not None
     assert refusal.reason == "peer-held"
     assert refusal.marker == marker
@@ -738,20 +738,20 @@ def test_lock_mutation_guard_refusal_carries_clear_hint(
 
 def test_clear_hint_text_names_marker_and_lock(tmp_path: Path) -> None:
     marker = tmp_path / "build" / ".bakar-lock-host"
-    hint = build_stop.manual_clear_hint(marker)
+    hint = lock_gate.manual_clear_hint(marker)
     assert str(marker) in hint
     assert "bitbake.lock" in hint
     assert "by hand" in hint
     assert hint.endswith(".")
     assert "\n" not in hint
-    assert build_stop.LockRefusal(reason="peer-held").marker is None
+    assert lock_gate.LockRefusal(reason="peer-held").marker is None
 
 
 def test_unattributable_clear_refusal_carries_the_marker(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     (build / "bitbake.lock").write_text("123\n")
     _on_nfs(monkeypatch, True)
 
@@ -811,7 +811,7 @@ def test_local_build_holder_reports_a_server_with_no_child_while_its_launch_reco
     cfg, build, _log = env
     with bitbake_server(build) as server, live_child("kas-container") as wrapper:
         (build / "bitbake.lock").write_text(f"{server.pid}\n")
-        build_stop.write_launch_record(_run_dir(cfg), pgid=wrapper.pid, mode="host")
+        launch_record.write_launch_record(_run_dir(cfg), pgid=wrapper.pid, mode="host")
         assert kas_lock.local_build_holder(cfg) == server.pid
 
 
@@ -825,7 +825,7 @@ def test_local_build_holder_counts_an_attached_client_in_its_own_session(
     with bitbake_server(build) as server, live_child("bitbake", "core-image-minimal") as client:
         assert os.getpgid(client.pid) != os.getpgid(server.pid)
         (build / "bitbake.lock").write_text(f"{server.pid}\n")
-        build_stop.write_pid(_run_dir(cfg), client.pid)
+        launch_record.write_pid(_run_dir(cfg), client.pid)
         assert kas_lock.local_build_holder(cfg) == server.pid
 
 
@@ -836,7 +836,7 @@ def test_local_build_holder_reports_an_empty_lock_with_a_live_launch_record(
     cfg, build, _log = env
     (build / "bitbake.lock").write_text("")
     with live_child("kas-container") as wrapper:
-        build_stop.write_launch_record(
+        launch_record.write_launch_record(
             _run_dir(cfg, started=datetime(2020, 1, 1, tzinfo=UTC)), pgid=wrapper.pid, mode="host"
         )
         assert kas_lock.local_build_holder(cfg) == wrapper.pid
@@ -848,7 +848,7 @@ def test_local_build_holder_reads_an_empty_lock_from_a_recent_run_on_this_host_a
 ) -> None:
     cfg, build, _log = env
     (build / "bitbake.lock").write_text("")
-    build_stop.lock_marker_path(cfg).write_text("this-host\n")
+    lock_gate.lock_marker_path(cfg).write_text("this-host\n")
     with live_child() as starter:
         _run_dir(cfg, pid=starter.pid)
         assert kas_lock.local_build_holder(cfg) == starter.pid
@@ -861,7 +861,7 @@ def test_holder_empty_lock_dead_pid_is_none(
     """A recent run whose pid has exited is not a server still writing the lock."""
     cfg, build, _log = env
     (build / "bitbake.lock").write_text("")
-    build_stop.lock_marker_path(cfg).write_text("this-host\n")
+    lock_gate.lock_marker_path(cfg).write_text("this-host\n")
     _run_dir(cfg, pid=_dead_pid(live_child))
 
     assert kas_lock.local_build_holder(cfg) is None
@@ -874,7 +874,7 @@ def test_holder_empty_lock_skips_own_run(
     """stress-parse's own run directory is the newest: it must not name the caller's own pid."""
     cfg, build, _log = env
     (build / "bitbake.lock").write_text("")
-    build_stop.lock_marker_path(cfg).write_text("this-host\n")
+    lock_gate.lock_marker_path(cfg).write_text("this-host\n")
     _run_dir(cfg, pid=os.getpid())
     assert kas_lock.local_build_holder(cfg) is None
 
@@ -893,7 +893,7 @@ def test_local_build_holder_ignores_an_empty_lock_without_a_recent_run_or_own_ma
     recent = _run_dir(cfg, pid=4242)
     assert kas_lock.local_build_holder(cfg) is None  # recent run, but no marker naming this host
 
-    build_stop.lock_marker_path(cfg).write_text("this-host\n")
+    lock_gate.lock_marker_path(cfg).write_text("this-host\n")
     old = datetime.now(UTC) - timedelta(seconds=kas_lock._EMPTY_LOCK_RECENT_RUN_S + 60)
     recent.rename(cfg.runs_dir / f"{old.strftime(observability.RUN_ID_TS_FORMAT)}-4242")
     assert kas_lock.local_build_holder(cfg) is None  # marker names this host, the run is old
@@ -905,7 +905,7 @@ def test_local_build_holder_ignores_an_idle_cooker(
 ) -> None:
     """A warm idle cooker with no launch record is not a holder (the user's ruling)."""
     cfg, build, _log = env
-    build_stop.lock_marker_path(cfg).write_text("this-host\n")
+    lock_gate.lock_marker_path(cfg).write_text("this-host\n")
     with bitbake_server(build) as server:
         (build / "bitbake.lock").write_text(f"{server.pid}\n")
         assert kas_lock.local_build_holder(cfg) is None
@@ -962,7 +962,7 @@ def test_local_build_holder_never_mutates_the_build_directory(
 ) -> None:
     cfg, build, _log = env
     (build / "bitbake.sock").write_text("")
-    build_stop.lock_marker_path(cfg).write_text("this-host\n")
+    lock_gate.lock_marker_path(cfg).write_text("this-host\n")
     with bitbake_server(build, children="worker") as busy, bitbake_server(build) as idle:
         (build / "bitbake.lock").write_text(f"{busy.pid}\n")
         before = _tree_snapshot(build)
@@ -976,7 +976,7 @@ def test_local_build_holder_never_mutates_the_build_directory(
     with live_child("kas-container") as wrapper:
         run_dir = _run_dir(cfg)
         (build / "bitbake.lock").write_text("")
-        build_stop.write_launch_record(run_dir, pgid=wrapper.pid, mode="host")
+        launch_record.write_launch_record(run_dir, pgid=wrapper.pid, mode="host")
         before_record = _tree_snapshot(build)
         assert kas_lock.local_build_holder(cfg) == wrapper.pid
         assert _tree_snapshot(build) == before_record
@@ -1064,7 +1064,7 @@ def test_marker_file_operation_failure_is_a_refusal_naming_marker_and_errno(
     import tempfile
 
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     owner = {"tempfile": tempfile, "os": os, "pathlib": pathlib.Path}[target]
     monkeypatch.setattr(owner, attr, _raise_oserror(code))
     with pytest.raises(LockUnattributableError) as ei, lock_owner_marker(cfg, log):
@@ -1083,7 +1083,7 @@ def test_own_marker_is_not_replaced_so_a_replace_failure_cannot_touch_it(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("this-host")
     monkeypatch.setattr(os, "replace", _raise_oserror(errno.EIO))
     with lock_owner_marker(cfg, log):
@@ -1094,7 +1094,7 @@ def test_garbled_marker_replace_lost_reply_reads_back_and_proceeds(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("bad host!\n\x01")
     real_replace = os.replace
 
@@ -1112,7 +1112,7 @@ def test_unknown_outcome_message_carries_the_errno_text(
     env: tuple[BuildConfig, Path, RunLogger],
 ) -> None:
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     exc = kas_lock.LockMarkerOutcomeUnknownError(marker, OSError(errno.EIO, "x"))
     assert os.strerror(errno.EIO) in str(exc)
     assert str(marker) in str(exc)
@@ -1124,7 +1124,7 @@ def test_own_marker_removal_failure_is_a_refusal_not_a_bare_oserror(
     import pathlib
 
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("this-host")
     monkeypatch.setattr(pathlib.Path, "unlink", _raise_oserror(errno.EIO))
     with pytest.raises(LockUnattributableError) as ei:
@@ -1144,10 +1144,10 @@ def test_clear_keeps_the_marker_of_a_build_in_its_checkout_phase(
 ) -> None:
     """Own marker, no lock yet, live host record: row 2 must not delete the marker."""
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("this-host\n")
     with live_child("kas-container") as wrapper:
-        build_stop.write_launch_record(_run_dir(cfg), pgid=wrapper.pid, mode="host")
+        launch_record.write_launch_record(_run_dir(cfg), pgid=wrapper.pid, mode="host")
 
         outcome = kas_lock.clear_stale_bitbake_locks(cfg)
 
@@ -1163,9 +1163,9 @@ def test_clear_removes_the_marker_when_the_checkout_phase_build_crashed(
     live_child: Callable[..., AbstractContextManager[subprocess.Popen[bytes]]],
 ) -> None:
     cfg, _build, _log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("this-host\n")
-    build_stop.write_launch_record(_run_dir(cfg), pgid=_dead_pid(live_child), mode="host")
+    launch_record.write_launch_record(_run_dir(cfg), pgid=_dead_pid(live_child), mode="host")
 
     outcome = kas_lock.clear_stale_bitbake_locks(cfg)
 
@@ -1178,7 +1178,7 @@ def test_clear_does_not_refuse_a_fresh_build_whose_own_run_has_no_record_yet(
 ) -> None:
     """The gate runs before the build writes its launch record: the caller's own run dir holds none."""
     cfg, build, _log = env
-    build_stop.lock_marker_path(cfg).write_text("this-host\n")
+    lock_gate.lock_marker_path(cfg).write_text("this-host\n")
     (build / "bitbake.sock").write_text("")
 
     outcome = kas_lock.clear_stale_bitbake_locks(cfg)
@@ -1199,11 +1199,11 @@ def test_holder_scans_every_run_dir(
     (build / "bitbake.lock").write_text(f"{_dead_pid(live_child)}\n")
     with live_child("kas-container") as wrapper:
         live_dir = _run_dir(cfg, started=now - timedelta(minutes=depth), pid=6000)
-        build_stop.write_launch_record(live_dir, pgid=wrapper.pid, mode="host")
+        launch_record.write_launch_record(live_dir, pgid=wrapper.pid, mode="host")
         for i in range(depth - 1):
             newer = _run_dir(cfg, started=now - timedelta(minutes=i), pid=5000 + i)
             if i % 2:  # finished runs leave a dead record behind; others never wrote one
-                build_stop.write_launch_record(newer, pgid=_dead_pid(live_child), mode="host")
+                launch_record.write_launch_record(newer, pgid=_dead_pid(live_child), mode="host")
         names = sorted((d.name for d in cfg.runs_dir.iterdir()), reverse=True)
         assert names.index(live_dir.name) == depth - 1
         assert kas_lock.local_build_holder(cfg) == wrapper.pid
@@ -1217,7 +1217,7 @@ def test_holder_lock_absent_live_record(
     cfg, build, _log = env
     assert not (build / "bitbake.lock").exists()
     with live_child("kas-container") as wrapper:
-        build_stop.write_launch_record(_run_dir(cfg), pgid=wrapper.pid, mode="host")
+        launch_record.write_launch_record(_run_dir(cfg), pgid=wrapper.pid, mode="host")
         assert kas_lock.local_build_holder(cfg) == wrapper.pid
 
 
@@ -1230,7 +1230,7 @@ def test_holder_idle_cooker_without_record_is_not_a_holder_behind_dead_records(
     cfg, build, _log = env
     for i in range(12):
         run_dir = _run_dir(cfg, started=datetime.now(UTC) - timedelta(minutes=i), pid=5000 + i)
-        build_stop.write_launch_record(run_dir, pgid=_dead_pid(live_child), mode="host")
+        launch_record.write_launch_record(run_dir, pgid=_dead_pid(live_child), mode="host")
     with bitbake_server(build) as server:
         (build / "bitbake.lock").write_text(f"{server.pid}\n")
         assert kas_lock.local_build_holder(cfg) is None
@@ -1302,7 +1302,7 @@ def test_exit_unlink_failure_text_is_escaped_once(
     from rich.text import Text
 
     cfg, _build, log = env
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     warnings: list[str] = []
     monkeypatch.setattr(log, "warn", lambda msg, **_f: warnings.append(msg))
     real = Path.unlink

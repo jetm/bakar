@@ -175,11 +175,11 @@ def _live_cfg(tmp_path: Path) -> tuple[BuildConfig, Path]:
 
 @pytest.mark.unit
 def test_clean_build_dir_refuses_when_a_peer_holds_the_marker(tmp_path: Path) -> None:
-    from bakar import build_stop
+    from bakar import lock_gate
     from bakar.commands import console
 
     cfg, build_dir = _live_cfg(tmp_path)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer-node-that-is-not-this-host")
 
     with console.capture() as cap, pytest.raises(typer.Exit) as excinfo:
@@ -197,11 +197,11 @@ def test_clean_build_dir_refuses_when_a_peer_holds_the_marker(tmp_path: Path) ->
 def test_clean_build_dir_refuses_when_a_local_build_is_live(
     tmp_path: Path, bitbake_server: Callable[..., AbstractContextManager[subprocess.Popen[bytes]]]
 ) -> None:
-    from bakar import build_stop
+    from bakar import lock_gate
     from bakar.commands import console
 
     cfg, build_dir = _live_cfg(tmp_path)
-    build_stop.lock_marker_path(cfg).write_text(socket.gethostname())
+    lock_gate.lock_marker_path(cfg).write_text(socket.gethostname())
     with bitbake_server(build_dir, children="worker") as server:
         (build_dir / "bitbake.lock").write_text(f"{server.pid}\n")
 
@@ -222,16 +222,16 @@ def test_clean_build_dir_refuses_while_a_childless_server_has_a_live_launch_reco
     live_child: Callable[..., AbstractContextManager[subprocess.Popen[bytes]]],
 ) -> None:
     """bitbake initialises tasks before it starts a worker; the build is live all the same."""
-    from bakar import build_stop
+    from bakar import launch_record, lock_gate
     from bakar.commands import console
 
     cfg, build_dir = _live_cfg(tmp_path)
-    build_stop.lock_marker_path(cfg).write_text(socket.gethostname())
+    lock_gate.lock_marker_path(cfg).write_text(socket.gethostname())
     run_dir = cfg.runs_dir / "20261017-120000-4242"
     run_dir.mkdir(parents=True)
     with bitbake_server(build_dir) as server, live_child("kas-container") as wrapper:
         (build_dir / "bitbake.lock").write_text(f"{server.pid}\n")
-        build_stop.write_launch_record(run_dir, pgid=wrapper.pid, mode="host")
+        launch_record.write_launch_record(run_dir, pgid=wrapper.pid, mode="host")
 
         with console.capture() as cap, pytest.raises(typer.Exit) as excinfo:
             _clean_build_dir(cfg)
@@ -247,7 +247,7 @@ def test_clean_build_dir_refuses_a_build_in_its_checkout_phase(
     live_child: Callable[..., AbstractContextManager[subprocess.Popen[bytes]]],
 ) -> None:
     """kas has launched and written its record, but bitbake has not created the lock yet."""
-    from bakar import build_stop
+    from bakar import launch_record
     from bakar.commands import console
 
     cfg, build_dir = _live_cfg(tmp_path)
@@ -255,7 +255,7 @@ def test_clean_build_dir_refuses_a_build_in_its_checkout_phase(
     run_dir = cfg.runs_dir / "20261017-120000-4242"
     run_dir.mkdir(parents=True)
     with live_child("kas-container") as wrapper:
-        build_stop.write_launch_record(run_dir, pgid=wrapper.pid, mode="host")
+        launch_record.write_launch_record(run_dir, pgid=wrapper.pid, mode="host")
 
         with console.capture() as cap, pytest.raises(typer.Exit) as excinfo:
             _clean_build_dir(cfg)
@@ -269,10 +269,10 @@ def test_clean_build_dir_refuses_a_build_in_its_checkout_phase(
 def test_clean_build_dir_ignores_an_idle_local_cooker(
     tmp_path: Path, bitbake_server: Callable[..., AbstractContextManager[subprocess.Popen[bytes]]]
 ) -> None:
-    from bakar import build_stop
+    from bakar import lock_gate
 
     cfg, build_dir = _live_cfg(tmp_path)
-    build_stop.lock_marker_path(cfg).write_text(socket.gethostname())
+    lock_gate.lock_marker_path(cfg).write_text(socket.gethostname())
     with bitbake_server(build_dir, children="service") as server:
         (build_dir / "bitbake.lock").write_text(f"{server.pid}\n")
         _clean_build_dir(cfg)
@@ -284,13 +284,13 @@ def test_clean_build_dir_ignores_an_idle_local_cooker(
 def test_clean_build_dir_warns_and_proceeds_when_unattributable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from bakar import build_stop
+    from bakar import lock_gate
     from bakar.commands import console
 
     cfg, build_dir = _live_cfg(tmp_path)
-    marker = build_stop.lock_marker_path(cfg)
-    refusal = build_stop.LockRefusal(reason="unattributable", marker=marker)
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: refusal)
+    marker = lock_gate.lock_marker_path(cfg)
+    refusal = lock_gate.LockRefusal(reason="unattributable", marker=marker)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: refusal)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: None)
 
     with console.capture() as cap:
@@ -303,7 +303,7 @@ def test_clean_build_dir_warns_and_proceeds_when_unattributable(
 @pytest.mark.unit
 def test_clean_build_dir_proceeds_when_the_gate_has_no_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg, build_dir = _live_cfg(tmp_path)
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: None)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: None)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: None)
 
     _clean_build_dir(cfg)
@@ -325,7 +325,7 @@ def test_clean_build_dir_gate_runs_before_any_removal(tmp_path: Path, monkeypatc
     def rmtree(root: Path, description: str = "") -> None:
         events.append("rmtree")
 
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", guard)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", guard)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", holder)
     monkeypatch.setattr("bakar.fsremove.parallel_rmtree", rmtree)
 
@@ -336,13 +336,13 @@ def test_clean_build_dir_gate_runs_before_any_removal(tmp_path: Path, monkeypatc
 
 @pytest.mark.unit
 def test_clean_build_dir_warns_and_proceeds_on_shared_inaction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from bakar import build_stop
+    from bakar import lock_gate
     from bakar.commands import console
 
     cfg, build_dir = _live_cfg(tmp_path)
-    marker = build_stop.lock_marker_path(cfg)
-    refusal = build_stop.LockRefusal(reason="shared-inaction", marker=marker)
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: refusal)
+    marker = lock_gate.lock_marker_path(cfg)
+    refusal = lock_gate.LockRefusal(reason="shared-inaction", marker=marker)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: refusal)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: None)
     monkeypatch.setattr("bakar.steps.kas_lock._MARKER_REREAD_DELAY_S", 0)
 
@@ -362,10 +362,10 @@ def test_clean_build_dir_rereads_after_one_failed_marker_read_and_refuses(
     """A single OSError on the marker read must not delete a peer's build."""
     from pathlib import Path as RealPath
 
-    from bakar import build_stop
+    from bakar import lock_gate
 
     cfg, build_dir = _live_cfg(tmp_path)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer-node-that-is-not-this-host")
     monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda p: True)
     monkeypatch.setattr("bakar.steps.kas_lock._MARKER_REREAD_DELAY_S", 0)
@@ -395,7 +395,7 @@ def test_held_locally_refusal_omits_the_marker_hint_when_no_marker_exists(
     from bakar.commands import console
 
     cfg, build_dir = _live_cfg(tmp_path)
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: None)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: None)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: 4242)
 
     with console.capture() as cap, pytest.raises(typer.Exit) as excinfo:
@@ -425,7 +425,7 @@ def test_removal_moves_the_tree_aside_so_a_marker_published_during_the_delete_su
         (build_dir / "bitbake.lock").write_text("1\n")
         return parallel_rmtree(root, description)
 
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: None)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: None)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: None)
     monkeypatch.setattr("bakar.fsremove.parallel_rmtree", racing_rmtree)
 
@@ -443,7 +443,7 @@ def test_removal_falls_back_in_place_when_the_rename_fails(tmp_path: Path, monke
     from bakar.commands import console
 
     cfg, build_dir = _live_cfg(tmp_path)
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: None)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: None)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: None)
 
     def no_rename(self: Path, target: object) -> None:
@@ -501,7 +501,7 @@ def _tree_cfg(tmp_path: Path) -> tuple[BuildConfig, Path, Path]:
 
 
 def _no_gate(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: None)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: None)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: None)
 
 

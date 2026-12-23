@@ -119,9 +119,8 @@ RELOCATED_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.diagnostics", "_build_daemon_report_from_stats"),
     # The probes took the last module-level reader of build_stop with them, so
     # diagnostics dropped the binding. Pinned because a re-export would silently
-    # revive the stale patch path: tests/test_diagnostics.py patches build_stop
-    # through the bakar.build_stop module itself, and a bakar.diagnostics
-    # spelling would start resolving again while intercepting nothing.
+    # revive the stale patch path: a bakar.diagnostics spelling would start
+    # resolving again while intercepting nothing.
     ("bakar.diagnostics", "build_stop"),
 ]
 
@@ -222,9 +221,7 @@ RELOCATED_STOP_SYMBOLS: list[tuple[str, str]] = [
         "_host_build_alive",
         "_bitbake_server_pid_verified",
         # The workspace-wide discovery section, moved whole to
-        # ``bakar.run_discovery`` together with what only it used. It cannot be
-        # re-exported: run_discovery imports build_stop, so a re-export would
-        # break a cold ``import bakar.run_discovery``.
+        # ``bakar.run_discovery`` together with what only it used.
         "_logger",
         "RunRoot",
         "SkippedRoot",
@@ -240,12 +237,48 @@ RELOCATED_STOP_SYMBOLS: list[tuple[str, str]] = [
         "detect_runtime",
         "resolve",
         "ResolveRequest",
+        # The launch record, moved to ``bakar.launch_record``. ``stop_run`` still
+        # reads it, through the module, so a patch has one place to go.
+        "_PID_FILENAME",
+        "_META_FILENAME",
+        "_PID_MAX",
+        "_HOST_MODE",
+        "_UNKNOWN_MODE",
+        "_LEADER_KAS",
+        "_LEADER_BITBAKE",
+        "write_pid",
+        "remove_pid",
+        "LaunchRecord",
+        "write_launch_record",
+        "read_launch_record",
+        "_read_lenient",
+        "_parse_meta",
+        "unreadable_launch_files",
+        "is_build_running",
+        "_leader_matches",
+        # The lock gate, moved to ``bakar.lock_gate`` and read the same way.
+        "console",
+        "_say",
+        "_STALE_BITBAKE_FILES",
+        "_LOCK_MARKER_FILENAME",
+        "LockRefusal",
+        "manual_clear_hint",
+        "_say_stop_refusal",
+        "LockClearOutcome",
+        "lock_marker_path",
+        "read_marker",
+        "read_marker_owner",
+        "lock_mutation_guard",
+        "_clean_stale_bitbake_files",
+        "_report_stale_cleanup",
+        "_verify_clean",
     )
 ]
 
 # The INVERSE contract for ``bakar.build_stop``: names that stay reachable
 # through it. ``_ALIVE``/``_DEAD``/``_ERROR`` are read bare by ``_graceful_wait``
-# and ``stop_run``; they are all that remains.
+# and ``stop_run``. Nothing from ``launch_record`` or ``lock_gate`` belongs here:
+# ``build_stop`` reads both through the module.
 STOP_RE_EXPORTED_NAMES: tuple[str, ...] = (
     "_ALIVE",
     "_DEAD",
@@ -281,6 +314,8 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/mounts.py",
     "src/bakar/proc_tree.py",
     "src/bakar/run_discovery.py",
+    "src/bakar/launch_record.py",
+    "src/bakar/lock_gate.py",
     "src/bakar/buildtools.py",
     "src/bakar/probes.py",
     "src/bakar/elfscan.py",
@@ -651,6 +686,23 @@ def test_build_ui_renderer_does_not_import_the_state_module() -> None:
             sys.executable,
             "-c",
             "import sys, bakar.steps.build_ui_render\nassert 'bakar.steps.build_ui' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("module", ["bakar.launch_record", "bakar.lock_gate"])
+def test_stop_split_outs_do_not_import_the_stop_module(module: str) -> None:
+    """``build_stop`` imports both, so neither may load it or ``diagnostics``."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import sys, {module}\nassert not {{'bakar.build_stop', 'bakar.diagnostics'}} & set(sys.modules)",
         ],
         capture_output=True,
         text=True,

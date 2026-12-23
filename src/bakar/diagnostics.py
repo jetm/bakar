@@ -35,7 +35,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-# ``is_path_on_nfs`` has no reader in this module. build_stop calls it as
+# ``is_path_on_nfs`` has no reader in this module. lock_gate calls it as
 # ``mounts.is_path_on_nfs`` through the module, so there is no import cycle and
 # no patch string aimed at this path; the name stays reachable here only for
 # callers that still look it up on ``bakar.diagnostics``.
@@ -881,7 +881,7 @@ def _with_manual_clear(hint: str, marker: Path | None) -> str:
     """Append the marker path and manual-clear sentence to ``hint``."""
     if marker is None:
         return hint
-    from bakar.build_stop import manual_clear_hint
+    from bakar.lock_gate import manual_clear_hint
 
     return f"{hint}. {manual_clear_hint(marker)}"
 
@@ -894,7 +894,7 @@ def check_bitbake_locks(cfg: BuildConfig) -> CheckResult:
     lock may belong to a live build on a peer fleet node, so ownership is
     checked before any removal happens. This check has no probe or unlink
     logic of its own - it just renders the returned
-    :class:`bakar.build_stop.LockClearOutcome` as a :class:`CheckResult`.
+    :class:`bakar.lock_gate.LockClearOutcome` as a :class:`CheckResult`.
     """
     from bakar.steps.kas_build import clear_stale_bitbake_locks
 

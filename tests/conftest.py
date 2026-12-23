@@ -489,9 +489,9 @@ PN_CYCLE_TASK_DAG_DOT = (
 
 @pytest.fixture
 def nfs_probe(monkeypatch: pytest.MonkeyPatch) -> Callable[[bool | None], None]:
-    """Return a setter that fixes the NFS probe answer the stop module sees.
+    """Return a setter that fixes the NFS probe answer the lock gate sees.
 
-    build_stop calls ``mounts.is_path_on_nfs`` through the module, so patching
+    lock_gate calls ``mounts.is_path_on_nfs`` through the module, so patching
     the definer is the seam it observes.
     """
 

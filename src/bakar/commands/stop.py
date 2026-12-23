@@ -12,7 +12,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import build_stop, proc_tree, run_discovery
+from bakar import build_stop, launch_record, lock_gate, proc_tree, run_discovery
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
@@ -83,7 +83,7 @@ def _print_skipped_root(skipped_root: run_discovery.SkippedRoot) -> None:
             f"({neutralize(refusal.reason)}); it was not checked for a live build"
         )
     if refusal.marker is not None and refusal.reason in ("peer-held", "unattributable"):
-        text += ". " + neutralize(build_stop.manual_clear_hint(refusal.marker))
+        text += ". " + neutralize(lock_gate.manual_clear_hint(refusal.marker))
     console.print(text + "[/]", soft_wrap=True, highlight=False)
 
 
@@ -174,7 +174,7 @@ def _host_wide_candidates() -> tuple[list[run_discovery.RunCandidate], list[run_
         scan = run_discovery.enumerate_workspace_runs(topdir / "runs", user_config=_state._USER_CONFIG)
         skipped.extend(scan.skipped)
         for candidate in scan.candidates:
-            if build_stop.read_launch_record(candidate.run_dir).mode != "host":
+            if launch_record.read_launch_record(candidate.run_dir).mode != "host":
                 continue
             if not run_discovery.is_candidate_live(candidate):
                 continue

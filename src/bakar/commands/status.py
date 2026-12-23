@@ -19,13 +19,13 @@ from typing import TYPE_CHECKING, Annotated, Any
 import typer
 
 from bakar import detach_records, observability
-from bakar.build_stop import is_build_running
 from bakar.commands import _hints
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, _find_run, _find_workspace_from_cwd
 from bakar.commands._status_detail import build_detail, detail_lines
 from bakar.commands.monitor import _build_progress
 from bakar.commands.triage import _read_structured_failures, _resolve_triage_dirs
+from bakar.launch_record import is_build_running
 from bakar.observability import frontend_alive as _frontend_alive
 from bakar.observability import frontend_pid as _frontend_pid  # noqa: F401 - tests reach it as status._frontend_pid
 from bakar.observability import iter_run_events

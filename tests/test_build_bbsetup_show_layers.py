@@ -200,13 +200,13 @@ def test_bbsetup_clean_refuses_when_a_peer_holds_the_marker(
     runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``--clean`` on the bbsetup path takes the live-build gate before removing TMPDIR."""
-    from bakar import build_stop
+    from bakar import lock_gate
 
     tmp_dir = tmp_path / "ws" / "build" / "tmp"
     (tmp_dir / "work").mkdir(parents=True)
     marker = tmp_path / "ws" / "build" / ".bakar-lock-marker"
-    refusal = build_stop.LockRefusal(reason="peer-held", host="pc2", marker=marker)
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: refusal)
+    refusal = lock_gate.LockRefusal(reason="peer-held", host="pc2", marker=marker)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: refusal)
 
     exit_code, _print_layer_hashes, run_build, output = _invoke_bbsetup_build(
         runner, tmp_path, show_layers=False, show_hashes=False, clean=True
@@ -237,7 +237,7 @@ def test_bbsetup_clean_sweeps_dead_pid_trash_inside_the_build_dir(
     live = build_dir / f".bakar-trash-{os.getppid()}-tmp"
     for trash in (dead, live):
         (trash / "work").mkdir(parents=True)
-    monkeypatch.setattr("bakar.build_stop.lock_mutation_guard", lambda c: None)
+    monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: None)
 
     exit_code, _print_layer_hashes, run_build, output = _invoke_bbsetup_build(
         runner, tmp_path, show_layers=False, show_hashes=False, clean=True

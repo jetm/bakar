@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import bakar.commands.ps as ps_cmd
+from bakar import build_stop, launch_record
 from bakar.cli import app
 from bakar.commands import status as status_mod
 from bakar.run_discovery import RunCandidate, RunRoot
@@ -193,11 +194,11 @@ def test_ps_end_to_end_fixture_scenarios(
     # function that bug lived in.
     run_dir = tmp_path / "solo" / "nxp" / "build" / "runs" / "20260701-090000-solo"
     run_dir.mkdir(parents=True)
-    ps_cmd.run_discovery.build_stop.write_launch_record(run_dir, pgid=1, mode="host")
+    ps_cmd.run_discovery.launch_record.write_launch_record(run_dir, pgid=1, mode="host")
     solo_topdir = run_dir.parent.parent  # tmp_path/solo/nxp/build
 
     nfs_probe(False)
-    monkeypatch.setattr(ps_cmd.run_discovery.build_stop, "is_build_running", lambda _rd: (True, 1, True))
+    monkeypatch.setattr(ps_cmd.run_discovery.launch_record, "is_build_running", lambda _rd: (True, 1, True))
     monkeypatch.setattr(ps_cmd.proc_tree, "_discover_host_cookers", lambda: {solo_topdir: frozenset({1})})
 
     result = runner.invoke(app, ["ps"])
@@ -290,11 +291,11 @@ def test_ps_never_modifies_discovered_build_state(
 ) -> None:
     """`bakar ps` itself is read-only: running it twice calls every
     discovery seam with identical arguments and touches neither the run
-    directory those seams report nor any destructive `build_stop` function.
+    directory those seams report nor any destructive stop function.
 
     Every discovery call `bakar ps` makes is wrapped in a call-recording
     mock, and both invocations produce identical call counts. No destructive
-    `build_stop` function (``stop_run``, ``stop_build``,
+    stop function (``stop_run``, ``stop_build``,
     ``escalate_process_tree``, ``_kill_pid``, ``_killpg``, ``remove_pid``) is
     ever called; and the run directory's file contents and mtime are
     byte-identical before and after both invocations.
@@ -322,7 +323,7 @@ def test_ps_never_modifies_discovered_build_state(
 
     def _forbid(name: str):
         def _raise(*_args: Any, **_kwargs: Any) -> None:
-            raise AssertionError(f"bakar ps must never call build_stop.{name}")
+            raise AssertionError(f"bakar ps must never call {name}")
 
         return _raise
 
@@ -330,9 +331,9 @@ def test_ps_never_modifies_discovered_build_state(
         "stop_run",
         "stop_build",
         "escalate_process_tree",
-        "remove_pid",
     ):
-        monkeypatch.setattr(ps_cmd.run_discovery.build_stop, destructive_name, _forbid(destructive_name))
+        monkeypatch.setattr(build_stop, destructive_name, _forbid(destructive_name))
+    monkeypatch.setattr(launch_record, "remove_pid", _forbid("remove_pid"))
 
     # The process signals live on `proc_tree`; the guard sits where code
     # reaching them would look them up.

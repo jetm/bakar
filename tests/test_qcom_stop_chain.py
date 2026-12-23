@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import build_stop, run_discovery
+from bakar import build_stop, launch_record, run_discovery
 from bakar.observability import RunLogger
 from bakar.steps import qcom_build
 from tests.conftest import make_build_config
@@ -121,7 +121,7 @@ def test_a_running_qcom_build_is_found_and_stopped(cfg: BuildConfig, children: l
 
         assert [candidate.run_dir for candidate in live] == [log.run_dir]
         pgid = children[0].pid
-        assert build_stop.read_launch_record(log.run_dir).pgid == pgid
+        assert launch_record.read_launch_record(log.run_dir).pgid == pgid
 
         assert build_stop.stop_run(live[0].run_dir, live[0].cfg, grace_seconds=10) is True
 

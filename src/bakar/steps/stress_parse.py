@@ -137,7 +137,7 @@ def _clear_bitbake_runtime(cfg: BuildConfig, log: RunLogger, iteration: int) -> 
       artifact - safe to wipe.
 
     The lock/socket removal is gated on
-    :func:`bakar.build_stop.lock_mutation_guard`: on a shared NFS TOPDIR a
+    :func:`bakar.lock_gate.lock_mutation_guard`: on a shared NFS TOPDIR a
     peer fleet node's live ``bitbake.lock`` must never be unlinked by this
     node's stress test. On any refusal the lock/socket removal is skipped
     entirely and logged; the cache-dir and ``__pycache__`` wipe below still

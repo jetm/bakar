@@ -25,7 +25,7 @@ from unittest.mock import patch
 import pytest
 import typer
 
-from bakar import build_stop
+from bakar import lock_gate
 from bakar.commands.getvar import _getvar_impl, _GetvarCtx
 from bakar.config import BuildConfig
 from bakar.mounts import CacheMountStatus
@@ -170,11 +170,11 @@ def test_gate_runs_before_clear_stale_bitbake_locks_on_healthy_status(
         call_order.append("daemon_state_refusal")
         return None
 
-    def _fake_clear_stale_locks(_cfg: object) -> build_stop.LockClearOutcome:
+    def _fake_clear_stale_locks(_cfg: object) -> lock_gate.LockClearOutcome:
         call_order.append("clear_stale_bitbake_locks")
         # Abort right after, to avoid driving the real PTY/threading launch
         # path - only the ordering before this point is under test.
-        return build_stop.LockClearOutcome(removed=[], refusal=build_stop.LockRefusal(reason="peer-held", host="x"))
+        return lock_gate.LockClearOutcome(removed=[], refusal=lock_gate.LockRefusal(reason="peer-held", host="x"))
 
     monkeypatch.setattr("bakar.mounts.assess_cache_mounts", _fake_assess)
     monkeypatch.setattr("bakar.hashserv.daemon_state_refusal", _fake_daemon_state_refusal)

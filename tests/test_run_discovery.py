@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import build_stop, run_discovery
+from bakar import launch_record, lock_gate, run_discovery
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -41,10 +41,10 @@ def test_correlate_host_discoveries_matches_live_run_under_topdir(
     via live_workspace_runs(topdir / "runs") - not a second launch-record reader."""
     nfs_probe(False)
     run_dir = _make_run_dir(tmp_path / "nxp", "20260618-120000-111")
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     topdir = run_dir.parent.parent  # tmp_path/nxp/build
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
 
     candidates = run_discovery.correlate_host_discoveries({topdir: frozenset({4242})})
 
@@ -76,19 +76,19 @@ def test_correlate_host_discoveries_multiple_topdirs_each_correlate_independentl
     nfs_probe(False)
 
     nxp_run = _make_run_dir(tmp_path / "nxp", "20260618-120000-111")
-    build_stop.write_launch_record(nxp_run, pgid=4242, mode="host")
+    launch_record.write_launch_record(nxp_run, pgid=4242, mode="host")
     nxp_dead_run = _make_run_dir(tmp_path / "nxp", "20260618-100000-000")
-    build_stop.write_launch_record(nxp_dead_run, pgid=9999, mode="host")
+    launch_record.write_launch_record(nxp_dead_run, pgid=9999, mode="host")
 
     ti_run = _make_run_dir(tmp_path / "ti", "20260618-130000-222")
-    build_stop.write_launch_record(ti_run, pgid=5252, mode="host")
+    launch_record.write_launch_record(ti_run, pgid=5252, mode="host")
 
     def fake_is_build_running(run_dir: Path) -> tuple[bool, int | None, bool]:
         if run_dir in (nxp_run, ti_run):
             return (True, 1, True)
         return (False, None, False)
 
-    monkeypatch.setattr(build_stop, "is_build_running", fake_is_build_running)
+    monkeypatch.setattr(launch_record, "is_build_running", fake_is_build_running)
 
     discovered = {
         nxp_run.parent.parent: frozenset({4242}),
@@ -113,10 +113,10 @@ def test_correlate_host_discoveries_multiple_worker_pids_collapse_to_one_row(
     via live_workspace_runs, regardless of how many PIDs matched there."""
     nfs_probe(False)
     run_dir = _make_run_dir(tmp_path / "nxp", "20260618-120000-111")
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     topdir = run_dir.parent.parent  # tmp_path/nxp/build
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
 
     # Cooker PID 4242 plus several bitbake-worker PIDs all matched under this
     # same topdir by _discover_host_cookers's argv scan.
@@ -138,8 +138,8 @@ def test_is_candidate_live_host_alive(
     nfs_probe(False)
     ws = tmp_path
     run_dir = _make_run_dir(ws / "nxp", "20260618-120000-111")
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
 
     scan = run_discovery.enumerate_workspace_runs(ws)
     (candidate,) = scan.candidates
@@ -154,8 +154,8 @@ def test_is_candidate_live_host_dead(
     nfs_probe(False)
     ws = tmp_path
     run_dir = _make_run_dir(ws / "nxp", "20260618-120000-111")
-    build_stop.write_launch_record(run_dir, pgid=9999, mode="host")
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, None, False))
+    launch_record.write_launch_record(run_dir, pgid=9999, mode="host")
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, None, False))
 
     scan = run_discovery.enumerate_workspace_runs(ws)
     (candidate,) = scan.candidates
@@ -195,13 +195,13 @@ def test_workspace_wide_discovery_finds_live_builds_across_family_roots(
     ws = tmp_path
 
     nxp_run = _make_run_dir(ws / "nxp", "20260618-120000-111")
-    build_stop.write_launch_record(nxp_run, pgid=4242, mode="host")
+    launch_record.write_launch_record(nxp_run, pgid=4242, mode="host")
 
     nxp_dead_run = _make_run_dir(ws / "nxp", "20260618-100000-000")
-    build_stop.write_launch_record(nxp_dead_run, pgid=9999, mode="host")
+    launch_record.write_launch_record(nxp_dead_run, pgid=9999, mode="host")
 
     ti_run = _make_run_dir(ws / "ti", "20260618-130000-222")
-    build_stop.write_launch_record(ti_run, pgid=5252, mode="host")
+    launch_record.write_launch_record(ti_run, pgid=5252, mode="host")
 
     def fake_is_build_running(run_dir: Path) -> tuple[bool, int | None, bool]:
         if run_dir == nxp_run:
@@ -210,7 +210,7 @@ def test_workspace_wide_discovery_finds_live_builds_across_family_roots(
             return (True, 5252, True)
         return (False, None, False)
 
-    monkeypatch.setattr(build_stop, "is_build_running", fake_is_build_running)
+    monkeypatch.setattr(launch_record, "is_build_running", fake_is_build_running)
 
     live = run_discovery.live_workspace_runs(ws)
 
@@ -230,10 +230,10 @@ def test_enumerate_workspace_runs_covers_plain_and_build_star_roots(
     ws = tmp_path
 
     plain_run = _make_run_dir(ws, "20260618-140000-333")
-    build_stop.write_launch_record(plain_run, pgid=1, mode="host")
+    launch_record.write_launch_record(plain_run, pgid=1, mode="host")
 
     fanout_run = _make_run_dir(ws / "build-qemux86-64", "20260618-150000-444")
-    build_stop.write_launch_record(fanout_run, pgid=1, mode="host")
+    launch_record.write_launch_record(fanout_run, pgid=1, mode="host")
 
     scan = run_discovery.enumerate_workspace_runs(ws)
 
@@ -251,7 +251,7 @@ def test_enumerate_workspace_runs_callable_against_bare_runs_dir(
     nfs_probe(False)
     topdir = tmp_path / "some" / "topdir"
     run_dir = _make_run_dir(topdir, "20260618-160000-555")
-    build_stop.write_launch_record(run_dir, pgid=1, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=1, mode="host")
 
     scan = run_discovery.enumerate_workspace_runs(run_dir.parent)
 
@@ -274,9 +274,9 @@ def test_enumerate_workspace_runs_bare_runs_dir_preserves_nxp_ti_family(
     nfs_probe(False)
 
     nxp_run = _make_run_dir(tmp_path / "nxp", "20260618-170000-666")
-    build_stop.write_launch_record(nxp_run, pgid=1, mode="host")
+    launch_record.write_launch_record(nxp_run, pgid=1, mode="host")
     ti_run = _make_run_dir(tmp_path / "ti", "20260618-170000-777")
-    build_stop.write_launch_record(ti_run, pgid=1, mode="host")
+    launch_record.write_launch_record(ti_run, pgid=1, mode="host")
 
     nxp_scan = run_discovery.enumerate_workspace_runs(nxp_run.parent)
     ti_scan = run_discovery.enumerate_workspace_runs(ti_run.parent)
@@ -321,14 +321,14 @@ def test_enumerate_workspace_runs_gate_refusal_reports_skipped_root_not_empty(
     ws = tmp_path
     (ws / "nxp").mkdir(parents=True)
     run_dir = _make_run_dir(ws / "nxp", "20260618-180000-777")
-    build_stop.write_launch_record(run_dir, pgid=1, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=1, mode="host")
 
-    def fake_guard(cfg: BuildConfig) -> build_stop.LockRefusal | None:
+    def fake_guard(cfg: BuildConfig) -> lock_gate.LockRefusal | None:
         if cfg.bsp_root == ws / "nxp":
-            return build_stop.LockRefusal(reason="peer-held", host="peer-host")
+            return lock_gate.LockRefusal(reason="peer-held", host="peer-host")
         return None
 
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", fake_guard)
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", fake_guard)
 
     scan = run_discovery.enumerate_workspace_runs(ws)
 
@@ -351,9 +351,9 @@ def test_enumerate_workspace_runs_resolve_failure_excludes_root_without_crashing
     nfs_probe(False)
     ws = tmp_path
     nxp_run = _make_run_dir(ws / "nxp", "20260618-190000-888")
-    build_stop.write_launch_record(nxp_run, pgid=1, mode="host")
+    launch_record.write_launch_record(nxp_run, pgid=1, mode="host")
     ti_run = _make_run_dir(ws / "ti", "20260618-200000-999")
-    build_stop.write_launch_record(ti_run, pgid=1, mode="host")
+    launch_record.write_launch_record(ti_run, pgid=1, mode="host")
 
     real_resolve = run_discovery.resolve
 
@@ -389,11 +389,11 @@ def test_live_workspace_runs_timing_20_candidates_across_4_roots(
     for root_index, root in enumerate(roots):
         for i in range(5):
             run_dir = _make_run_dir(root, f"2026061{root_index}-{i:02d}0000-{root_index}{i:02d}")
-            build_stop.write_launch_record(run_dir, pgid=1, mode="host")
+            launch_record.write_launch_record(run_dir, pgid=1, mode="host")
             all_run_dirs.append(run_dir)
     assert len(all_run_dirs) >= 20
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, None, False))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, None, False))
 
     start = time_module.monotonic()
     live = run_discovery.live_workspace_runs(ws)

@@ -674,7 +674,7 @@ def test_stress_parse_refuses_before_cache_wipe_on_peer_held(
     monkeypatch.chdir(workspace)
     build, caches = _seed_build_dir(workspace)
     (build / ".bakar-lock-host").write_text("some-peer-host\n")
-    monkeypatch.setattr("bakar.build_stop.socket.gethostname", lambda: "this-host")
+    monkeypatch.setattr("bakar.lock_gate.socket.gethostname", lambda: "this-host")
     override_p, kas_p, stress_p = _patch_steps(summary=_clean_summary(1))
 
     with override_p, kas_p, stress_p as mock_run:
@@ -698,7 +698,7 @@ def test_stress_parse_refuses_before_cache_wipe_when_a_local_build_is_live(
     workspace = _make_workspace(tmp_path)
     monkeypatch.chdir(workspace)
     build, caches = _seed_build_dir(workspace)
-    monkeypatch.setattr("bakar.build_stop.socket.gethostname", lambda: "this-host")
+    monkeypatch.setattr("bakar.lock_gate.socket.gethostname", lambda: "this-host")
     (build / ".bakar-lock-host").write_text("this-host\n")
     override_p, kas_p, stress_p = _patch_steps(summary=_clean_summary(1))
 
@@ -744,7 +744,7 @@ def test_stress_parse_mid_run_refusal_exits_one_with_the_gate_wording(
     workspace = _make_workspace(tmp_path)
     monkeypatch.chdir(workspace)
     build, caches = _seed_build_dir(workspace)
-    monkeypatch.setattr("bakar.build_stop.socket.gethostname", lambda: "this-host")
+    monkeypatch.setattr("bakar.lock_gate.socket.gethostname", lambda: "this-host")
     override_p, kas_p, _stress_p = _patch_steps(summary=_clean_summary(2))
 
     def peer_appears_then_refuse(**_kwargs: Any) -> dict:

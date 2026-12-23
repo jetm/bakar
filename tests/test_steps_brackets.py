@@ -11,6 +11,7 @@ from rich.console import Console
 
 import bakar.steps.kas_build as step_kas
 import bakar.steps.remote_dispatch as remote_dispatch
+from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.output_mode import OutputMode
@@ -52,9 +53,7 @@ def test_run_build_exec_line_keeps_bracketed_argv(tmp_path: Path, monkeypatch: p
     overlay = cfg.bsp_root / "overlay.yml"
     overlay.write_text("header:\n  version: 14\n")
 
-    monkeypatch.setattr(
-        step_kas, "clear_stale_bitbake_locks", lambda cfg: step_kas.build_stop.LockClearOutcome(removed=[])
-    )
+    monkeypatch.setattr(step_kas, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(step_kas.build_stop, "check_unclean_stop", lambda *a, **kw: None)
     monkeypatch.setattr(step_kas, "persist_run_artifacts", lambda *a, **kw: None)
     monkeypatch.setattr(step_kas.build_scope, "wrap_build_command", lambda cmd, *a, **kw: ["echo", "[/x]", "[build]"])

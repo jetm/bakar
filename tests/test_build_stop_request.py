@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import build_stop, observability, proc_tree
+from bakar import build_stop, launch_record, lock_gate, observability, proc_tree
 from tests.test_build_stop import _make_run_dir
 
 if TYPE_CHECKING:
@@ -18,8 +18,8 @@ pytestmark = pytest.mark.unit
 
 def _host_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, live: bool = True) -> Path:
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (live, 4242 if live else None, live))
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (live, 4242 if live else None, live))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     return run_dir
@@ -78,8 +78,8 @@ def test_gone_wrapper_with_lingering_cooker_leaves_no_record(tmp_path: Path, mon
     monkeypatch.setattr(proc_tree, "_collect_build_pids", lambda _topdir, _extra: type("P", (), {"cooker": [123]})())
     monkeypatch.setattr(proc_tree, "_bitbake_server_alive", lambda _rd: False)
     monkeypatch.setattr(build_stop, "_escalate_host", lambda _pgid, _rd: escalated.append(True))
-    monkeypatch.setattr(build_stop, "_report_stale_cleanup", lambda _rd, _cfg: False)
-    monkeypatch.setattr(build_stop, "_verify_clean", lambda *_a, **_kw: [])
+    monkeypatch.setattr(lock_gate, "_report_stale_cleanup", lambda _rd, _cfg: False)
+    monkeypatch.setattr(lock_gate, "_verify_clean", lambda *_a, **_kw: [])
 
     assert build_stop.stop_run(run_dir, force=True) is True
 
@@ -90,8 +90,8 @@ def test_gone_wrapper_with_lingering_cooker_leaves_no_record(tmp_path: Path, mon
 def test_lock_guard_refusal_leaves_no_record_and_no_signal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run_dir = _host_run(tmp_path, monkeypatch)
     calls = _watch_killpg(monkeypatch, run_dir)
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", lambda _cfg: object())
-    monkeypatch.setattr(build_stop, "_say_stop_refusal", lambda _refusal: None)
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: object())
+    monkeypatch.setattr(lock_gate, "_say_stop_refusal", lambda _refusal: None)
 
     # Value comes from a helper typed `object`; BuildConfig | None is declared.
     assert build_stop.stop_run(run_dir, cfg=object()) is False  # ty: ignore[invalid-argument-type]

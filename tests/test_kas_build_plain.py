@@ -15,7 +15,7 @@ import pytest
 from rich.console import Console
 from rich.table import Table
 
-from bakar import build_stop
+from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_build
@@ -268,7 +268,7 @@ def _shell_lock_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Bu
     monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _p: False)
     cfg, kas_yaml, overlay = _prepare_workspace(tmp_path)
     (cfg.bsp_root / cfg.build_dir_name).mkdir(parents=True, exist_ok=True)
-    return cfg, kas_yaml, overlay, build_stop.lock_marker_path(cfg)
+    return cfg, kas_yaml, overlay, lock_gate.lock_marker_path(cfg)
 
 
 class _MarkerProbingPopen:

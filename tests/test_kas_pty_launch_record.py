@@ -101,7 +101,7 @@ def test_exited_child_leaves_no_record(launch, waits: list[int | type[BaseExcept
 def test_child_never_started_still_removes_the_record(launch, monkeypatch: pytest.MonkeyPatch) -> None:
     run, run_dirs = launch
     removed: list[Path] = []
-    monkeypatch.setattr(kas_pty.build_stop, "remove_pid", removed.append)
+    monkeypatch.setattr(kas_pty.launch_record, "remove_pid", removed.append)
 
     def _fail(*_a, **_kw):
         raise OSError("no such binary")

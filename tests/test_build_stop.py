@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from rich.console import Console
 
-from bakar import build_stop, observability, proc_tree, report, triage
+from bakar import build_stop, launch_record, lock_gate, observability, proc_tree, report, triage
 from bakar.commands import triage as commands_triage
 from tests.conftest import make_build_config
 
@@ -48,7 +48,7 @@ def _make_run_dir(bsp_root: Path, run_id: str = "20260618-120000") -> Path:
 
 def test_write_pid_creates_decimal_pidfile(tmp_path: Path) -> None:
     """write_pid writes the decimal PGID followed by a newline."""
-    build_stop.write_pid(tmp_path, 4242)
+    launch_record.write_pid(tmp_path, 4242)
 
     pid_file = tmp_path / "build.pid"
     assert pid_file.exists()
@@ -57,17 +57,17 @@ def test_write_pid_creates_decimal_pidfile(tmp_path: Path) -> None:
 
 def test_remove_pid_deletes_existing_file(tmp_path: Path) -> None:
     """remove_pid unlinks an existing build.pid."""
-    build_stop.write_pid(tmp_path, 99)
+    launch_record.write_pid(tmp_path, 99)
     assert (tmp_path / "build.pid").exists()
 
-    build_stop.remove_pid(tmp_path)
+    launch_record.remove_pid(tmp_path)
 
     assert not (tmp_path / "build.pid").exists()
 
 
 def test_remove_pid_absent_is_noop(tmp_path: Path) -> None:
     """remove_pid on a missing build.pid does not raise."""
-    build_stop.remove_pid(tmp_path)  # no file present
+    launch_record.remove_pid(tmp_path)  # no file present
     assert not (tmp_path / "build.pid").exists()
 
 
@@ -87,7 +87,7 @@ def test_is_build_running_live_pgid_wrong_cmdline(
     group makes the leader cmdline match ``kas`` and flips cmdline_ok to True.
     """
     pgid = os.getpgrp()
-    build_stop.write_pid(tmp_path, pgid)
+    launch_record.write_pid(tmp_path, pgid)
     proc_cmdline = Path(f"/proc/{pgid}/cmdline")
     real_read_bytes = Path.read_bytes
 
@@ -98,7 +98,7 @@ def test_is_build_running_live_pgid_wrong_cmdline(
 
     monkeypatch.setattr(Path, "read_bytes", fake_read_bytes)
 
-    live, pgid_out, cmdline_ok = build_stop.is_build_running(tmp_path)
+    live, pgid_out, cmdline_ok = launch_record.is_build_running(tmp_path)
 
     assert live is True
     assert pgid_out == pgid
@@ -107,9 +107,9 @@ def test_is_build_running_live_pgid_wrong_cmdline(
 
 def test_is_build_running_dead_pid(tmp_path: Path) -> None:
     """A PID that does not exist reports live=False."""
-    build_stop.write_pid(tmp_path, 9999999)
+    launch_record.write_pid(tmp_path, 9999999)
 
-    live, pgid, cmdline_ok = build_stop.is_build_running(tmp_path)
+    live, pgid, cmdline_ok = launch_record.is_build_running(tmp_path)
 
     assert live is False
     assert pgid == 9999999
@@ -118,7 +118,7 @@ def test_is_build_running_dead_pid(tmp_path: Path) -> None:
 
 def test_is_build_running_missing_pidfile(tmp_path: Path) -> None:
     """No build.pid -> not running, no pgid."""
-    live, pgid, cmdline_ok = build_stop.is_build_running(tmp_path)
+    live, pgid, cmdline_ok = launch_record.is_build_running(tmp_path)
 
     assert live is False
     assert pgid is None
@@ -137,7 +137,7 @@ def test_is_build_running_cmdline_ok_true(
     implementation for every other path so the pidfile read still works.
     """
     pgid = os.getpgrp()
-    build_stop.write_pid(tmp_path, pgid)
+    launch_record.write_pid(tmp_path, pgid)
     proc_cmdline = Path(f"/proc/{pgid}/cmdline")
     real_read_bytes = Path.read_bytes
 
@@ -148,7 +148,7 @@ def test_is_build_running_cmdline_ok_true(
 
     monkeypatch.setattr(Path, "read_bytes", fake_read_bytes)
 
-    live, pgid_out, cmdline_ok = build_stop.is_build_running(tmp_path)
+    live, pgid_out, cmdline_ok = launch_record.is_build_running(tmp_path)
 
     assert live is True
     assert pgid_out == pgid
@@ -181,9 +181,9 @@ def test_stop_build_sigint_then_clean_exit(
     escalation. remove_pid must run regardless.
     """
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
@@ -208,8 +208,8 @@ def test_stop_build_targets_older_live_run_when_newest_is_dead(
     """
     older = _make_run_dir(tmp_path, "20260701-090000")
     newer = _make_run_dir(tmp_path, "20260701-100000")
-    build_stop.write_launch_record(older, pgid=4242, mode="host")
-    build_stop.write_launch_record(newer, pgid=5555, mode="host")
+    launch_record.write_launch_record(older, pgid=4242, mode="host")
+    launch_record.write_launch_record(newer, pgid=5555, mode="host")
 
     def fake_running(run_dir: Path) -> tuple[bool, int | None, bool]:
         # Only the older run's build is alive; the newest is a finished run.
@@ -217,7 +217,7 @@ def test_stop_build_targets_older_live_run_when_newest_is_dead(
             return (True, 4242, True)
         return (False, 5555, False)
 
-    monkeypatch.setattr(build_stop, "is_build_running", fake_running)
+    monkeypatch.setattr(launch_record, "is_build_running", fake_running)
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
@@ -400,7 +400,7 @@ def test_stop_build_host_ctrl_c_runs_escalation_ladder(
     confirms the tree is gone and returns True).
     """
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
     alive = {"n": 0}
 
@@ -408,7 +408,7 @@ def test_stop_build_host_ctrl_c_runs_escalation_ladder(
         alive["n"] += 1
         return alive["n"] == 1
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", _stateful_pgid_alive)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
 
@@ -433,9 +433,9 @@ def test_stop_build_grace_seconds_threaded_to_graceful_wait(
 ) -> None:
     """stop_build's grace_seconds reaches _graceful_wait unchanged."""
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     _record_killpg(monkeypatch)
@@ -458,9 +458,9 @@ def test_stop_build_force_skips_sigint(
 ) -> None:
     """Host-mode force=True sends SIGTERM first and never sends SIGINT."""
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
@@ -485,9 +485,9 @@ def test_stop_build_no_running_build(
     (exit 0) rather than erroring, so a second ``bakar stop`` is a safe no-op.
     """
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, None, False))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, None, False))
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
 
@@ -521,10 +521,10 @@ def test_stop_build_liveness_stays_alive_while_bitbake_server_pid_lives(
     fixes: the wrapper is gone, but the detached cooker is not.
     """
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     (run_dir.parent.parent / "bitbake.lock").write_text(f"{os.getpid()}\n")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     monkeypatch.setattr(proc_tree, "_bitbake_server_pid_verified", lambda _pid, _topdir: True)
@@ -564,10 +564,10 @@ def test_escalate_host_signals_bitbake_server_pid_too(
     its own below, for both the matching and the stale/recycled case.
     """
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     (run_dir.parent.parent / "bitbake.lock").write_text("999999\n")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     monkeypatch.setattr(proc_tree, "_bitbake_server_pid_verified", lambda _pid, _topdir: True)
@@ -593,10 +593,10 @@ def test_escalate_host_does_not_signal_a_stale_recycled_bitbake_server_pid(
     never be signalled - the kernel may have recycled it onto an unrelated,
     but still LIVE, process in the gap between the lock read and the kill."""
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     (run_dir.parent.parent / "bitbake.lock").write_text("999999\n")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     monkeypatch.setattr(proc_tree, "_proc_cmdline", lambda _pid: "/usr/bin/some-unrelated-daemon")
@@ -626,9 +626,9 @@ def test_stop_build_host_record_signals_pgid(
 ) -> None:
     """A host record signals the PGID with SIGINT."""
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
@@ -649,7 +649,7 @@ def _no_build_processes(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     )
     monkeypatch.setattr(proc_tree, "_bitbake_server_alive", lambda _run_dir: False)
     cleaned: list[Path] = []
-    monkeypatch.setattr(build_stop, "_report_stale_cleanup", lambda rd, _cfg=None: cleaned.append(rd) or [])
+    monkeypatch.setattr(lock_gate, "_report_stale_cleanup", lambda rd, _cfg=None: cleaned.append(rd) or [])
     return cleaned
 
 
@@ -665,7 +665,7 @@ def test_stop_build_legacy_run_targets_nothing(
     success line.
     """
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_pid(run_dir, 4242)  # legacy: no build.meta.json
+    launch_record.write_pid(run_dir, 4242)  # legacy: no build.meta.json
 
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
@@ -692,10 +692,10 @@ def test_removed_mode_record_reads_as_unknown_and_stop_does_not_raise(
     (run_dir / "build.meta.json").write_text(
         json.dumps({"pgid": 4242, "mode": "container", "runtime": "docker", "container_label": "bakar.run_id=x"}) + "\n"
     )
-    build_stop.write_pid(run_dir, 4242)
+    launch_record.write_pid(run_dir, 4242)
     calls = _record_killpg(monkeypatch)
 
-    assert build_stop.read_launch_record(run_dir).mode == "unknown"
+    assert launch_record.read_launch_record(run_dir).mode == "unknown"
     assert build_stop.stop_build(tmp_path) is False
 
     assert calls == []
@@ -740,7 +740,7 @@ def test_run_without_a_record_but_a_live_process_is_left_alone(
     )
     monkeypatch.setattr(proc_tree, "_bitbake_server_alive", lambda _run_dir: process == "bitbake-server")
     cleaned: list[Path] = []
-    monkeypatch.setattr(build_stop, "_report_stale_cleanup", lambda rd, _cfg=None: cleaned.append(rd) or [])
+    monkeypatch.setattr(lock_gate, "_report_stale_cleanup", lambda rd, _cfg=None: cleaned.append(rd) or [])
     calls = _record_killpg(monkeypatch)
 
     assert build_stop.stop_build(tmp_path) is False
@@ -760,13 +760,13 @@ def test_check_unclean_stop_stale_names_interrupted_step(
 ) -> None:
     """A stale build.pid with an unmatched step_start warns and names the step."""
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_pid(run_dir, 9999999)  # dead PGID -> stale
+    launch_record.write_pid(run_dir, 9999999)  # dead PGID -> stale
     events = run_dir / "events.jsonl"
     events.write_text(json.dumps({"event": "step_start", "step": "kas_build"}) + "\n")
 
     # Dead PGID: is_build_running already reports live=False for 9999999, but
     # pin it explicitly so the test does not depend on PID 9999999 being unused.
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
     console = Console(record=True, width=100)
 
     build_stop.check_unclean_stop(tmp_path, console)
@@ -946,13 +946,13 @@ def _unclean_stop_output(bsp_root: Path) -> str:
 def _interrupted_run(bsp_root: Path, run_id: str = "20260618-120000") -> Path:
     """A run dir holding the pidfile of a build that left no live group behind."""
     run_dir = _make_run_dir(bsp_root, run_id)
-    build_stop.write_pid(run_dir, 9999999)
+    launch_record.write_pid(run_dir, 9999999)
     return run_dir
 
 
 def test_check_unclean_stop_warns_once_and_keeps_the_pidfile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The second build start is quiet about a run already reported."""
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
     run_dir = _interrupted_run(tmp_path)
 
     first = _unclean_stop_output(tmp_path)
@@ -966,7 +966,7 @@ def test_check_unclean_stop_warns_once_and_keeps_the_pidfile(tmp_path: Path, mon
 
 def test_check_unclean_stop_reports_a_run_interrupted_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A reported run does not hide one interrupted since."""
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
     _interrupted_run(tmp_path, "20260618-120000")
     _unclean_stop_output(tmp_path)
     _interrupted_run(tmp_path, "20260618-130000")
@@ -979,7 +979,7 @@ def test_check_unclean_stop_reports_a_run_interrupted_later(tmp_path: Path, monk
 
 def test_check_unclean_stop_failing_marker_write_still_warns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A read-only run dir neither hides a warning nor ends the scan."""
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
     _interrupted_run(tmp_path, "20260618-120000")
     _interrupted_run(tmp_path, "20260618-130000")
 
@@ -996,7 +996,7 @@ def test_check_unclean_stop_failing_marker_write_still_warns(tmp_path: Path, mon
 
 def test_check_unclean_stop_reports_a_live_build_at_every_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The marker never hides a build that is still running."""
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     run_dir = _interrupted_run(tmp_path)
     (run_dir / "unclean-stop-reported").touch()
 
@@ -1009,10 +1009,10 @@ def test_check_unclean_stop_scans_every_build_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build_dir: str
 ) -> None:
     """A Qualcomm run lives in ``build-<distro>/runs`` and is reported like any other, once."""
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
     run_dir = tmp_path / build_dir / "runs" / "20260618-120000"
     run_dir.mkdir(parents=True)
-    build_stop.write_pid(run_dir, 9999999)
+    launch_record.write_pid(run_dir, 9999999)
 
     first = _unclean_stop_output(tmp_path)
 
@@ -1025,12 +1025,12 @@ def test_check_unclean_stop_reports_runs_of_two_build_directories(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A build directory without ``runs`` does not end the scan of the others."""
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (False, 9999999, False))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
     (tmp_path / "build-a").mkdir()
     for build_dir in ("build-b", "build-c", "builder"):
         run_dir = tmp_path / build_dir / "runs" / "20260618-120000"
         run_dir.mkdir(parents=True)
-        build_stop.write_pid(run_dir, 9999999)
+        launch_record.write_pid(run_dir, 9999999)
 
     output = _unclean_stop_output(tmp_path)
 
@@ -1273,7 +1273,7 @@ def test_clean_stale_bitbake_files_removes_lock_and_sock(tmp_path: Path) -> None
     for path in (lock, sock, log):
         path.write_text("x")
 
-    removed = build_stop._clean_stale_bitbake_files(run_dir)
+    removed = lock_gate._clean_stale_bitbake_files(run_dir)
 
     assert not lock.exists()
     assert not sock.exists()
@@ -1285,7 +1285,7 @@ def test_clean_stale_bitbake_files_absent_is_noop(tmp_path: Path) -> None:
     """Absent lock/sock files: the helper is a no-op returning [] without raising."""
     run_dir = _make_run_dir(tmp_path)
 
-    removed = build_stop._clean_stale_bitbake_files(run_dir)
+    removed = lock_gate._clean_stale_bitbake_files(run_dir)
 
     assert removed == []
 
@@ -1298,7 +1298,7 @@ def test_clean_stale_bitbake_files_targets_topdir_not_run_dir(tmp_path: Path) ->
     run_dir_lock = run_dir / "bitbake.lock"
     run_dir_lock.write_text("x")
 
-    removed = build_stop._clean_stale_bitbake_files(run_dir)
+    removed = lock_gate._clean_stale_bitbake_files(run_dir)
 
     assert not (topdir / "bitbake.lock").exists()
     assert run_dir_lock.exists()  # a lock inside the run dir is untouched
@@ -1325,7 +1325,7 @@ def test_report_stale_cleanup_skips_removal_when_held(
         lambda _td, _pgid, **_kw: proc_tree._ScopedProcs(cooker=frozenset({777}), all_pids=frozenset({777})),
     )
 
-    removed = build_stop._report_stale_cleanup(run_dir)
+    removed = lock_gate._report_stale_cleanup(run_dir)
 
     assert removed == []
     assert (topdir / "bitbake.lock").exists()  # left in place - a holder is alive
@@ -1348,7 +1348,7 @@ def test_report_stale_cleanup_removes_when_unheld(
         lambda _td, _pgid, **_kw: proc_tree._ScopedProcs(cooker=frozenset(), all_pids=frozenset()),
     )
 
-    removed = build_stop._report_stale_cleanup(run_dir)
+    removed = lock_gate._report_stale_cleanup(run_dir)
 
     assert set(removed) == {topdir / "bitbake.lock", topdir / "bitbake.sock"}
     assert not (topdir / "bitbake.lock").exists()
@@ -1375,7 +1375,7 @@ def test_verify_clean_reports_all_remaining(
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: True)
     monkeypatch.setattr(proc_tree, "_bitbake_server_pid_verified", lambda _pid, _topdir: True)
 
-    reasons = build_stop._verify_clean(run_dir, 4242)
+    reasons = lock_gate._verify_clean(run_dir, 4242)
 
     joined = " ".join(reasons)
     assert "cooker/worker still running (pids [321])" in joined
@@ -1399,7 +1399,7 @@ def test_verify_clean_empty_when_all_gone(
     )
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
 
-    assert build_stop._verify_clean(run_dir, 4242) == []
+    assert lock_gate._verify_clean(run_dir, 4242) == []
 
 
 def test_stop_build_host_returns_false_when_verify_finds_survivor(
@@ -1408,15 +1408,15 @@ def test_stop_build_host_returns_false_when_verify_finds_survivor(
 ) -> None:
     """If a cooker survives the escalation, stop_build reports incomplete (False)."""
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     monkeypatch.setattr(build_stop, "_graceful_wait", lambda **_kw: "escalated")
     # Verify finds a lingering cooker the kill could not reach (e.g. EPERM).
     monkeypatch.setattr(
-        build_stop,
+        lock_gate,
         "_verify_clean",
         lambda *_a, **_k: ["bitbake cooker/worker still running (pids [99])"],
     )
@@ -1441,14 +1441,14 @@ def test_lock_marker_path_uses_build_dir_name(tmp_path: Path) -> None:
     """lock_marker_path is rooted at bsp_root/build_dir_name, not a hardcoded 'build'."""
     cfg, build_dir = _cfg_with_build_dir(tmp_path)
 
-    assert build_stop.lock_marker_path(cfg) == build_dir / ".bakar-lock-host"
+    assert lock_gate.lock_marker_path(cfg) == build_dir / ".bakar-lock-host"
 
 
 def test_read_marker_owner_none_when_absent(tmp_path: Path) -> None:
     """No marker file at all -> None (never a peer)."""
     cfg, _build_dir = _cfg_with_build_dir(tmp_path)
 
-    assert build_stop.read_marker_owner(cfg) is None
+    assert lock_gate.read_marker_owner(cfg) is None
 
 
 def test_read_marker_owner_none_when_empty(tmp_path: Path) -> None:
@@ -1456,7 +1456,7 @@ def test_read_marker_owner_none_when_empty(tmp_path: Path) -> None:
     cfg, build_dir = _cfg_with_build_dir(tmp_path)
     (build_dir / ".bakar-lock-host").write_text("   \n")
 
-    assert build_stop.read_marker_owner(cfg) is None
+    assert lock_gate.read_marker_owner(cfg) is None
 
 
 def test_read_marker_owner_none_when_torn_multiline(tmp_path: Path) -> None:
@@ -1464,7 +1464,7 @@ def test_read_marker_owner_none_when_torn_multiline(tmp_path: Path) -> None:
     cfg, build_dir = _cfg_with_build_dir(tmp_path)
     (build_dir / ".bakar-lock-host").write_text("hosta\nhostb\n")
 
-    assert build_stop.read_marker_owner(cfg) is None
+    assert lock_gate.read_marker_owner(cfg) is None
 
 
 def test_read_marker_owner_returns_stripped_hostname(tmp_path: Path) -> None:
@@ -1472,16 +1472,16 @@ def test_read_marker_owner_returns_stripped_hostname(tmp_path: Path) -> None:
     cfg, build_dir = _cfg_with_build_dir(tmp_path)
     (build_dir / ".bakar-lock-host").write_text("  some-host  \n")
 
-    assert build_stop.read_marker_owner(cfg) == "some-host"
+    assert lock_gate.read_marker_owner(cfg) == "some-host"
 
 
 def test_lock_mutation_guard_peer_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A marker naming another host refuses as peer-held, regardless of lock/fs state."""
     cfg, build_dir = _cfg_with_build_dir(tmp_path)
     (build_dir / ".bakar-lock-host").write_text("peer-host\n")
-    monkeypatch.setattr(build_stop.socket, "gethostname", lambda: "this-host")
+    monkeypatch.setattr(lock_gate.socket, "gethostname", lambda: "this-host")
 
-    refusal = build_stop.lock_mutation_guard(cfg)
+    refusal = lock_gate.lock_mutation_guard(cfg)
 
     assert refusal is not None
     assert refusal.reason == "peer-held"
@@ -1492,9 +1492,9 @@ def test_lock_mutation_guard_local_marker_is_safe(tmp_path: Path, monkeypatch: p
     """A marker naming this host is unconditionally safe (None), no fs/lock check needed."""
     cfg, build_dir = _cfg_with_build_dir(tmp_path)
     (build_dir / ".bakar-lock-host").write_text("this-host\n")
-    monkeypatch.setattr(build_stop.socket, "gethostname", lambda: "this-host")
+    monkeypatch.setattr(lock_gate.socket, "gethostname", lambda: "this-host")
 
-    assert build_stop.lock_mutation_guard(cfg) is None
+    assert lock_gate.lock_mutation_guard(cfg) is None
 
 
 def test_lock_mutation_guard_garbled_marker_never_classifies_as_peer_held(
@@ -1505,10 +1505,10 @@ def test_lock_mutation_guard_garbled_marker_never_classifies_as_peer_held(
     """A garbled (torn multiline) marker must never classify as peer-held."""
     cfg, build_dir = _cfg_with_build_dir(tmp_path)
     (build_dir / ".bakar-lock-host").write_text("hosta\nhostb\n")
-    monkeypatch.setattr(build_stop.socket, "gethostname", lambda: "this-host")
+    monkeypatch.setattr(lock_gate.socket, "gethostname", lambda: "this-host")
     nfs_probe(False)
 
-    refusal = build_stop.lock_mutation_guard(cfg)
+    refusal = lock_gate.lock_mutation_guard(cfg)
 
     assert refusal is None or refusal.reason != "peer-held"
 
@@ -1522,7 +1522,7 @@ def test_lock_mutation_guard_unattributable_lock_present_shared_fs(
     (build_dir / "bitbake.lock").write_text("4242\n")
     nfs_probe(True)
 
-    refusal = build_stop.lock_mutation_guard(cfg)
+    refusal = lock_gate.lock_mutation_guard(cfg)
 
     assert refusal is not None
     assert refusal.reason == "unattributable"
@@ -1541,7 +1541,7 @@ def test_lock_mutation_guard_shared_inaction_lock_absent_shared_fs(
     cfg, _build_dir = _cfg_with_build_dir(tmp_path)
     nfs_probe(None)
 
-    refusal = build_stop.lock_mutation_guard(cfg)
+    refusal = lock_gate.lock_mutation_guard(cfg)
 
     assert refusal is not None
     assert refusal.reason == "shared-inaction"
@@ -1555,7 +1555,7 @@ def test_lock_mutation_guard_none_when_confirmed_local(
     (build_dir / "bitbake.lock").write_text("4242\n")
     nfs_probe(False)
 
-    assert build_stop.lock_mutation_guard(cfg) is None
+    assert lock_gate.lock_mutation_guard(cfg) is None
 
 
 # Verbatim PC3 `/proc/mounts` autofs-only fixture line: an idle systemd automount
@@ -1651,7 +1651,7 @@ def test_lock_mutation_guard_idle_autofs_only_is_unattributable_with_lock_presen
     _patch_proc_mounts(monkeypatch, f"{_PC3_AUTOFS_LINE}\n")
     call_log = _patch_resolve_maps_build_dir_to_pc3_mountpoint(monkeypatch, tmp_path, build_dir)
 
-    refusal = build_stop.lock_mutation_guard(cfg)
+    refusal = lock_gate.lock_mutation_guard(cfg)
 
     assert refusal is not None
     assert refusal.reason == "unattributable"
@@ -1664,7 +1664,7 @@ def test_lock_mutation_guard_idle_autofs_only_is_unattributable_with_lock_presen
 
 def test_stale_bitbake_files_includes_hashserve_sock() -> None:
     """The gate-owned stale-file set includes hashserve.sock (parity with kas_build._remove_all)."""
-    assert "hashserve.sock" in build_stop._STALE_BITBAKE_FILES
+    assert "hashserve.sock" in lock_gate._STALE_BITBAKE_FILES
 
 
 def test_import_bakar_diagnostics_no_import_cycle() -> None:
@@ -1750,13 +1750,13 @@ def test_stop_build_sends_zero_signals_on_any_refusal(
     """
     cfg = make_build_config(workspace=tmp_path)
     run_dir = _make_run_dir_for_cfg(cfg)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
     marker = tmp_path / "bakar-owner.marker"
     monkeypatch.setattr(
-        build_stop,
+        lock_gate,
         "lock_mutation_guard",
-        lambda _cfg: build_stop.LockRefusal(
+        lambda _cfg: lock_gate.LockRefusal(
             # Parametrized str passed where a Literal is declared.
             reason=reason,  # ty: ignore[invalid-argument-type]
             host="peer-host" if reason == "peer-held" else None,
@@ -1795,7 +1795,7 @@ def test_stop_refusal_names_marker_and_manual_clear(
     """
     cfg = make_build_config(workspace=tmp_path)
     run_dir = _make_run_dir_for_cfg(cfg)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     marker = tmp_path / "bakar-owner.marker"
     killpg_calls = _record_killpg(monkeypatch)
     kill_pid_calls = _record_kill_pid(monkeypatch)
@@ -1812,9 +1812,9 @@ def test_stop_refusal_names_marker_and_manual_clear(
         return outputs
 
     monkeypatch.setattr(
-        build_stop,
+        lock_gate,
         "lock_mutation_guard",
-        lambda _cfg: build_stop.LockRefusal(reason="peer-held", host="peer-host", marker=marker),
+        lambda _cfg: lock_gate.LockRefusal(reason="peer-held", host="peer-host", marker=marker),
     )
     for err in run_both():
         assert "build owned by peer-host; run `bakar stop` there" in err
@@ -1822,9 +1822,9 @@ def test_stop_refusal_names_marker_and_manual_clear(
         assert "by hand" in err
 
     monkeypatch.setattr(
-        build_stop,
+        lock_gate,
         "lock_mutation_guard",
-        lambda _cfg: build_stop.LockRefusal(reason="unattributable", marker=marker),
+        lambda _cfg: lock_gate.LockRefusal(reason="unattributable", marker=marker),
     )
     for err in run_both():
         assert "cannot confirm this node owns the build lock (unattributable)" in err
@@ -1832,9 +1832,9 @@ def test_stop_refusal_names_marker_and_manual_clear(
         assert "by hand" in err
 
     monkeypatch.setattr(
-        build_stop,
+        lock_gate,
         "lock_mutation_guard",
-        lambda _cfg: build_stop.LockRefusal(reason="unattributable"),
+        lambda _cfg: lock_gate.LockRefusal(reason="unattributable"),
     )
     for err in run_both():
         assert "by hand" not in err
@@ -1855,10 +1855,10 @@ def test_stop_build_local_marker_stop_path_unchanged(
     """
     cfg = make_build_config(workspace=tmp_path)
     run_dir = _make_run_dir_for_cfg(cfg)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", lambda _cfg: None)
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: None)
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
@@ -1875,9 +1875,9 @@ def test_stop_build_no_cfg_skips_gate_and_uses_hardcoded_build(
 ) -> None:
     """cfg=None (the legacy call shape) skips the gate entirely - back-compat."""
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
 
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
@@ -1900,13 +1900,13 @@ def test_stop_build_uses_build_dir_name_for_runs_scan(
     cfg = make_build_config(bsp_family="qcom", distro="qcom-wayland", workspace=tmp_path)
     assert cfg.build_dir_name == "build-qcom-wayland"
     run_dir = _make_run_dir_for_cfg(cfg)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     # Confirm the hardcoded legacy path does NOT exist, so a pass here can only
     # be explained by using cfg.build_dir_name.
     assert not (cfg.bsp_root / "build" / "runs").exists()
 
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", lambda _cfg: None)
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: None)
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
     calls = _record_killpg(monkeypatch)
@@ -1933,12 +1933,12 @@ def test_report_stale_cleanup_leaves_files_on_refusal(
     (build_dir / "bitbake.sock").write_text("")
 
     monkeypatch.setattr(
-        build_stop,
+        lock_gate,
         "lock_mutation_guard",
-        lambda _cfg: build_stop.LockRefusal(reason="peer-held", host="peer-host"),
+        lambda _cfg: lock_gate.LockRefusal(reason="peer-held", host="peer-host"),
     )
 
-    removed = build_stop._report_stale_cleanup(run_dir, cfg)
+    removed = lock_gate._report_stale_cleanup(run_dir, cfg)
 
     assert removed == []
     assert (build_dir / "bitbake.lock").exists()
@@ -1951,7 +1951,7 @@ def test_report_stale_cleanup_no_cfg_unchanged(tmp_path: Path) -> None:
     build_dir = run_dir.parent.parent
     (build_dir / "bitbake.lock").write_text("4242\n")
 
-    removed = build_stop._report_stale_cleanup(run_dir)
+    removed = lock_gate._report_stale_cleanup(run_dir)
 
     assert removed == [build_dir / "bitbake.lock"]
     assert not (build_dir / "bitbake.lock").exists()
@@ -1974,14 +1974,14 @@ def test_verify_clean_excludes_gate_refused_files_and_skips_liveness_probe(
     (build_dir / "bitbake.lock").write_text("4242\n")
 
     monkeypatch.setattr(
-        build_stop,
+        lock_gate,
         "lock_mutation_guard",
-        lambda _cfg: build_stop.LockRefusal(reason="peer-held", host="peer-host"),
+        lambda _cfg: lock_gate.LockRefusal(reason="peer-held", host="peer-host"),
     )
     # If the liveness probe were NOT skipped, this would inject a failure reason.
     monkeypatch.setattr(proc_tree, "_bitbake_server_alive", lambda _rd: True)
 
-    reasons = build_stop._verify_clean(run_dir, None, cfg=cfg)
+    reasons = lock_gate._verify_clean(run_dir, None, cfg=cfg)
 
     assert reasons == []
 
@@ -1994,7 +1994,7 @@ def test_verify_clean_no_cfg_unchanged(tmp_path: Path, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(proc_tree, "_bitbake_server_alive", lambda _rd: True)
 
-    reasons = build_stop._verify_clean(run_dir, None)
+    reasons = lock_gate._verify_clean(run_dir, None)
 
     assert any("bitbake-server" in r for r in reasons)
 
@@ -2041,12 +2041,12 @@ def _graceful_host_stop(
     check in place.
     """
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     (run_dir.parent.parent / "bitbake.lock").write_text(lock_text)
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(build_stop, "_graceful_wait", lambda **_kw: "drained")
-    monkeypatch.setattr(build_stop, "_report_stale_cleanup", lambda *_a, **_k: [])
-    monkeypatch.setattr(build_stop, "_verify_clean", lambda *_a, **_k: [])
+    monkeypatch.setattr(lock_gate, "_report_stale_cleanup", lambda *_a, **_k: [])
+    monkeypatch.setattr(lock_gate, "_verify_clean", lambda *_a, **_k: [])
     _record_killpg(monkeypatch)
     if verified is not None:
         monkeypatch.setattr(proc_tree, "_bitbake_server_pid_verified", lambda _pid, _topdir: verified)
@@ -2084,12 +2084,12 @@ def test_graceful_stop_verifies_the_lock_pid_against_this_builds_topdir(
         return False
 
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     (run_dir.parent.parent / "bitbake.lock").write_text("777\n")
-    monkeypatch.setattr(build_stop, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(build_stop, "_graceful_wait", lambda **_kw: "drained")
-    monkeypatch.setattr(build_stop, "_report_stale_cleanup", lambda *_a, **_k: [])
-    monkeypatch.setattr(build_stop, "_verify_clean", lambda *_a, **_k: [])
+    monkeypatch.setattr(lock_gate, "_report_stale_cleanup", lambda *_a, **_k: [])
+    monkeypatch.setattr(lock_gate, "_verify_clean", lambda *_a, **_k: [])
     _record_killpg(monkeypatch)
     monkeypatch.setattr(proc_tree, "_bitbake_server_pid_verified", record)
     monkeypatch.setattr(build_stop.os, "kill", lambda p, s: pytest.fail("signalled an unverified pid"))
@@ -2101,9 +2101,9 @@ def test_say_stop_refusal_shared_inaction_prints_no_manual_clear_hint(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A shared-inaction refusal carries no delete-the-marker hint."""
-    from bakar import build_stop as bs
+    from bakar import lock_gate
 
-    bs._say_stop_refusal(bs.LockRefusal(reason="shared-inaction", marker=tmp_path / "m"))
+    lock_gate._say_stop_refusal(lock_gate.LockRefusal(reason="shared-inaction", marker=tmp_path / "m"))
     captured = capsys.readouterr()
     assert "by hand" not in captured.out + captured.err
 
@@ -2163,24 +2163,26 @@ def test_is_build_running_picks_the_rule_by_the_recorded_leader(
     _record_killpg(monkeypatch)
     _fake_cmdline(monkeypatch, 4242, _argv_bytes(argv))
 
-    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host")
-    assert build_stop.is_build_running(tmp_path) == (True, 4242, kas_ok)
+    launch_record.write_launch_record(tmp_path, pgid=4242, mode="host")
+    assert launch_record.is_build_running(tmp_path) == (True, 4242, kas_ok)
 
-    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host", leader="bitbake")
-    assert build_stop.is_build_running(tmp_path) == (True, 4242, bitbake_ok)
+    launch_record.write_launch_record(tmp_path, pgid=4242, mode="host", leader="bitbake")
+    assert launch_record.is_build_running(tmp_path) == (True, 4242, bitbake_ok)
 
 
 def test_launch_record_round_trips_the_leader(tmp_path: Path) -> None:
-    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host", leader="bitbake")
-    assert build_stop.read_launch_record(tmp_path).leader == "bitbake"
-    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host")
-    assert build_stop.read_launch_record(tmp_path).leader == "kas"
+    launch_record.write_launch_record(tmp_path, pgid=4242, mode="host", leader="bitbake")
+    assert launch_record.read_launch_record(tmp_path).leader == "bitbake"
+    launch_record.write_launch_record(tmp_path, pgid=4242, mode="host")
+    assert launch_record.read_launch_record(tmp_path).leader == "kas"
 
 
 @pytest.mark.parametrize("extra", [{}, {"leader": "make"}, {"leader": None}, {"leader": ["bitbake"]}])
 def test_launch_record_without_a_known_leader_reads_as_kas(tmp_path: Path, extra: dict[str, Any]) -> None:
     (tmp_path / "build.meta.json").write_text(json.dumps({"pgid": 4242, "mode": "host", **extra}))
-    assert build_stop.read_launch_record(tmp_path) == build_stop.LaunchRecord(pgid=4242, mode="host", leader="kas")
+    assert launch_record.read_launch_record(tmp_path) == launch_record.LaunchRecord(
+        pgid=4242, mode="host", leader="kas"
+    )
 
 
 class _FakeHost:
@@ -2222,7 +2224,7 @@ class _FakeHost:
 
 def _bitbake_run(tmp_path: Path) -> Path:
     run_dir = _make_run_dir(tmp_path)
-    build_stop.write_launch_record(run_dir, pgid=4242, mode="host", leader="bitbake")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host", leader="bitbake")
     (run_dir.parent.parent / "bitbake.lock").write_text("777\n")
     return run_dir
 
@@ -2275,7 +2277,7 @@ def test_stop_run_stops_the_cooker_when_the_group_is_gone(tmp_path: Path, monkey
 def test_failed_launch_record_replace_keeps_the_old_files_and_no_temporary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: str
 ) -> None:
-    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host")
+    launch_record.write_launch_record(tmp_path, pgid=4242, mode="host")
     before = {p.name: p.read_text() for p in tmp_path.iterdir()}
 
     def failing_replace(*_args: object) -> None:
@@ -2284,8 +2286,8 @@ def test_failed_launch_record_replace_keeps_the_old_files_and_no_temporary(
     monkeypatch.setattr(os, "replace", failing_replace)
     with pytest.raises(OSError, match="disk full"):
         if write == "pid":
-            build_stop.write_pid(tmp_path, 5555)
+            launch_record.write_pid(tmp_path, 5555)
         else:
-            build_stop.write_launch_record(tmp_path, pgid=5555, mode="host")
+            launch_record.write_launch_record(tmp_path, pgid=5555, mode="host")
 
     assert {p.name: p.read_text() for p in tmp_path.iterdir()} == before

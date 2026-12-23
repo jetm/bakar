@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from bakar import build_stop
+from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import stress_parse
@@ -648,8 +648,8 @@ def test_peer_owned_lock_skips_unlink_but_cache_wipe_still_runs(
     cache_dir.mkdir(parents=True, exist_ok=True)
     (cache_dir / "bb_codeparser.dat").write_text("stale-marker")
 
-    refusal = build_stop.LockRefusal(reason="peer-held", host="peer-host", detail="lock marker names peer-host")
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", lambda _cfg: refusal)
+    refusal = lock_gate.LockRefusal(reason="peer-held", host="peer-host", detail="lock marker names peer-host")
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: refusal)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         runtime_cleared = stress_parse._clear_bitbake_runtime(cfg, log, 1)
@@ -673,7 +673,7 @@ def test_local_marker_lock_unlink_proceeds_as_before(tmp_path: Path, monkeypatch
     lock_path.write_text("12345\n")
     sock_path.write_text("")
 
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", lambda _cfg: None)
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: None)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         runtime_cleared = stress_parse._clear_bitbake_runtime(cfg, log, 1)
@@ -708,7 +708,7 @@ def test_lock_removal_uses_build_dir_name_not_hardcoded_build(tmp_path: Path, mo
     wrong_build_dir.mkdir(parents=True, exist_ok=True)
     (wrong_build_dir / "bitbake.lock").write_text("99999\n")
 
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", lambda _cfg: None)
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: None)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         runtime_cleared = stress_parse._clear_bitbake_runtime(cfg, log, 1)
@@ -801,10 +801,10 @@ def test_peer_marker_between_iterations_stops_before_second_wipe(
 ) -> None:
     """A marker naming a peer that appears after iteration 1 removes nothing in iteration 2."""
     cfg = _cfg(tmp_path)
-    monkeypatch.setattr("bakar.build_stop.socket.gethostname", lambda: "this-host")
+    monkeypatch.setattr("bakar.lock_gate.socket.gethostname", lambda: "this-host")
 
     def peer_appears() -> None:
-        build_stop.lock_marker_path(cfg).write_text("peer-host\n")
+        lock_gate.lock_marker_path(cfg).write_text("peer-host\n")
 
     kept, calls = _seed_between_iteration_state(cfg, monkeypatch, peer_appears)
 
@@ -845,7 +845,7 @@ def test_clear_bitbake_runtime_keeps_lock_while_local_build_holds_it(
     build_dir.mkdir(parents=True, exist_ok=True)
     (build_dir / "bitbake.lock").write_text("12345\n")
     (build_dir / "bitbake.sock").write_text("")
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", lambda _cfg: None)
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: None)
     monkeypatch.setattr(stress_parse.kas_lock, "local_build_holder", lambda _cfg: 4242)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
@@ -860,10 +860,10 @@ def test_one_shot_marker_read_error_between_iterations_is_reread_and_refuses(
 ) -> None:
     """A single failed marker read before iteration 2 must not pass for "no owner"."""
     cfg = _cfg(tmp_path)
-    monkeypatch.setattr("bakar.build_stop.socket.gethostname", lambda: "this-host")
+    monkeypatch.setattr("bakar.lock_gate.socket.gethostname", lambda: "this-host")
     monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _p: True)
     monkeypatch.setattr("bakar.steps.kas_lock._MARKER_REREAD_DELAY_S", 0)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     armed = {"fail_once": False}
     path_cls = type(marker)
     real_read_bytes = path_cls.read_bytes
@@ -904,14 +904,14 @@ def test_command_gate_and_step_gate_return_equal_verdicts(
     from bakar.steps import kas_lock
 
     cfg = _cfg(tmp_path)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     refusals = {
-        "peer-held": build_stop.LockRefusal(reason="peer-held", host="pc2", marker=marker),
-        "unattributable": build_stop.LockRefusal(reason="unattributable", marker=marker),
-        "shared-inaction": build_stop.LockRefusal(reason="shared-inaction", marker=marker),
+        "peer-held": lock_gate.LockRefusal(reason="peer-held", host="pc2", marker=marker),
+        "unattributable": lock_gate.LockRefusal(reason="unattributable", marker=marker),
+        "shared-inaction": lock_gate.LockRefusal(reason="shared-inaction", marker=marker),
     }
     refusal = refusals.get(case)
-    monkeypatch.setattr(build_stop, "lock_mutation_guard", lambda _cfg: refusal)
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: refusal)
     monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: 4242 if case == "live-record" else None)
     monkeypatch.setattr(kas_lock, "_MARKER_REREAD_DELAY_S", 0)
     expected = kas_lock.removal_gate_verdict(cfg)

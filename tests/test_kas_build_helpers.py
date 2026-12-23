@@ -34,7 +34,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from bakar import build_stop, proc_tree
+from bakar import lock_gate, proc_tree
 from bakar.bsp_model import get_model
 from bakar.config import GENERATED_BUILD_YAML, BuildConfig
 from bakar.native_ledger import CaptureResult
@@ -559,7 +559,7 @@ def _seed_build_dir(cfg: BuildConfig) -> Path:
 
 def _write_marker(cfg: BuildConfig, host: str) -> Path:
     """Write ``host`` into the ownership marker and return its path."""
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(host, encoding="utf-8")
     return marker
@@ -739,7 +739,7 @@ def test_clear_stale_bitbake_locks_garbled_marker_never_classified_as_peer_held(
     """A torn/multiline marker is garbled -> treated as absent, never peer-held."""
     cfg = _make_nxp_cfg(tmp_path)
     build_dir = _seed_build_dir(cfg)
-    marker = build_stop.lock_marker_path(cfg)
+    marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("hosta\nhostb\n", encoding="utf-8")
     monkeypatch.setattr(socket, "gethostname", lambda: "this-host")
 
@@ -1130,7 +1130,7 @@ def test_lock_owner_marker_writes_local_hostname_when_absent(tmp_path: Path, mon
     log = RunLogger(runs_dir=cfg.runs_dir)
 
     with lock_owner_marker(cfg, log):
-        marker = build_stop.lock_marker_path(cfg)
+        marker = lock_gate.lock_marker_path(cfg)
         assert marker.exists()
         assert marker.read_text(encoding="utf-8") == "this-host"
 
@@ -1163,7 +1163,7 @@ def test_lock_owner_marker_removes_marker_when_lock_gone_on_exit(
     with lock_owner_marker(cfg, log):
         pass
 
-    assert not build_stop.lock_marker_path(cfg).exists()
+    assert not lock_gate.lock_marker_path(cfg).exists()
 
 
 def test_lock_owner_marker_leaves_marker_when_lock_still_present_on_exit(
@@ -1177,7 +1177,7 @@ def test_lock_owner_marker_leaves_marker_when_lock_still_present_on_exit(
     with lock_owner_marker(cfg, log):
         (build / "bitbake.lock").write_text("1234\n", encoding="utf-8")
 
-    assert build_stop.lock_marker_path(cfg).exists()
+    assert lock_gate.lock_marker_path(cfg).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -1196,10 +1196,10 @@ def test_run_build_aborts_without_launch_or_marker_on_lock_refusal(
     """
     cfg = _make_nxp_cfg(tmp_path)
     _seed_build_dir(cfg)
-    refusal = build_stop.LockRefusal(reason="peer-held", host="peer-host")
+    refusal = lock_gate.LockRefusal(reason="peer-held", host="peer-host")
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=refusal),
+        lambda _cfg: lock_gate.LockClearOutcome(removed=[], refusal=refusal),
     )
 
     def _fail_if_launched(*_args: Any, **_kwargs: Any) -> None:
@@ -1212,7 +1212,7 @@ def test_run_build_aborts_without_launch_or_marker_on_lock_refusal(
         rc = run_build(ctx)
 
     assert rc == 1
-    assert not build_stop.lock_marker_path(cfg).exists()
+    assert not lock_gate.lock_marker_path(cfg).exists()
 
 
 def test_run_shell_live_single_terminal_event_on_lock_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1233,7 +1233,7 @@ def test_run_shell_live_single_terminal_event_on_lock_refusal(tmp_path: Path, mo
 
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=None),
+        lambda _cfg: lock_gate.LockClearOutcome(removed=[], refusal=None),
     )
 
     def _fail_if_launched(*_args: Any, **_kwargs: Any) -> None:
@@ -1294,7 +1294,7 @@ def _stub_capture_launch(monkeypatch: pytest.MonkeyPatch, proc: _FakeCaptureProc
     """
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(removed=[], refusal=None),
+        lambda _cfg: lock_gate.LockClearOutcome(removed=[], refusal=None),
     )
     # Not exercising the cache-mount/daemon-state launch gate here - it probes
     # real subprocesses via bakar.mounts, which would otherwise pick up the
@@ -2007,7 +2007,7 @@ def _run_build_with_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sum
     cfg = _make_nxp_cfg(tmp_path)
     monkeypatch.setattr(
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
-        lambda _cfg: build_stop.LockClearOutcome(removed=[]),
+        lambda _cfg: lock_gate.LockClearOutcome(removed=[]),
     )
     monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
     monkeypatch.setattr("bakar.steps.kas_build.build_stop.check_unclean_stop", lambda *a, **kw: None)
