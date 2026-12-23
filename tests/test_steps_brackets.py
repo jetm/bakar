@@ -14,7 +14,7 @@ from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.output_mode import OutputMode
-from bakar.steps import dispatch_ssh, dispatch_stop
+from bakar.steps import dispatch_ssh, dispatch_stop, kas_artifacts
 from bakar.steps.kas_build import KasBuildContext, _PtyOutcome
 
 if TYPE_CHECKING:
@@ -55,7 +55,7 @@ def test_run_build_exec_line_keeps_bracketed_argv(tmp_path: Path, monkeypatch: p
 
     monkeypatch.setattr(step_kas, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(step_kas.build_stop, "check_unclean_stop", lambda *a, **kw: None)
-    monkeypatch.setattr(step_kas, "persist_run_artifacts", lambda *a, **kw: None)
+    monkeypatch.setattr(kas_artifacts, "persist_run_artifacts", lambda *a, **kw: None)
     monkeypatch.setattr(step_kas.build_scope, "wrap_build_command", lambda cmd, *a, **kw: ["echo", "[/x]", "[build]"])
     monkeypatch.setattr(step_kas, "_run_pty_with_ui", lambda *a, **kw: _PtyOutcome(rc=0))
 

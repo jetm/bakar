@@ -58,14 +58,14 @@ def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def _patch_host(monkeypatch: pytest.MonkeyPatch, *, nproc: int, ram_gb: float) -> None:
     from bakar import tuning
 
-    monkeypatch.setattr("bakar.steps.kas_build.os.cpu_count", lambda: nproc)
+    monkeypatch.setattr("bakar.steps.kas_env.os.cpu_count", lambda: nproc)
     monkeypatch.setattr(tuning, "host_ram_gb", lambda: ram_gb)
 
 
 @pytest.mark.unit
 def test_derives_both_vars_when_cfg_none_none_launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No launcher, both cfg fields None: PM=nproc, BBNT=RAM-bound."""
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps.kas_env import _build_env
 
     _clear_env(monkeypatch)
     _patch_host(monkeypatch, nproc=32, ram_gb=96.0)
@@ -80,7 +80,7 @@ def test_derives_both_vars_when_cfg_none_none_launcher(tmp_path: Path, monkeypat
 @pytest.mark.unit
 def test_explicit_overrides_win_over_derivation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """When cfg fields are set, they pass through unchanged (no derivation)."""
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps.kas_env import _build_env
 
     _clear_env(monkeypatch)
     _patch_host(monkeypatch, nproc=32, ram_gb=96.0)
@@ -95,7 +95,7 @@ def test_explicit_overrides_win_over_derivation(tmp_path: Path, monkeypatch: pyt
 @pytest.mark.unit
 def test_derives_only_the_unset_field(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """parallel_make set, bb_number_threads None: only BBNT is derived."""
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps.kas_env import _build_env
 
     _clear_env(monkeypatch)
     _patch_host(monkeypatch, nproc=32, ram_gb=96.0)
@@ -116,8 +116,8 @@ def test_sccache_dist_feeds_cluster_cpus_into_parallel_make(tmp_path: Path, monk
     import types
 
     from bakar import probes
-    from bakar.steps import kas_build, kas_overlay
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps import kas_env, kas_overlay
+    from bakar.steps.kas_env import _build_env
 
     _clear_env(monkeypatch)
     _patch_host(monkeypatch, nproc=32, ram_gb=96.0)
@@ -131,7 +131,7 @@ def test_sccache_dist_feeds_cluster_cpus_into_parallel_make(tmp_path: Path, monk
             error=None,
         ),
     )
-    monkeypatch.setattr(kas_build.sccache_server, "ensure_running", lambda url=None, **kw: True)
+    monkeypatch.setattr(kas_env.sccache_server, "ensure_running", lambda url=None, **kw: True)
     cfg = _cfg(tmp_path, sccache_dist=True, ccache=False, sccache_scheduler_url="http://localhost:10600")
 
     env = _build_env(cfg, ensure_hashserv=True)
@@ -143,8 +143,8 @@ def test_sccache_dist_feeds_cluster_cpus_into_parallel_make(tmp_path: Path, monk
 @pytest.mark.unit
 def test_cluster_probe_failure_falls_back_to_nproc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A raising cluster probe never breaks the env; PM falls back to nproc."""
-    from bakar.steps import kas_build, kas_overlay
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps import kas_env, kas_overlay
+    from bakar.steps.kas_env import _build_env
 
     _clear_env(monkeypatch)
     _patch_host(monkeypatch, nproc=32, ram_gb=96.0)
@@ -153,7 +153,7 @@ def test_cluster_probe_failure_falls_back_to_nproc(tmp_path: Path, monkeypatch: 
         raise OSError("scheduler unreachable")
 
     monkeypatch.setattr(kas_overlay, "probe_cluster", _boom)
-    monkeypatch.setattr(kas_build.sccache_server, "ensure_running", lambda url=None, **kw: True)
+    monkeypatch.setattr(kas_env.sccache_server, "ensure_running", lambda url=None, **kw: True)
     cfg = _cfg(tmp_path, sccache_dist=True, ccache=False, sccache_scheduler_url="http://localhost:10600")
 
     env = _build_env(cfg, ensure_hashserv=True)
@@ -166,7 +166,7 @@ def test_cluster_probe_failure_falls_back_to_nproc(tmp_path: Path, monkeypatch: 
 def test_dry_run_does_not_probe_cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Script-gen (ensure_hashserv=False) never probes the cluster; PM falls back to nproc."""
     from bakar.steps import kas_overlay
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps.kas_env import _build_env
 
     _clear_env(monkeypatch)
     _patch_host(monkeypatch, nproc=32, ram_gb=96.0)

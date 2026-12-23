@@ -23,6 +23,7 @@ from bakar import build_scope, lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.output_mode import OutputMode
+from bakar.steps import kas_artifacts
 from bakar.steps.build_ui import BuildUIState
 from bakar.steps.kas_build import KasBuildContext, _PtyCtx, _PtyOutcome
 
@@ -430,7 +431,7 @@ def _capture_pty_ctx(
 
     monkeypatch.setattr(step_kas, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(step_kas.build_stop, "check_unclean_stop", lambda *a, **kw: None)
-    monkeypatch.setattr(step_kas, "persist_run_artifacts", lambda *a, **kw: None)
+    monkeypatch.setattr(kas_artifacts, "persist_run_artifacts", lambda *a, **kw: None)
     monkeypatch.setattr(step_kas, "_run_pty_with_ui", fake_pty)
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
@@ -470,7 +471,7 @@ def test_run_shell_live_scopes_the_command(tmp_path: Path, monkeypatch: pytest.M
         return _PtyOutcome(rc=0)
 
     monkeypatch.setattr(step_kas, "_run_pty_with_ui", fake_pty)
-    monkeypatch.setattr(step_kas, "persist_run_artifacts", lambda *a, **kw: None)
+    monkeypatch.setattr(kas_artifacts, "persist_run_artifacts", lambda *a, **kw: None)
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         build_ctx = _run_build_ctx(tmp_path, log)

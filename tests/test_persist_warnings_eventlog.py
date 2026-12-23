@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from bakar.observability import RunLogger
-from bakar.steps import kas_build
+from bakar.steps import kas_artifacts
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -25,12 +25,12 @@ def test_native_ledger_failure_is_a_warn_record_without_terminal_event(
     def boom(*args: Any, **kwargs: Any) -> None:
         raise OSError("disk on fire")
 
-    monkeypatch.setattr(kas_build.native_ledger, "capture_run", boom)
-    monkeypatch.setattr(kas_build.native_ledger, "stamp_roots", lambda *a, **k: [])
+    monkeypatch.setattr(kas_artifacts.native_ledger, "capture_run", boom)
+    monkeypatch.setattr(kas_artifacts.native_ledger, "stamp_roots", lambda *a, **k: [])
     cfg = SimpleNamespace(resolved_tmpdir=tmp_path, bsp_root=tmp_path, build_dir_name="build")
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         # SimpleNamespace stands in for BuildConfig.
-        kas_build._capture_native_ledger(cfg, log, {"tasks": []}, tmp_path / "sstate")  # ty: ignore[invalid-argument-type]
+        kas_artifacts._capture_native_ledger(cfg, log, {"tasks": []}, tmp_path / "sstate")  # ty: ignore[invalid-argument-type]
         events = _events(log)
 
     warns = [e for e in events if e["event"] == "warn" and "native signature ledger" in e["message"]]

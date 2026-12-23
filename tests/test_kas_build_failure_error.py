@@ -15,7 +15,7 @@ import pytest
 from bakar import launch_record, lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
-from bakar.steps import kas_build
+from bakar.steps import kas_build, kas_env
 from bakar.steps.kas_build import KasBuildContext, _PtyOutcome
 from bakar.steps.kas_pty import _build_fail_error
 
@@ -121,7 +121,7 @@ def test_run_build_through_real_pty_pump_records_error(tmp_path: Path, monkeypat
     monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *a, **kw: None)
     monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
-    monkeypatch.setattr(kas_build, "_build_env", lambda cfg, **_kw: {})
+    monkeypatch.setattr(kas_env, "_build_env", lambda cfg, **_kw: {})
 
     class _FakeProc:
         pid = 424242
@@ -157,7 +157,7 @@ def test_run_shell_live_through_real_pty_pump_records_error(tmp_path: Path, monk
     monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *a, **kw: None)
     monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
-    monkeypatch.setattr(kas_build, "_build_env", lambda cfg, **_kw: {})
+    monkeypatch.setattr(kas_env, "_build_env", lambda cfg, **_kw: {})
 
     class _FakeProc:
         pid = 424243
@@ -202,10 +202,10 @@ _MISSING_BIN = "host build requires the bundled bitbake bin directory ... does n
 
 @pytest.mark.unit
 def test_run_build_records_host_prerequisite_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    exc = kas_build.BitbakeBinMissingError(_MISSING_BIN)
+    exc = kas_env.BitbakeBinMissingError(_MISSING_BIN)
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", _raising_pty(exc))
     with RunLogger(runs_dir=tmp_path / "runs") as log:
-        with pytest.raises(kas_build.BitbakeBinMissingError) as raised:
+        with pytest.raises(kas_env.BitbakeBinMissingError) as raised:
             kas_build.run_build(_ctx(tmp_path, log))
         events_path = log.events_path
     assert raised.value is exc
@@ -222,7 +222,7 @@ def test_run_build_records_host_prerequisite_message(tmp_path: Path, monkeypatch
 @pytest.mark.parametrize(
     "exc",
     [
-        kas_build.BuildtoolsMissingError("no buildtools"),
+        kas_env.BuildtoolsMissingError("no buildtools"),
         kas_build.hashserv.NetworkStateDirError("bad state dir"),
         kas_build.ReleaseRoutingError("bad routing"),
     ],
@@ -253,10 +253,10 @@ def test_run_build_pty_runtime_error_still_wrapper_crash(tmp_path: Path, monkeyp
 
 @pytest.mark.unit
 def test_run_shell_live_records_host_prerequisite_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    exc = kas_build.BitbakeBinMissingError(_MISSING_BIN)
+    exc = kas_env.BitbakeBinMissingError(_MISSING_BIN)
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", _raising_pty(exc))
     with RunLogger(runs_dir=tmp_path / "runs") as log:
-        with pytest.raises(kas_build.BitbakeBinMissingError):
+        with pytest.raises(kas_env.BitbakeBinMissingError):
             kas_build.run_shell_live(_ctx(tmp_path, log), "bitbake -e")
         events_path = log.events_path
     fails = _all_step_fails(events_path)

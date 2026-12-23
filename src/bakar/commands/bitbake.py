@@ -48,10 +48,10 @@ from bakar.commands._helpers import (
 from bakar.commands._query_on import run_query_on
 from bakar.feed_ready import FeedSelection
 from bakar.observability import RunLogger
+from bakar.steps.kas_artifacts import persist_run_artifacts
 from bakar.steps.kas_build import (
     KasBuildContext,
     ShellCapture,
-    persist_run_artifacts,
     run_shell,
     run_shell_capture,
     run_shell_live,

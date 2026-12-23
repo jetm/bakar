@@ -24,7 +24,7 @@ import yaml
 
 from bakar.cli import main
 from bakar.config import meta_avocado_build_dir_name
-from bakar.steps import kas_build
+from bakar.steps import kas_build, kas_env
 from bakar.user_config import UserConfig
 
 if TYPE_CHECKING:
@@ -156,7 +156,7 @@ def launched(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[kas_build.
         return kas_build._PtyOutcome(rc=0)
 
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", fake_pty)
-    monkeypatch.setattr(kas_build, "_provision_buildtools", lambda cfg, passthrough: None)
+    monkeypatch.setattr(kas_env, "_provision_buildtools", lambda cfg, passthrough: None)
     monkeypatch.setattr(kas_build, "_capture_dependency_graph", lambda ctx, log: None)
     monkeypatch.setattr("bakar.commands._helpers.run_all", lambda *a, **k: [])
     return seen

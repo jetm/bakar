@@ -39,19 +39,22 @@ from bakar.bsp_model import get_model
 from bakar.config import GENERATED_BUILD_YAML, BuildConfig
 from bakar.native_ledger import CaptureResult
 from bakar.observability import RunLogger
-from bakar.steps import kas_build, kas_overlay, kas_pty
+from bakar.steps import kas_env, kas_overlay, kas_pty
+from bakar.steps.kas_artifacts import (
+    NativeRunSummary,
+    _find_oe_eventlog,
+    copy_oe_eventlog_to_run_dir,
+    persist_run_artifacts,
+)
 from bakar.steps.kas_build import (
     KasBuildContext,
     KasSubcommand,
     LockHeldByPeerError,
-    NativeRunSummary,
     ShellCapture,
     _autocalibrate_psi,
-    _build_env,
     _build_fail_reason,
     _build_kas_arg,
     _entry_without_bakar_sections,
-    _find_oe_eventlog,
     _finish_step,
     _inject_literal_ccache,
     _resolve_user_yaml,
@@ -59,16 +62,15 @@ from bakar.steps.kas_build import (
     _strip_branch_from_dump,
     _write_meta_avocado_wrapper,
     clear_stale_bitbake_locks,
-    copy_oe_eventlog_to_run_dir,
     lock_owner_marker,
     materialize_overlay,
-    persist_run_artifacts,
     regenerate_yaml,
     run_build,
     run_kas_subcommand,
     run_shell_capture,
     run_shell_live,
 )
+from bakar.steps.kas_env import _build_env
 from bakar.steps.kas_pty import _PtyOutcome
 from bakar.user_config import load_user_config
 
@@ -1302,8 +1304,8 @@ def _stub_capture_launch(monkeypatch: pytest.MonkeyPatch, proc: _FakeCaptureProc
     monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
     # _build_env pre-starts the prserv/hashserv daemons, which probe
     # real subprocesses and would pick up the fake Popen patched below.
-    monkeypatch.setattr("bakar.steps.kas_build.prserv.ensure_running", lambda *_a, **_kw: None)
-    monkeypatch.setattr("bakar.steps.kas_build.hashserv.ensure_running", lambda *_a, **_kw: None)
+    monkeypatch.setattr("bakar.steps.kas_env.prserv.ensure_running", lambda *_a, **_kw: None)
+    monkeypatch.setattr("bakar.steps.kas_env.hashserv.ensure_running", lambda *_a, **_kw: None)
 
     @contextlib.contextmanager
     def _noop_marker(_cfg: object, _log: object):
@@ -1664,7 +1666,7 @@ def test_persist_run_artifacts_calls_eventlog_copy_and_bitbake_events(tmp_path: 
     log = RunLogger(runs_dir=cfg.runs_dir)
     log.run_dir.mkdir(parents=True, exist_ok=True)
     with (
-        patch("bakar.steps.kas_build.copy_oe_eventlog_to_run_dir") as copy_mock,
+        patch("bakar.steps.kas_artifacts.copy_oe_eventlog_to_run_dir") as copy_mock,
         patch("bakar.observability.RunLogger.persist_bitbake_events") as persist_events,
         patch("bakar.observability.RunLogger.persist_task_timings") as persist_timings,
     ):
@@ -1681,7 +1683,7 @@ def test_persist_run_artifacts_persists_timings_when_path_given(tmp_path: Path) 
     log.run_dir.mkdir(parents=True, exist_ok=True)
     timings_path = tmp_path / "timings.json"
     with (
-        patch("bakar.steps.kas_build.copy_oe_eventlog_to_run_dir"),
+        patch("bakar.steps.kas_artifacts.copy_oe_eventlog_to_run_dir"),
         patch("bakar.observability.RunLogger.persist_bitbake_events"),
         patch("bakar.observability.RunLogger.persist_task_timings") as persist_timings,
     ):
@@ -1696,7 +1698,7 @@ def test_persist_run_artifacts_swallows_any_exception_and_warns(
     cfg = _oe_eventlog_cfg(tmp_path)
     with (
         RunLogger(runs_dir=cfg.runs_dir) as log,
-        patch("bakar.steps.kas_build.copy_oe_eventlog_to_run_dir", side_effect=RuntimeError("boom")),
+        patch("bakar.steps.kas_artifacts.copy_oe_eventlog_to_run_dir", side_effect=RuntimeError("boom")),
     ):
         persist_run_artifacts(cfg, log)
     assert "failed to persist run artifacts: boom" in capsys.readouterr().err
@@ -1731,7 +1733,7 @@ def _native_persist_setup(
 
 def _persist_native(cfg: BuildConfig, log: RunLogger, **capture: Any) -> Any:
     with (
-        patch("bakar.steps.kas_build.copy_oe_eventlog_to_run_dir"),
+        patch("bakar.steps.kas_artifacts.copy_oe_eventlog_to_run_dir"),
         patch("bakar.observability.RunLogger.persist_bitbake_events"),
     ):
         return persist_run_artifacts(cfg, log)
@@ -1944,7 +1946,7 @@ def test_persist_run_artifacts_persist_failure_text_is_not_markup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cfg, log = _native_persist_setup(tmp_path, monkeypatch, sstate=True)
-    with patch("bakar.steps.kas_build.copy_oe_eventlog_to_run_dir", side_effect=OSError(_HOSTILE)):
+    with patch("bakar.steps.kas_artifacts.copy_oe_eventlog_to_run_dir", side_effect=OSError(_HOSTILE)):
         assert persist_run_artifacts(cfg, log) is None
     text = _flat_err(capsys)
     assert text.count("failed to persist run artifacts") == 1
@@ -2012,7 +2014,7 @@ def _run_build_with_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sum
     monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
     monkeypatch.setattr("bakar.steps.kas_build.build_stop.check_unclean_stop", lambda *a, **kw: None)
     monkeypatch.setattr("bakar.steps.kas_build._run_pty_with_ui", lambda *a, **kw: _PtyOutcome(rc=0))
-    monkeypatch.setattr("bakar.steps.kas_build.persist_run_artifacts", lambda *a, **kw: summary)
+    monkeypatch.setattr("bakar.steps.kas_artifacts.persist_run_artifacts", lambda *a, **kw: summary)
     monkeypatch.setattr("bakar.steps.kas_build._capture_dependency_graph", lambda *a, **kw: None)
 
     @contextlib.contextmanager
@@ -2314,9 +2316,9 @@ def _stub_services(
             started.append(_service)
             return _answer
 
-        monkeypatch.setattr(f"bakar.steps.kas_build.{service}.ensure_running", _ensure)
+        monkeypatch.setattr(f"bakar.steps.kas_env.{service}.ensure_running", _ensure)
     if synced is not None:
-        monkeypatch.setattr("bakar.steps.kas_build.hashserv.binary_available", lambda _root: synced)
+        monkeypatch.setattr("bakar.steps.kas_env.hashserv.binary_available", lambda _root: synced)
     return replace(_make_nxp_cfg(tmp_path), use_hashequiv=True, bb_hashserve=None, prserv_host=None), started
 
 
@@ -2423,7 +2425,7 @@ def test_run_pty_with_ui_passes_the_run_log_warn_to_build_env(tmp_path: Path, mo
         seen.append(kwargs.get("warn"))
         raise _StopError
 
-    monkeypatch.setattr(kas_build, "_build_env", _fake_env)
+    monkeypatch.setattr(kas_env, "_build_env", _fake_env)
     cfg = _make_nxp_cfg(tmp_path)
     unused_ui: Any = SimpleNamespace()
     with RunLogger(runs_dir=cfg.runs_dir) as log:

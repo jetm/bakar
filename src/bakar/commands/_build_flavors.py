@@ -50,6 +50,7 @@ from bakar.feed_ready import FeedSelection
 from bakar.kas import translate_bbsetup_config, write_bbsetup_yaml
 from bakar.preset_config import load_presets
 from bakar.steps import bitbake_override as step_override
+from bakar.steps import kas_artifacts as step_artifacts
 from bakar.steps import kas_build as step_kas
 from bakar.steps import qcom_build as step_qcom_build
 from bakar.workspace import detect
@@ -270,7 +271,7 @@ def _run_byo_build(
         if narrowing.refusal is not None:
             console.print(f"[red]feed-ready:[/] {narrowing.refusal}")
             # Keep the probe run's artifacts so `bakar status` and `bakar triage` can read them.
-            step_kas.persist_run_artifacts(cfg, log)
+            step_artifacts.persist_run_artifacts(cfg, log)
             raise typer.Exit(code=1)
 
     rc = step_kas.run_build(

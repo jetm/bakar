@@ -20,7 +20,7 @@ import pytest
 from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
-from bakar.steps import kas_build, kas_pty, repo_reuse
+from bakar.steps import kas_build, kas_env, kas_pty, repo_reuse
 from bakar.steps.build_ui import BuildUIState
 from bakar.steps.repo_reuse import RepoState, workspace_lock
 from tests._proc_locks import flock_rows
@@ -444,7 +444,7 @@ def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[kas
 
     holders: list[tuple[Path, int]] = []
     monkeypatch.setattr(kas_build, "_build_kas_arg", build_kas_arg)
-    monkeypatch.setattr(kas_build, "_build_env", lambda *_a, **_k: {})
+    monkeypatch.setattr(kas_env, "_build_env", lambda *_a, **_k: {})
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda *_a, **_k: None)
     monkeypatch.setattr(
         kas_build, "clear_stale_bitbake_locks", lambda _cfg: lock_gate.LockClearOutcome(removed=[], refusal=None)
@@ -529,7 +529,7 @@ def test_pty_build_hands_the_lock_to_a_holder(tmp_path: Path, monkeypatch: pytes
     def launch_record(*_a: Any, **_k: Any) -> None:
         raise _StopError
 
-    monkeypatch.setattr(kas_build, "_build_env", lambda *_a, **_k: {})
+    monkeypatch.setattr(kas_env, "_build_env", lambda *_a, **_k: {})
     monkeypatch.setattr(kas_pty.subprocess, "Popen", popen)
     monkeypatch.setattr(kas_pty.repo_reuse, "keep_in_use_until_exit", keep)
     monkeypatch.setattr(kas_pty.launch_record, "write_launch_record", launch_record)

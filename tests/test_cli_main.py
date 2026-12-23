@@ -79,7 +79,7 @@ def test_main_buildtools_missing_returns_1_clean(
     """A BuildtoolsMissingError (host-mode inspection on a stock host) surfaces as a
     plain 'Error:' with rc 1, not a raw traceback."""
     import bakar.cli as cli_mod
-    from bakar.steps.kas_build import BuildtoolsMissingError
+    from bakar.steps.kas_env import BuildtoolsMissingError
 
     def _raise(**_kw: Any) -> int:
         raise BuildtoolsMissingError("buildtools-extended toolchain not found; set BAKAR_BUILDTOOLS_DIR")

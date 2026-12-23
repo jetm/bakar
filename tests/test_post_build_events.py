@@ -178,7 +178,7 @@ def test_failing_cve_report_build_does_not_read_as_a_failed_build(monkeypatch, t
     """The nested report run shares the build's RunLogger: its failure must stay a post-build failure."""
     from bakar.commands.triage import _run_has_failure
     from bakar.config import BuildConfig
-    from bakar.steps import kas_build
+    from bakar.steps import kas_artifacts, kas_build
     from bakar.triage import is_build_failure_event
 
     cfg = BuildConfig(
@@ -204,7 +204,7 @@ def test_failing_cve_report_build_does_not_read_as_a_failed_build(monkeypatch, t
     persisted: list[str] = []
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", lambda *_a, **_k: kas_build._PtyOutcome(rc=next(rcs)))
     monkeypatch.setattr(kas_build, "_capture_dependency_graph", lambda *_a, **_k: None)
-    monkeypatch.setattr(kas_build, "persist_run_artifacts", lambda _cfg, log, **_k: persisted.append(log.run_id))
+    monkeypatch.setattr(kas_artifacts, "persist_run_artifacts", lambda _cfg, log, **_k: persisted.append(log.run_id))
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)

@@ -132,7 +132,7 @@ class RunLogger:
     # would need. Consumers that parse the leading timestamp back out (there is
     # no reader of the suffix) must slice the first 15 chars rather than
     # strptime the whole string - see commands/_helpers.py's
-    # _run_started_epoch and steps/kas_build.py's _find_oe_eventlog.
+    # _run_started_epoch and steps/kas_artifacts.py's _find_oe_eventlog.
     run_id: str = field(default_factory=lambda: f"{datetime.now(UTC):{RUN_ID_TS_FORMAT}}-{os.getpid()}")
     # Monotonic stamp at construction (start of the `bakar` run, before doctor),
     # so the build UI's global timer can count from the command invocation.

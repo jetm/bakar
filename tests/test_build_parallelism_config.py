@@ -19,12 +19,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.probes import ClusterCapacity, ClusterReport
-from bakar.steps.kas_build import (
-    _build_env,
-    _inject_literal_parallelism,
-    _resolve_parallelism,
-    materialize_overlay,
-)
+from bakar.steps.kas_build import _inject_literal_parallelism, _resolve_parallelism, materialize_overlay
+from bakar.steps.kas_env import _build_env
 from bakar.user_config import SETTINGS_SCHEMA, load_user_config, set_setting
 from tests.conftest import make_build_config
 
@@ -288,7 +284,7 @@ def test_build_env_emits_all_parallelism_vars_when_set(tmp_path: Path, monkeypat
 def test_build_env_nproc_falls_back_to_cpu_count_when_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """NPROC defaults to os.cpu_count(); both BAKAR_* vars are now derived (not absent)."""
     _clear_parallelism_env(monkeypatch)
-    monkeypatch.setattr("bakar.steps.kas_build.os.cpu_count", lambda: 12)
+    monkeypatch.setattr("bakar.steps.kas_env.os.cpu_count", lambda: 12)
     monkeypatch.setattr("bakar.tuning.host_ram_gb", lambda: 96.0)
     cfg = _make_cfg(tmp_path)
 
@@ -304,7 +300,7 @@ def test_build_env_nproc_falls_back_to_cpu_count_when_unset(tmp_path: Path, monk
 def test_build_env_emits_only_set_bakar_vars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """parallel_make set passes through; bb_number_threads unset is now derived."""
     _clear_parallelism_env(monkeypatch)
-    monkeypatch.setattr("bakar.steps.kas_build.os.cpu_count", lambda: 12)
+    monkeypatch.setattr("bakar.steps.kas_env.os.cpu_count", lambda: 12)
     monkeypatch.setattr("bakar.tuning.host_ram_gb", lambda: 96.0)
     cfg = _make_cfg(tmp_path, parallel_make=128)
 
@@ -347,7 +343,7 @@ def test_build_env_empty_nproc_falls_back_to_cpu_count(tmp_path: Path, monkeypat
     monkeypatch.delenv("BAKAR_PARALLEL_MAKE", raising=False)
     monkeypatch.delenv("BAKAR_BB_NUMBER_THREADS", raising=False)
     monkeypatch.setenv("NPROC", "")
-    monkeypatch.setattr("bakar.steps.kas_build.os.cpu_count", lambda: 12)
+    monkeypatch.setattr("bakar.steps.kas_env.os.cpu_count", lambda: 12)
     cfg = _make_cfg(tmp_path)
 
     env = _build_env(cfg)
@@ -407,7 +403,7 @@ def test_resolve_parallelism_falls_back_to_nproc(tmp_path: Path, monkeypatch: py
 def test_resolve_parallelism_falls_back_to_cpu_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_parallelism_env(monkeypatch)
     monkeypatch.setattr("bakar.tuning.host_ram_gb", lambda: 96.0)
-    monkeypatch.setattr("bakar.steps.kas_build.os.cpu_count", lambda: 12)
+    monkeypatch.setattr("bakar.steps.kas_env.os.cpu_count", lambda: 12)
     cfg = _make_cfg(tmp_path)
 
     assert _resolve_parallelism(cfg) == (12, 12)

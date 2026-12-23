@@ -387,6 +387,36 @@ RELOCATED_QUERY_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.steps.kas_build``. It reads them through the
+# ``kas_env`` and ``kas_artifacts`` module objects, so none may reappear on it: a
+# stale patch there would let a test source a real toolchain or start a daemon.
+# The last group are imports only the moved code read, which tests patched there.
+RELOCATED_KAS_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.steps.kas_build", name)
+    for name in (
+        # kas_env
+        "BuildtoolsMissingError",
+        "BitbakeBinMissingError",
+        "_capture_sourced_env",
+        "_provision_buildtools",
+        "_apply_host_env",
+        "_build_env",
+        # kas_artifacts
+        "_find_oe_eventlog",
+        "copy_oe_eventlog_to_run_dir",
+        "NativeRunSummary",
+        "_load_events_artifact",
+        "_capture_native_ledger",
+        "_write_native_record",
+        "persist_run_artifacts",
+        # imports that left with them
+        "BUILD_ENV_PREFIXES",
+        "detect_buildtools",
+        "prserv",
+        "sccache_server",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -440,6 +470,8 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/dispatch_follow.py",
     "src/bakar/steps/dispatch_stop.py",
     "src/bakar/commands/_remote_query.py",
+    "src/bakar/steps/kas_env.py",
+    "src/bakar/steps/kas_artifacts.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -568,6 +600,15 @@ def test_relocated_dispatch_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_DISPATCH_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_kas_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_KAS_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -845,6 +886,23 @@ def test_dispatch_split_outs_do_not_import_remote_dispatch(module: str) -> None:
             sys.executable,
             "-c",
             f"import sys, bakar.steps.{module}\nassert 'bakar.steps.remote_dispatch' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("module", ["kas_env", "kas_artifacts"])
+def test_kas_split_outs_do_not_import_kas_build(module: str) -> None:
+    """``kas_build`` imports both, so neither may load it."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import sys, bakar.steps.{module}\nassert 'bakar.steps.kas_build' not in sys.modules",
         ],
         capture_output=True,
         text=True,

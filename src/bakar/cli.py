@@ -64,7 +64,7 @@ from bakar.commands._app import console
 from bakar.commands._on_refusals import on_refusal_message
 from bakar.hashserv import NetworkStateDirError
 from bakar.release_workspace import ReleaseRoutingError
-from bakar.steps.kas_build import BitbakeBinMissingError, BuildtoolsMissingError
+from bakar.steps.kas_env import BitbakeBinMissingError, BuildtoolsMissingError
 from bakar.steps.repo import RepoSyncError
 
 __all__ = ["app", "main"]
@@ -115,7 +115,7 @@ def main() -> int:
         # A host build/inspection prerequisite (the pinned buildtools-extended
         # toolchain, its bitbake bin, or a hashserv/prserv state directory that
         # resolved to NFS) is missing or unsafe. Each of these three is raised
-        # deep inside ``bakar.steps.kas_build._build_env`` - reachable from
+        # deep inside ``bakar.steps.kas_env._build_env`` - reachable from
         # every launcher (run_build, run_shell_live, run_shell_capture,
         # run_shell) and, for run_build/run_shell_live, from further inside
         # ``kas_pty._run_pty_with_ui`` - so no per-launcher try/except call

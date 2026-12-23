@@ -765,7 +765,7 @@ def test_normalize_prefers_the_builds_own_variable_dump_over_the_environment(
 ) -> None:
     """The dump is what bitbake ran with; the host env is only a fallback.
 
-    ``steps.kas_build._build_env`` hands the BAKAR_* pair to the kas subprocess
+    ``steps.kas_env._build_env`` hands the BAKAR_* pair to the kas subprocess
     rather than exporting it here, so reading the environment alone would record
     ``None`` on every real build and leave A4's alternative divisor uncaptured.
 

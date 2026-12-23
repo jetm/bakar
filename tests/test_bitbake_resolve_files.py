@@ -11,7 +11,7 @@ import pytest
 
 import bakar.commands.bitbake as bb
 from bakar.commands.bitbake import resolve_recipe_files
-from bakar.steps.kas_build import BitbakeBinMissingError, BuildtoolsMissingError
+from bakar.steps.kas_env import BitbakeBinMissingError, BuildtoolsMissingError
 from bakar.steps.kas_graph_capture import GRAPH_CAPTURE_TIMEOUT_S
 
 

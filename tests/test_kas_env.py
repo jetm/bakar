@@ -1,4 +1,4 @@
-"""Unit tests for bakar.steps.kas_build._build_env."""
+"""Unit tests for bakar.steps.kas_env._build_env."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 from bakar.config import BuildConfig
 from bakar.detach import forwarded_env
 from bakar.detach_records import BUILD_ENV_PREFIXES
-from bakar.steps.kas_build import _build_env
+from bakar.steps.kas_env import _build_env
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
@@ -192,7 +192,7 @@ def test_build_env_keeps_localhost_url(tmp_path: Path, monkeypatch: pytest.Monke
     """ensure_running's localhost URL is set verbatim."""
     monkeypatch.delenv("BB_HASHSERVE", raising=False)
     monkeypatch.setattr(
-        "bakar.steps.kas_build.hashserv.ensure_running",
+        "bakar.steps.kas_env.hashserv.ensure_running",
         lambda _state_key, **_kw: "ws://localhost:50000",
     )
     cfg = _hashequiv_cfg(tmp_path, use_hashequiv=True)
@@ -209,7 +209,7 @@ def test_build_env_omits_bb_hashserve_when_ensure_running_returns_none(
     """When ensure_running returns None, BB_HASHSERVE is not set so the overlay falls back to auto."""
     monkeypatch.delenv("BB_HASHSERVE", raising=False)
     monkeypatch.setattr(
-        "bakar.steps.kas_build.hashserv.ensure_running",
+        "bakar.steps.kas_env.hashserv.ensure_running",
         lambda _state_key, **_kw: None,
     )
     cfg = _hashequiv_cfg(tmp_path, use_hashequiv=True)
@@ -228,7 +228,7 @@ def test_build_env_central_bb_hashserve_preferred_over_per_workspace_daemon(
     def _boom(*_a, **_k):
         raise AssertionError("ensure_running must not run when the central tier is configured")
 
-    monkeypatch.setattr("bakar.steps.kas_build.hashserv.ensure_running", _boom)
+    monkeypatch.setattr("bakar.steps.kas_env.hashserv.ensure_running", _boom)
     cfg = replace(_hashequiv_cfg(tmp_path, use_hashequiv=True), bb_hashserve="10.42.0.1:8686")
 
     env = _build_env(cfg)
@@ -246,7 +246,7 @@ def test_build_env_central_prserv_host_preferred_over_per_workspace_daemon(
     def _boom(*_a, **_k):
         raise AssertionError("prserv.ensure_running must not run when the central tier is configured")
 
-    monkeypatch.setattr("bakar.steps.kas_build.prserv.ensure_running", _boom)
+    monkeypatch.setattr("bakar.steps.kas_env.prserv.ensure_running", _boom)
     cfg = replace(_hashequiv_cfg(tmp_path, use_hashequiv=True), prserv_host="10.42.0.1:8585")
 
     env = _build_env(cfg)
@@ -271,7 +271,7 @@ def test_build_env_empty_string_bb_hashserve_is_central_not_unconfigured(
     def _boom(*_a, **_k):
         raise AssertionError("ensure_running must not run when bb_hashserve is set, even to '' ")
 
-    monkeypatch.setattr("bakar.steps.kas_build.hashserv.ensure_running", _boom)
+    monkeypatch.setattr("bakar.steps.kas_env.hashserv.ensure_running", _boom)
     cfg = replace(_hashequiv_cfg(tmp_path, use_hashequiv=True), bb_hashserve="")
 
     env = _build_env(cfg)
@@ -290,7 +290,7 @@ def test_build_env_empty_string_prserv_host_is_central_not_unconfigured(
     def _boom(*_a, **_k):
         raise AssertionError("prserv.ensure_running must not run when prserv_host is set, even to ''")
 
-    monkeypatch.setattr("bakar.steps.kas_build.prserv.ensure_running", _boom)
+    monkeypatch.setattr("bakar.steps.kas_env.prserv.ensure_running", _boom)
     cfg = replace(_hashequiv_cfg(tmp_path, use_hashequiv=True), prserv_host="")
 
     env = _build_env(cfg)
@@ -337,7 +337,7 @@ def test_shared_prefix_is_kept_by_build_env_and_detach(
 
 def test_build_env_reads_the_shared_prefix_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A prefix added to the shared list is kept without editing ``_build_env``."""
-    monkeypatch.setattr("bakar.steps.kas_build.BUILD_ENV_PREFIXES", ("ADDED_",))
+    monkeypatch.setattr("bakar.steps.kas_env.BUILD_ENV_PREFIXES", ("ADDED_",))
     monkeypatch.setenv("ADDED_DRIFT_PROBE", "1")
 
     env = _build_env(_make_cfg(tmp_path), ensure_hashserv=False)

@@ -18,7 +18,7 @@ import pytest
 
 import bakar.commands.status as status_cmd
 from bakar.cli import main
-from bakar.steps import kas_build
+from bakar.steps import kas_env
 from bakar.triage import analyse
 
 if TYPE_CHECKING:
@@ -50,7 +50,7 @@ def test_missing_bitbake_bin_is_named_in_triage_status_and_console(
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
     monkeypatch.setattr(sys, "argv", ["bakar", "build", str(kas_yaml)])
     # The toolchain step is not what this test is about; the bin check follows it.
-    monkeypatch.setattr(kas_build, "_provision_buildtools", lambda cfg, passthrough: None)
+    monkeypatch.setattr(kas_env, "_provision_buildtools", lambda cfg, passthrough: None)
 
     with patch("bakar.commands._helpers.run_all", return_value=[]):
         rc = main()

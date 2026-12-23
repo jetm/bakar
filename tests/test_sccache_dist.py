@@ -279,7 +279,7 @@ def _sccache_build_cfg(
 @pytest.mark.unit
 def test_host_env_carries_scheduler_when_enabled(tmp_path: Path) -> None:
     """When sccache_dist is enabled, the scheduler URL lands in the build env."""
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps.kas_env import _build_env
 
     cfg = _sccache_build_cfg(
         tmp_path,
@@ -295,7 +295,7 @@ def test_host_env_carries_scheduler_when_enabled(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_host_env_omits_sccache_when_disabled(tmp_path: Path) -> None:
     """When sccache_dist is disabled, no sccache key is emitted (falsifier guard)."""
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps.kas_env import _build_env
 
     cfg = _sccache_build_cfg(
         tmp_path,
@@ -316,7 +316,7 @@ def test_host_sccache_build_starts_persistent_server(tmp_path: Path, monkeypatch
     churning fallbacks and poisoning the cache (the recurring -fPIC link error).
     """
     from bakar import sccache_server
-    from bakar.steps import kas_build
+    from bakar.steps import kas_env
 
     calls: list[tuple[str | None, str | None]] = []
 
@@ -324,10 +324,10 @@ def test_host_sccache_build_starts_persistent_server(tmp_path: Path, monkeypatch
         calls.append((url, uds_path))
         return True
 
-    monkeypatch.setattr(kas_build.sccache_server, "ensure_running", fake_ensure)
+    monkeypatch.setattr(kas_env.sccache_server, "ensure_running", fake_ensure)
     cfg = _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
 
-    kas_build._build_env(cfg, ensure_hashserv=True)
+    kas_env._build_env(cfg, ensure_hashserv=True)
 
     assert calls == [("http://localhost:10600", str(sccache_server.default_uds_path()))]
 
@@ -335,13 +335,13 @@ def test_host_sccache_build_starts_persistent_server(tmp_path: Path, monkeypatch
 @pytest.mark.unit
 def test_dry_run_env_does_not_start_sccache_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Script-gen / dry-run (ensure_hashserv=False) never spawns a daemon (falsifier)."""
-    from bakar.steps import kas_build
+    from bakar.steps import kas_env
 
     calls: list[str | None] = []
-    monkeypatch.setattr(kas_build.sccache_server, "ensure_running", lambda url=None, **kw: calls.append(url) or True)
+    monkeypatch.setattr(kas_env.sccache_server, "ensure_running", lambda url=None, **kw: calls.append(url) or True)
     cfg = _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
 
-    kas_build._build_env(cfg, ensure_hashserv=False)
+    kas_env._build_env(cfg, ensure_hashserv=False)
 
     assert calls == []
 
@@ -1383,7 +1383,7 @@ def test_doctor_sccache_reports_cluster_capacity(monkeypatch: pytest.MonkeyPatch
 @pytest.mark.unit
 def test_host_env_keeps_localhost_scheduler(tmp_path: Path) -> None:
     """The scheduler URL reaches the build environment untouched."""
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps.kas_env import _build_env
 
     cfg = _sccache_build_cfg(tmp_path, sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
     env = _build_env(cfg, ensure_hashserv=False)
@@ -1399,7 +1399,7 @@ def test_host_env_omits_sccache_conf_and_dir(tmp_path: Path, monkeypatch: pytest
     configured disk cache, so emitting these keys would override the host cache
     dir for no reason. They must stay absent.
     """
-    from bakar.steps.kas_build import _build_env
+    from bakar.steps.kas_env import _build_env
 
     monkeypatch.setenv("HOME", str(tmp_path))
     conf = tmp_path / ".config" / "sccache" / "config"

@@ -18,7 +18,7 @@ from rich.table import Table
 from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
-from bakar.steps import kas_build
+from bakar.steps import kas_artifacts, kas_build
 from bakar.steps.kas_build import BuildUIState, KasBuildContext, _PlainFrameController
 from bakar.steps.kas_lock import LockHeldByPeerError
 
@@ -216,7 +216,7 @@ def test_run_build_persist_tail_failure_does_not_duplicate_terminal_event(
         raise OSError("disk full")
 
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", _fake_run_pty)
-    monkeypatch.setattr(kas_build, "copy_oe_eventlog_to_run_dir", _boom_persist)
+    monkeypatch.setattr(kas_artifacts, "copy_oe_eventlog_to_run_dir", _boom_persist)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)

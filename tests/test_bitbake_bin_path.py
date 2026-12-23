@@ -7,7 +7,7 @@ PATH (the bitbake-launch environment). Two consequences under test:
 * :attr:`bakar.config.BuildConfig.bitbake_bin_path` derives the bundled
   bitbake ``bin`` directory per BSP family - it MUST be on the launch PATH or
   the kas->bitbake launch fails.
-* :func:`bakar.steps.kas_build._apply_host_env` prepends that directory
+* :func:`bakar.steps.kas_env._apply_host_env` prepends that directory
   ahead of the buildtools toolbin and the inherited PATH so the pinned
   buildtools gcc wins over the rolling ``/usr/bin/gcc`` while the launch can
   still find bitbake. By default it does not prepend bakar's venv: BB_PYTHON3
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar import buildtools, diagnostics
-from bakar.steps import kas_build
+from bakar.steps import kas_env
 from bakar.user_config import UserConfig
 from tests.conftest import make_build_config
 
@@ -112,7 +112,7 @@ def test_host_path_orders_bitbake_then_buildtools(tmp_path: Path, monkeypatch: p
     cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
 
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    kas_build._apply_host_env(cfg, None, passthrough)
+    kas_env._apply_host_env(cfg, None, passthrough)
 
     parts = passthrough["PATH"].split(":")
     bb_bin = str(cfg.bitbake_bin_path)
@@ -132,8 +132,8 @@ def test_host_missing_bitbake_bin_raises(tmp_path: Path, monkeypatch: pytest.Mon
     # Deliberately do NOT create cfg.bitbake_bin_path.
 
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    with pytest.raises(kas_build.BitbakeBinMissingError):
-        kas_build._apply_host_env(cfg, None, passthrough)
+    with pytest.raises(kas_env.BitbakeBinMissingError):
+        kas_env._apply_host_env(cfg, None, passthrough)
 
 
 def test_host_no_existence_check_when_provision_disabled(tmp_path: Path) -> None:
@@ -142,7 +142,7 @@ def test_host_no_existence_check_when_provision_disabled(tmp_path: Path) -> None
     cfg = _meta_avocado_cfg(tmp_path)
     # No bitbake_bin_path on disk, no toolchain installed.
     passthrough: dict[str, str] = {"PATH": "/usr/bin:/bin"}
-    kas_build._apply_host_env(cfg, None, passthrough, provision_buildtools=False)
+    kas_env._apply_host_env(cfg, None, passthrough, provision_buildtools=False)
     # bitbake bin is still prepended (only the existence check is gated); no raise.
     parts = passthrough["PATH"].split(":")
     assert str(cfg.bitbake_bin_path) in parts

@@ -26,6 +26,7 @@ from bakar.commands import build as build_cmd
 from bakar.commands._overlays import _hashequiv_extra_overlays
 from bakar.config import BuildConfig, _overlay_dir
 from bakar.observability import RunLogger
+from bakar.steps import kas_env
 from bakar.steps.build_ui_render import plain_status_line
 from bakar.steps.kas_build import KasBuildContext, _PtyOutcome
 from bakar.user_config import UserConfig
@@ -1111,7 +1112,7 @@ def test_run_build_writes_then_removes_build_pid(
     monkeypatch.setattr(step_kas, "cache_mount_refusal", lambda cfg, **_kw: None)
     # Same reason for the build env: it starts the prserv/hashserv daemons,
     # which spawn through the faked Popen.
-    monkeypatch.setattr(step_kas, "_build_env", lambda cfg, **_kw: {})
+    monkeypatch.setattr(kas_env, "_build_env", lambda cfg, **_kw: {})
 
     class _FakeProc:
         pid = 424242

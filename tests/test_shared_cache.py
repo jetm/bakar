@@ -125,7 +125,7 @@ def test_build_env_includes_sstate_mirror_url_when_set(
 ) -> None:
     """BAKAR_SSTATE_MIRROR_URL is present in the env when sstate_mirror_url is set."""
     from bakar.config import BuildConfig
-    from bakar.steps import kas_build as kas_build_mod
+    from bakar.steps import kas_env
 
     cfg = BuildConfig(
         workspace=tmp_path,
@@ -139,7 +139,7 @@ def test_build_env_includes_sstate_mirror_url_when_set(
         sstate_mirror_url="https://cache.example.com",
     )
 
-    env = kas_build_mod._build_env(cfg, ensure_hashserv=False)
+    env = kas_env._build_env(cfg, ensure_hashserv=False)
 
     assert "BAKAR_SSTATE_MIRROR_URL" in env
     assert env["BAKAR_SSTATE_MIRROR_URL"] == "https://cache.example.com"
@@ -151,7 +151,7 @@ def test_build_env_omits_sstate_mirror_url_when_none(
 ) -> None:
     """BAKAR_SSTATE_MIRROR_URL is absent from the env when sstate_mirror_url is None."""
     from bakar.config import BuildConfig
-    from bakar.steps import kas_build as kas_build_mod
+    from bakar.steps import kas_env
 
     cfg = BuildConfig(
         workspace=tmp_path,
@@ -168,7 +168,7 @@ def test_build_env_omits_sstate_mirror_url_when_none(
     # passthrough prefix loop cannot inject it.
     monkeypatch.delenv("BAKAR_SSTATE_MIRROR_URL", raising=False)
 
-    env = kas_build_mod._build_env(cfg, ensure_hashserv=False)
+    env = kas_env._build_env(cfg, ensure_hashserv=False)
 
     assert "BAKAR_SSTATE_MIRROR_URL" not in env
 

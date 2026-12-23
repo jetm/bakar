@@ -11,10 +11,8 @@ it. A patch on a NAME bound in ``kas_build``'s own namespace
 (``kas_pty._PLAIN_STATUS_INTERVAL``) and ``_PlainFrameController._loop`` reads it
 as a plain module global.
 
-``_build_env`` stays in :mod:`bakar.steps.kas_build` (it is general build-env
-assembly, not PTY/UI-specific) and is reached here via a function-body
-deferred import, to avoid a module-level import cycle with ``kas_build``
-(which imports this module to re-export ``_run_pty_with_ui`` et al.).
+``_build_env`` lives in :mod:`bakar.steps.kas_env` and is read through the module
+object, so a test patches it there.
 """
 
 from __future__ import annotations
@@ -55,7 +53,7 @@ from bakar.eventlog import tail_events
 from bakar.observability import RunLogger  # noqa: TC001 - runtime-required, see the comment above
 from bakar.output_mode import OutputMode
 from bakar.probes import probe_build_daemon, probe_ccache, probe_cluster
-from bakar.steps import repo_reuse
+from bakar.steps import kas_env, repo_reuse
 from bakar.steps.build_ui import BuildUIState  # noqa: TC001 - runtime-required, see the comment above
 from bakar.steps.build_ui_phase import _fmt_stall
 from bakar.steps.build_ui_render import make_renderable, plain_status_line
@@ -255,11 +253,6 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
     do step logging, warn/err printing, PSI calibration, or sampler management -
     the caller owns those.
     """
-    # Deferred: avoids a module-level import cycle with kas_build (which
-    # imports this module to re-export _run_pty_with_ui), and neither name is
-    # otherwise imported into this module's namespace.
-    from bakar.steps import kas_build
-
     # Unpacked back into identically-named locals on purpose: nine inner
     # closures below (the pump, the heartbeat, the event tail, the stall and
     # error watchdogs, ...) read these as free variables. Rebinding them here
@@ -301,7 +294,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                 # for an unscoped launch); the curated _build_env otherwise omits
                 # them. See bakar.build_scope.scope_env.
                 env=build_scope.scope_env(
-                    kas_build._build_env(cfg, eventlog_path=str(log.eventlog_path), warn=log.warn), cfg
+                    kas_env._build_env(cfg, eventlog_path=str(log.eventlog_path), warn=log.warn), cfg
                 ),
                 start_new_session=True,
                 close_fds=True,

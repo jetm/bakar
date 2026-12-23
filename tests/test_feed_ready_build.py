@@ -235,13 +235,13 @@ def _real_probe(
     from contextlib import nullcontext
 
     from bakar.observability import RunLogger
-    from bakar.steps import kas_build
+    from bakar.steps import kas_build, kas_env
 
     cfg: Any = SimpleNamespace(bsp_root=tmp_path, workspace=tmp_path)
     monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg: cache_refusal)
     monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: SimpleNamespace(removed=[], refusal=None))
     monkeypatch.setattr(kas_build, "_build_kas_arg", lambda *_a, **_k: "kas.yml")
-    monkeypatch.setattr(kas_build, "_build_env", lambda *_a, **_k: {})
+    monkeypatch.setattr(kas_env, "_build_env", lambda *_a, **_k: {})
     monkeypatch.setattr(kas_build, "lock_owner_marker", lambda *_a, **_k: nullcontext())
     monkeypatch.setattr(kas_build.repo_reuse, "keep_in_use_until_exit", lambda *_a, **_k: None)
     monkeypatch.setattr(kas_build.build_stop, "escalate_process_tree", lambda *_a, **_k: None)

@@ -110,7 +110,7 @@ def _hub_mirror_extra_overlays(cfg: BuildConfig) -> list[Path]:
 
     The ``and`` short-circuits, so no probe runs when ``dl_mirror_url`` is unset.
     A caller-supplied ``BAKAR_DL_MIRROR_URL`` wins over the config value, exactly
-    as ``kas_build._build_env`` exports it, so the probe checks the URL the
+    as ``kas_env._build_env`` exports it, so the probe checks the URL the
     build will actually use.
     """
     return _conditional_overlay(

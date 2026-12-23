@@ -9,7 +9,7 @@ import pytest
 
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
-from bakar.steps import kas_build, kas_pty
+from bakar.steps import kas_env, kas_pty
 from bakar.steps.build_ui import BuildUIState
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Run the real launcher against a fake child and return its run directory."""
     stop_event = threading.Event()
     run_dirs: list[Path] = []
-    monkeypatch.setattr(kas_build, "_build_env", lambda _cfg, **_kw: {})
+    monkeypatch.setattr(kas_env, "_build_env", lambda _cfg, **_kw: {})
     # The fake pid is not a process group of ours; nothing may be signalled.
     monkeypatch.setattr(kas_pty.build_stop, "stop_running_proc", lambda _proc: None)
 

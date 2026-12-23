@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.config import BuildConfig
-from bakar.steps import kas_build as kas_build_mod
+from bakar.steps import kas_env
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -31,35 +31,29 @@ def _cfg(tmp_path: Path, *, dl_mirror_url: str | None = None) -> BuildConfig:
 
 def test_env_carries_configured_dl_mirror_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BAKAR_DL_MIRROR_URL", raising=False)
-    env = kas_build_mod._build_env(
-        _cfg(tmp_path, dl_mirror_url="https://hub.example.com/downloads"), ensure_hashserv=False
-    )
+    env = kas_env._build_env(_cfg(tmp_path, dl_mirror_url="https://hub.example.com/downloads"), ensure_hashserv=False)
     assert env["BAKAR_DL_MIRROR_URL"] == "https://hub.example.com/downloads"
 
 
 def test_existing_env_value_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BAKAR_DL_MIRROR_URL", "https://from-env.example.com")
-    env = kas_build_mod._build_env(
-        _cfg(tmp_path, dl_mirror_url="https://hub.example.com/downloads"), ensure_hashserv=False
-    )
+    env = kas_env._build_env(_cfg(tmp_path, dl_mirror_url="https://hub.example.com/downloads"), ensure_hashserv=False)
     assert env["BAKAR_DL_MIRROR_URL"] == "https://from-env.example.com"
 
 
 def test_key_absent_when_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BAKAR_DL_MIRROR_URL", raising=False)
-    env = kas_build_mod._build_env(_cfg(tmp_path), ensure_hashserv=False)
+    env = kas_env._build_env(_cfg(tmp_path), ensure_hashserv=False)
     assert "BAKAR_DL_MIRROR_URL" not in env
 
 
 def test_empty_env_value_is_treated_as_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BAKAR_DL_MIRROR_URL", "")
-    env = kas_build_mod._build_env(
-        _cfg(tmp_path, dl_mirror_url="https://hub.example.com/downloads"), ensure_hashserv=False
-    )
+    env = kas_env._build_env(_cfg(tmp_path, dl_mirror_url="https://hub.example.com/downloads"), ensure_hashserv=False)
     assert env["BAKAR_DL_MIRROR_URL"] == "https://hub.example.com/downloads"
 
 
 def test_empty_env_value_without_config_is_dropped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BAKAR_DL_MIRROR_URL", "")
-    env = kas_build_mod._build_env(_cfg(tmp_path), ensure_hashserv=False)
+    env = kas_env._build_env(_cfg(tmp_path), ensure_hashserv=False)
     assert "BAKAR_DL_MIRROR_URL" not in env

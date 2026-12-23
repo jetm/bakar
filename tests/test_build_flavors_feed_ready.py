@@ -46,7 +46,7 @@ def _run(tmp_path: Path, ctx, narrowing: NarrowingResult):
         patch.object(flavors, "_finish_build"),
         patch.object(flavors, "verify_narrowing", return_value=narrowing) as probe,
         patch.object(flavors.step_kas, "run_build", return_value=0) as run_build,
-        patch.object(flavors.step_kas, "persist_run_artifacts") as persist,
+        patch.object(flavors.step_artifacts, "persist_run_artifacts") as persist,
     ):
         try:
             flavors._run_byo_build(cfg, MagicMock(), ctx)

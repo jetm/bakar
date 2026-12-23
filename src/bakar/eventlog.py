@@ -375,7 +375,7 @@ def _knob(names: tuple[str, ...], variables: dict[str, Any]) -> int | None:
 
     The dump wins because it is the build's OWN value - what bitbake actually
     ran with, whatever set it. The environment is a fallback rather than the
-    primary source precisely because ``steps.kas_build._build_env`` builds a
+    primary source precisely because ``steps.kas_env._build_env`` builds a
     curated env for the kas subprocess instead of exporting into this process,
     so bakar's own ``os.environ`` carries the ``BAKAR_*`` pair only when the
     user exported it by hand.
