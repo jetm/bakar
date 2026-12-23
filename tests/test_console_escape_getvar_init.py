@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import io
-from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import typer
 from rich.console import Console
 
 from bakar.commands import getvar, init, insights
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 HOSTILE = "[/x] [build]"
 
@@ -24,12 +26,14 @@ def _capture() -> tuple[Console, io.StringIO]:
 def test_getvar_peer_lock_reason_with_markup(monkeypatch: pytest.MonkeyPatch) -> None:
     con, buf = _capture()
     monkeypatch.setattr(getvar, "console", con)
-    stack = SimpleNamespace(family="generic", bsp=None, kas_yaml=None, manifest=None, extras=[])
-    monkeypatch.setattr(getvar, "normalize_stack_dispatch", lambda *a, **k: stack)
-    monkeypatch.setattr(getvar, "_resolve_workspace", lambda *a, **k: Path("."))
-    monkeypatch.setattr(getvar, "resolve_global_config", lambda *a, **k: SimpleNamespace())
-    monkeypatch.setattr(getvar, "_overlay_for", lambda *a, **k: None)
-    monkeypatch.setattr(getvar, "_combine_overlays_with_tuning", lambda *a, **k: [])
+    target = SimpleNamespace(cfg=SimpleNamespace(), overlay_source=None, extra_overlays=[])
+    machines: list[str | None] = []
+
+    def resolve(*_args: object, machine: str | None = None) -> SimpleNamespace:
+        machines.append(machine)
+        return target
+
+    monkeypatch.setattr(getvar, "resolve_query_target", resolve)
     monkeypatch.setattr(getvar, "cache_mount_refusal", lambda cfg: None)
 
     def held(cfg: object) -> None:
@@ -39,10 +43,11 @@ def test_getvar_peer_lock_reason_with_markup(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(getvar, "peer_lock_reason", lambda exc: HOSTILE)
     ctx = cast(
         "Any",
-        SimpleNamespace(var="X", flag=None, history=False, kas_yaml=None, manifest=None, workspace=None, machine=None),
+        SimpleNamespace(var="X", flag=None, history=False, kas_yaml=None, manifest=None, workspace=None, machine="m1"),
     )
     with pytest.raises(typer.Exit):
         getvar._getvar_impl(ctx)
+    assert machines == ["m1"]
     assert HOSTILE in buf.getvalue()
 
 
