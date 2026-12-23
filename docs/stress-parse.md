@@ -34,6 +34,10 @@ bakar stress-parse [OPTIONS]
 | `--python` | | Path to a Python binary to use as bitbake's interpreter |
 | `--workspace` | `-w` | Workspace root override |
 
+With a kas file, the machine is resolved as `bakar build` resolves it, and
+`--machine` is passed to kas as `KAS_MACHINE`; see
+[build.md](build.md#what-happens).
+
 ## Examples
 
 ```bash

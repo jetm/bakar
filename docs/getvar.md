@@ -37,6 +37,10 @@ be synced and the container image must be available.
 | `--json` | | Emit a JSON document instead of formatted text |
 | `--on` | | Run the query on this host over ssh against a delivered snapshot of your kas files. See [Running on a build host](#running-on-a-build-host) |
 
+With a kas file, the machine is resolved as `bakar build` resolves it, and
+`--machine` is passed to kas as `KAS_MACHINE`; see
+[build.md](build.md#what-happens).
+
 `--flag` is long-only. bakar's `-f` is `--manifest` and always has been; the
 short `-f` that selects a flag belongs to `bitbake-getvar` inside the container,
 not to `bakar getvar`.

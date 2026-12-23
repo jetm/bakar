@@ -70,6 +70,12 @@ It prints `refusing to prune: SSTATE_DIR <path> is <reason>; nothing was
 removed` and exits 2 before scanning anything, `--dry-run` included. ccache is
 not evicted either. A directory nested inside the workspace is allowed.
 
+The prune also refuses, in the same way, an sstate setting from `SSTATE_DIR` or
+`sstate_dir` that is relative or holds a `${...}` variable: BitBake resolves it
+from the build directory, so the prune cannot tell which directory the build
+uses. A relative path typed with `--sstate-dir` is accepted and is relative to
+the shell.
+
 ### Failures
 
 The command exits 1, after handling both caches, when either of these happens:
@@ -192,7 +198,8 @@ reset cannot tell which directory the build uses.
 The reset is refused as well when it would take the download directory along:
 `DL_DIR` from the environment, else `dl_dir` from the bakar configuration, when
 it is or lies inside a build directory, the sstate directory, the ccache
-directory or an sccache client cache directory. A directory the reset empties is
+directory, an sccache client cache directory or the sccache-dist `toolchains`
+and `build` directories under `/var/cache/sccache-dist`.
 also followed through a symlink, so downloads in the link's target count. A
 download directory whose path cannot be resolved, is relative or holds a
 `${...}` variable always refuses `--full`. Move the downloads out of the cache

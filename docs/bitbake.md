@@ -46,6 +46,10 @@ The BSP family is resolved from how you point bakar at the workspace:
 
 Run from inside a workspace and both can be omitted.
 
+With a kas file, `bitbake`, `clean-recipe` and `rebuild` resolve the machine as
+`bakar build` does, and pass `--machine` to kas as `KAS_MACHINE`; see
+[build.md](build.md#what-happens).
+
 ## kas-container requirement
 
 bitbake runs inside kas-container, so a synced workspace with a working container image is

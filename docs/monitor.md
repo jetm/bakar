@@ -74,6 +74,10 @@ the JSON document on stdout.
 }
 ```
 
+The password of an endpoint or scheduler URL is shown as `***`, also in the
+`user:secret@host` form with no scheme. The probes still use the configured
+value.
+
 `cluster` and `build_daemon` mirror `bakar cluster-info --json`; `build_daemon`
 is `null` when no build container is running. When no run exists the document is
 `{"error": "no runs yet; start one with 'bakar build'"}` and the exit code is 1.

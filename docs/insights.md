@@ -91,7 +91,8 @@ the per-recipe listing (e.g. `no sstate data found for run`).
 ### timing
 
 Per-task duration for the top-N slowest tasks (`--top`, default 10), each
-annotated with the recipe's historical baseline mean when one exists, plus a
+annotated with the recipe's historical baseline mean when one exists (taken
+from the baselines of the machine recorded with the run), plus a
 critical-path note:
 
 ```text

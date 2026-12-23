@@ -40,14 +40,14 @@ Checks cover:
 - **NFS cache-mount readiness** (`cache-mounts`, runs in every mode - see [NFS cache-mount readiness](#nfs-cache-mount-readiness) below)
 - Container runtime (Docker daemon version >= 20.10, storage driver, kas-container image present)
 - Host tools (`repo`, `kas-container`, `git`, global git identity)
-- Disk space (free space on the workspace, sstate and downloads filesystems, where a non-empty `SSTATE_DIR` or `DL_DIR` wins over the configuration, as in the build; ccache fill ratio)
+- Disk space (free space on the workspace, sstate and downloads filesystems, where a non-empty `SSTATE_DIR` or `DL_DIR` wins over the configuration, as in the build; for Qualcomm, `qcom/` is measured in place of the workspace once it exists; ccache fill ratio)
 - CPU threads (resolved `NPROC` and the bitbake settings it drives: task threads, parse threads, `make -j`; flags `local.conf` assignments that override the NPROC-derived values)
 - Workspace filesystem (a workspace on an NFS mount, nfs or nfs4, is a blocking failure whatever the `TMPDIR` is: building through NFS is not supported, and the fix is to move the workspace to a node-local ext4, btrfs or xfs path. Shared sstate, downloads and ccache directories on NFS remain supported. A resolved `TMPDIR` on NFS also blocks; vfat/exfat/ntfs/9p workspaces warn, since sstate hardlinks need a local fs; when the filesystem of the workspace, build directory or TMPDIR cannot be determined - no mount entry covers it, only an autofs entry does, or the lookup times out - the check reports a `WARN` saying so, never a pass)
 - NFS delegations on the build device (warns when this host exports the build tree and a peer holds delegations on it: every conflicting local open must recall one, blocking in the kernel's `__break_lease` for up to `/proc/sys/fs/lease-break-time` seconds each, which makes a local build look hung - ~0% CPU cooker, no parser children, no progress)
 - Kernel sysctls (`fs.inotify.max_user_instances`, `fs.inotify.max_user_watches`)
 - Unprivileged user namespaces (`userns`, `WARN`, never blocks): BitBake cuts a task off the network inside one. It warns on `kernel.apparmor_restrict_unprivileged_userns=1` (tasks can fail unless an AppArmor profile allows user namespaces), and on `kernel.unprivileged_userns_clone=0` or `user.max_user_namespaces=0` (a task can keep network access, and BitBake does not say so). A sysctl the kernel does not have counts as unrestricted
 - Kas YAML syntax (`kas dump` parse check)
-- BSP-specific checks (repo manifest validity for NXP)
+- BSP-specific checks, among them `manifest` for NXP and Qualcomm: the requested manifest, branch and [repo URL](sync.md#repo-url-changes) and the on-disk checkouts against `.repo/` (for Qualcomm, included manifests are not read)
 - PSI pressure support (kernel feature check, threshold calibration)
 - Persistent hashserv daemon (when `[build] hashserv = true` - PID + TCP probe; see [hashserv.md](hashserv.md))
 - Per-workspace daemon state (`daemon-state` - see [Per-workspace daemon state](#per-workspace-daemon-state) below)
@@ -64,6 +64,15 @@ peer node holds it, or when ownership on a shared filesystem cannot be
 confirmed. A peer-held result ends its message with `(marker <path>)`, and a peer-held or
 unattributable result names the lock marker file in its fix hint. When no build runs on any node, delete that marker and the
 `bitbake.lock` beside it by hand, then re-run `bakar doctor`.
+
+## Dry run
+
+`bakar build --dry-run` runs the pre-flight checks without changing anything. It leaves `dl-mirror-links` out, whose only work is to create links; `bakar doctor` and every real build run it. The other checks still block a dry run, with these differences:
+
+- `shared-mounts` writes no probe file, so write access and clock skew are not tested (the message says so); existence and the mount type are.
+- `bitbake-locks` removes no stale lock or socket. It still blocks on a lock a build holds.
+- `uninative-dldir-links` deletes no cache entry and `uninative-cluster-ceiling` publishes no record.
+- `kas-yaml-syntax` skips the kas steps that clone and check out repositories, so includes from other repositories are not read.
 
 ## When a check blocks a build
 
@@ -143,7 +152,8 @@ caller a diagnosable failure signal instead of `soft`'s ambiguous one.
 
 ## sstate hash-leak check
 
-The `sstate-hash-leak` check scans `build/conf/local.conf` (plus sibling
+The `sstate-hash-leak` check scans `<build dir>/conf/local.conf` (`build/`, or
+`build-<distro>/` for Qualcomm; plus sibling
 conf-includes and active overlays) for assignments of host-specific variables
 that leak into bitbake task signatures and break sstate reuse across builds and
 hosts.
@@ -162,7 +172,7 @@ Variables scanned:
 Severity is **WARN**, never BLOCK. It scans config text, not real signatures,
 so it advises rather than stopping a build. The check reads host-side files, so
 it runs in host mode too. It is skipped (no finding) when
-`build/conf/local.conf` does not exist yet (pre-sync).
+that `local.conf` does not exist yet (pre-sync).
 
 For each variable assigned without a matching `[vardepsexclude]` annotation, the
 finding's fix hint contains the exact remediation line:
@@ -260,8 +270,6 @@ Outcomes:
 | `dl-mirror-links` | `dl_mirror_paths` unset, downloads directory unset, or a container build | SKIP / INFO |
 | `dl-mirror-links` | No mirror directory is ready (names `dl-mirror-paths-ready`), no ready directory could be listed, or the downloads directory cannot be read | SKIP / INFO |
 | `dl-mirror-links` | A mirror directory's listing took longer than 10 seconds: the directory is named in the message, nothing is linked from it, and the others are still linked | PASS / INFO, or FAIL / WARN instead when every directory that was listed is empty |
-
-`bakar build --dry-run` leaves `dl-mirror-links` out, because it is the one check that writes to the filesystem; `bakar doctor` and every real build run it.
 
 Only the http-over-NFS `sstate-mirror-shared-mount` outcome can stop a build: a
 mirror fetch into a shared sstate directory takes a lock inside it. An inactive
@@ -533,6 +541,20 @@ Arch-family host; otherwise every one of them reports INFO with the reason.
 In the pre-flight pass before a `--clean` removal, `uninative-cluster-ceiling`
 compares the peers against the ceiling this node would publish and writes no
 record. The full run after the removal publishes it.
+
+### The ceiling record directory
+
+bakar creates the directory that holds the per-node records with mode 1775, or
+3775 when it already has the setgid bit, and widens one the current user owns.
+It is group-writable so the nodes can each publish, which needs a group they
+share, and sticky so they cannot replace each other's records. It is not
+world-writable, because a forged record would block every node. A stale record
+left by another user is removed by that user or by the owner of the directory.
+
+A failed publish does not hide a disagreement: the peers are compared first, and
+a mismatch blocks. Without one, the failure is a `WARN`, unless this node's
+record already states the same ceiling. A directory that cannot be listed is
+reported too.
 
 ## PSI calibration
 

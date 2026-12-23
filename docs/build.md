@@ -53,8 +53,8 @@ bakar build -m imx8mp-var-dart    # machine override in bbsetup workspace
 | `--branch` | `-b` | Branch override (inferred from manifest when omitted) |
 | `--skip-sync` | | Skip repo/layertool sync step |
 | `--keep-going` | `-k` | Pass `-k` to bitbake: continue building other targets when one fails |
-| `--dry-run` | `-n` | Regenerate YAML and exit before invoking kas. The `env.` lines of the preview show credentials as `***`: the user name and password of a URL, a `;pswd=` URL parameter, the text after `Authorization:`, and the whole value of `BB_GIT_SHALLOW_FETCH_EXTRA_OPTIONS` or of a variable whose name contains `PASSWORD`, `PASSWD`, `PASSPHRASE`, `TOKEN`, `SECRET` or `CREDENTIAL`. With `--on` it previews a meta-avocado dispatch and creates nothing; see [Remote dry run](#remote-dry-run) |
-| `--dry-run-script` | | Write a runnable bash script to PATH instead of building; use `-` for stdout. Distinct from `--dry-run`: this produces an executable script, not a preview. The script of a manifest build has a sync step, whatever state the checkouts are in; the script of a kas file build, or of one with `--skip-sync`, has none. A bitbake-setup workspace keeps the step. A Qualcomm build script is refused (exit 2). A value with a credential (the ones `--dry-run` shows as `***`) is not written: the script takes it from the variable of the same name, a comment above the exports names the variables, and the script stops when one is not set. A repo URL with a credential in the NXP `repo init` line is taken from `BAKAR_REPO_URL`. An SSH login without a password, as in `ssh://git@host`, `ssh+git://git@host`, `sftp://git@host` or a `git://` or `gitsm://` URL with `;protocol=ssh`, stays in the script. |
+| `--dry-run` | `-n` | Preview the build and exit. A manifest or preset build runs no sync and no setup and prints what a real build would run. Nothing is written to the workspace or a shared cache, no run record is kept (so no run id is printed), and the pre-flight checks run read-only; see [doctor.md](doctor.md#dry-run). The `env.` lines of the preview show credentials as `***`: the user name and password of a URL, a `;pswd=` URL parameter, the text after `Authorization:`, and the whole value of `BB_GIT_SHALLOW_FETCH_EXTRA_OPTIONS` or of a variable whose name contains `PASSWORD`, `PASSWD`, `PASSPHRASE`, `TOKEN`, `SECRET` or `CREDENTIAL`. With `--on` it previews a meta-avocado dispatch and creates nothing; see [Remote dry run](#remote-dry-run) |
+| `--dry-run-script` | | Write a runnable bash script to PATH instead of building; use `-` for stdout. Distinct from `--dry-run`: this produces an executable script, not a preview. The script of a manifest build has a sync step, whatever state the checkouts are in; the script of a kas file build, or of one with `--skip-sync`, has none. A bitbake-setup workspace keeps the step. A Qualcomm build script is refused (exit 2). A value with a credential (the ones `--dry-run` shows as `***`) is not written: the script takes it from the variable of the same name, a comment above the exports names the variables, and the script stops when one is not set. A repo URL with a credential in the NXP `repo init` line is taken from `BAKAR_REPO_URL`. That line carries the configured URL, also where `bakar build` would keep a checkout's other origin; see [Repo URL changes](sync.md#repo-url-changes). An SSH login without a password, as in `ssh://git@host`, `ssh+git://git@host`, `sftp://git@host` or a `git://` or `gitsm://` URL with `;protocol=ssh`, stays in the script. |
 | `--clean` | | Remove `<bsp>/build/` before running (forces from-scratch build). A `--feed` or `--sbom` request that cannot run is refused before the removal (exit 2), so nothing is deleted. The removal itself refuses, deletes nothing and exits 1 while a peer node's marker or a live local build holds the lock; the message names the holder and the marker, and the marker can be deleted by hand if no build runs on any node. An unreadable lock only warns and proceeds. A blocking pre-flight check also stops the clean: its row is printed, nothing is removed and the exit status is 2. The checks `bitbake-locks`, `override-syntax` and `dl-mirror-links` are left for the full gate, which runs after the removal. Before the removal, `disk-free` skips only the device that holds the removed directory and any mount of the same btrfs pool (both btrfs with the same source device in `/proc/mounts`), `uninative-dldir-links` deletes no cache entry, and `uninative-cluster-ceiling` compares peers without publishing a ceiling record. The clean is also refused (exit 2, nothing removed) when the sstate or download directory set in `SSTATE_DIR`, `DL_DIR` or the bakar configuration is the removed directory or lies inside it, or when its path cannot be resolved, is relative or holds a `${...}` variable. A value set only in a kas file or in `local.conf` is not seen, so a cache directory placed inside `build/` that way is removed with it; so are the BitBake defaults when nothing is set. In a bitbake-setup workspace only the TMPDIR is removed, so `override-syntax` runs before the removal too, and a lock with no reliable owner on a shared or unverifiable filesystem refuses (exit 2) instead of warning. In a preset of several releases, a refusal or an incomplete removal fails that release only: the others are still built, the summary counts the failure and the exit status is 1. With `--dry-run` or `--dry-run-script` nothing is removed. |
 | `--show-layers` | | Print layer git hashes before the build starts |
 | `--sstate-mirror` | | HTTP sstate/downloads mirror URL; activates `bakar-tuning-shared-cache.yml` for this build |
@@ -111,7 +111,7 @@ bakar build -f imx-6.12.49-2.2.0.xml -m imx8mp-var-dart -i var-thin-image --skip
 # NXP from-scratch build (wipe build/ first)
 bakar build -f imx-6.12.49-2.2.0.xml -m imx8mp-var-dart --clean
 
-# Dry-run: regenerate YAML and show what would run, don't invoke kas
+# Dry-run: show what would run; no sync, no setup, no kas build, nothing written
 bakar build -f imx-6.12.49-2.2.0.xml -m imx8mp-var-dart --dry-run
 
 # TI Sitara build
@@ -150,8 +150,8 @@ bakar build my-board.yml --dry-run-script -
 ## What happens
 
 1. **Doctor** - always runs pre-flight checks; `--hide-doctor-report` or `build.show_doctor_report = false` hides the report (only build-blocking issues print). A BLOCK-severity failure still aborts the build.
-2. **Sync** (manifest-driven only) - `repo init+sync` for NXP and Qualcomm, `oe-layertool populate` for TI; skipped with `--skip-sync`, and for NXP and TI when already up to date (Qualcomm syncs on every build)
-3. **setup-env** (manifest-driven only) - runs `var-setup-release.sh` or local.conf fixup; skipped if `bblayers.conf` already present
+2. **Sync** (manifest-driven only) - `repo init+sync` for NXP and Qualcomm, `oe-layertool populate` for TI; skipped with `--skip-sync`, and for NXP and TI when already up to date (Qualcomm syncs on every build). [sync.md](sync.md#notes) says what counts as out of date and when a changed repo URL runs `repo init` again
+3. **setup-env** (manifest-driven only) - runs `var-setup-release.sh` or local.conf fixup; skipped if `bblayers.conf` is already present, unless the manifest, branch, repo URL or TI config changed
 4. **bitbake-override** - swaps the BSP-bundled bitbake for a local upstream checkout
 5. **gen-kas** (manifest-driven only) - regenerates `kas-<bsp>.yml` from the manifest
 6. **hashserv** - when `[build] hashserv = true`, ensures the workspace-scoped bitbake-hashserv daemon is running, injects `BB_HASHSERVE` into the container env, AND auto-appends `bakar-tuning-hashequiv.yml` to the overlay list so `BB_SIGNATURE_HANDLER = "OEEquivHash"` takes effect with no extra user wiring. See [hashserv.md](hashserv.md).
@@ -160,7 +160,14 @@ bakar build my-board.yml --dry-run-script -
 
 Run telemetry is written to `<bsp_root>/build/runs/<YYYYMMDD-HHMMSS>-<pid>/`, where `<pid>` is the process id of the bakar run (for example `20260601-143022-4321`). The timestamp is UTC, whatever the host's time zone. Run directories created by earlier versions use local time; they keep their names and are never renamed.
 
-An exported `KAS_MACHINE` overrides the machine named in the kas files. The run
+The machine of a kas file build is resolved the same way by every command:
+`--machine` (which bakar passes to kas as `KAS_MACHINE`, replacing an exported
+one), else an exported `KAS_MACHINE`, else the last file of the `a.yml:b.yml`
+stack that names a machine, else the configured value. Manifest builds keep
+their configured machine.
+
+Task-timing baselines are kept per workspace and built machine, so a build whose
+machine differs from the configured one starts a new baseline. The run
 records and reports the machine that was built, so `bakar ps`, `bakar triage`,
 the artifacts path and the `--cve` report name it; a bitbake-setup workspace
 takes it from the generated kas file. Qualcomm builds run BitBake with their own

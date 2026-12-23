@@ -26,7 +26,8 @@ The reported insights are:
 | **cycles** | The task nodes (`<recipe>.<task>`) forming a dependency cycle in the TASK-level graph, or "no cycles" for an acyclic graph |
 | **critical recipes** | The most depended-on recipes (highest in-degree) |
 
-When a buildhistory `depends.dot` exists under `cfg.bsp_root/build/buildhistory/`,
+When a buildhistory `depends.dot` exists under `<bsp-root>/build/buildhistory/`
+(`build-<distro>/buildhistory/` for Qualcomm),
 an additional top-runtime-packages-by-fan-in section is appended; it is omitted
 without error when absent. When that file cannot be parsed, the command warns on
 stderr, naming the file, leaves the section out and still prints the rest of the

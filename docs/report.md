@@ -110,7 +110,8 @@ the summary line is missing from the log.
 ## buildhistory
 
 When the build inherits buildhistory (`INHERIT += "buildhistory"` in a kas
-overlay), `bakar report` auto-detects `<bsp-root>/build/buildhistory/` and
+overlay), `bakar report` auto-detects `<bsp-root>/build/buildhistory/`
+(`build-<distro>/buildhistory/` for Qualcomm) and
 parses its static artifacts - no flag, presence of the directory is the gate:
 
 ```text

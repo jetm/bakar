@@ -92,6 +92,9 @@ It lists every live run - run id, family, machine, elapsed time - and exits
 refusing to stop more than one - pick one:  bakar stop --run <id>
 ```
 
+The machine in these listings is the one recorded with the run, as `bakar ps`
+shows it.
+
 ### Interactive pick
 
 When two or more builds are live and stdin **is** a TTY and `--run` was not
