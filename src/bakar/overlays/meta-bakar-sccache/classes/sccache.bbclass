@@ -323,18 +323,24 @@ sccache_dist_summary[eventmask] = "bb.event.BuildStarted bb.event.BuildCompleted
 # Replace every scheduler credential in `text` with ***. A credential is all of a
 # URL up to its last '@', less a leading scheme://. Those of `urls` are masked
 # wherever they appear, since a tool may quote one without its scheme; any other
-# URL in the text is masked by pattern. bakar has the same masking in fmt.py, but
-# a class cannot import bakar.
+# URL in the text is masked by pattern. bakar has the same URL masking in fmt.py,
+# but a class cannot import bakar. A config load error is withheld whole.
 def sccache_mask_credentials(text, urls):
     import re
+    import shlex
     # A config sccache cannot load comes back quoted, in the line it names and
     # again in the reason, with whatever password or token sits there. Which part
     # is secret cannot be told from the text, so keep only the position.
     if 'Failed to load config file' in text:
         at = re.search(r'at line \d+,? column \d+', text)
+        # Name the file in the command: a shell would otherwise load its own.
+        path = re.search(r'config file from (.+)', text)
+        command = 'sccache --show-stats'
+        if path:
+            command = 'SCCACHE_CONF=%s %s' % (shlex.quote(path.group(1).strip()), command)
         return ('sccache could not load its config file%s. Its error quotes the file, so it '
-                'is not shown here; run `sccache --show-stats` to read it.'
-                % (' (%s)' % at.group() if at else ''))
+                'is not shown here; run `%s` to read it.'
+                % (' (%s)' % at.group() if at else '', command))
     creds = set()
     for url in urls:
         if isinstance(url, str) and '@' in url:

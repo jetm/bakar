@@ -1839,4 +1839,4 @@ def test_sccache_guard_shows_nothing_from_a_config_sccache_cannot_load(
     assert "s3cret" not in out
     assert "h:1" not in out
     assert "sccache could not load its config file (at line 2, column 17)" in out
-    assert "sccache --show-stats" in out
+    assert "run `SCCACHE_CONF=/home/u/.config/sccache/config sccache --show-stats` to read it" in out
