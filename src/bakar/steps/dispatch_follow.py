@@ -21,6 +21,7 @@ from rich.markup import escape
 
 from bakar.log_text import clean_line, one_line
 from bakar.steps import dispatch_script, dispatch_ssh
+from bakar.steps.host_copy_script import HOST_OWN, HostBakar
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -420,8 +421,18 @@ def _discover_newest_run_id(host: str, ws_root: Path, not_before: str | None = N
     return max(ids, default=None)
 
 
-def _surface_run_id(host: str, ws_root: Path, captured: list[str], rc: int) -> None:
+def _surface_run_id(
+    host: str,
+    ws_root: Path,
+    captured: list[str],
+    rc: int,
+    *,
+    triage_command: Callable[[str], str] | None = None,
+) -> None:
     """Print the remote run-id and a copy-pasteable ``bakar triage`` command.
+
+    ``triage_command`` turns the run id into that command; without it the
+    command is ``ssh <host> bakar triage <id>``.
 
     On failure the run-id rides in the stream (build.py:101 emits
     ``Run `bakar triage <id>` for details.``); on success it is discovered via
@@ -456,7 +467,8 @@ def _surface_run_id(host: str, ws_root: Path, captured: list[str], rc: int) -> N
 
     if run_id:
         dispatch_ssh.console.print(f"remote run-id: {run_id}", markup=False)
-        dispatch_ssh.console.print(f"inspect the remote run: ssh {host} bakar triage {run_id}", markup=False)
+        command = triage_command(run_id) if triage_command else f"ssh {host} bakar triage {run_id}"
+        dispatch_ssh.console.print(f"inspect the remote run: {command}", markup=False, soft_wrap=True)
     elif lookup_failed is not None:
         dispatch_ssh.console.print(
             f"could not look up the remote run-id (ssh exit {lookup_failed.rc}): {lookup_failed.detail}",
@@ -491,6 +503,7 @@ def _poll_detached_status(
     host: str,
     unit: str,
     *,
+    host_bakar: HostBakar = HOST_OWN,
     clock: Callable[[], float] | None = None,
     sleep: Callable[[float], None] | None = None,
 ) -> DetachedPoll:
@@ -506,7 +519,7 @@ def _poll_detached_status(
     """
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
-    script = f"bakar status {shlex.quote(unit)} --json\n"
+    script = host_bakar.script(f"bakar status {shlex.quote(unit)} --json")
     record: dict = {}
     failure: str | None = None
     deadline = clock() + _DETACH_POLL_BUDGET_SECONDS
@@ -538,7 +551,11 @@ def _poll_detached_status(
 
 
 def _report_detached(
-    host: str, launch: list[str], hint_lines: Callable[[str, str | None, str], Iterable[str]] | None
+    host: str,
+    launch: list[str],
+    hint_lines: Callable[[str, str | None, str], Iterable[str]] | None,
+    *,
+    host_bakar: HostBakar = HOST_OWN,
 ) -> int:
     """Print the handle for a detached dispatch and return its exit code.
 
@@ -553,7 +570,7 @@ def _report_detached(
         _print_refused_announcement(host)
         return 1
     try:
-        record, failure = _poll_detached_status(host, unit)
+        record, failure = _poll_detached_status(host, unit, host_bakar=host_bakar)
     except KeyboardInterrupt:
         dispatch_ssh.console.print(
             f"[yellow]Ctrl-C does not stop the remote build[/] - it keeps running as {escape(unit)} on {escape(host)}.",
@@ -591,6 +608,7 @@ class FollowOptions:
 
     detach: bool = False
     hint_lines: Callable[[str, str | None, str], Iterable[str]] | None = None
+    host_bakar: HostBakar = HOST_OWN
 
 
 _FOLLOW_DEFAULTS = FollowOptions()
@@ -628,16 +646,19 @@ def run_remote_build(
                 "[yellow]Ctrl-C does not stop the remote build[/] - a unit was requested and, if it started, "
                 f"it keeps running on the host. `bakar ps` / `bakar stop` on {escape(host)} show whether it is."
             )
-            dispatch_ssh.console.print(
-                f"stop it:    bakar stop --on {escape(host)}  (or: ssh {escape(host)} bakar stop)"
+            dispatch_ssh.console.print(f"stop it:    bakar stop --on {host}", markup=False, soft_wrap=True)
+            triage = (
+                f"bakar triage <run-id> --on {host}"
+                if options.host_bakar.copy_dir is not None
+                else f"ssh {host} bakar triage <run-id>"
             )
-            dispatch_ssh.console.print(f"triage it:  ssh {escape(host)} bakar triage <run-id>")
+            dispatch_ssh.console.print(f"triage it:  {triage}", markup=False, soft_wrap=True)
         else:
             dispatch_ssh.console.print(
                 "[yellow]interrupted before the remote build detached[/] - the dispatch session was closed and the "
-                "build was not started under a unit. If unsure whether anything is still running, check with "
-                f"`bakar ps` / `bakar stop` on {escape(host)}."
+                "build was not started under a unit. If unsure whether anything is still running, check with:"
             )
+            dispatch_ssh.console.print(f"check it:   bakar ps --on {host}", markup=False, soft_wrap=True)
         return 130
     if options.detach:
         if any(_DISPATCH_NO_UNIT_RE.search(line) for line in captured):
@@ -656,7 +677,7 @@ def run_remote_build(
         if rc != 0:
             # The launch failure was already reported by _stream_remote_build.
             return rc
-        return _report_detached(host, captured, options.hint_lines)
+        return _report_detached(host, captured, options.hint_lines, host_bakar=options.host_bakar)
     if not finished:
         # A lost log stream is a transport failure, not a build result: the build
         # is still running under its unit and its exit status is unknown.
@@ -666,5 +687,15 @@ def run_remote_build(
         # exist. _stream_remote_build has already printed the re-attach/stop
         # advice, which is the only actionable thing there is to say.
         return _DISPATCH_LOST_EXIT
-    _surface_run_id(host, run_root, captured, rc)
+    registered = _stream_state.unit_seen
+
+    def triage_command(run_id: str) -> str:
+        # Only a run started under a unit is in the host's registry, which `--on` reads.
+        # And `--on` refuses a host bakar of another version, which is what built
+        # when no copy did (`--yes`), so that case keeps the ssh form.
+        if registered and options.host_bakar.copy_dir is not None:
+            return f"bakar triage {run_id} --on {host}"
+        return f"ssh {host} {options.host_bakar.command} triage {run_id}"
+
+    _surface_run_id(host, run_root, captured, rc, triage_command=triage_command)
     return rc

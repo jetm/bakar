@@ -28,6 +28,7 @@ import bakar
 from bakar import build_scope, observability
 from bakar.detach import escape_for_systemd_run
 from bakar.steps.dispatch_script import RemoteScriptSpec, build_remote_script, remote_log_expr
+from bakar.steps.host_copy_script import HOST_OWN, HostBakar
 from bakar.steps.remote_dispatch import (
     RSYNC_EXCLUDES,
     assert_safe_workspace,
@@ -1083,8 +1084,10 @@ def test_dispatch_keyboard_interrupt_returns_130(
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
     assert "does not stop the remote build" in out
-    assert f"ssh {HOST} bakar stop" in out
-    assert f"ssh {HOST} bakar triage" in out
+    assert f"bakar stop --on {HOST}" in out
+    # The suite offers no copy, so the host's own bakar builds and triage goes over ssh.
+    assert f"ssh {HOST} bakar triage <run-id>" in out
+    assert f"ssh {HOST} bakar stop" not in out
 
 
 def test_interrupt_before_any_unit_marker_does_not_promise_a_running_build(
@@ -2691,7 +2694,7 @@ def test_detached_dispatch_without_markers_never_prints_a_handle(
 
 def _report(monkeypatch, record):
     monkeypatch.setattr(
-        dispatch_follow, "_poll_detached_status", lambda host, unit: dispatch_follow.DetachedPoll(record, None)
+        dispatch_follow, "_poll_detached_status", lambda host, unit, **_kw: dispatch_follow.DetachedPoll(record, None)
     )
     return dispatch_follow._report_detached(
         HOST,
@@ -2798,7 +2801,7 @@ def test_unconfirmed_detached_start_keeps_the_last_failure_across_readable_recor
 def test_report_detached_ctrl_c_during_the_poll_exits_130(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def interrupted(host, unit):
+    def interrupted(host, unit, **_kw):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(dispatch_follow, "_poll_detached_status", interrupted)
@@ -3161,3 +3164,88 @@ def test_ssh_bash_capture_refuses_an_unencodable_script_before_ssh_runs(fake_sp:
         dispatch_ssh._ssh_bash_capture(HOST, "ls /tmp/\udcff\n")
 
     assert fake_sp.calls == []
+
+
+# --- what follows a build run by a copy of bakar ---------------------------------
+
+_COPY = HostBakar("/home/u/.local/share/bakar/dispatch/abc123")
+_FOLLOW_RUN_ID = "20260716-120000-4242"
+
+
+def _follow_a_failed_build(
+    monkeypatch: pytest.MonkeyPatch, *, unit: bool, options: dispatch_follow.FollowOptions
+) -> int:
+    def stream(host: str, script: str) -> tuple[int, list[str], bool]:
+        dispatch_follow._stream_state.unit_seen = unit
+        return 1, [f"Run `bakar triage {_FOLLOW_RUN_ID}` for details.\n"], True
+
+    monkeypatch.setattr(dispatch_follow, "_stream_remote_build", stream)
+    return dispatch_follow.run_remote_build(HOST, "script", WS, options=options)
+
+
+def test_a_build_under_a_unit_prints_triage_with_on(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _follow_a_failed_build(monkeypatch, unit=True, options=dispatch_follow.FollowOptions(host_bakar=_COPY))
+    out = "".join(capsys.readouterr())
+    assert f"inspect the remote run: bakar triage {_FOLLOW_RUN_ID} --on {HOST}\n" in out
+    assert f"ssh {HOST}" not in out
+
+
+def test_a_build_by_the_hosts_own_bakar_under_a_unit_prints_the_ssh_command(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With ``--yes`` the host's bakar is another version, which ``triage --on`` refuses."""
+    _follow_a_failed_build(monkeypatch, unit=True, options=dispatch_follow.FollowOptions())
+    out = "".join(capsys.readouterr())
+    assert f"inspect the remote run: ssh {HOST} bakar triage {_FOLLOW_RUN_ID}\n" in out
+    assert "triage --on" not in out and f"{_FOLLOW_RUN_ID} --on" not in out
+
+
+@pytest.mark.parametrize("host_bakar", [HOST_OWN, _COPY])
+def test_a_build_without_a_unit_prints_the_ssh_command_of_its_bakar(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], host_bakar: HostBakar
+) -> None:
+    _follow_a_failed_build(monkeypatch, unit=False, options=dispatch_follow.FollowOptions(host_bakar=host_bakar))
+    out = "".join(capsys.readouterr())
+    assert f"inspect the remote run: ssh {HOST} {host_bakar.command} triage {_FOLLOW_RUN_ID}\n" in out
+    assert "--on" not in out
+
+
+@pytest.mark.parametrize("unit", [True, False])
+def test_ctrl_c_hints_follow_whether_a_unit_was_announced(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, unit: bool
+) -> None:
+    def interrupt(host: str, script: str):
+        dispatch_follow._stream_state.unit_seen = unit
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(dispatch_follow, "_stream_remote_build", interrupt)
+    options = dispatch_follow.FollowOptions(host_bakar=_COPY)
+    assert dispatch_follow.run_remote_build(HOST, "script", WS, options=options) == 130
+    out = "".join(capsys.readouterr())
+    assert f"ssh {HOST}" not in out
+    assert (f"triage it:  bakar triage <run-id> --on {HOST}\n" in out) is unit
+    assert (f"stop it:    bakar stop --on {HOST}\n" in out) is unit
+    assert (f"bakar ps --on {HOST}" in out) is not unit
+
+
+@pytest.mark.parametrize("host_bakar", [HOST_OWN, _COPY])
+def test_a_detached_start_is_polled_with_the_bakar_that_runs_the_build(
+    monkeypatch: pytest.MonkeyPatch, host_bakar: HostBakar
+) -> None:
+    scripts: list[str] = []
+
+    def capture(host: str, script: str, **_kw: Any) -> subprocess.CompletedProcess[str]:
+        scripts.append(script)
+        return subprocess.CompletedProcess(["ssh"], 0, '{"state": "running", "run_id": "r1"}', "")
+
+    def stream(host: str, script: str, *, follow: bool = True) -> tuple[int, list[str], bool]:
+        dispatch_follow._stream_state.unit_seen = True
+        return 0, [f"BAKAR_DISPATCH_UNIT={_DETACH_UNIT}\n"], True
+
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
+    monkeypatch.setattr(dispatch_follow, "_stream_remote_build", stream)
+    options = dispatch_follow.FollowOptions(detach=True, host_bakar=host_bakar)
+    assert dispatch_follow.run_remote_build(HOST, "script", WS, options=options) == 0
+    assert scripts == [host_bakar.script(f"bakar status {_DETACH_UNIT} --json")]

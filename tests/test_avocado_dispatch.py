@@ -118,7 +118,7 @@ class Recorder:
                 raise self.stream()
             return self.stream
 
-        def surface(host: str, ws: Path, captured: list[str], rc: int) -> None:
+        def surface(host: str, ws: Path, captured: list[str], rc: int, *, triage_command: Any = None) -> None:
             self.calls.append(("surface", (host, ws, rc)))
 
         def no_prompt(*_a: Any, **_kw: Any) -> bool:
