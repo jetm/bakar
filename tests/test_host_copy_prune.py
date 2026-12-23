@@ -46,6 +46,7 @@ class Host:
         path = self.root / key
         (path / "bin").mkdir(parents=True)
         (path / "bin" / "bakar").write_text("#!/bin/sh\n")
+        (path / "bin" / "bakar").chmod(0o755)
         python = path / "tools/bakar/bin/python"
         python.parent.mkdir(parents=True)
         python.symlink_to("/bin/sh")

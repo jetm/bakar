@@ -306,6 +306,20 @@ def test_no_bakar_starts_when_the_copy_goes_away_during_the_wait_for_the_lock(ho
     assert result.stderr == f"bakar: the copy {copy} is gone; run the command again\n"
 
 
+def test_a_copy_without_its_launcher_is_not_ready(host: Host) -> None:
+    package = _package()
+    assert _install(host, package).returncode == 0
+    copy = _copy(host, package)
+    (copy / "bin/bakar").unlink()
+
+    assert _probe(host, package)["BAKAR_COPY"] == ["absent"]
+    result = host.run(HostBakar(str(copy)).script("bakar"))
+    assert (result.returncode, result.stdout) == (EXIT_COPY_GONE, "")
+
+    assert _install(host, package).returncode == 0
+    assert host.run(HostBakar(str(copy)).script("bakar")).stdout == "copy bakar\n"
+
+
 @pytest.mark.parametrize("cause", ["held", "cannot be opened"])
 def test_no_bakar_starts_without_the_lock(host: Host, cause: str) -> None:
     package = _package()

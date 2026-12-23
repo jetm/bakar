@@ -35,7 +35,7 @@ The key covers three things:
 - the Python minor version;
 - the version of every runtime dependency installed here.
 
-When one of them changes, the next command installs another copy beside the old one. A complete copy is reused and never changed. Before a copy counts as complete, its own Python checks the content hash, the Python minor version and the version of every dependency.
+When one of them changes, the next command installs another copy beside the old one. A complete copy is reused and never changed. Before a copy counts as complete, its own Python checks the content hash, the Python minor version and the version of every dependency. A copy whose Python or `bin/bakar` can no longer be started is installed again by the next command.
 
 Nothing asks for confirmation, and no setting turns this on or off. The command prints one line while it installs:
 

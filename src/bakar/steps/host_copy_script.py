@@ -2,8 +2,9 @@
 
 A copy is the directory ``<root>/<key>``: ``tools/`` and ``bin/`` (uv's tool and
 launcher directories), ``pins.txt``, the wheel and, written last, the marker
-``bakar-copy.json``. It is ready when the marker is a file and its Python can be
-started, so a copy whose interpreter a system upgrade took away is not ready.
+``bakar-copy.json``. It is ready when the marker is a file and its Python and
+launcher can be started, so a copy whose interpreter a system upgrade took away
+is not ready.
 
 Its lock file lies beside it. A command that runs from the copy holds the lock
 shared; an install, and whatever takes a copy away, holds it exclusively. Nothing
@@ -69,7 +70,8 @@ def copy_lock_path(copy_dir: str) -> str:
 
 def _is_ready(copy: str) -> str:
     """Return the shell condition that the copy at the shell word ``copy`` is ready."""
-    return f"[ -f {copy}/{COPY_MARKER} ] && [ -x {copy}/{_PYTHON} ]"
+    # Without the launcher, PATH falls through to the host's own bakar.
+    return f"[ -f {copy}/{COPY_MARKER} ] && [ -x {copy}/{_PYTHON} ] && [ -x {copy}/bin/bakar ]"
 
 
 @dataclass(frozen=True, slots=True)
