@@ -15,6 +15,7 @@ that the published lists stay whole.
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -61,6 +62,7 @@ class Published:
     exists: bool = False
     warning: str | None = None
     sizes: Mapping[str, int] = field(default_factory=dict)
+    checksums: Mapping[str, str] = field(default_factory=dict)
 
 
 def _present(path: Path) -> bool:
@@ -220,7 +222,8 @@ def read_published(channel_dir: Path, repo: str) -> Published:
     except (OSError, ComposeError, ValueError, KeyError, TypeError) as exc:  # the last three: a damaged pointer
         raise _refusal(channel_dir, repo, exc) from None
     sizes = {name: entry.size for name, entry in entries.items() if entry.size is not None}
-    return Published(packages, exists=True, warning=recovered, sizes=sizes)
+    checksums = {name: entry.checksum for name, entry in entries.items()}
+    return Published(packages, exists=True, warning=recovered, sizes=sizes, checksums=checksums)
 
 
 def side_path(repo: str) -> str:
@@ -263,6 +266,15 @@ def _move(source: Path, destination: Path) -> None:
     temporary.replace(destination)
 
 
+def _move_metadata(source: Path, destination: Path) -> None:
+    """Move the files of ``source`` into ``destination``, the index last."""
+    # The other names carry their content hash, so nothing the old index names is overwritten.
+    for entry in source.iterdir():
+        if entry.name != _INDEX:
+            _move(entry, destination / entry.name)
+    _move(source / _INDEX, destination / _INDEX)
+
+
 def publish(channel_dir: Path, repo: str) -> None:
     """Move the checked metadata at ``side_path(repo)`` to ``repo``; readers see the old list or the new one."""
     new = channel_dir / side_path(repo) / _REPODATA
@@ -270,22 +282,23 @@ def publish(channel_dir: Path, repo: str) -> None:
     try:
         if not (new / _INDEX).is_file():
             raise FeedMergeError(f"cannot publish {live.parent}: {new} has no index")
-        if not _present(live):
-            live.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                new.rename(live)
-            except OSError as exc:
-                if exc.errno != errno.EXDEV:
-                    raise
-                # On another disk the files go in one at a time; the index still arrives last.
-                live.mkdir()
-            else:
-                return
-        # The other names carry their content hash, so nothing the old index names is overwritten.
-        for entry in new.iterdir():
-            if entry.name != _INDEX:
-                _move(entry, live / entry.name)
-        _move(new / _INDEX, live / _INDEX)
+        if _present(live):
+            _move_metadata(new, live)
+            return
+        live.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            new.rename(live)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+        else:
+            return
+        # On another disk the directory is filled beside its place: half of one there
+        # would read as damage and refuse every later sync.
+        filled = live.with_name(f".{_REPODATA}.part")
+        filled.mkdir(exist_ok=True)
+        _move_metadata(new, filled)
+        filled.rename(live)
     except OSError as exc:
         raise FeedMergeError(f"cannot publish {live.parent}: {exc}") from None
 
@@ -361,11 +374,20 @@ def _pooled_path(channel_dir: Path, entry: PrimaryEntry, subpath: str) -> Path:
     return package_path(channel_dir, entry, subpath, linked_pool=True)
 
 
-def check_rendered(channel_dir: Path, subpath: str, expected: Mapping[str, Path]) -> None:
+def _digest(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def check_rendered(
+    channel_dir: Path, subpath: str, expected: Mapping[str, Path], published: Mapping[str, str] | None = None
+) -> None:
     """Fail unless the repository at ``subpath`` lists every file of ``expected``, then repair short pool files.
 
     The renderer copies to the final name and skips a file that exists, so a
     killed or full-disk render leaves a short file that a retry would publish.
+    A carried package must also list the checksum ``published`` had for it:
+    the renderer hashes whatever the file holds now.
     """
     if not expected:
         # The renderer writes nothing for a staged tree without packages.
@@ -381,10 +403,23 @@ def check_rendered(channel_dir: Path, subpath: str, expected: Mapping[str, Path]
             f"{where} lists {len(expected) - len(missing)} of {len(expected)} expected packages after rendering; "
             f"missing: {', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}"
         )
+    for name, staged in expected.items():
+        before = (published or {}).get(name)
+        now = listed[name].checksum
+        # Another length is another kind of checksum, which says nothing about the bytes.
+        if staged.parent.name == _CARRIED and before is not None and len(before) == len(now) and before != now:
+            raise FeedMergeError(
+                f"the published package file for {name} no longer has the checksum the channel lists, "
+                f"so it is damaged; {where} was not published. Restore it, or build that package again and sync"
+            )
     try:
         for name, staged in expected.items():
             pooled = _pooled_path(channel_dir, listed[name], subpath)
-            if pooled.stat().st_size != staged.stat().st_size:
+            checksum = listed[name].checksum
+            # A size that differs is a short pool file, or another staged file of the same name.
+            if pooled.stat().st_size != staged.stat().st_size and _digest(pooled) != checksum:
+                if _digest(staged) != checksum:
+                    raise FeedMergeError(f"{pooled} is damaged and no staged file of {name} can replace it")
                 _repair(pooled, staged)
     except (OSError, ComposeError) as exc:
         raise FeedMergeError(f"cannot check the package files of {where}: {exc}") from None

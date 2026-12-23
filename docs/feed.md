@@ -220,9 +220,10 @@ and repeat the sync. Otherwise it says that the directory may be the only copy o
 its packages: fix the cause the message names and do not delete it.
 
 **A published package file is damaged.** A sync also refuses when a package the
-channel lists is not the size the list declares, because rendering it again would
-give the short file a checksum that verifies. The message names the file. Restore
-it, or build that package again and sync.
+channel lists no longer has the size or the checksum the list declares, because
+rendering it again would give the damaged file a checksum that verifies. The
+message names the file or the package. Restore it, or build that package again
+and sync.
 
 **A snapshot has it.** Render the repository again from the packages the snapshot
 lists. Use the snapshot the message names: the newest one that a

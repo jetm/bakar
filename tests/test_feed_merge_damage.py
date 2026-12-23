@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -11,7 +12,7 @@ import pytest
 
 from bakar import feed_merge
 from bakar.feed_merge import FeedMergeError
-from tests._feed_sync_fakes import listed
+from tests._feed_sync_fakes import listed, make_rpm
 from tests.test_feed_sync_safety import KERNEL, NEW_SDK, OLD_SDK, SDK, TARGET, World, second, world
 
 if TYPE_CHECKING:
@@ -143,3 +144,55 @@ def test_a_first_publish_onto_another_disk_arrives_whole(world: World, monkeypat
 
     assert listed(world.channel / TARGET) == [KERNEL]
     assert not list((world.channel / TARGET).rglob("*.part"))
+
+
+def test_two_files_of_one_name_leave_the_pool_sound(world: World) -> None:
+    deploy = world.build("first", {SDK: ["tool"], TARGET: ["kernel"]})
+    arch = deploy / SDK.replace("/", "_")
+    twins = [
+        make_rpm(arch / "a", "twin", content=b"the first of the two"),
+        make_rpm(arch / "b", "twin", content=b"the second"),
+    ]
+
+    world.sync(deploy, "S1")
+    # Which twin a sync compares with the listed one depends on directory order, so try both.
+    for staged in twins:
+        feed_merge.check_rendered(world.channel, SDK, {staged.name: staged})
+
+    pooled = list((world.channel / "_pkgs").rglob("*.rpm"))
+    assert [p for p in pooled if p.stem != hashlib.sha256(p.read_bytes()).hexdigest()] == []
+
+
+def test_a_damaged_package_of_unchanged_size_is_not_listed_again(world: World, second: Path) -> None:
+    pooled = world.pooled(SDK, OLD_SDK)
+    pooled.write_bytes(pooled.read_bytes()[::-1])
+    before = world.live()
+
+    with pytest.raises(FeedMergeError, match="damaged"):
+        world.sync(second, "S2")
+
+    assert world.live() == before
+
+
+def test_a_first_publish_that_fails_on_another_disk_is_repeated(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    deploy = world.build("first", {SDK: ["tool"], TARGET: ["kernel"]})
+    (world.channel / TARGET).mkdir(parents=True)
+    _other_disk(monkeypatch, world.channel / TARGET)
+
+    copy = shutil.copy2
+
+    with monkeypatch.context() as patch:
+
+        def full(source: Path, destination: Path, **options: bool) -> object:
+            # Only the copy across the disks fails; the stand-ins copy files too.
+            if Path(destination).is_relative_to(world.channel / TARGET):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return copy(source, destination, **options)
+
+        patch.setattr(shutil, "copy2", full)
+        with pytest.raises(FeedMergeError, match="No space left"):
+            world.sync(deploy, "S1")
+
+    world.sync(deploy, "S1")
+
+    assert listed(world.channel / TARGET) == [KERNEL]

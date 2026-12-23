@@ -510,7 +510,7 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
         subpath = f"{_SNAPSHOTS_DIR}/{snap}/{root}"
         if expected[root]:
             render_repo(scripts=scripts, staged=staged_base / root, channel_root=channel_dir, subpath=subpath)
-            feed_merge.check_rendered(channel_dir, subpath, expected[root])
+            feed_merge.check_rendered(channel_dir, subpath, expected[root], published[root].checksums)
         else:
             # The renderer writes nothing for a tree without packages.
             feed_merge.create_empty_repository(channel_dir / subpath)
@@ -524,7 +524,7 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
         names = feed_merge.carry_over(extensions[machine].packages, staged, extensions[machine].sizes)
         if names:
             render_repo(scripts=scripts, staged=staged, channel_root=channel_dir, subpath=subpath)
-            feed_merge.check_rendered(channel_dir, subpath, names)
+            feed_merge.check_rendered(channel_dir, subpath, names, extensions[machine].checksums)
         else:
             feed_merge.create_empty_repository(channel_dir / subpath)
 
@@ -535,7 +535,7 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
         try:
             if expected[root]:
                 render_repo(scripts=scripts, staged=staged_base / root, channel_root=channel_dir, subpath=side)
-                feed_merge.check_rendered(channel_dir, side, expected[root])
+                feed_merge.check_rendered(channel_dir, side, expected[root], published[root].checksums)
             else:
                 # Beside its place too: creating it there would replace the whole
                 # directory, and a machine's holds its snapshot pointer.
