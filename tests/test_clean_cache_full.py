@@ -52,6 +52,14 @@ def test_resolve_secondaries_env_override_splits(monkeypatch: pytest.MonkeyPatch
     assert _resolve_secondaries() == ["host-a", "host-b", "host-c"]
 
 
+def test_resolve_secondaries_env_none_means_no_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host without secondary nodes says so, whatever the scheduler reports."""
+    monkeypatch.setenv("SECONDARY_NODES", "none")
+    monkeypatch.setattr("bakar.sccache_cluster.shutil.which", lambda _name: pytest.fail("sccache consulted"))
+
+    assert _resolve_secondaries() == []
+
+
 def test_resolve_secondaries_sccache_absent_returns_empty(monkeypatch: pytest.MonkeyPatch) -> None:
     """No ``SECONDARY_NODES`` and no sccache on PATH -> []."""
     monkeypatch.delenv("SECONDARY_NODES", raising=False)
@@ -1706,7 +1714,21 @@ def _fake_proc(root: Path, *cmdlines: bytes | None) -> Path:
         (root / str(pid)).mkdir()
         if cmdline is not None:
             (root / str(pid) / "cmdline").write_bytes(cmdline)
+    # Process 1, which every user can read unless /proc hides other users' processes.
+    if any(cmdline is not None for cmdline in cmdlines):
+        (root / "1").mkdir()
+        (root / "1" / "cmdline").write_bytes(b"/sbin/init\0")
     return root
+
+
+def test_local_check_is_unknown_when_other_users_are_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without process 1 an empty result says nothing about another user's build."""
+    proc = _fake_proc(tmp_path / "proc", b"bash\0")
+    (proc / "1" / "cmdline").unlink()
+    monkeypatch.setattr("bakar.commands._cache_reset._PROC", proc)
+
+    with pytest.raises(OSError):
+        cache_reset._bitbake_build_running()
 
 
 @pytest.mark.parametrize("case", ["missing", "no-command-line"])

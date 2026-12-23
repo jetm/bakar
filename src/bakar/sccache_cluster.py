@@ -62,6 +62,8 @@ for d in "{proc}"/[0-9]*; do
       ;;
   esac
 done
+# Process 1 is readable by everyone, unless /proc hides the processes of other users.
+[ -n "$running" ] || mapfile -d "" -t a 2>/dev/null <"{proc}/1/cmdline" || n=0
 """
 
 _ANSWER = f"""if [ "$n" = 0 ]; then
@@ -145,6 +147,9 @@ def _resolve_secondaries() -> list[str] | None:
     None when the status gives no server list, so the nodes are unknown.
     """
     override = os.environ.get("SECONDARY_NODES")
+    # A word, not an empty value: that is usually an unset shell variable.
+    if override and override.strip() == "none":
+        return []
     if override:
         return override.split()
     if shutil.which("sccache") is None:
@@ -218,7 +223,8 @@ def build_probe_script(proc: str = "/proc") -> str:
     """Return the bash script that answers whether a BitBake build runs on its host.
 
     It prints one marker line for :func:`parse_build_probe`. A scan that read no
-    process (no *proc*, or a bash without ``mapfile -d``) answers ``unknown``.
+    process (no *proc*, or a bash without ``mapfile -d``), or that found no build
+    and cannot read process 1 (``hidepid``), answers ``unknown``.
     """
     return _scan_script(proc) + _ANSWER
 

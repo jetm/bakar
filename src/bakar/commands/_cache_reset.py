@@ -98,8 +98,8 @@ def _bitbake_build_running() -> tuple[bool, str | None]:
     live bitbake cooker/worker rather than a per-run-dir check. ``evidence`` is
     the matching cmdline, for the refusal message.
 
-    Raises ``OSError`` when the scan read no process at all, because that says
-    nothing about a build.
+    Raises ``OSError`` when the scan read no process at all, or found no build and
+    cannot read process 1, because neither says that no build runs.
     """
     scanned = 0
     for proc in _PROC.iterdir():
@@ -114,6 +114,8 @@ def _bitbake_build_running() -> tuple[bool, str | None]:
             return (True, cmdline.replace(b"\x00", b" ").decode("utf-8", "replace").strip())
     if not scanned:
         raise OSError(f"no process's command line could be read in {_PROC}")
+    # Process 1 is readable by everyone, unless /proc hides the processes of other users.
+    (_PROC / "1" / "cmdline").read_bytes()
     return (False, None)
 
 
@@ -602,7 +604,7 @@ def _run_full_reset(
     def _say_unlisted() -> None:
         console.print(
             "[red]could not list the secondary build servers[/] (sccache --dist-status gave no server list); "
-            "none will be reset. Set SECONDARY_NODES to name them.",
+            "none will be reset. Set SECONDARY_NODES to name them, or to `none` when there are none.",
             highlight=False,
             soft_wrap=True,
         )

@@ -125,6 +125,11 @@ The secondary nodes come from `SECONDARY_NODES` (space-separated) when it is set
 else from `sccache --dist-status`. When sccache is installed and that status gives
 no server list (it times out, is unreadable or says `NotConnected`), the command
 says that no secondary node will be reset, runs every other step and exits 1.
+An upstream `sccache-dist` scheduler reports counts and no server list, so on
+such a cluster set `SECONDARY_NODES`: to the nodes, or to `none` when this host
+is the only server.
+A `/proc` mounted with `hidepid` hides other users' builds, so a scan that cannot
+read process 1 counts as no answer.
 
 Emptying a large sstate directory takes a while, so each node looks again right
 before it deletes. When a build has started there meanwhile, or the node cannot

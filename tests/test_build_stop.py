@@ -1205,6 +1205,30 @@ def test_check_unclean_stop_leaves_a_run_of_unknown_owner_on_shared_storage_alon
     assert not (run_dir / "unclean-stop-reported").exists()
 
 
+def test_check_unclean_stop_reports_this_hosts_run_after_its_marker_is_cleared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock cleanup removes the marker first; the launch record still names this host."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _path: True)
+    run_dir = _make_run_dir(tmp_path, "20260618-120000-99999999")
+    launch_record.write_launch_record(run_dir, pgid=9999999, mode="host")
+
+    assert "previous build interrupted uncleanly" in _unclean_stop_output(tmp_path)
+
+
+def test_check_unclean_stop_does_not_take_itself_for_the_old_front_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a container the new bakar can have the pid of the killed one."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    run_dir = _make_run_dir(tmp_path, f"20260618-120000-{os.getpid()}")
+    launch_record.write_pid(run_dir, 9999999)
+    monkeypatch.setattr(observability, "frontend_alive", lambda _rd: True)
+
+    assert "previous build interrupted uncleanly" in _unclean_stop_output(tmp_path)
+
+
 @pytest.mark.parametrize(
     ("marker", "on_nfs"),
     [(None, False), (f"{socket.gethostname()}\n", True)],

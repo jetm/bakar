@@ -277,6 +277,31 @@ def test_credential_name_is_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert f"export BB_HASHSERVE_PASSWORD={_placeholder('BB_HASHSERVE_PASSWORD')}" in script.splitlines()
 
 
+def test_sstate_signing_passphrase_is_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SSTATE_SIG_PASSPHRASE", "hunter2")
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
+
+    assert "hunter2" not in _script(cfg, kas_yaml, overlay)
+
+
+@pytest.mark.parametrize(
+    ("url", "kept"),
+    [
+        ("ssh://git@git.example/bsp.git", True),
+        ("git+ssh://git@git.example/bsp.git", True),
+        ("ssh://git:pw@git.example/bsp.git", False),
+        ("https://ghp_token@git.example/bsp.git", False),
+    ],
+)
+def test_only_a_bare_ssh_login_stays_in_the_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, kept: bool
+) -> None:
+    monkeypatch.setenv("BAKAR_DL_MIRROR_URL", url)
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
+
+    assert (url in _script(cfg, kas_yaml, overlay)) is kept
+
+
 def test_empty_credential_variable_is_exported_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An empty value holds no credential, and demanding it would reject it."""
     monkeypatch.setenv("BB_HASHSERVE_PASSWORD", "")

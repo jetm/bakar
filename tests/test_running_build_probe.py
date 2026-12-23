@@ -146,6 +146,17 @@ def test_script_that_reads_no_process_is_unknown(tmp_path: Path) -> None:
     assert out.stdout == "bakar-build: unknown\n"
 
 
+@pytest.mark.parametrize(("argv", "answer"), [([b"bash"], "unknown"), (BUSY, "running")])
+def test_script_that_cannot_read_process_one(tmp_path: Path, argv: list[bytes], answer: str) -> None:
+    """Hidden processes of other users make "no build found" unknown; a found one still counts."""
+    proc = _fake_proc(tmp_path / "proc", argv)
+    (proc / "1" / "cmdline").unlink()
+
+    out = _run(["bash", "-s"], tmp_path, stdin=sc.build_probe_script(str(proc)))
+
+    assert sc.parse_build_probe(out.stdout)[0] == answer, out.stdout
+
+
 def test_script_without_mapfile_is_unknown(tmp_path: Path) -> None:
     proc = _fake_proc(tmp_path / "proc", BUSY)
 

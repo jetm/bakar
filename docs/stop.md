@@ -296,6 +296,7 @@ If a build was killed without `bakar stop` (a raw `kill -9`, a power loss, an OO
 kill), the `build.pid` is left behind with a dead PGID. A later `bakar build`
 detects this at startup and prints a warning naming the interrupted step and
 pointing you at `kas.log` in that run directory for the recipe that was building.
+A run whose process group number is now led by another program is reported too.
 Each interrupted run is reported once: bakar marks its run directory with an
 `unclean-stop-reported` file and later builds skip it. If the directory cannot be
 written, the warning repeats. The check reads `runs/` in `build` and in every
@@ -310,6 +311,7 @@ Some runs with a `build.pid` are neither reported nor marked:
 - A run in a build directory whose ownership marker names another host.
 - A run in a build directory on shared storage (or on a file system that cannot
   be determined) whose marker is missing or unreadable, so the owner is unknown.
+  A run whose launch record names this host is reported all the same.
 - A build that is still finishing: the build process has ended, but the `bakar`
   process that started it is still alive, or it removed `build.pid` during the
   check.

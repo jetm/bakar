@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import socket
 import time
 
 # Runtime, not TYPE_CHECKING-guarded: these names annotate fields of
@@ -674,19 +675,20 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
 
             # A live group led by something else took over a dead build's
             # number. An unreadable leader (None) still counts as alive.
-            recycled = (
-                live
-                and pgid is not None
-                and launch_record._leader_matches(pgid, launch_record.read_launch_record(run_dir).leader) is False
-            )
+            record = launch_record.read_launch_record(run_dir)
+            recycled = live and pgid is not None and launch_record._leader_matches(pgid, record.leader) is False
             if (live and not recycled) or (run_dir / _UNCLEAN_REPORTED_FILENAME).exists():
                 continue
             # Front end first, record second: a front end that is gone can no
             # longer remove the record, so this order leaves no window.
-            if observability.frontend_alive(run_dir) or not (run_dir / launch_record._PID_FILENAME).exists():
+            # A run id ends in its front end's pid. Our own is not that run's: in a
+            # container every bakar can be pid 1.
+            front_end = not run_dir.name.endswith(f"-{os.getpid()}") and observability.frontend_alive(run_dir)
+            if front_end or not (run_dir / launch_record._PID_FILENAME).exists():
                 continue
-            # Last check: it starts a child process.
-            if lock_gate.ownership_unknown(run_dir.parent.parent):
+            # A record naming this host settles it: the lock cleanup that runs before
+            # this check removes the marker. Last: the other check starts a child process.
+            if record.host != socket.gethostname() and lock_gate.ownership_unknown(run_dir.parent.parent):
                 continue
 
             step = _interrupted_step(run_dir)

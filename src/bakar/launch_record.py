@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+import socket
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from bakar.atomic_write import atomic_write_text
@@ -50,12 +51,14 @@ class LaunchRecord:
     removed launch mode all read as unknown and have no stop path. ``pgid`` is
     the recorded process-group id, or ``None`` for a missing run. ``leader`` is
     the kind of process that leads the group, ``"kas"`` or ``"bitbake"``; a
-    record naming neither reads as ``"kas"``.
+    record naming neither reads as ``"kas"``. ``host`` is the name of the host
+    that launched the build, or ``None`` when the record holds none.
     """
 
     pgid: int | None
     mode: str
     leader: str = _LEADER_KAS
+    host: str | None = field(default=None, compare=False)
 
 
 def write_launch_record(
@@ -76,6 +79,7 @@ def write_launch_record(
         "pgid": pgid,
         "mode": mode,
         "leader": leader,
+        "host": socket.gethostname(),
     }
     atomic_write_text(run_dir / _META_FILENAME, json.dumps(payload) + "\n")
     write_pid(run_dir, pgid)
@@ -126,7 +130,9 @@ def _parse_meta(run_dir: Path) -> LaunchRecord | None:
         return None
     pgid = obj.get("pgid")
     mode = obj.get("mode")
+    host = obj.get("host")
     return LaunchRecord(
+        host=host if isinstance(host, str) else None,
         pgid=pgid if isinstance(pgid, int) and not isinstance(pgid, bool) else None,
         mode=mode if mode == _HOST_MODE else _UNKNOWN_MODE,
         leader=_LEADER_BITBAKE if obj.get("leader") == _LEADER_BITBAKE else _LEADER_KAS,

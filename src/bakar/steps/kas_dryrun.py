@@ -8,6 +8,7 @@ read these names through the module object, so a test patches them here.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,7 +64,7 @@ def friendly_overlay_lines(overlays: list[Path], root: Path) -> str:
     return "\n".join(f"    - {_friendly_overlay_path(p, root)}" for p in overlays)
 
 
-_SECRET_NAME_PARTS = ("PASSWORD", "PASSWD", "TOKEN", "SECRET", "CREDENTIAL")
+_SECRET_NAME_PARTS = ("PASSWORD", "PASSWD", "PASSPHRASE", "TOKEN", "SECRET", "CREDENTIAL")
 
 
 def _shown_value(name: str, value: str) -> str:
@@ -122,6 +123,20 @@ def _dry_run_kas_arg(
     return ":".join(parts)
 
 
+# ssh://git@host names a login. Elsewhere a lone user name can be a token.
+_SSH_LOGIN = re.compile(r"(\b(?:[A-Za-z0-9.-]+\+)?ssh://)[^/\s:@]+@")
+
+
+def _script_leaves_out(name: str, value: str) -> bool:
+    """Whether a generated script must demand ``value`` instead of writing it.
+
+    As :func:`_shown_value`, except that an SSH login without a password stays:
+    it is no secret, and a script that demands it does not run by itself.
+    """
+    without_logins = _SSH_LOGIN.sub(r"\1", value)
+    return _shown_value(name, without_logins) != without_logins
+
+
 def _demanded(name: str) -> str:
     """Return the script word that takes ``name`` from the caller and stops without it."""
     return f'"${{{name}:?holds a credential and was left out of this script; set it first}}"'
@@ -136,7 +151,7 @@ def _shell_export_lines(cfg: BuildConfig) -> list[str]:
     :func:`shlex.quote`, which single-quotes the string so ``$`` is already
     literal and no further escaping is needed.
 
-    A value :func:`_shown_value` would change holds a credential and is not
+    A value :func:`_script_leaves_out` names holds a credential and is not
     written: the line demands the variable from the caller instead. An empty
     value holds none. A comment above the exports names what was left out,
     including the ``BAKAR_REPO_URL`` of :func:`_sync_step_lines`.
@@ -144,12 +159,12 @@ def _shell_export_lines(cfg: BuildConfig) -> list[str]:
     lines: list[str] = []
     left_out: list[str] = []
     for key, value in kas_env._build_env(cfg, ensure_hashserv=False).items():
-        if value and _shown_value(key, value) != value:
+        if value and _script_leaves_out(key, value):
             left_out.append(key)
             lines.append(f"export {key}={_demanded(key)}")
         else:
             lines.append(f"export {key}={shlex.quote(value)}")
-    if cfg.bsp_family == "nxp" and mask_url_userinfo(cfg.repo_url) != cfg.repo_url:
+    if cfg.bsp_family == "nxp" and _script_leaves_out("BAKAR_REPO_URL", cfg.repo_url):
         left_out.append("BAKAR_REPO_URL")
     if left_out:
         lines.insert(0, f"# Set before running, left out because they hold a credential: {', '.join(left_out)}")
@@ -168,8 +183,8 @@ def _sync_step_lines(cfg: BuildConfig, kas_arg: str) -> list[str]:
     """
     if cfg.bsp_family == "nxp":
         nproc = shlex.quote(os.environ.get("NPROC", str(os.cpu_count() or 8)))
-        masked = mask_url_userinfo(cfg.repo_url) != cfg.repo_url
-        repo_url = _demanded("BAKAR_REPO_URL") if masked else shlex.quote(cfg.repo_url)
+        secret = _script_leaves_out("BAKAR_REPO_URL", cfg.repo_url)
+        repo_url = _demanded("BAKAR_REPO_URL") if secret else shlex.quote(cfg.repo_url)
         init = f"repo init -u {repo_url} -b {shlex.quote(cfg.repo_branch)} -m {shlex.quote(cfg.manifest)} --config-name"
         sync = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
         nxp_dir = cfg.workspace / "nxp"
