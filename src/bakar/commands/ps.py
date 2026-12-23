@@ -158,7 +158,7 @@ def ps(
     ps` on that host over ssh and mirrors its output and exit status.
     """
     if on is not None:
-        from bakar.commands.status import REMOTE_STATUS_TIMEOUT, run_on_host
+        from bakar.commands._remote_query import REMOTE_STATUS_TIMEOUT, run_on_host
 
         raise typer.Exit(
             code=run_on_host(

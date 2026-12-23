@@ -365,6 +365,28 @@ RELOCATED_DISPATCH_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved from ``commands.status`` to ``commands._remote_query``. A
+# patch of ``_preflight`` left on ``status`` would run real ssh.
+RELOCATED_QUERY_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.commands.status", name)
+    for name in (
+        "SSH_TRANSPORT_FAILURE",
+        "REMOTE_STATUS_TIMEOUT",
+        "EXIT_REFUSED",
+        "_PROBE_SCRIPT",
+        "_report_transport",
+        "_preflight",
+        "_version_base",
+        "_check_remote_version",
+        "_fill_host",
+        "_status_record",
+        "_unusable_record",
+        "_typed_global_flags",
+        "run_on_host",
+        "stream_on_host",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -417,6 +439,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/dispatch_script.py",
     "src/bakar/steps/dispatch_follow.py",
     "src/bakar/steps/dispatch_stop.py",
+    "src/bakar/commands/_remote_query.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -518,6 +541,15 @@ def test_relocated_build_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_BUILD_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_query_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_QUERY_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"

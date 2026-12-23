@@ -18,7 +18,8 @@ import typer
 from bakar.commands import _hints
 from bakar.commands._app import app
 from bakar.commands._helpers import WorkspaceOption
-from bakar.commands.status import OnOption, StatusRecord, compute_status, run_on_host, tasks_fragment
+from bakar.commands._remote_query import run_on_host
+from bakar.commands.status import OnOption, StatusRecord, compute_status, tasks_fragment
 
 if TYPE_CHECKING:
     from collections.abc import Callable

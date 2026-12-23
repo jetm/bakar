@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 
-from bakar.commands import status as status_mod
+from bakar.commands import _remote_query
 from bakar.steps import dispatch_ssh
 
 if TYPE_CHECKING:
@@ -108,11 +108,11 @@ def popen(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[FakePopen]]:
 
 @pytest.fixture
 def no_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(status_mod, "_preflight", lambda host, *, transport_exit: None)
+    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: None)
 
 
 def test_argv_is_bash_s_over_batch_ssh(popen: type[FakePopen], no_preflight: None) -> None:
-    status_mod.stream_on_host("pc3", "log", ["--which", "kas"], transport_exit=2)
+    _remote_query.stream_on_host("pc3", "log", ["--which", "kas"], transport_exit=2)
     (proc,) = popen.instances
     assert proc.argv == ["ssh", *dispatch_ssh.SSH_BOUND_OPTS, "-o", "BatchMode=yes", "--", "pc3", "bash", "-s"]
     assert proc.kwargs["stdin"] is subprocess.PIPE
@@ -122,7 +122,7 @@ def test_argv_is_bash_s_over_batch_ssh(popen: type[FakePopen], no_preflight: Non
 
 
 def test_script_goes_over_stdin_and_is_closed(popen: type[FakePopen], no_preflight: None) -> None:
-    status_mod.stream_on_host("pc3", "log", ["--which", "kas", "--run", "20261020-101010"], transport_exit=2)
+    _remote_query.stream_on_host("pc3", "log", ["--which", "kas", "--run", "20261020-101010"], transport_exit=2)
     (proc,) = popen.instances
     assert proc.stdin.written == "bakar log --which kas --run 20261020-101010\n"
     assert proc.stdin.was_closed
@@ -131,7 +131,7 @@ def test_script_goes_over_stdin_and_is_closed(popen: type[FakePopen], no_preflig
 
 @pytest.mark.parametrize("run_id", ["my run", "-x", "--json", "$(touch /tmp/pwned)"])
 def test_awkward_run_id_stays_one_word(popen: type[FakePopen], no_preflight: None, run_id: str) -> None:
-    status_mod.stream_on_host("pc3", "log", ["--which", "kas", "--run", run_id], transport_exit=2)
+    _remote_query.stream_on_host("pc3", "log", ["--which", "kas", "--run", run_id], transport_exit=2)
     script = popen.instances[0].stdin.written
     assert shlex.split(script) == ["bakar", "log", "--which", "kas", "--run", run_id]
 
@@ -140,7 +140,7 @@ def test_stdout_lines_stream_in_order(
     popen: type[FakePopen], no_preflight: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     popen.lines = ["one\n", "two\n", "three\n"]
-    code = status_mod.stream_on_host("pc3", "log", [], transport_exit=2)
+    code = _remote_query.stream_on_host("pc3", "log", [], transport_exit=2)
     out, err = capsys.readouterr()
     assert code == 0
     assert out == "one\ntwo\nthree\n"
@@ -149,7 +149,7 @@ def test_stdout_lines_stream_in_order(
 
 def test_child_exit_status_is_returned(popen: type[FakePopen], no_preflight: None) -> None:
     popen.returncode = 1
-    assert status_mod.stream_on_host("pc3", "log", [], transport_exit=2) == 1
+    assert _remote_query.stream_on_host("pc3", "log", [], transport_exit=2) == 1
     assert dispatch_ssh.stream_bash_script("pc3", "true\n") == 1
 
 
@@ -157,7 +157,7 @@ def test_transport_failure_returns_transport_exit(
     popen: type[FakePopen], no_preflight: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     popen.returncode = 255
-    assert status_mod.stream_on_host("pc3", "log", [], transport_exit=2) == 2
+    assert _remote_query.stream_on_host("pc3", "log", [], transport_exit=2) == 2
     assert "bakar log: ssh to pc3 failed (exit 255)" in capsys.readouterr().err
 
 
@@ -256,19 +256,19 @@ def test_ctrl_c_propagates_through_stream_on_host(
 ) -> None:
     monkeypatch.setattr(dispatch_ssh.select, "select", _interrupting_select)
     with pytest.raises(KeyboardInterrupt):
-        status_mod.stream_on_host("pc3", "log", [], transport_exit=2)
+        _remote_query.stream_on_host("pc3", "log", [], transport_exit=2)
     assert popen.instances[0].terminated
 
 
 def test_preflight_refusal_never_starts_ssh(popen: type[FakePopen], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(status_mod, "_preflight", lambda host, *, transport_exit: 2)
-    assert status_mod.stream_on_host("pc3", "log", [], transport_exit=3) == 2
+    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: 2)
+    assert _remote_query.stream_on_host("pc3", "log", [], transport_exit=3) == 2
     assert popen.instances == []
 
 
 def test_dash_host_is_refused_before_ssh(popen: type[FakePopen], monkeypatch: pytest.MonkeyPatch) -> None:
     capture = []
     monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda *a, **k: capture.append(a))
-    assert status_mod.stream_on_host("-oProxyCommand=x", "log", [], transport_exit=2) == 2
+    assert _remote_query.stream_on_host("-oProxyCommand=x", "log", [], transport_exit=2) == 2
     assert capture == []
     assert popen.instances == []

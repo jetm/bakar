@@ -196,7 +196,7 @@ def log_cmd(
             if given is not None:
                 print(f"bakar log: {label} names a local path and cannot be combined with --on", file=sys.stderr)
                 raise typer.Exit(code=2)
-        from bakar.commands.status import stream_on_host
+        from bakar.commands._remote_query import stream_on_host
 
         options = ["--which", which]
         if run is not None:

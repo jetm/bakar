@@ -52,7 +52,7 @@ def run_on_host_noting_unregistered(
     The host's own message carries ``_UNREGISTERED_MARKER``; any other exit 1
     (no data, a failed read) gets no host-naming line, so it is not misdiagnosed.
     """
-    from bakar.commands.status import REMOTE_STATUS_TIMEOUT, run_on_host
+    from bakar.commands._remote_query import REMOTE_STATUS_TIMEOUT, run_on_host
 
     captured = io.StringIO()
     with contextlib.redirect_stderr(captured):

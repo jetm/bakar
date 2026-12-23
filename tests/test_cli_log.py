@@ -382,7 +382,7 @@ def test_registered_run_unknown_id_and_bad_which(
 
 def _record_stream(monkeypatch: pytest.MonkeyPatch, result: int | BaseException = 0) -> list[tuple]:
     """Replace ``stream_on_host`` with a recorder that returns ``result`` (or raises it)."""
-    import bakar.commands.status as status_module
+    from bakar.commands import _remote_query
 
     calls: list[tuple] = []
 
@@ -392,7 +392,7 @@ def _record_stream(monkeypatch: pytest.MonkeyPatch, result: int | BaseException 
             raise result
         return result
 
-    monkeypatch.setattr(status_module, "stream_on_host", _fake)
+    monkeypatch.setattr(_remote_query, "stream_on_host", _fake)
     return calls
 
 

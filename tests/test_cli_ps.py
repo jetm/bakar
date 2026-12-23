@@ -19,7 +19,7 @@ import pytest
 import bakar.commands.ps as ps_cmd
 from bakar import build_stop, launch_record
 from bakar.cli import app
-from bakar.commands import status as status_mod
+from bakar.commands import _remote_query
 from bakar.run_discovery import RunCandidate, RunRoot
 from bakar.steps import dispatch_ssh
 from tests.conftest import make_build_config
@@ -450,7 +450,7 @@ def remote(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         raise AssertionError("bakar ps --on must not run local discovery")
 
     monkeypatch.setattr(ps_cmd, "_collect_rows", _local_discovery)
-    monkeypatch.setattr(status_mod, "_preflight", lambda _host, *, transport_exit: None)
+    monkeypatch.setattr(_remote_query, "_preflight", lambda _host, *, transport_exit: None)
     mock = MagicMock(
         return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout='[{"run_id": "r"}]\n', stderr="")
     )

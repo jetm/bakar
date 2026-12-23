@@ -336,7 +336,7 @@ def triage(
         if kas_yaml is not None:
             print("bakar triage: -k/--kas-yaml names a local path and cannot be combined with --on", file=sys.stderr)
             raise typer.Exit(code=2)
-        from bakar.commands.status import REMOTE_STATUS_TIMEOUT, run_on_host
+        from bakar.commands._remote_query import REMOTE_STATUS_TIMEOUT, run_on_host
 
         options = ["--json"] if output_json else []
         if preset is not None:

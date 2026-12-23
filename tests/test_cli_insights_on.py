@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from bakar import detach_records
 from bakar.cli import app
-from bakar.commands import status as status_mod
+from bakar.commands import _remote_query
 from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
 
@@ -76,7 +76,7 @@ def _proc(code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedPr
 
 @pytest.fixture
 def capture(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    monkeypatch.setattr(status_mod, "_preflight", lambda host, *, transport_exit: None)
+    monkeypatch.setattr(_remote_query, "_preflight", lambda host, *, transport_exit: None)
     mock = MagicMock(return_value=_proc(0, "insights out\n"))
     monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", mock)
     return mock
