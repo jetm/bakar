@@ -72,7 +72,7 @@ def test_verbatim_move_to_untracked_module_passes(check: Check) -> None:
     before = {"a.py": f'"""Old."""\nimport os\nLIMIT = 3\n{_FUNCTION}\nclass K:\n    x = 1\n'}
     after = {
         "a.py": '"""Old, smaller."""\nfrom bakar.steps.b import moved\n',
-        "steps/b.py": f'"""New."""\nclass K:\n    x = 1\n{_FUNCTION}\nLIMIT = 3\n',
+        "steps/b.py": f'"""New."""\nLIMIT = 3\n{_FUNCTION}\nclass K:\n    x = 1\n',
     }
     code, out = check(before, after)
     assert code == 0, out
@@ -422,3 +422,70 @@ def test_callers_of_an_edited_moved_definition_are_not_reported(check: Check) ->
     assert code == 1
     assert "changed: helper" in out
     assert "caller" not in out
+
+
+_REGISTERED = "@app.command()\ndef run():\n    return 1\n"
+
+
+@pytest.mark.parametrize("home", ["a.py", "steps/b.py"])
+@pytest.mark.parametrize(
+    ("first", "second", "verdict"),
+    [
+        ("LOW = 1\n", "HIGH = 2\n", "moved ahead of LOW: HIGH\n"),
+        ("LOW = 1\n", _REGISTERED, "moved ahead of LOW: run\n"),
+        (_REGISTERED, "LOW = 1\n", "moved ahead of run: LOW\n"),
+        ("LOW = 1\n", "class K:\n    x = 1\n", "moved ahead of LOW: K\n"),
+        ("app.register(f)\n", "app.register(g)\n", "moved ahead of app.register(f): app.register(g)\n"),
+    ],
+)
+def test_reversed_import_time_statements_are_reported(
+    check: Check, home: str, first: str, second: str, verdict: str
+) -> None:
+    code, out = check({"a.py": first + second}, {"a.py": "", home: second + first})
+    assert code == 1, out
+    assert verdict in out
+    assert "1 reported" in out
+
+
+def test_statement_moved_to_the_top_is_the_only_one_reported(check: Check) -> None:
+    code, out = check({"a.py": "A = 1\nB = 2\nC = 3\n"}, {"b.py": "C = 3\nA = 1\nB = 2\n"})
+    assert code == 1
+    assert "moved ahead of A: C\n" in out
+    assert "1 reported" in out
+
+
+def test_reversed_order_can_be_allowed(check: Check) -> None:
+    before, after = {"a.py": "A = 1\nB = 2\n"}, {"a.py": "B = 2\nA = 1\n"}
+    code, out = check(before, after, "--allow", "B")
+    assert code == 0, out
+    assert "1 allowed" in out
+
+
+def test_changed_statement_that_also_moved_says_both(check: Check) -> None:
+    code, out = check({"a.py": "A = 1\nB = 2\n"}, {"a.py": "B = 3\nA = 1\n"})
+    assert code == 1
+    assert "changed, moved ahead of A: B\n" in out
+
+
+def test_undecorated_functions_may_change_order(check: Check) -> None:
+    f, g = "def f():\n    return 1\n", "async def g():\n    return 2\n"
+    code, out = check({"a.py": f"A = 1\n{f}{g}B = 2\n"}, {"b.py": f"{g}A = 1\nB = 2\n{f}"})
+    assert code == 0, out
+
+
+def test_reversed_statements_in_different_modules_pass(check: Check) -> None:
+    """Neither pair shares a module both before and after."""
+    code, out = check({"a.py": "A = 1\nB = 2\n", "b.py": "C = 3\n"}, {"c.py": "C = 3\nB = 2\n", "d.py": "A = 1\n"})
+    assert code == 0, out
+
+
+def test_statements_of_two_modules_may_be_merged_in_any_order(check: Check) -> None:
+    code, out = check({"a.py": "A = 1\n", "b.py": "B = 2\n"}, {"c.py": "B = 2\nA = 1\n"})
+    assert code == 0, out
+
+
+def test_alike_namesakes_keep_their_own_order(check: Check) -> None:
+    """Which module each copy came from is unknown, so an order either one had is no reversal."""
+    one, two = "A = 1\nB = 2\n", "B = 2\nA = 1\n"
+    code, out = check({"a.py": one, "b.py": two}, {"c.py": one, "d.py": two})
+    assert code == 0, out

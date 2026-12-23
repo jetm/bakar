@@ -15,9 +15,12 @@ bakar module that defines it, so a call that now reaches a same-named function
 elsewhere is reported. Both sides are compared by the module a definition had at
 the base revision, so moving the function that is called is no difference.
 
+Statements that run at import, which is all but imports, the docstring and
+functions without a decorator, have to keep their order when they came from one
+module and still share one. The one that overtook another is reported.
+
 Not detected: an import from outside bakar that binds the same name to something
-else. Also not detected: a change in the order of differently named module-level
-statements, so check import-time dependencies and command registration order.
+else.
 
 Usage (from inside the repository):
     uv run python scripts/check_pure_move.py --base HEAD [--allow NAME ...]
@@ -39,7 +42,7 @@ import sys
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable, Sequence
@@ -53,6 +56,8 @@ type _Comprehension = ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictCo
 type _Index = dict[str, dict[str, tuple[str, ...]]]
 # (module, name) -> the base modules the definition may come from.
 type _Origins = dict[tuple[str, str], tuple[str, ...]]
+# Module -> (name, which of its definitions there) -> position, for the statements that run at import.
+type _Order = dict[str, dict[tuple[str, int], int]]
 
 # "@" cannot occur in an identifier, so a dump holds it in a name only where _reference put it.
 _REFERENCE = re.compile(r"(Name\(id='[^' ]+) @([\w.]+)\.(\w+)'")
@@ -61,6 +66,13 @@ _LABEL_REFERENCE = re.compile(r"(?<=\w) @bakar\.[\w.]+")
 
 class CheckError(Exception):
     """The comparison could not be made."""
+
+
+class _Contents(NamedTuple):
+    """What one revision defines, and the order in which its modules run."""
+
+    index: _Index
+    order: _Order
 
 
 class _Scope(ast.NodeVisitor):
@@ -306,18 +318,23 @@ def _only_imports(statement: ast.stmt) -> bool:
     )
 
 
-def _definitions(revision: _Revision, module: str) -> dict[str, list[str]]:
-    """Return the normalized dumps of each name *module* defines, in source order.
+def _runs_at_import(statement: ast.stmt) -> bool:
+    return not isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) or bool(statement.decorator_list)
+
+
+def _definitions(revision: _Revision, module: str) -> tuple[dict[str, list[str]], dict[tuple[str, int], int]]:
+    """Return the normalized dumps of each name *module* defines, in source order, and its import order.
 
     A name defined inside a compound statement carries the whole statement, so
     its guard is compared too. A statement that defines no name is listed under
     its own first line.
     """
     found: defaultdict[str, list[str]] = defaultdict(list)
+    order: dict[tuple[str, int], int] = {}
     tree = revision.trees[module]
     normalizer = _Normalizer(revision, module)
     body = tree.body[1:] if ast.get_docstring(tree, clean=False) is not None else tree.body
-    for statement in body:
+    for position, statement in enumerate(body):
         if isinstance(statement, ast.Import | ast.ImportFrom) or _only_imports(statement):
             continue
         names = _Scope().collect([statement]).bound
@@ -326,23 +343,27 @@ def _definitions(revision: _Revision, module: str) -> dict[str, list[str]]:
         if not names:
             text = _LABEL_REFERENCE.sub("", ast.unparse(normalized))
             names = {text.strip().partition("\n")[0][:_LABEL_WIDTH]}
-        for name in names:
+        for name in sorted(names):
+            if _runs_at_import(statement):
+                order[name, len(found[name])] = position
             found[name].append(dump)
-    return found
+    return found, order
 
 
 def _module_name(path: str) -> str:
     return path.removeprefix("src/").removesuffix(".py").removesuffix("/__init__").replace("/", ".")
 
 
-def index_sources(sources: dict[str, bytes]) -> _Index:
+def index_sources(sources: dict[str, bytes]) -> _Contents:
     """Index every definition in *sources*, a mapping of repo path to content."""
     revision = _Revision(sources)
     index: defaultdict[str, dict[str, tuple[str, ...]]] = defaultdict(dict)
+    order: _Order = {}
     for module in revision.trees:
-        for name, dumps in _definitions(revision, module).items():
+        found, order[module] = _definitions(revision, module)
+        for name, dumps in found.items():
             index[name][module] = tuple(dumps)
-    return index
+    return _Contents(index, order)
 
 
 def _git(root: Path, *args: str) -> bytes:
@@ -453,11 +474,39 @@ def _by_origin(name: str, index: _Index, origins: _Origins) -> Counter[tuple[str
     return Counter((origins.get((module, name), (module,))[0], dumps) for module, dumps in index[name].items())
 
 
-def differences(base: _Index, current: _Index) -> dict[str, str]:
-    """Return a verdict for each base name whose definitions are not all intact."""
+def _moved_ahead(base: _Order, current: _Order, origins: _Origins) -> dict[str, str]:
+    """Map each name that now runs before a statement it used to follow to the first such statement.
+
+    Two statements are compared when they share a module in both trees. If their
+    base module is ambiguous, the order has to be reversed in every candidate.
+    """
+    moved: dict[str, str] = {}
+    for module, statements in current.items():
+        placed = [
+            (
+                name,
+                {
+                    source: base[source][name, nth]
+                    for source in origins[module, name]
+                    if (name, nth) in base.get(source, {})
+                },
+            )
+            for name, nth in statements
+        ]
+        for place, (name, was) in enumerate(placed):
+            for other, other_was in placed[place + 1 :]:
+                shared = was.keys() & other_was.keys()
+                if shared and all(was[source] > other_was[source] for source in shared):
+                    moved.setdefault(name, other)
+                    break
+    return moved
+
+
+def differences(base: _Contents, current: _Contents) -> dict[str, str]:
+    """Return a verdict for each base name whose definitions are not all intact and in order."""
     verdicts: dict[str, str] = {}
-    plain_base, plain_current = _plain(base), _plain(current)
-    resolved_base, resolved_current, base_origins, origins = _resolve_origins(base, current)
+    plain_base, plain_current = _plain(base.index), _plain(current.index)
+    resolved_base, resolved_current, base_origins, origins = _resolve_origins(base.index, current.index)
     for name, modules in plain_base.items():
         before = Counter(modules.values())
         after = Counter(plain_current.get(name, {}).values())
@@ -469,6 +518,9 @@ def differences(base: _Index, current: _Index) -> dict[str, str]:
             verdicts[name] = "extra definition"
         elif _by_origin(name, resolved_base, base_origins) != _by_origin(name, resolved_current, origins):
             verdicts[name] = "reaches another definition"
+    for name, other in _moved_ahead(base.order, current.order, origins).items():
+        verdict = f"moved ahead of {other}"
+        verdicts[name] = f"{verdicts[name]}, {verdict}" if name in verdicts else verdict
     return verdicts
 
 
@@ -495,9 +547,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     reported = sorted(verdicts.keys() - set(args.allow))
     for name in reported:
         print(f"{verdicts[name]}: {name}")
-    if added := sorted(current.keys() - base.keys()):
+    if added := sorted(current.index.keys() - base.index.keys()):
         print(f"new, not compared: {', '.join(added)}")
-    print(f"{len(base)} names compared, {len(reported)} reported, {len(verdicts) - len(reported)} allowed")
+    print(f"{len(base.index)} names compared, {len(reported)} reported, {len(verdicts) - len(reported)} allowed")
     return 1 if reported else 0
 
 
