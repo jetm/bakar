@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bakar.probes import ClusterCapacity, ClusterReport
 from bakar.steps.kas_build import (
     _build_env,
     _inject_literal_parallelism,
@@ -577,3 +578,84 @@ def test_shipped_overlay_thread_lines_become_literals(
     assert lines["PARALLEL_MAKE"] == '"-j 7"'
     assert lines["BB_NUMBER_THREADS"] == '"5"'
     assert all("os.environ" not in value for value in lines.values())
+
+
+# ---------------------------------------------------------------------------
+# Failed cluster probe reporting
+# ---------------------------------------------------------------------------
+
+
+def _fake_probe(monkeypatch: pytest.MonkeyPatch, outcome: ClusterReport | Exception) -> list[str | None]:
+    """Replace the cluster probe and return the list of URLs it was called with."""
+    calls: list[str | None] = []
+
+    def _probe(url: str | None = None) -> ClusterReport:
+        calls.append(url)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr("bakar.steps.kas_overlay.probe_cluster", _probe)
+    return calls
+
+
+def _dist_cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BuildConfig:
+    _clear_parallelism_env(monkeypatch)
+    monkeypatch.setattr("bakar.tuning.host_ram_gb", lambda: 96.0)
+    return _make_cfg(tmp_path, nproc=32, sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
+
+
+def test_overlays_without_thread_lines_do_not_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _fake_probe(monkeypatch, ClusterReport(reachable=False, error="connection refused"))
+    cfg = _dist_cfg(tmp_path, monkeypatch)
+    warnings: list[str] = []
+    bodies = {
+        "bakar-tuning-generic.yml": _OVERLAY_PARALLELISM,
+        "bakar-tuning-extra-a.yml": "header:\n  version: 14\n",
+        "bakar-tuning-extra-b.yml": 'local_conf_header:\n  b: |\n    PARALLEL_MAKE = "-j 4"\n',
+    }
+    for name, body in bodies.items():
+        src = tmp_path / name
+        src.write_text(body, encoding="utf-8")
+        materialize_overlay(cfg, src, warn=warnings.append)
+
+    assert len(calls) == 1
+    assert len(warnings) == 1
+
+
+@pytest.mark.parametrize(
+    ("outcome", "error"),
+    [
+        (ClusterReport(reachable=False, error="connection [red]refused\x1b"), "connection \\[red]refused"),
+        (OSError("connection refused"), "connection refused"),
+    ],
+    ids=["unreachable-report", "raising-probe"],
+)
+def test_failed_probe_warns_once_and_keeps_the_local_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: ClusterReport | Exception, error: str
+) -> None:
+    _fake_probe(monkeypatch, outcome)
+    cfg = _dist_cfg(tmp_path, monkeypatch)
+    warnings: list[str] = []
+
+    out = _inject_literal_parallelism(cfg, _OVERLAY_PARALLELISM, warn=warnings.append)
+
+    assert warnings == [f"compiler cluster not reachable ({error}); this build uses local parallelism"]
+    assert 'PARALLEL_MAKE = "-j 32"' in out
+
+
+def test_reachable_cluster_does_not_warn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    capacity = ClusterCapacity(num_servers=2, num_cpus=64, in_progress=0)
+    _fake_probe(monkeypatch, ClusterReport(reachable=True, capacity=capacity))
+    cfg = _dist_cfg(tmp_path, monkeypatch)
+    warnings: list[str] = []
+
+    assert _resolve_parallelism(cfg, warn=warnings.append)[0] == 64
+    assert warnings == []
+
+
+def test_failed_probe_without_warn_keeps_the_local_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_probe(monkeypatch, ClusterReport(reachable=False, error="connection refused"))
+    cfg = _dist_cfg(tmp_path, monkeypatch)
+
+    assert _resolve_parallelism(cfg)[0] == 32

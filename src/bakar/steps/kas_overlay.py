@@ -18,9 +18,12 @@ from typing import TYPE_CHECKING
 
 from bakar import sccache_server, tuning
 from bakar.config import _overlay_dir
+from bakar.fmt import neutralize
 from bakar.probes import probe_cluster
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from bakar.config import BuildConfig
 
 
@@ -56,7 +59,9 @@ def _resolve_nproc_base(cfg: BuildConfig) -> int:
     return os.cpu_count() or 16
 
 
-def _derive_parallelism_plan(cfg: BuildConfig, *, probe_cluster_ok: bool) -> tuning.ParallelismPlan:
+def _derive_parallelism_plan(
+    cfg: BuildConfig, *, probe_cluster_ok: bool, warn: Callable[[str], object] | None = None
+) -> tuning.ParallelismPlan:
     """Derive a :class:`tuning.ParallelismPlan` from every perf input bakar can see.
 
     Computes the NPROC base (:func:`_resolve_nproc_base`), the active launcher,
@@ -64,18 +69,24 @@ def _derive_parallelism_plan(cfg: BuildConfig, *, probe_cluster_ok: bool) -> tun
     ``probe_cluster_ok`` - the live cluster cpu count. The cluster probe shells
     out to the scheduler (network), so callers pass ``probe_cluster_ok=False`` on
     side-effect-free paths (dry-run/script-gen). Any probe failure falls back to
-    a None cluster cpu count, which sizes PARALLEL_MAKE to the local cpu count.
+    a None cluster cpu count, which sizes PARALLEL_MAKE to the local cpu count,
+    and is reported once through ``warn`` when the caller passes one.
     """
     nproc_local = _resolve_nproc_base(cfg)
     launcher = "sccache-dist" if cfg.use_sccache_dist else "ccache" if cfg.use_ccache else "none"
     cluster_cpus: int | None = None
     if cfg.use_sccache_dist and probe_cluster_ok:
+        error: object = None
         try:
             report = probe_cluster(cfg.sccache_scheduler_url)
             if report.reachable and report.capacity is not None:
                 cluster_cpus = report.capacity.num_cpus
-        except OSError, subprocess.SubprocessError, ValueError:
-            cluster_cpus = None
+            else:
+                error = report.error or "no capacity reported"
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            error = exc
+        if error is not None and warn is not None:
+            warn(f"compiler cluster not reachable ({neutralize(error)}); this build uses local parallelism")
     return tuning.derive_parallelism(
         nproc_local=nproc_local,
         ram_gb=tuning.host_ram_gb(),
@@ -84,7 +95,7 @@ def _derive_parallelism_plan(cfg: BuildConfig, *, probe_cluster_ok: bool) -> tun
     )
 
 
-def _resolve_parallelism(cfg: BuildConfig) -> tuple[int, int]:
+def _resolve_parallelism(cfg: BuildConfig, *, warn: Callable[[str], object] | None = None) -> tuple[int, int]:
     """Resolve ``(PARALLEL_MAKE -j, BB_NUMBER_THREADS)`` to concrete ints.
 
     An explicit cfg override always wins; an unset field is derived from the
@@ -96,17 +107,20 @@ def _resolve_parallelism(cfg: BuildConfig) -> tuple[int, int]:
     """
     if cfg.parallel_make is not None and cfg.bb_number_threads is not None:
         return cfg.parallel_make, cfg.bb_number_threads
-    plan = _derive_parallelism_plan(cfg, probe_cluster_ok=True)
+    plan = _derive_parallelism_plan(cfg, probe_cluster_ok=True, warn=warn)
     parallel_make = cfg.parallel_make if cfg.parallel_make is not None else plan.parallel_make
     bb_number_threads = cfg.bb_number_threads if cfg.bb_number_threads is not None else plan.bb_number_threads
     return parallel_make, bb_number_threads
 
 
-def _inject_literal_parallelism(cfg: BuildConfig, text: str) -> str:
+def _inject_literal_parallelism(cfg: BuildConfig, text: str, *, warn: Callable[[str], object] | None = None) -> str:
     """Replace the overlay's ``os.environ``-based PARALLEL_MAKE/BB_NUMBER_THREADS
     expressions with the resolved literal values. Lines without the env lookup
-    (and overlays without these keys) are returned unchanged."""
-    parallel_make, bb_number_threads = _resolve_parallelism(cfg)
+    (and overlays without these keys) are returned unchanged, and an overlay
+    with no such line derives nothing, so the cluster is not probed for it."""
+    if not _PARALLELISM_LINE_RE.search(text):
+        return text
+    parallel_make, bb_number_threads = _resolve_parallelism(cfg, warn=warn)
     values = {
         "BB_NUMBER_THREADS": str(bb_number_threads),
         "BB_NUMBER_PARSE_THREADS": str(bb_number_threads),
@@ -262,7 +276,7 @@ def _inject_rm_work(cfg: BuildConfig, text: str) -> str:
     return _RM_WORK_BLOCK_RE.sub("", text)
 
 
-def materialize_overlay(cfg: BuildConfig, overlay_source: Path) -> Path:
+def materialize_overlay(cfg: BuildConfig, overlay_source: Path, *, warn: Callable[[str], object] | None = None) -> Path:
     """Copy ``overlay_source`` into ``<bsp_root>/.bakar/overlays/``.
 
     Returns the path *relative to* ``cfg.bsp_root`` so callers can
@@ -289,7 +303,7 @@ def materialize_overlay(cfg: BuildConfig, overlay_source: Path) -> Path:
     # cannot be lost to bitbake's clean_environment (see _inject_literal_parallelism).
     if overlay_source.name.startswith("bakar-tuning-"):
         original = dest.read_text(encoding="utf-8")
-        injected = _inject_literal_parallelism(cfg, original)
+        injected = _inject_literal_parallelism(cfg, original, warn=warn)
         injected = _inject_rm_work(cfg, injected)
         if overlay_source.name == "bakar-tuning-sccache.yml":
             injected = _inject_literal_sccache(cfg, injected)
