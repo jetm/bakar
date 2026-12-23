@@ -12,6 +12,8 @@ Ignored, because a move has to change them:
 
 Not detected as a result: a call that now reaches a same-named function in a
 different bakar module, or an import that binds the same name to something else.
+Also not detected: a change in the order of differently named module-level
+statements, so check import-time dependencies and command registration order.
 
 Usage (from inside the repository):
     uv run python scripts/check_pure_move.py --base HEAD [--allow NAME ...]
@@ -319,6 +321,27 @@ def _working_sources(root: Path) -> dict[str, bytes]:
     return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted((root / _PACKAGE).rglob("*.py"))}
 
 
+def stranded_globals(sources: dict[str, bytes]) -> set[str]:
+    """Return the functions declaring a ``global`` their module never assigns at top level."""
+    stranded: set[str] = set()
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    for path, source in sources.items():
+        tree = ast.parse(source, filename=path)
+        top = {
+            node.id
+            for statement in tree.body
+            if not isinstance(statement, (*functions, ast.ClassDef))
+            for node in ast.walk(statement)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, functions) and any(
+                isinstance(child, ast.Global) and set(child.names) - top for child in ast.walk(node)
+            ):
+                stranded.add(node.name)
+    return stranded
+
+
 def differences(base: _Index, current: _Index) -> dict[str, str]:
     """Return a verdict for each base name whose definitions are not all intact."""
     verdicts: dict[str, str] = {}
@@ -342,13 +365,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").decode().rstrip("\n"))
-        base = index_sources(_base_sources(root, args.base))
-        current = index_sources(_working_sources(root))
+        base_sources = _base_sources(root, args.base)
+        working_sources = _working_sources(root)
+        base = index_sources(base_sources)
+        current = index_sources(working_sources)
     except CheckError as exc:
         print(f"check_pure_move: {exc}", file=sys.stderr)
         return 2
 
     verdicts = differences(base, current)
+    stranded = stranded_globals(working_sources) - stranded_globals(base_sources)
+    verdicts |= dict.fromkeys(stranded, "global left behind")
     reported = sorted(verdicts.keys() - set(args.allow))
     for name in reported:
         print(f"{verdicts[name]}: {name}")

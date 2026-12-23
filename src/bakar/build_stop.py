@@ -619,14 +619,16 @@ def _interrupted_step(run_dir: Path) -> str | None:
     return None
 
 
-def check_unclean_stop(bsp_root: Path, console: Console) -> None:
+def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str = "build") -> None:
     """Warn at build start about a build already running or interrupted uncleanly.
 
     Scans every run dir under ``bsp_root/build/runs`` and
     ``bsp_root/build-*/runs`` (a Qualcomm build directory is
     ``build-<distro>``) for a ``build.pid``. If a
-    live build is found (PGID alive and cmdline verified), prints a warning that
-    a build is already running and returns. Otherwise, for each stale pidfile
+    live build is found (PGID alive and cmdline verified) in ``build_dir_name``,
+    the directory the new build will use, prints a warning that
+    a build is already running and returns; a live build in another directory
+    does not conflict and is passed over. Otherwise, for each stale pidfile
     (dead PGID) not reported before, prints a warning naming the interrupted step
     (from ``events.jsonl``) and pointing at ``kas.log`` for the in-flight recipe,
     then marks the run dir so later builds skip it. The pidfile stays:
@@ -647,6 +649,8 @@ def check_unclean_stop(bsp_root: Path, console: Console) -> None:
 
             live, pgid, cmdline_ok = launch_record.is_build_running(run_dir)
             if live and cmdline_ok:
+                if run_dir.parent.parent != bsp_root / build_dir_name:
+                    continue
                 console.print(
                     Panel.fit(
                         f"A build is already running (PGID {pgid}) in\n"

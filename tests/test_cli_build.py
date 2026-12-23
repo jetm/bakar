@@ -1070,7 +1070,9 @@ def test_run_build_invokes_check_unclean_stop(
     """
     recorded: list[Path] = []
 
-    monkeypatch.setattr(step_kas.build_stop, "check_unclean_stop", lambda bsp_root, console: recorded.append(bsp_root))
+    monkeypatch.setattr(
+        step_kas.build_stop, "check_unclean_stop", lambda bsp_root, console, **_: recorded.append(bsp_root)
+    )
     monkeypatch.setattr(step_kas, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(step_kas, "_run_pty_with_ui", lambda *a, **kw: _PtyOutcome(rc=0))
 

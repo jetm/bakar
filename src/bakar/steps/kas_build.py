@@ -258,7 +258,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
         log.step_fail(step, reason=_lock_refusal_message(lock_outcome.refusal))
         return 1
 
-    build_stop.check_unclean_stop(cfg.bsp_root, log.console)
+    build_stop.check_unclean_stop(cfg.bsp_root, log.console, build_dir_name=cfg.build_dir_name)
 
     if cfg.sstate_mirrors_source == "seed":
         # Announced because of the size of the effect, not for completeness. A

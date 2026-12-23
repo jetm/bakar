@@ -1021,6 +1021,24 @@ def test_check_unclean_stop_scans_every_build_directory(
     assert _unclean_stop_output(tmp_path).strip() == ""
 
 
+def test_check_unclean_stop_ignores_a_live_build_of_another_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another distro's live build is no conflict and does not hide this one's interrupted run."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda rd: (rd.parent.parent.name == "build-a", 4242, True))
+    for build_dir in ("build-a", "build-b"):
+        run_dir = tmp_path / build_dir / "runs" / "20260618-120000"
+        run_dir.mkdir(parents=True)
+        launch_record.write_pid(run_dir, 4242)
+    console = Console(record=True, width=300)
+
+    build_stop.check_unclean_stop(tmp_path, console, build_dir_name="build-b")
+
+    output = console.export_text()
+    assert "already running" not in output
+    assert "build-b/runs" in output.replace("\n", "")
+
+
 def test_check_unclean_stop_reports_runs_of_two_build_directories(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -271,3 +271,16 @@ def test_unparsable_module_is_an_error(check: Check) -> None:
     code, out = check({"a.py": _FUNCTION}, {"a.py": "def broken(:\n"})
     assert code == 2
     assert "a.py" in out
+
+
+def test_global_left_in_the_old_module_is_reported(check: Check) -> None:
+    function = "def load():\n    global _CACHE\n    _CACHE = 1\n"
+    code, out = check({"a.py": f"_CACHE = None\n{function}"}, {"a.py": "_CACHE = None\n", "steps/b.py": function})
+    assert code == 1, out
+    assert "global left behind: load" in out
+
+
+def test_global_moved_with_its_function_passes(check: Check) -> None:
+    source = "_CACHE = None\ndef load():\n    global _CACHE\n    _CACHE = 1\n"
+    code, out = check({"a.py": source}, {"a.py": "", "steps/b.py": source})
+    assert code == 0, out

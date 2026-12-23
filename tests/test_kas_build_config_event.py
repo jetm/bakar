@@ -91,7 +91,9 @@ def _spy_entry(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def _ctx(tmp_path: Path) -> Any:
-    cfg = SimpleNamespace(sstate_mirrors_source="none", bsp_root=tmp_path, measurements_dir=tmp_path / "m")
+    cfg = SimpleNamespace(
+        sstate_mirrors_source="none", bsp_root=tmp_path, build_dir_name="build", measurements_dir=tmp_path / "m"
+    )
     return SimpleNamespace(
         cfg=cfg,
         log=MagicMock(),
