@@ -29,7 +29,7 @@ from bakar import detach_records, version_string
 from bakar.buildtools import parse_layerseries_corenames
 from bakar.config import WORKSPACE_FEED_DIRNAME, WORKSPACE_FEED_STAGE_DIRNAME
 from bakar.ssh_host import require_ssh_host
-from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh
+from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh, host_copy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -314,6 +314,7 @@ class DispatchPlan:
     writes: list[str]
     deletes: list[str] = field(default_factory=list)
     workspace: str | None = None
+    bakar: str | None = None
 
 
 def print_dispatch_plan(host: str, plan: DispatchPlan) -> None:
@@ -321,6 +322,8 @@ def print_dispatch_plan(host: str, plan: DispatchPlan) -> None:
     dispatch_ssh.console.print(f"[bold]dispatch plan[/] -> {escape(host)}")
     if plan.workspace is not None:
         dispatch_ssh.console.print(f"  workspace: {plan.workspace}", markup=False)
+    if plan.bakar is not None:
+        dispatch_ssh.console.print(f"  bakar: {plan.bakar}", markup=False, soft_wrap=True)
     for write in plan.writes:
         # markup=False: paths may contain '[' which Rich would parse as markup.
         dispatch_ssh.console.print(f"  + {write}", markup=False)
@@ -436,15 +439,23 @@ def check_versions(remote_version: str | None, *, assume_yes: bool) -> bool:
     local_ver = _local_bakar_version()
     if local_ver and remote_version and remote_version != local_ver:
         dispatch_ssh.console.print(
-            f"[red]bakar mismatch[/]: local {local_ver!r} vs remote {remote_version!r}. The remote would "
-            "build with different bakar code/overlays (the parenthesised id is a content hash), so "
-            "the result may not match a local build. Sync the remote bakar (git pull + "
-            "uv tool install --force), or pass --yes to override."
+            f"[red]bakar mismatch[/]: local {local_ver!r} vs remote {remote_version!r}. The host's own bakar "
+            "is different (the parenthesised id is a content hash), so the result may not match a local "
+            "build. --yes runs it anyway, which is the user's decision."
         )
         if not assume_yes:
             return False
         dispatch_ssh.console.print("[yellow]--yes: proceeding despite the bakar mismatch.[/]")
     return True
+
+
+def report_unreachable(host: str, detail: str | None) -> None:
+    """Print that ``host`` could not be used, and ``detail`` when there is one."""
+    dispatch_ssh.console.print(
+        f"[red]remote preflight failed for {escape(host)}[/] - check connectivity and ssh key auth."
+    )
+    if detail:
+        dispatch_ssh.console.print(detail, markup=False)
 
 
 def preflight_or_report(host: str, *, assume_yes: bool) -> bool:
@@ -461,14 +472,19 @@ def preflight_or_report(host: str, *, assume_yes: bool) -> bool:
         return False
     ok, detail = preflight_remote(host)
     if not ok:
-        dispatch_ssh.console.print(
-            f"[red]remote preflight failed for {escape(host)}[/] - check connectivity, ssh key auth, "
-            f"and that a matching bakar is installed on the remote."
-        )
-        if detail:
-            dispatch_ssh.console.print(detail, markup=False)
+        report_unreachable(host, detail)
         return False
     return check_versions(detail, assume_yes=assume_yes)
+
+
+def own_bakar_ok(host: str, reason: str, *, assume_yes: bool) -> bool:
+    """Say whether the host's own bakar may run, given ``reason`` why no copy of the local one can."""
+    if preflight_or_report(host, assume_yes=assume_yes):
+        return True
+    dispatch_ssh.console.print(
+        f"bakar could not use a copy of itself on {host}: {reason}", markup=False, soft_wrap=True
+    )
+    return False
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -499,16 +515,16 @@ class DispatchFlags:
 def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlags) -> int:
     """Mirror the workspace to ``host`` additively and run the build there, in strict order.
 
-    Each step gates the next: (1) guard the rsync destination; (2) reject a
-    hyphen-prefixed host, preflight the host (reachable + bakar on the non-login
-    PATH) and abort when the remote bakar id/version differs from local unless
-    ``flags.assume_yes`` overrides (:func:`preflight_or_report`), with NO
-    rsync/build when any of them refuses; (3) print the dispatch plan, without a
-    prompt; (4) run the additive ``rsync -a`` for ``request.ws_root``, which adds
-    and updates remote files and never removes a path that exists only on the
-    host; (5) stream the remote build over ``ssh <host> bash -s`` stdin;
-    (6) surface the run-id + triage command; (7) return the remote build's exit
-    code.
+    Each step gates the next: (1) guard the rsync destination; (2) look for a
+    copy of the local bakar on the host (:func:`host_copy.probe`) and, when none
+    is possible, check the host's own bakar (:func:`own_bakar_ok`, whose version
+    check ``flags.assume_yes`` overrides); (3) print the dispatch plan, without a
+    prompt; (4) install a missing copy, with the same check of the host's own
+    bakar when that fails; (5) run the additive ``rsync -a`` for
+    ``request.ws_root``, which adds and updates remote files and never removes a
+    path that exists only on the host; (6) stream the remote build over
+    ``ssh <host> bash -s`` stdin; (7) surface the run-id + triage command;
+    (8) return the remote build's exit code.
     """
     ws_root, cwd, local_args = request.ws_root, request.cwd, request.local_args
     sccache_dist, assume_yes = flags.sccache_dist, flags.assume_yes
@@ -518,21 +534,35 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
         dispatch_ssh.console.print(f"[red]unsafe workspace for remote sync:[/] {escape(str(exc))}")
         return 1
 
-    if not preflight_or_report(host, assume_yes=assume_yes):
+    def own_ok(reason: str) -> bool:
+        return own_bakar_ok(host, reason, assume_yes=assume_yes)
+
+    found = host_copy.probe(host)
+    if found.state == "unreachable":
+        report_unreachable(host, found.reason)
+        return 1
+    # Without a possible copy nothing is written, so a refusal comes before the plan.
+    host_bakar = host_copy.settle(found, own_ok) if found.state == "unavailable" else None
+    if found.state == "unavailable" and host_bakar is None:
         return 1
 
-    plan = DispatchPlan(
-        writes=[
-            f"{ws_root}/ -> {host}:{ws_root}/: adds and updates files; never removes a path that exists "
-            "only on the host; a path whose type differs from the local one (file, directory, symlink) "
-            "is replaced"
-        ]
-    )
-    print_dispatch_plan(host, plan)
+    writes = [
+        f"{ws_root}/ -> {host}:{ws_root}/: adds and updates files; never removes a path that exists "
+        "only on the host; a path whose type differs from the local one (file, directory, symlink) "
+        "is replaced"
+    ]
+    if found.state == "installable":
+        writes.insert(0, f"{host}:{found.copy_dir}/: a copy of the local bakar, with its lock file beside it")
+    print_dispatch_plan(host, DispatchPlan(writes=writes, bakar=host_copy.plan_line(found)))
 
-    # An argv list run without a shell, and ``preflight_or_report`` above already
-    # refused a host that begins with ``-``, so the host cannot parse as an rsync
-    # option. The directive must stay on the line directly above the call.
+    if host_bakar is None:
+        host_bakar = host_copy.settle(found, own_ok)
+        if host_bakar is None:
+            return 1
+
+    # An argv list run without a shell, and ``build_rsync_argv`` refuses a host
+    # that begins with ``-``, so the host cannot parse as an rsync option. The
+    # directive must stay on the line directly above the call.
     # nosemgrep: python.django.security.injection.command.subprocess-injection.subprocess-injection
     rsync_rc = subprocess.run(build_rsync_argv(ws_root, host), check=False).returncode
     if rsync_rc != 0:
@@ -557,7 +587,8 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
             env_vars=env_vars,
             sccache_off=not sccache_dist,
             detach=flags.detach,
+            host_bakar=host_bakar,
         )
     )
-    options = dispatch_follow.FollowOptions(detach=flags.detach, hint_lines=flags.hint_lines)
+    options = dispatch_follow.FollowOptions(detach=flags.detach, hint_lines=flags.hint_lines, host_bakar=host_bakar)
     return dispatch_follow.run_remote_build(host, script, ws_root, options=options)

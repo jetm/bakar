@@ -162,7 +162,7 @@ YesOption = Annotated[
     typer.Option(
         "--yes",
         "-y",
-        help="Proceed despite a local/remote bakar version mismatch for --on dispatch",
+        help="With --on, run the host's own, different bakar when no copy of this one can be used",
     ),
 ]
 
