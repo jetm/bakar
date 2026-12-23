@@ -135,7 +135,6 @@ class BspModel:
     default_image: str
     default_manifest: str
     default_branch: str
-    required_host_tools: tuple[str, ...]
     sync_step: SyncStep
     setup_env_step: SetupEnvStep
     kas_template: KasTemplate
@@ -181,7 +180,6 @@ def get_model(family: ManifestFamily) -> BspModel:
             default_image=cfg_mod.DEFAULT_NXP_IMAGE,
             default_manifest=cfg_mod.DEFAULT_NXP_MANIFEST,
             default_branch=cfg_mod.DEFAULT_NXP_REPO_BRANCH,
-            required_host_tools=("repo", "python3"),
             sync_step=step_repo.init_and_sync,
             setup_env_step=step_setup.run,
             kas_template=NXP_KAS_TEMPLATE,
@@ -203,7 +201,6 @@ def get_model(family: ManifestFamily) -> BspModel:
             default_image=cfg_mod.DEFAULT_TI_IMAGE,
             default_manifest=cfg_mod.DEFAULT_TI_MANIFEST,
             default_branch=cfg_mod.DEFAULT_TI_REPO_BRANCH,
-            required_host_tools=("git", "python3"),
             sync_step=step_ti_layertool.populate,
             setup_env_step=step_ti_setup.run,
             kas_template=TI_KAS_TEMPLATE,
@@ -230,8 +227,6 @@ def get_model(family: ManifestFamily) -> BspModel:
             default_image=cfg_mod.DEFAULT_QCOM_IMAGE,
             default_manifest=cfg_mod.DEFAULT_QCOM_MANIFEST,
             default_branch=cfg_mod.DEFAULT_QCOM_REPO_BRANCH,
-            # repo to sync + python3; qcom does not use kas.
-            required_host_tools=("repo", "python3"),
             sync_step=step_repo.init_and_sync,
             setup_env_step=step_qcom_setup.run,
             kas_template=QCOM_KAS_TEMPLATE,

@@ -206,10 +206,7 @@ def split_host_port(endpoint: str, default_port: int) -> tuple[str, int]:
 # ---------------------------------------------------------------------------
 
 
-# Per-family host-tool requirement tuples. Mirrored on
-# ``BspModel.required_host_tools``; kept here so ``check_host_tools`` can
-# stay a pure ``(cfg) -> CheckResult`` callable without the import gymnastics
-# a BspModel-typed argument would entail.
+# Per-family host-tool requirement tuples.
 _REQUIRED_TOOLS_BY_FAMILY: dict[str, tuple[str, ...]] = {
     "nxp": ("repo", "kas", "python3"),
     "ti": ("git", "kas", "python3"),

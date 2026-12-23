@@ -142,8 +142,6 @@ def test_get_model_nxp() -> None:
     assert bsp.default_machine == "imx8mp-var-dart"
     assert bsp.default_distro == "fsl-imx-xwayland"
     assert bsp.default_image == "core-image-minimal"
-    assert "repo" in bsp.required_host_tools
-    assert "git" not in bsp.required_host_tools  # repo is the NXP gate
     assert bsp.kas_template.workspace_subdir == "nxp"
     # NXP doctor extras should include the linux-imx fork check
     extras = _check_names(bsp.doctor_extras)
@@ -163,8 +161,6 @@ def test_get_model_ti() -> None:
     assert bsp.default_machine == "am62x-var-som"
     assert bsp.default_distro == "arago"
     assert bsp.default_image == "var-thin-image"
-    assert "git" in bsp.required_host_tools
-    assert "repo" not in bsp.required_host_tools  # TI does not use repo-tool
     assert bsp.kas_template.workspace_subdir == "ti"
     # TI doctor extras should include the four ti_* checks
     extras = _check_names(bsp.doctor_extras)
