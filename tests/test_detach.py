@@ -91,6 +91,12 @@ def test_forwarded_env_allowlist():
         "XDG_RUNTIME_DIR": "/r",
         "DBUS_SESSION_BUS_ADDRESS": "unix:path=/b",
         "HOME": "/home/x",
+        "USER": "x",
+        "SSTATE_DIR": "/sstate",
+        "DL_DIR": "/dl",
+        "NPROC": "3",
+        "BB_NUMBER_THREADS": "4",
+        "SDKMACHINE": "aarch64",
     }
     out = detach.forwarded_env(env)
     assert out == {
@@ -100,6 +106,11 @@ def test_forwarded_env_allowlist():
         "PATH": "/bin",
         "XDG_RUNTIME_DIR": "/r",
         "DBUS_SESSION_BUS_ADDRESS": "unix:path=/b",
+        "SSTATE_DIR": "/sstate",
+        "DL_DIR": "/dl",
+        "NPROC": "3",
+        "BB_NUMBER_THREADS": "4",
+        "SDKMACHINE": "aarch64",
     }
 
 

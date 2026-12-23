@@ -23,7 +23,14 @@ from typing import TYPE_CHECKING
 
 from bakar import build_scope, detach_records
 from bakar.build_scope import escape_for_systemd_run
-from bakar.detach_records import REGISTRATION_ENV, REMOVED_ENV, SESSION_FORWARD_VARS, DetachUnavailable, UnitPaths
+from bakar.detach_records import (
+    BUILD_ENV_PREFIXES,
+    REGISTRATION_ENV,
+    REMOVED_ENV,
+    SESSION_FORWARD_VARS,
+    DetachUnavailable,
+    UnitPaths,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -46,7 +53,7 @@ _LAUNCH_TIMEOUT_SECS = 30
 _LINGER_TIMEOUT_SECS = 5
 _POLL_INTERVAL_SECS = 0.2
 
-_FORWARDED_PREFIXES = ("BAKAR_", "KAS_")
+_FORWARDED_PREFIXES = ("BAKAR_", *BUILD_ENV_PREFIXES)
 _FORWARDED_EXACT = ("PATH", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", *SESSION_FORWARD_VARS)
 
 

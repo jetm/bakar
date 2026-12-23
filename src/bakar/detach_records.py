@@ -53,6 +53,10 @@ SESSION_FORWARD_VARS: tuple[str, ...] = (
     "LC_ALL",
 )
 
+# Prefixes of the build variables a build keeps from the shell. The build
+# environment reads the same list as the detached launch, so the two cannot drift.
+BUILD_ENV_PREFIXES: tuple[str, ...] = ("KAS_", "BB_", "SSTATE_", "DL_", "NPROC", "SDKMACHINE")
+
 _DETACH_PREFIX = "bakar-detach-"
 
 _state: dict[str, str | None] = {"unit": None}
