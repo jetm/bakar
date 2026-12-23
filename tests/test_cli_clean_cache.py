@@ -433,6 +433,245 @@ def test_no_sstate_no_ccache_is_noop(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Unsafe SSTATE_DIR and failure reporting
+# ---------------------------------------------------------------------------
+
+
+def _flat(text: str) -> str:
+    """*text* without whitespace, so console wrapping cannot split a path."""
+    return "".join(text.split())
+
+
+def _stub_ccache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evict: object = None) -> tuple[Path, list[list[str]]]:
+    """A ccache dir below *tmp_path* and a recorder; *evict* is the eviction's result or exception."""
+    cc = tmp_path / "cc"
+    cc.mkdir()
+    calls: list[list[str]] = []
+    ok = _fake_ccache_run(calls)
+
+    def fake_run(cmd, **kwargs):
+        result = ok(cmd, **kwargs)
+        if "--evict-older-than" not in cmd or evict is None:
+            return result
+        if isinstance(evict, BaseException):
+            raise evict
+        return evict
+
+    monkeypatch.setattr("bakar.commands.clean_cache.subprocess.run", fake_run)
+    monkeypatch.setattr("bakar.commands.clean_cache.shutil.which", lambda _n: "/usr/bin/ccache")
+    return cc, calls
+
+
+def _evicted(calls: list[list[str]]) -> bool:
+    return any("--evict-older-than" in c for c in calls)
+
+
+def test_prune_refuses_sstate_dir_naming_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SSTATE_DIR=$HOME exits 2 naming the path; old files stay and ccache is not evicted."""
+    home = tmp_path / "me"
+    home.mkdir()
+    old = home / "thesis.txt"
+    old.write_text("keep")
+    _age_file(old, 60.0)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SSTATE_DIR", str(home))
+    cc, calls = _stub_ccache(tmp_path, monkeypatch)
+
+    result = runner.invoke(app, ["clean-cache", "--yes", "--ccache-dir", str(cc)])
+
+    assert result.exit_code == 2, result.output
+    expected = f"refusing to prune: SSTATE_DIR {home} is the home directory; nothing was removed"
+    assert _flat(expected) in _flat(result.output)
+    assert old.read_text() == "keep"
+    assert not _evicted(calls), calls
+
+
+@pytest.mark.parametrize("mode", ["--yes", "--dry-run"])
+@pytest.mark.parametrize(
+    ("which", "reason"),
+    [
+        ("root", "the filesystem root"),
+        ("home-link", "the home directory"),
+        ("above-home", "an ancestor of the home directory"),
+        ("workspace", "a workspace root"),
+        ("above-workspace", "an ancestor of the workspace"),
+    ],
+)
+def test_prune_refuses_unsafe_sstate_dir_before_any_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str, reason: str, mode: str
+) -> None:
+    """Every unsafe directory is refused before the mount probe and the scan, dry run included."""
+    home = tmp_path / "users" / "me"
+    ws = tmp_path / "outer" / "ws"
+    home.mkdir(parents=True)
+    (ws / "nxp").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(ws)
+    target = {
+        "root": "/",
+        "home-link": str(link),
+        "above-home": str(home.parent),
+        "workspace": str(ws),
+        "above-workspace": str(ws.parent),
+    }[which]
+    touched: list[str] = []
+
+    # Stubbed: a missing refusal must fail this test without walking or pruning "/".
+    def fake_scan(*_a: object) -> tuple[list[Path], int]:
+        touched.append("scan")
+        return [], 0
+
+    def fake_atime(_p: Path) -> bool:
+        touched.append("atime")
+        return True
+
+    monkeypatch.setattr("bakar.commands.clean_cache._scan_stale_files", fake_scan)
+    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", fake_atime)
+
+    result = runner.invoke(app, ["clean-cache", "--no-ccache", "--sstate-dir", target, mode])
+
+    assert result.exit_code == 2, result.output
+    assert _flat(reason) in _flat(result.output)
+    assert touched == []
+
+
+def test_prune_accepts_cache_nested_in_the_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cache below the workspace and the home directory is an ordinary target."""
+    ws = tmp_path / "ws"
+    (ws / "nxp").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(ws)
+    monkeypatch.setenv("SSTATE_DIR", str(ws / "sstate-cache"))
+    monkeypatch.setattr("bakar.commands.clean_cache._atime_tracked", lambda _p: True)
+    old, new = _make_sstate(ws / "sstate-cache")
+
+    result = runner.invoke(app, ["clean-cache", "--no-ccache", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert not any(p.exists() for p in old)
+    assert all(p.exists() for p in new)
+
+
+def test_prune_reports_staged_file_it_cannot_delete(
+    sstate_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One of three staged files survives: two are counted, the staging dir is named, exit 1 after ccache."""
+    bucket = sstate_dir / "ab"
+    bucket.mkdir()
+    for i in range(3):
+        p = bucket / f"old_{i}.tar.zst"
+        p.write_bytes(b"x" * 1024)
+        _age_file(p, 60.0)
+    cc, calls = _stub_ccache(tmp_path, monkeypatch)
+    real_unlink = os.unlink
+
+    def stubborn_unlink(path, *args, **kwargs):
+        if os.path.basename(path) == "0":
+            raise PermissionError(1, "Operation not permitted", str(path))
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr("bakar.commands.clean_cache.os.unlink", stubborn_unlink)
+    result = runner.invoke(app, ["clean-cache", "--yes", "--ccache-dir", str(cc)])
+    monkeypatch.undo()
+
+    staging = sstate_dir / f".bakar-gc-{os.getpid()}"
+    assert [p.name for p in staging.iterdir()] == ["0"]
+    assert result.exit_code == 1, result.output
+    assert "deleted 2 files (2.0 KiB freed)" in " ".join(result.output.split())
+    assert _flat(f"could not delete 1 file(s), left in {staging}") in _flat(result.output)
+    assert _evicted(calls), "ccache must still run after an sstate leftover"
+
+
+def test_prune_reports_files_it_cannot_stage(sstate_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stale file that cannot be renamed stays in place and is reported under the sstate dir."""
+    old, _new = _make_sstate(sstate_dir, old_files=2, new_files=1)
+    real_rename = os.rename
+
+    def stubborn_rename(src, dst, **kwargs):
+        if str(src) == str(old[0]):
+            raise PermissionError(13, "Permission denied", str(src))
+        real_rename(src, dst, **kwargs)
+
+    monkeypatch.setattr("bakar.commands.clean_cache.os.rename", stubborn_rename)
+
+    result = runner.invoke(app, ["clean-cache", "--no-ccache", "--yes"])
+
+    assert result.exit_code == 1, result.output
+    assert "deleted 1 files" in result.output
+    assert _flat(f"could not delete 1 file(s), left in {sstate_dir}") in _flat(result.output)
+    assert old[0].exists()
+
+
+def test_prune_without_staging_dir_reports_every_file_and_runs_ccache(
+    sstate_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The staging dir cannot be created: every stale file is a leftover, ccache still runs, exit 1."""
+    old, _new = _make_sstate(sstate_dir, old_files=3)
+    (sstate_dir / f".bakar-gc-{os.getpid()}").write_text("a file in the way")
+    cc, calls = _stub_ccache(tmp_path, monkeypatch)
+
+    result = runner.invoke(app, ["clean-cache", "--yes", "--ccache-dir", str(cc)])
+
+    assert result.exit_code == 1, result.output
+    assert _flat(f"could not delete 3 file(s), left in {sstate_dir}") in _flat(result.output)
+    assert "File exists" in " ".join(result.output.split())
+    assert all(p.exists() for p in old)
+    assert _evicted(calls)
+
+
+@pytest.mark.parametrize("replaced", [False, True], ids=["gone", "rewritten"])
+def test_prune_ignores_file_another_process_removed(
+    sstate_dir: Path, monkeypatch: pytest.MonkeyPatch, replaced: bool
+) -> None:
+    """A file that vanishes (or is written anew) before it is staged is neither counted nor a failure."""
+    old, _new = _make_sstate(sstate_dir, old_files=3)
+    real_rename = os.rename
+
+    def racing_rename(src, dst, **kwargs):
+        if str(src) == str(old[1]):
+            old[1].unlink()
+            if replaced:
+                old[1].write_bytes(b"fresh")
+            raise FileNotFoundError(2, "No such file or directory", str(src))
+        real_rename(src, dst, **kwargs)
+
+    monkeypatch.setattr("bakar.commands.clean_cache.os.rename", racing_rename)
+
+    result = runner.invoke(app, ["clean-cache", "--no-ccache", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert "deleted 2 files" in result.output
+    assert "could not delete" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("evict", "reason"),
+    [
+        (
+            subprocess.CompletedProcess([], 3, stdout="", stderr="noise\nccache: error: [red]bad\x1b[31m dir\n\n"),
+            "ccache exited 3: ccache: error: [red]bad[31m dir",  # only the ESC byte is stripped
+        ),
+        (subprocess.CompletedProcess([], 3, stdout="", stderr=""), "ccache exited 3"),
+        (subprocess.TimeoutExpired("ccache", 120), "timed out after 120 s"),
+        (FileNotFoundError("ccache"), "ccache not found"),
+    ],
+    ids=["exit", "silent-exit", "timeout", "missing"],
+)
+def test_ccache_eviction_failure_prints_reason_and_exits_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evict: object, reason: str
+) -> None:
+    """A failed eviction prints its reason on one line and the command exits 1."""
+    cc, _calls = _stub_ccache(tmp_path, monkeypatch, evict)
+
+    result = runner.invoke(app, ["clean-cache", "--no-sstate", "--ccache-dir", str(cc), "--yes"])
+
+    assert result.exit_code == 1, result.output
+    assert f"ccache: eviction failed: {reason}" in result.output.splitlines()
+
+
+# ---------------------------------------------------------------------------
 # Format helper
 # ---------------------------------------------------------------------------
 

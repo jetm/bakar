@@ -163,6 +163,50 @@ def test_stage_and_delete_skips_missing_files_gracefully(tmp_path: Path) -> None
     assert not present.exists()
 
 
+def test_stage_and_delete_counts_only_files_that_are_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A staged file that survives the unlink pass and the rmtree is neither removed nor freed."""
+    sstate = tmp_path / "sstate"
+    sstate.mkdir()
+    files = []
+    for i, size in enumerate((100, 200, 400)):
+        p = sstate / f"f{i}.zst"
+        p.write_bytes(b"x" * size)
+        files.append(p)
+    real_unlink = os.unlink
+
+    def stubborn_unlink(path, *args, **kwargs):
+        if os.path.basename(path) == "1":
+            raise PermissionError(1, "Operation not permitted", str(path))
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr("bakar.commands.clean_cache.os.unlink", stubborn_unlink)
+    result = _stage_and_delete(files, sstate)
+    monkeypatch.undo()
+
+    assert result == (2, 500)
+
+
+def test_stage_and_delete_counts_file_freed_by_the_rmtree_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file the unlink pass missed but the fallback removed is counted."""
+    sstate = tmp_path / "sstate"
+    files = _make_files(sstate, 2, content=b"abc")
+    real_unlink = os.unlink
+    failed: list[str] = []
+
+    def flaky_unlink(path, *args, **kwargs):
+        if os.path.basename(path) == "0" and not failed:
+            failed.append(str(path))
+            raise OSError(16, "Device or resource busy", str(path))
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr("bakar.commands.clean_cache.os.unlink", flaky_unlink)
+
+    assert _stage_and_delete(files, sstate) == (2, 8)
+    assert failed
+
+
 # ---------------------------------------------------------------------------
 # _delete_stale
 # ---------------------------------------------------------------------------

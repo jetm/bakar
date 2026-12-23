@@ -162,8 +162,12 @@ def _ccache_size_kib(ccache_dir: Path) -> int | None:
     return None
 
 
-def _ccache_evict(ccache_dir: Path, days: int) -> bool:
-    """Run ``ccache --evict-older-than <days>d``; return True on success.
+# Seconds one ``ccache --evict-older-than`` pass may take.
+_CCACHE_EVICT_TIMEOUT = 120
+
+
+def _ccache_evict(ccache_dir: Path, days: int) -> str | None:
+    """Run ``ccache --evict-older-than <days>d``; return None on success, else why it failed.
 
     ccache maintains its own index, manifests, and stats, so age-based pruning
     must go through ccache itself - deleting files by hand corrupts that state.
@@ -173,13 +177,19 @@ def _ccache_evict(ccache_dir: Path, days: int) -> bool:
             ["ccache", "--evict-older-than", f"{days}d"],
             capture_output=True,
             text=True,
-            timeout=120,
+            errors="replace",
+            timeout=_CCACHE_EVICT_TIMEOUT,
             env={**os.environ, "CCACHE_DIR": str(ccache_dir)},
             check=False,
         )
-    except FileNotFoundError, subprocess.TimeoutExpired:
-        return False
-    return out.returncode == 0
+    except FileNotFoundError:
+        return "ccache not found"
+    except subprocess.TimeoutExpired:
+        return f"timed out after {_CCACHE_EVICT_TIMEOUT} s"
+    if out.returncode == 0:
+        return None
+    lines = out.stderr.strip().splitlines()
+    return f"ccache exited {out.returncode}" + (f": {lines[-1]}" if lines else "")
 
 
 def _delete_stale(stale: list[Path], effective_dir: Path) -> tuple[int, int, int]:
@@ -208,6 +218,11 @@ def _delete_stale(stale: list[Path], effective_dir: Path) -> tuple[int, int, int
     return removed, freed, empty_dirs
 
 
+def _staging_dir(effective_dir: Path) -> Path:
+    """This process's staging directory, a direct child of the sstate root."""
+    return effective_dir / f".bakar-gc-{os.getpid()}"
+
+
 def _stage_and_delete(stale_files: list[Path], effective_dir: Path) -> tuple[int, int]:
     """Move *stale_files* into a staging dir inside *effective_dir*, then delete them in parallel.
 
@@ -219,10 +234,11 @@ def _stage_and_delete(stale_files: list[Path], effective_dir: Path) -> tuple[int
     the pool parallelizes real disk work.  Files that fail to move/delete (``OSError``) are
     skipped, not fatal.
 
-    Returns ``(removed, freed)`` where *removed* is the count of successfully moved files and
-    *freed* is the sum of pre-move ``st_size`` values for those files.
+    Returns ``(removed, freed)`` where *removed* is the count of staged files no longer on disk
+    and *freed* is the sum of pre-move ``st_size`` values for those files. Raises ``OSError``
+    when the staging directory cannot be created.
     """
-    staging = effective_dir / f".bakar-gc-{os.getpid()}"
+    staging = _staging_dir(effective_dir)
     staging.mkdir(parents=False, exist_ok=True)
 
     def _stage(arg: tuple[int, Path]) -> tuple[Path, int] | None:
@@ -237,8 +253,6 @@ def _stage_and_delete(stale_files: list[Path], effective_dir: Path) -> tuple[int
             return dest, sz
 
     moved = [r for r in parallel_apply(list(enumerate(stale_files)), _stage, "Staging stale files") if r is not None]
-    removed = len(moved)
-    freed = sum(sz for _, sz in moved)
 
     def _unlink(dest: Path) -> None:
         try:
@@ -252,7 +266,52 @@ def _stage_and_delete(stale_files: list[Path], effective_dir: Path) -> tuple[int
         staging.rmdir()
     except OSError:
         shutil.rmtree(staging, ignore_errors=True)
-    return removed, freed
+    gone = [sz for dest, sz in moved if not os.path.lexists(dest)]
+    return len(gone), sum(gone)
+
+
+def _still_stale(f: Path, stat_attr: str, cutoff_ts: float) -> bool:
+    """True when *f* is still on disk and still older than *cutoff_ts*.
+
+    A file another process removed or wrote anew is not a leftover.
+    """
+    try:
+        return getattr(f.lstat(), stat_attr) < cutoff_ts
+    except FileNotFoundError, NotADirectoryError:
+        return False
+    except OSError:
+        return True
+
+
+def _prune_sstate(stale: list[Path], sstate_dir: Path, stat_attr: str, cutoff_ts: float) -> int:
+    """Delete *stale*, print the result, and return how many files could not be deleted."""
+    why = ""
+    try:
+        removed, freed, empty_dirs = _delete_stale(stale, sstate_dir)
+    except OSError as exc:
+        removed = freed = empty_dirs = 0
+        why = f" ({exc})"
+    console.print(f"[green]sstate: deleted[/] {removed:,} files ([bold]{_fmt_size(freed)}[/] freed)")
+    if empty_dirs:
+        console.print(f"sstate: removed {empty_dirs} empty directories")
+
+    staging = _staging_dir(sstate_dir)
+    try:
+        staged = len(list(staging.iterdir()))
+    except FileNotFoundError, NotADirectoryError:
+        staged = 0
+    except OSError as exc:
+        staged = 1
+        why = f" ({exc})"
+    in_place = sum(_still_stale(f, stat_attr, cutoff_ts) for f in stale if f.parent != staging)
+    for count, where in ((staged, staging), (in_place, sstate_dir)):
+        if count:
+            console.print(
+                f"[red]sstate: could not delete[/] {count:,} file(s), left in {neutralize(where)}{neutralize(why)}",
+                highlight=False,
+                soft_wrap=True,
+            )
+    return staged + in_place
 
 
 # ---------------------------------------------------------------------------
@@ -880,6 +939,8 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
     sstate_effective: Path | None = None
     stale: list[Path] = []
     sstate_total = 0
+    stat_attr = "st_mtime"
+    cutoff_ts = time.time() - ctx.older_than * 86_400
     if ctx.sstate:
         sstate_effective = _resolve_sstate_dir(ctx.sstate_dir)
         if sstate_effective is None:
@@ -890,6 +951,16 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
         elif not sstate_effective.is_dir():
             console.print(f"[red]SSTATE_DIR does not exist:[/] {sstate_effective}")
         else:
+            ws = _reset_workspace_from_cwd()
+            reason = _refused_wipe_target(sstate_effective.resolve(), [ws] if ws is not None else [])
+            if reason is not None:
+                refusal = f"SSTATE_DIR {_link_desc(sstate_effective)} is {reason}"
+                console.print(
+                    f"[red]refusing to prune:[/] {neutralize(refusal)}; nothing was removed",
+                    highlight=False,
+                    soft_wrap=True,
+                )
+                raise typer.Exit(code=2)
             use_atime = _atime_tracked(sstate_effective)
             console.print(f"SSTATE_DIR : {sstate_effective}")
             if use_atime:
@@ -907,7 +978,6 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
             console.print(f"Time basis : {time_label}")
             console.print(f"Threshold  : {ctx.older_than} days")
             stat_attr = "st_atime" if use_atime else "st_mtime"
-            cutoff_ts = time.time() - ctx.older_than * 86_400
             stale, sstate_total = _scan_stale_files(sstate_effective, stat_attr, cutoff_ts)
             if stale:
                 console.print(
@@ -962,14 +1032,13 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
             console.print("Aborted.")
             raise typer.Exit
 
+    failed = False
     if sstate_ok and stale and sstate_effective is not None:
-        removed, freed, empty_dirs = _delete_stale(stale, sstate_effective)
-        console.print(f"[green]sstate: deleted[/] {removed:,} files ([bold]{_fmt_size(freed)}[/] freed)")
-        if empty_dirs:
-            console.print(f"sstate: removed {empty_dirs} empty directories")
+        failed = _prune_sstate(stale, sstate_effective, stat_attr, cutoff_ts) > 0
 
     if ccache_ok and ccache_effective is not None:
-        if _ccache_evict(ccache_effective, ctx.older_than):
+        evict_error = _ccache_evict(ccache_effective, ctx.older_than)
+        if evict_error is None:
             after = _ccache_size_kib(ccache_effective)
             if ccache_before is not None and after is not None:
                 freed_str = _fmt_size(max(0, ccache_before - after) * 1024)
@@ -979,4 +1048,10 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
             else:
                 console.print(f"[green]ccache: evicted[/] entries older than {ctx.older_than} days")
         else:
-            console.print("[red]ccache: eviction failed[/] (see ccache output)")
+            console.print(
+                f"[red]ccache: eviction failed:[/] {neutralize(evict_error)}", highlight=False, soft_wrap=True
+            )
+            failed = True
+
+    if failed:
+        raise typer.Exit(code=1)
