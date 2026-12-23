@@ -184,7 +184,8 @@ def test_all_differences_allowed_passes(check: Check) -> None:
 def test_module_qualifier_is_ignored(check: Check, header: str, use: str) -> None:
     target = "def helper():\n    return 1\n"
     before = {"a.py": f"{target}\ndef caller():\n    return helper()\n", "steps/c.py": ""}
-    after = {"a.py": target, "steps/c.py": "", "b.py": f"{header}\ndef caller():\n    return {use}()\n"}
+    home = "steps/c.py" if use == "steps.c.helper" else "a.py"
+    after = {"a.py": "", "steps/c.py": "", "b.py": f"{header}\ndef caller():\n    return {use}()\n", home: target}
     code, out = check(before, after)
     assert code == 0, out
 
@@ -284,3 +285,140 @@ def test_global_moved_with_its_function_passes(check: Check) -> None:
     source = "_CACHE = None\ndef load():\n    global _CACHE\n    _CACHE = 1\n"
     code, out = check({"a.py": source}, {"a.py": "", "steps/b.py": source})
     assert code == 0, out
+
+
+_NAMESAKES = {
+    "a.py": "def helper():\n    return 1\n",
+    "b.py": "def helper():\n    return 2\n",
+}
+_CALLER = "def caller():\n    return helper()\n"
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        f"from bakar.b import helper\n{_CALLER}",
+        "from bakar import b\ndef caller():\n    return b.helper()\n",
+        "def caller():\n    from bakar.b import helper\n    return helper()\n",
+    ],
+)
+def test_call_redirected_to_a_namesake_is_reported(check: Check, after: str) -> None:
+    before = {**_NAMESAKES, "c.py": f"from bakar.a import helper\n{_CALLER}"}
+    code, out = check(before, {**_NAMESAKES, "d.py": after})
+    assert code == 1, out
+    assert "reaches another definition: caller" in out
+    assert "1 reported" in out
+
+
+def test_redirected_statement_without_a_name_is_reported(check: Check) -> None:
+    before = {**_NAMESAKES, "c.py": "from bakar.a import helper\napp.register(helper)\n"}
+    code, out = check(before, {**_NAMESAKES, "c.py": "from bakar.b import helper\napp.register(helper)\n"})
+    assert code == 1
+    assert "reaches another definition: app.register(helper)\n" in out
+
+
+def test_state_assigned_in_another_module_is_reported(check: Check) -> None:
+    state = {"a.py": "STATE = 0\n", "b.py": "STATE = 0\n"}
+    before = {**state, "c.py": "from bakar import a\ndef f():\n    a.STATE = 1\n"}
+    code, out = check(before, {**state, "c.py": "from bakar import b\ndef f():\n    b.STATE = 1\n"})
+    assert code == 1
+    assert "reaches another definition: f" in out
+
+
+def test_redirected_call_can_be_allowed(check: Check) -> None:
+    before = {**_NAMESAKES, "c.py": f"from bakar.a import helper\n{_CALLER}"}
+    after = {**_NAMESAKES, "c.py": f"from bakar.b import helper\n{_CALLER}"}
+    code, out = check(before, after, "--allow", "caller")
+    assert code == 0
+    assert "1 allowed" in out
+
+
+def test_function_and_its_callee_may_move_to_different_modules(check: Check) -> None:
+    before = {"a.py": f"{_NAMESAKES['a.py']}{_CALLER}", "b.py": _NAMESAKES["b.py"]}
+    after = {
+        "a.py": "",
+        "b.py": _NAMESAKES["b.py"],
+        "steps/c.py": _NAMESAKES["a.py"],
+        "steps/d.py": f"from bakar.steps.c import helper\n{_CALLER}",
+    }
+    code, out = check(before, after)
+    assert code == 0, out
+
+
+@pytest.mark.parametrize(("source", "expected"), [("a", 0), ("b", 1)])
+def test_reexport_is_followed_to_the_definition(check: Check, source: str, expected: int) -> None:
+    before = {**_NAMESAKES, "c.py": f"from bakar.a import helper\n{_CALLER}"}
+    after = {
+        **_NAMESAKES,
+        "facade.py": f"from bakar.{source} import helper as assist\n",
+        "steps/__init__.py": "from bakar.facade import assist as helper\n",
+        "c.py": f"from bakar.steps import helper\n{_CALLER}",
+    }
+    code, out = check(before, after)
+    assert code == expected, out
+
+
+def test_body_import_of_a_moved_definition_passes(check: Check) -> None:
+    before = {**_NAMESAKES, "c.py": "def f():\n    from bakar.a import helper\n    return helper()\n"}
+    after = {
+        "b.py": _NAMESAKES["b.py"],
+        "steps/a.py": _NAMESAKES["a.py"],
+        "c.py": "def f():\n    from bakar.steps.a import helper\n    return helper()\n",
+    }
+    code, out = check(before, after)
+    assert code == 0, out
+
+
+def test_identical_namesakes_may_both_move(check: Check) -> None:
+    source = "LOG = make()\ndef use():\n    return LOG\n"
+    code, out = check({"a.py": source, "b.py": source}, {"steps/a.py": source, "steps/b.py": source})
+    assert code == 0, out
+
+
+def _run_pair(first: str, second: str) -> Files:
+    """Two modules whose ``run`` has one text and calls a different ``helper``."""
+    return {
+        f"{first}.py": f"{_NAMESAKES['a.py']}def run():\n    return helper()\n",
+        f"{second}.py": f"{_NAMESAKES['b.py']}def run():\n    return helper()\n",
+    }
+
+
+@pytest.mark.parametrize(("source", "expected"), [("c", 0), ("d", 1)])
+def test_moved_namesakes_are_told_apart_by_what_they_reach(check: Check, source: str, expected: int) -> None:
+    use = "def use():\n    return run()\n"
+    before = {**_run_pair("a", "b"), "u.py": f"from bakar.a import run\n{use}"}
+    after = {**_run_pair("c", "d"), "u.py": f"from bakar.{source} import run\n{use}"}
+    code, out = check(before, after)
+    assert code == expected, out
+    assert ("reaches another definition: use" in out) is bool(expected)
+
+
+def test_namesakes_that_trade_their_callees_are_reported(check: Check) -> None:
+    run = "def run():\n    return helper()\n"
+    head_a, head_b = "from bakar.a import helper\n", "from bakar.b import helper\n"
+    before = {**_NAMESAKES, "c.py": f"{head_a}{run}", "d.py": f"{head_b}{run}"}
+    code, out = check(before, {**_NAMESAKES, "c.py": f"{head_b}{run}", "d.py": f"{head_a}{run}"})
+    assert code == 1
+    assert "reaches another definition: run" in out
+
+
+@pytest.mark.parametrize(("source", "expected"), [("b", 0), ("a", 1)])
+def test_definition_that_displaced_a_namesake_keeps_its_origin(check: Check, source: str, expected: int) -> None:
+    """The two ``helper`` functions trade modules, so the caller has to follow."""
+    before = {**_NAMESAKES, "c.py": f"from bakar.a import helper\n{_CALLER}"}
+    after = {
+        "a.py": _NAMESAKES["b.py"],
+        "b.py": _NAMESAKES["a.py"],
+        "c.py": f"from bakar.{source} import helper\n{_CALLER}",
+    }
+    code, out = check(before, after)
+    assert code == expected, out
+
+
+def test_callers_of_an_edited_moved_definition_are_not_reported(check: Check) -> None:
+    before = {"a.py": f"{_NAMESAKES['a.py']}{_CALLER}"}
+    after = {"b.py": _NAMESAKES["b.py"], "a.py": f"from bakar.b import helper\n{_CALLER}"}
+    code, out = check(before, after)
+    assert code == 1
+    assert "changed: helper" in out
+    assert "caller" not in out
