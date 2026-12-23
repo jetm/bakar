@@ -17,6 +17,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from typer.testing import CliRunner
@@ -25,6 +26,9 @@ import bakar.commands._cache_reset as cache_reset
 from bakar.cli import app
 from bakar.commands._cache_reset import _empty_dir_in_place
 from bakar.sccache_cluster import _parse_dist_status_servers, _resolve_secondaries
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.unit
 
@@ -1719,3 +1723,97 @@ def test_full_local_refusal_neutralizes_the_command_line(tmp_path: Path, monkeyp
     _assert_nothing_done(tmp_path, build, calls)
     assert "bitbake[bold]x[/]" in _flat(result.output), result.output
     assert "\x1b" not in result.output
+
+
+# ---------------------------------------------------------------------------
+# The checks run again after the confirmation
+# ---------------------------------------------------------------------------
+
+
+def _while_the_question_is_open(monkeypatch: pytest.MonkeyPatch, happens: Callable[[], None]) -> None:
+    """Answer yes to the confirmation, after *happens* changed the world."""
+
+    def _confirm(*_a, **_k) -> bool:
+        happens()
+        return True
+
+    monkeypatch.setattr("bakar.commands._cache_reset.typer.confirm", _confirm)
+
+
+def test_full_refuses_a_local_build_started_while_the_question_was_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The local check is repeated after the answer; nothing is removed or stopped."""
+    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
+    running: list[str] = []
+    monkeypatch.setattr(
+        "bakar.commands._cache_reset._bitbake_build_running",
+        lambda: (True, running[0]) if running else (False, None),
+    )
+    _while_the_question_is_open(monkeypatch, lambda: running.append("bitbake core-image-minimal"))
+
+    result = _invoke_full(build)
+
+    assert result.exit_code == 1, result.output
+    assert "Refusing --full: a bitbake build is running" in result.output
+    _assert_nothing_done(tmp_path, build, calls)
+
+
+def test_full_refuses_a_node_build_started_while_the_question_was_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The nodes are asked again after the answer; a build there stops the whole reset."""
+    answers: dict[str, tuple[int, str, str] | OSError] = {"node-a": (0, _IDLE, "")}
+    build, calls, asked = _nodes_env(tmp_path, monkeypatch, answers)
+    _while_the_question_is_open(monkeypatch, lambda: answers.update({"node-a": (0, _BUSY, "")}))
+
+    result = _invoke_full(build)
+
+    assert result.exit_code == 1, result.output
+    assert asked == ["node-a", "node-a"]
+    assert "runningonnode-a" in _flat(result.output), result.output
+    _assert_nothing_done(tmp_path, build, calls)
+
+
+def test_full_second_round_can_only_shrink_the_set_of_nodes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A node left out stays out; one that stops answering is left out; each counts once."""
+    answers: dict[str, tuple[int, str, str] | OSError] = {
+        "node-a": (255, "", ""),
+        "node-b": (0, _IDLE, ""),
+        "node-c": (0, _IDLE, ""),
+    }
+    build, calls, asked = _nodes_env(tmp_path, monkeypatch, answers)
+    _while_the_question_is_open(
+        monkeypatch, lambda: answers.update({"node-a": (0, _IDLE, ""), "node-b": (255, "", "")})
+    )
+
+    result = _invoke_full(build)
+
+    assert result.exit_code == 1, result.output
+    assert asked == ["node-a", "node-b", "node-c", "node-b", "node-c"]
+    assert _reset_nodes(calls) == ["node-c"], calls
+    assert "node-bwillnotbereset" in _flat(result.output), result.output
+    assert "finishedwith2leftover(s)" in _flat(result.output)
+    assert not build.exists()
+
+
+@pytest.mark.parametrize(("option", "rounds"), [("--yes", 1), ("--force", 0)], ids=["yes", "forced"])
+def test_full_without_a_checked_question_has_no_second_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str, rounds: int
+) -> None:
+    """``--yes`` asks each node once; ``--force`` asks nobody, question or not."""
+    build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
+    local: list[str] = []
+
+    def _local_check() -> tuple[bool, str | None]:
+        local.append("checked")
+        return (False, None)
+
+    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", _local_check)
+
+    result = _invoke_full(build, option, answer="y\n")
+
+    assert result.exit_code == 0, result.output
+    assert len(local) == rounds
+    assert asked == ["node-a"] * rounds
+    assert _reset_nodes(calls) == ["node-a"]

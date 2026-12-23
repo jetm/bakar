@@ -468,6 +468,15 @@ def _ask_nodes(nodes: list[str]) -> list[str]:
     return idle
 
 
+def _check_for_builds(list_nodes: Callable[[], list[str]]) -> list[str]:
+    """Refuse when a build runs here or on a node; return the nodes that answered there is none.
+
+    *list_nodes* is called only after this host passed, so a refusal here lists and asks nothing.
+    """
+    _refuse_if_build_running_here()
+    return _ask_nodes(list_nodes())
+
+
 def _run_full_reset(
     sstate_override: Path | None,
     build_dir_override: Path | None,
@@ -487,8 +496,10 @@ def _run_full_reset(
     Sharing one list between the two modes keeps the printed plan and the actual
     execution from drifting apart. A real run without ``force`` first looks for a
     running build on this host and asks every secondary node; only the nodes that
-    answered that none runs are reset. Resolving the nodes requires a live
-    ``sccache --dist-status`` call, so a ``--dry-run`` returns before it.
+    answered that none runs are reset. When the confirmation was asked, both are
+    checked again after the answer, asking only those nodes. Resolving the nodes
+    requires a live ``sccache --dist-status`` call, so a ``--dry-run`` returns
+    before it.
     """
     # An empty value, usually an unset shell variable, parses as "." and would
     # make the current directory the one to delete, here and on every secondary.
@@ -664,11 +675,14 @@ def _run_full_reset(
         _print_plan()
         return
 
+    listed: list[str] = []
+
+    def _list_nodes() -> list[str]:
+        listed.extend(_resolve_secondaries())
+        return _valid_nodes(listed)
+
     if not force:
-        _refuse_if_build_running_here()
-        nodes = _resolve_secondaries()
-        idle_nodes = _ask_nodes(_valid_nodes(nodes))
-        left_out = len(nodes) - len(idle_nodes)
+        idle_nodes = _check_for_builds(_list_nodes)
 
     if not yes:
         console.print()
@@ -678,6 +692,13 @@ def _run_full_reset(
         if not confirmed:
             console.print("Aborted.")
             raise typer.Exit
+        # The question can stay open for a long time, and a build may have started meanwhile.
+        if idle_nodes is not None:
+            answered = idle_nodes
+            idle_nodes = _check_for_builds(lambda: answered)
+
+    if idle_nodes is not None:
+        left_out = len(listed) - len(idle_nodes)
 
     # A node that was left out is a failure of the reset, like a step that failed.
     leftovers = left_out

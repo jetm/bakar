@@ -112,6 +112,10 @@ anything is removed or stopped on any host:
 Stop the build with `bakar stop` on the host it runs on, or pass `--force`, which
 skips the checks for a running build: no node is asked and all of them are reset.
 
+When you answer yes to the confirmation, both checks run again before the first
+step, with the same outcomes, and only the nodes that answered idle the first
+time are asked (with `--yes` there is no question and no second check).
+
 A secondary node that gives no clear answer (ssh fails, the node cannot read its
 own processes, or its name is not a valid ssh destination) is named before the
 confirmation and is not reset. The other nodes and this host are, and the command
