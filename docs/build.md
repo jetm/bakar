@@ -785,6 +785,11 @@ Every check runs before the first remote write:
    branch, with every character outside `[A-Za-z0-9._-]` replaced by `-`. The
    build directory follows `[build] worktree_build_dir`, because the remote
    builds from a linked worktree even when you dispatched from a main checkout.
+   After the plan, a missing copy is installed, and the copy is then asked for a
+   setting before anything else is written. A copy that cannot start, such as on
+   a `config.toml` it rejects, stops the dispatch with exit 1 and `the copy of
+   bakar cannot start on <host>`; a connection that fails here stops it with
+   `could not check the copy of bakar on <host>`.
 7. **Push** - `git push` sends the commit to `refs/bakar/<name>/<commit12>` of
    `<workspace>/meta-avocado` on the remote. Each commit gets its own ref; a ref
    is never overwritten and nothing is force-pushed, so every delivered commit
@@ -1076,11 +1081,12 @@ poll exits 130 and prints the unit with the `bakar status` and `bakar stop`
 commands, because the remote build keeps running. See
 [Detached builds](#detached-builds---detach).
 
-With a copy already on the host, a meta-avocado dispatch opens about eight ssh
+With a copy already on the host, a meta-avocado dispatch opens about nine ssh
 connections (the look for a copy, the workspace check, the shared-clone pin
-check, the push, the worktree script, the launch, the log follower and the
-run-id discovery); the additive mirror opens five (the look, rsync's own ssh,
-the launch, the follower and the discovery). Installing the copy adds one, and so
+check, the copy check, the push, the worktree script, the launch, the log
+follower and the run-id discovery); the additive mirror opens six (the look, the
+copy check, rsync's own ssh, the launch, the follower and the discovery).
+Installing the copy adds one, and so
 does creating a layer repository. The fallback to the host's own `bakar` adds the
 version check and, outside the mirror, the capability probe. On a high-latency
 link, a `~/.ssh/config` entry with `ControlMaster auto` and a `ControlPersist`
@@ -1206,7 +1212,9 @@ release workspace's own kas file.
 | `remote preflight failed for <host>` | host unreachable or no key auth; or no copy could be used and there is no `bakar` on the remote non-login PATH | fix ssh; for a missing `bakar`, fix the reason given for the copy (see [dispatch.md](dispatch.md)) or install bakar on the remote |
 | `bakar mismatch: local '...' vs remote '...'` | no copy could be used, and the host's own bakar is a different build | fix the reason given for the copy, or pass `--yes` to run the host's own bakar, which is your decision |
 | `bakar could not use a copy of itself on <host>: <reason>` | follows a refusal of the host's own bakar and says why no copy was possible: a missing `uv`, `flock`, `base64` or Python version, a failed install, and so on (see [dispatch.md](dispatch.md)) | fix the reason named |
-| `bakar: the copy <dir> is gone; run the command again`, or `bakar: the copy <dir> cannot be locked, an install or a prune may hold it; run the command again` | the copy was removed, lost its Python, or was held by an install or a prune when the remote command started (a build exits 11 or 12, a query exits 2) | run the command again; a missing copy is installed again |
+| `bakar: the copy <dir> is gone; run the command again`, or `bakar: the copy <dir> cannot be locked, an install or a prune may hold it; run the command again` | the copy was removed, lost its Python or `bin/bakar`, or was held by an install or a prune when the remote command started (a build exits 11 or 12, a query exits 2) | run the command again; a missing copy is installed again |
+| `the copy of bakar cannot start on <host> (exit N); nothing was delivered: <stderr>` (a mirrored build says `nothing was mirrored`) | the copy is there but cannot answer, usually because it rejects the host's `config.toml` (exit 1) | fix what the stderr lines name on the host |
+| `could not check the copy of bakar on <host>` (`ssh exit 255`, or `no answer within 120s`); `nothing was delivered` or `nothing was mirrored` | the connection failed or the host did not answer at the check of the copy (a build exits 1, a query 2) | fix ssh to the host, or retry a slow one |
 | `remote workspace check failed: the release workspace <ws> does not exist on <host>` | no workspace on the remote | run the printed one-time commands on the host: `mkdir -p <ws>`, `git clone --branch <release> <meta-avocado origin URL> <ws>/meta-avocado`, `env KAS_WORK_DIR=<ws> kas checkout <ws>/meta-avocado/kas/machine/<machine>.yml` |
 | `remote workspace check failed: <ws>/meta-avocado on <host> is missing or is not a git repository` | the workspace has no `meta-avocado` clone | clone it there at the release branch |
 | `remote workspace check failed: <ws>/openembedded-core/meta/conf/layer.conf on <host> is missing or unreadable`, or `...declares no LAYERSERIES_CORENAMES` | the workspace was never checked out | run `kas checkout` in that workspace |
