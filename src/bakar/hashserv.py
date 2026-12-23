@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bakar import central_service, daemon_log, mounts
+from bakar.atomic_write import atomic_write_text
 from bakar.proc_tree import pid_alive
 
 if TYPE_CHECKING:
@@ -229,6 +230,19 @@ def _bind_port(argv: tuple[str, ...]) -> int | None:
     return parsed[1] if parsed is not None else None
 
 
+def _recorded_bind_host(state_key: Path) -> str | None:
+    """Return the host the recorded daemon's own ``--bind`` names, or None when unreadable."""
+    pid = _read_pid(state_key)
+    if pid is None:
+        return None
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return None
+    parsed = _bind_host_port(tuple(os.fsdecode(arg) for arg in raw.split(b"\0")))
+    return parsed[0] if parsed is not None else None
+
+
 def _adoptable_port(argv: tuple[str, ...], database: Path, bind_host: str) -> int | str:
     """Return the port a found daemon answers on, or the reason it cannot be adopted."""
     parsed = _bind_host_port(argv)
@@ -253,6 +267,10 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
 
     Returns ``f"ws://localhost:{port}"`` when the daemon is reachable (either
     already running, or freshly spawned and passed the TCP startup probe).
+    A recorded daemon whose own ``--bind`` names another host than
+    ``bind_host`` is not reported: it is left running with its state files, one
+    line pointing at ``bakar hashserv stop`` is appended to the stderr log, and
+    ``None`` is returned. One whose command line cannot be read is reused.
     Returns ``None`` silently when the workspace bitbake-hashserv binary has
     not been synced yet, when the derived port cannot be bound (the reason is
     written to ``<state_dir>/hashserv.stderr`` and nothing is spawned), or
@@ -286,6 +304,17 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
     pid_file = state_dir / _PID_FILENAME
 
     if is_running(state_key):
+        recorded_host = _recorded_bind_host(state_key)
+        if recorded_host is not None and recorded_host != bind_host:
+            # Not restarted: other builds may be using it. append: it owns this log.
+            daemon_log.record_refusal(
+                state_dir / _STDERR_FILENAME,
+                state_dir,
+                f"bitbake-hashserv pid {_read_pid(state_key)} is bound to {recorded_host}, not {bind_host}; "
+                "run 'bakar hashserv stop'",
+                append=True,
+            )
+            return None
         recorded_port = _read_port(state_key)
         if recorded_port is not None:
             port = recorded_port
@@ -296,7 +325,7 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
             # so recover the port from there and rewrite the port file rather
             # than respawning onto the port the daemon still holds.
             port = _workspace_port(state_key)
-            port_file.write_text(f"{port}\n")
+            atomic_write_text(port_file, f"{port}\n")
         return f"ws://{bind_host}:{port}"
 
     # A live daemon of this state key whose PID file is gone is adopted when it
@@ -311,8 +340,8 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
             port_or_reason = "it exited while being probed"
         if isinstance(port_or_reason, int):
             # Port file first, PID file last: the PID file is what is_running trusts.
-            port_file.write_text(f"{port_or_reason}\n")
-            pid_file.write_text(f"{daemon.pid}\n")
+            atomic_write_text(port_file, f"{port_or_reason}\n")
+            atomic_write_text(pid_file, f"{daemon.pid}\n")
             return f"ws://{bind_host}:{port_or_reason}"
         if first_refusal is None:
             first_refusal = (daemon.pid, port_or_reason)
@@ -380,8 +409,8 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
         if proc.poll() is not None:
             _abort_startup(proc, state_dir)
             return None
-        pid_file.write_text(f"{proc.pid}\n")
-        port_file.write_text(f"{port}\n")
+        atomic_write_text(pid_file, f"{proc.pid}\n")
+        atomic_write_text(port_file, f"{port}\n")
         return f"ws://{bind_host}:{port}"
 
 
@@ -457,8 +486,8 @@ def stop(state_key: Path) -> bool:
             state_dir.mkdir(parents=True, exist_ok=True)
             port = _bind_port(daemon.argv)
             if port is not None:
-                port_file.write_text(f"{port}\n")
-            pid_file.write_text(f"{daemon.pid}\n")
+                atomic_write_text(port_file, f"{port}\n")
+            atomic_write_text(pid_file, f"{daemon.pid}\n")
         _terminate_recorded(state_key, daemon.pid)
     if orphans:
         return True

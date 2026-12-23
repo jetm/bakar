@@ -1216,13 +1216,13 @@ def test_ensure_running_adopts_live_daemon_without_pid_file(tmp_path: Path, monk
     calls: list[tuple[str, int]] = []
     hashserv_mod = _adoption_setup(tmp_path, monkeypatch, argv_bind="ws://localhost:51111", bind_host_calls=calls)
     order: list[str] = []
-    real_write = Path.write_text
+    real_write = hashserv_mod.atomic_write_text
 
-    def _spy(self: Path, data: str, *a: Any, **k: Any) -> int:
-        order.append(self.name)
-        return real_write(self, data, *a, **k)
+    def _spy(path: Path, text: str) -> None:
+        order.append(path.name)
+        real_write(path, text)
 
-    monkeypatch.setattr(Path, "write_text", _spy)
+    monkeypatch.setattr(hashserv_mod, "atomic_write_text", _spy)
 
     assert hashserv_mod.ensure_running(tmp_path, binary_root=tmp_path) == "ws://localhost:51111"
 
@@ -1474,15 +1474,12 @@ def test_stop_stops_orphan_when_state_files_cannot_be_written(tmp_path: Path, mo
     from bakar import hashserv as hashserv_mod
 
     state_dir = tmp_path / ".bakar"
-    real_write = Path.write_text
 
-    def _enospc(self: Path, data: str, *a: Any, **k: Any) -> int:
-        if self.name in {"hashserv.pid", "hashserv.port"}:
-            raise OSError(errno.ENOSPC, "No space left on device")
-        return real_write(self, data, *a, **k)
+    def _enospc(_path: Path, _text: str) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
 
     with _orphan_daemons(state_dir, [51207]) as (proc,):
-        monkeypatch.setattr(Path, "write_text", _enospc)
+        monkeypatch.setattr(hashserv_mod, "atomic_write_text", _enospc)
         assert hashserv_mod.stop(tmp_path) is True
         assert proc.wait(timeout=10) == -signal.SIGTERM
     assert not (state_dir / "hashserv.pid").exists()
@@ -1537,3 +1534,72 @@ def test_stop_recorded_live_daemon_never_scans(tmp_path: Path, monkeypatch: pyte
 
     assert hashserv_mod.stop(tmp_path) is True
     assert sent == [(12345, signal.SIGTERM)]
+
+
+# --- a recorded daemon bound to another address, and whole state files ---------------
+
+
+@pytest.mark.parametrize("bind_host", ["10.0.0.1", "localhost"])
+def test_ensure_running_reports_a_recorded_daemon_only_on_its_bound_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bind_host: str
+) -> None:
+    """A recorded daemon bound to localhost is reused there and refused, untouched, elsewhere."""
+    from bakar import hashserv as hashserv_mod
+
+    monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
+    state_dir = tmp_path / ".bakar"
+    with _orphan_daemons(state_dir, [51208]) as (proc,):
+        _forbid_popen(hashserv_mod, monkeypatch)  # after the stand-in, which needs Popen
+        _write_state(tmp_path, f"{proc.pid}\n", "51208\n")
+        (state_dir / "hashserv.stderr").write_text("daemon output\n")
+
+        url = hashserv_mod.ensure_running(tmp_path, binary_root=tmp_path, bind_host=bind_host)
+
+        assert proc.poll() is None
+    assert (state_dir / "hashserv.pid").read_text() == f"{proc.pid}\n"
+    assert (state_dir / "hashserv.port").read_text() == "51208\n"
+    log = (state_dir / "hashserv.stderr").read_text()
+    if bind_host == "localhost":
+        assert url == "ws://localhost:51208"
+        assert log == "daemon output\n"
+    else:
+        assert url is None
+        assert log.startswith("daemon output\n")
+        assert log.count("\n") == 2
+        for part in (f"pid {proc.pid} ", "localhost", "10.0.0.1", "run 'bakar hashserv stop'"):
+            assert part in log
+
+
+def test_ensure_running_reuses_a_daemon_whose_cmdline_is_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bakar import hashserv as hashserv_mod
+
+    monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
+    monkeypatch.setattr(hashserv_mod, "is_running", lambda _root: True)
+    _forbid_popen(hashserv_mod, monkeypatch)
+    # Above the kernel's pid_max, so /proc/<pid>/cmdline cannot be read.
+    _write_state(tmp_path, "999999999\n", "51209\n")
+
+    url = hashserv_mod.ensure_running(tmp_path, binary_root=tmp_path, bind_host="10.0.0.1")
+
+    assert url == "ws://10.0.0.1:51209"
+
+
+def test_failed_port_file_replace_keeps_the_old_file_and_no_temporary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hashserv_mod = _adoption_setup(tmp_path, monkeypatch, argv_bind="ws://localhost:51111")
+    state_dir = tmp_path / ".bakar"
+    (state_dir / "hashserv.port").write_text("50000\n")
+
+    def _fail(*_a: Any, **_k: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", _fail)
+
+    with pytest.raises(OSError, match="No space left"):
+        hashserv_mod.ensure_running(tmp_path, binary_root=tmp_path)
+
+    assert (state_dir / "hashserv.port").read_text() == "50000\n"
+    assert sorted(p.name for p in state_dir.iterdir()) == ["hashserv.db", "hashserv.port"]
