@@ -13,7 +13,7 @@ from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is t
 
 from bakar.fmt import mask_url_userinfo, neutralize
 from bakar.gitutil import git_stdout
-from bakar.workspace import SYNC_INCOMPLETE_MARKER, detect
+from bakar.workspace import SYNC_INCOMPLETE_MARKER
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -157,8 +157,6 @@ def init_and_sync(
     # a failed sync afterwards would read as synced without this marker. It stays
     # after a failed init too: nothing here can tell what that init had changed.
     marker = root / SYNC_INCOMPLETE_MARKER
-    # A sync that runs only to finish an earlier one keeps the NXP configuration.
-    keep_conf = cfg.bsp_family == "nxp" and not need_init and marker.is_file() and detect(cfg).only_unfinished_sync
     if need_init:
         root.mkdir(parents=True, exist_ok=True)
         marker.touch()
@@ -177,11 +175,11 @@ def init_and_sync(
         if cfg.bsp_family == "nxp":
             init_argv.append("--config-name")
         _run_repo(init_argv, log, cwd=root, stdin=subprocess.DEVNULL)
-    # Wipe build/conf/ on every sync for an init or drift. bblayers.conf
+    # Wipe build/conf/ on every sync (init or drift). bblayers.conf
     # rendered against the old tree may reference layer state that has
     # moved under the sync - setup_env regenerates it correctly.
     build_conf = root / "build" / "conf"
-    if not keep_conf and build_conf.is_dir():
+    if build_conf.is_dir():
         shutil.rmtree(build_conf)
     nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
     _run_repo(["repo", "sync", "-j", nproc, "--force-sync", "--no-clone-bundle"], log, cwd=root)

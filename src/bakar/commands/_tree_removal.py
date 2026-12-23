@@ -195,7 +195,6 @@ def _cache_inside_reason(
     configured: dict[str, str | None],
     *,
     emptied: Sequence[Path] = (),
-    system: Sequence[Path] = (),
 ) -> str | None:
     """Why removing ``trees`` would take a configured cache directory along, or None.
 
@@ -208,9 +207,6 @@ def _cache_inside_reason(
     the parent is resolved: a tree that is a link loses the link, not its target.
     ``emptied`` names directories whose contents go instead, through a link too,
     so those are resolved in full.
-    ``system`` names fixed directories removed with sudo, judged like ``trees``
-    except that one this user cannot resolve is compared as written only: a cache
-    that did resolve is not reached through it.
     A path that cannot be resolved (a dead mount) is a reason too, because
     nothing then says where the files are.
     """
@@ -221,7 +217,7 @@ def _cache_inside_reason(
             caches.append((name, Path(env)))
         elif value:
             caches.append((name.lower(), Path(value)))
-    if not caches or not (trees or emptied or system):
+    if not caches or not (trees or emptied):
         return None
 
     def inside(setting: str, cache: Path, tree: str, *, same: bool) -> str:
@@ -237,24 +233,18 @@ def _cache_inside_reason(
 
     for setting, cache in caches:
         written = bounded_probe._lexical_normalize(cache)
-        for tree in (*trees, *emptied, *system):
+        for tree in (*trees, *emptied):
             root = bounded_probe._lexical_normalize(tree)
             if written.is_relative_to(root):
                 return inside(setting, cache, str(tree), same=written == root)
 
     # Bounded: a cache on a dead mount must not hang the clean.
-    resolved = bounded_probe._resolve_bounded(
-        [*(c for _, c in caches), *(t.parent for t in (*trees, *system)), *emptied]
-    )
+    resolved = bounded_probe._resolve_bounded([*(c for _, c in caches), *(t.parent for t in trees), *emptied])
     roots: list[tuple[Path, Path | None, str]] = []
     for tree in trees:
         real_parent = resolved[tree.parent]
         real_tree = None if real_parent is None else bounded_probe._lexical_normalize(real_parent / tree.name)
         roots.append((tree, real_tree, str(tree)))
-    for tree in system:
-        real_parent = resolved[tree.parent]
-        if real_parent is not None:
-            roots.append((tree, bounded_probe._lexical_normalize(real_parent / tree.name), str(tree)))
     for tree in emptied:
         real_tree = resolved[tree]
         linked = real_tree is not None and real_tree != bounded_probe._lexical_normalize(tree)

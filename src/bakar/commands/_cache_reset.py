@@ -365,14 +365,13 @@ def _full_reset_refusal(
     # The reset removes the sccache-dist directories with sudo, so a link there
     # loses the link only, and their root-only contents need not be resolved.
     return _cache_inside_reason(
-        build_dirs,
+        [*build_dirs, *SCCACHE_DIST_DIRS],
         {"DL_DIR": user_cfg.dl_dir if user_cfg is not None else None},
         emptied=[
             sstate[1],
             *([ccache_dir] if ccache_dir is not None else []),
             *client_caches,
         ],
-        system=SCCACHE_DIST_DIRS,
     )
 
 
