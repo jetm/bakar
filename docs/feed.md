@@ -67,7 +67,7 @@ destructive happens.
 | `--from HOST` | `refresh` only | Pull a build that `bakar build --on HOST` finished instead of building locally; needs `--run` |
 | `--run RUN_ID` | `refresh` only (with `--from`) | The run id dispatch printed as `remote run-id` |
 | `--allow-pin-mismatch` | `refresh` only (with `--from`) | Publish a remote build whose layer commits differ from the kas pins, or whose meta-avocado commit is judged unknown ([below](#pulling-a-remote-build---from)); recorded as `pin_override: true` |
-| `--yes`, `-y` | `refresh` only (with `--from`) | Accept a bakar version mismatch between this machine and the host |
+| `--yes`, `-y` | `refresh` only (with `--from`) | When no [copy of the local bakar](dispatch.md) can be used on the host, accept a host bakar that differs from this one |
 | `--metadata-only` | `mirror` only | Mirror repository metadata and no package files |
 | `--target` | `mirror`, `compose` | `mirror`: machine name to resolve through the source's `targets.json` (repeatable). `compose`: machine whose repositories are read from each source (repeatable); with `--against`, exactly one |
 | `--repo` | `mirror`, `import` | Repository path to mirror directly, e.g. `sdk/all` (repeatable). For `import` it is required, takes one value and must be `target/<machine>-ext` |
@@ -383,10 +383,13 @@ gets a hit for work the remote machine built.
 
 **Prerequisites.**
 
-- The same bakar version, with the same content, on both machines. The host
-  needs it because refresh runs `bakar feed describe` there; a host whose bakar
-  lacks that verb is refused with a message saying to install the same bakar on
-  it. A differing version is refused as in a dispatch, and `--yes` overrides it.
+- A bakar on the host that can run `bakar feed describe`, because refresh runs
+  it there. Refresh uses a [copy of the local bakar](dispatch.md) on the host
+  and installs the copy first when it is missing, so the host's own bakar does
+  not have to match. When no copy can be used, the host's own bakar runs
+  instead: refresh refuses one whose version or content hash differs from the
+  local one, and `--yes` overrides that. A host bakar that lacks the
+  `feed describe` verb is refused, and `--yes` does not override it.
 - A finished build started with `bakar build --on HOST`. The build must have
   succeeded and no build may be running on the host.
 - Its run id, which dispatch prints as `remote run-id`. A build dispatched by an
@@ -422,7 +425,8 @@ host's build is checked against and the layer scripts that publish the delta.
 `--run-avocado` runs the printed avocado commands in `--project`.
 
 **Order.** The refresh lock comes first, so a second refresh is refused before
-the host is contacted. Then the host's bakar identity is checked, the host
+the host is contacted. Then the bakar that runs on the host is chosen (the copy,
+or else the host's own after its version check), the host
 describes the run, the pins and the release and channel are judged, the files
 are pulled and verified, and the delta is swapped in last. A refusal or failure
 at any step leaves the previous delta in place and removes the staging
@@ -482,9 +486,10 @@ taken from the codename has its provenance printed as a note, not a warning. The
 the delta was published under, and the `base` in `delta.json` is the
 `--base-release`/`--base-channel` you typed, else that same pair.
 
-**`--yes`.** It overrides only a bakar version mismatch between the two
-machines. It does not override a failed pin check (use `--allow-pin-mismatch`),
-a live build or a refused file.
+**`--yes`.** It overrides only a difference between the host's own bakar and the
+local one, which matters only when no [copy of the local bakar](dispatch.md) can
+be used on the host. It does not override a failed pin check (use
+`--allow-pin-mismatch`), a live build or a refused file.
 
 **The `source` record.** A remote refresh adds a `source` object to
 `delta.json`; a local refresh never writes one:

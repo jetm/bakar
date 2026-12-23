@@ -30,8 +30,8 @@ bakar wait [HANDLE] [OPTIONS]
 |--------|---------|
 | 0 | The run `succeeded` |
 | 1 | The run `failed` |
-| 2 | The handle does not resolve to a run (or, with `--on`, the host is refused: it starts with `-`, `-w` is combined, bakar is missing there or its version differs) |
-| 3 | The run is `unknown`: no recorded exit status and no sign of life (with `--on`, an unreachable host or ssh transport failure also exits 3) |
+| 2 | The handle does not resolve to a run (or, with `--on`, the host is refused: it starts with `-`, `-w` is combined, or no [copy of the local bakar](dispatch.md) can be used and the host's own bakar is missing or its version differs) |
+| 3 | The run is `unknown`: no recorded exit status and no sign of life (with `--on`, an unreachable host, an ssh transport failure or a copy of bakar that went away also exits 3) |
 | 124 | The timeout elapsed while the run was still `starting` or `running` |
 
 Exit 1 includes a run ended by `bakar stop`; read `failure.step` in the `--json` object (`stopped` for a stop) to tell the two apart.
@@ -73,7 +73,9 @@ stays empty.
 
 `--on HOST` runs `bakar wait` on `HOST` over ssh and mirrors its stdout and
 exit status. The ssh call is bounded to the timeout plus 60 seconds; without
-`--timeout` it is unbounded. An unreachable host or failed transport exits 3
+`--timeout` it is unbounded. A first-use install of the [copy](dispatch.md)
+happens before that bound starts and can add up to 600 seconds.
+An unreachable host or failed transport exits 3
 and names the ssh exit status (255 for an unreachable host), so it reads as
 `unknown` rather than as a failed build. With `--json`, a null `host` in the
 final object is filled with the `--on` host.
@@ -83,10 +85,16 @@ returns a parseable status record with a `state`. A crashed remote (a
 traceback, empty output, non-JSON output) exits 3 with the reason on stderr,
 and a remote exit 1 is accepted only alongside a record whose state is
 `failed`. A remote exit 2 (the handle did not resolve) passes through. Without
-`--json` the record is checked and then discarded, so stdout stays empty. A
-build of the same version with a different content hash prints a warning on
-stderr and continues; a different version exits 2. The handle is sent after
-`--`, so a handle beginning with `-` is never read as a flag.
+`--json` the record is checked and then discarded, so stdout stays empty. The
+handle is sent after `--`, so a handle beginning with `-` is never read as a
+flag.
+
+The host answers with a [copy of the local bakar](dispatch.md), installed there
+first when it is missing, so the host's own bakar does not have to match. A copy
+that went away before the command started exits 3; run the command again. When
+no copy can be used, the host's own bakar answers: a missing one, or one of a
+different version, exits 2, and a build of the same version with a different
+content hash prints a warning on stderr and continues.
 
 ## Examples
 

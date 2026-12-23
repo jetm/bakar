@@ -196,23 +196,28 @@ handle resolves to nothing. To turn the outcome into an exit status, use
 exit status. Use it for a run started with `bakar build --on HOST`, with or
 without `--detach`: a foreground `--on` run is registered as a unit on the
 host too. Without a handle it reports the newest detached unit on `HOST`.
-An unreachable host or failed ssh transport exits 2 and names the ssh exit
-status (255 for an unreachable host); [`bakar wait`](wait.md) exits 3 for the
-same failure. A host starting with `-`, `-w` with `--on`, a missing bakar on
-the host, and a bakar whose version differs from the local one exit 2 for both
-commands, because the caller must fix the invocation or install bakar there.
-A build of the same version with a different content hash (the parenthesised id
-in `bakar --version`) prints a warning on stderr and continues, since these
-queries only read run records. The handle is sent after `--`, so a handle
-beginning with `-` is never read as a flag. With `--json`, a remote object
-whose `host` is null gets `HOST` filled in and is re-emitted as one JSON line;
-output that is not one JSON object is mirrored
-unchanged. The remote call is bounded to 30 seconds.
 
-`--detail --on HOST` against a remote of a different bakar version is refused
-with the same version-mismatch message and exit 2, so a mismatched remote never
-sees the flag. A same-version remote that lacks `--detail` exits 2 with its own
-usage error. Host values in the snapshot are measured on `HOST` in that case.
+The host answers with a [copy of the local bakar](dispatch.md), installed there
+first when it is missing, so the host's own bakar does not have to match. When
+no copy can be used, the host's own bakar answers: a missing one, or one whose
+version differs from the local one, exits 2. A build of the same version with a
+different content hash (the parenthesised id in `bakar --version`) prints a
+warning on stderr and continues, since these queries only read run records.
+
+An unreachable host or failed ssh transport exits 2 and names the ssh exit
+status (255 for an unreachable host). A copy that went away before the command
+started also exits 2; run the command again. [`bakar wait`](wait.md) exits 3
+for both failures. A host starting with `-` and `-w` with `--on` exit 2 for both
+commands. The handle is sent after `--`, so a handle beginning with `-` is never
+read as a flag. With `--json`, a remote object whose `host` is null gets `HOST`
+filled in and is re-emitted as one JSON line; output that is not one JSON object
+is mirrored unchanged. The remote call is bounded to 30 seconds;
+a first-use install of the [copy](dispatch.md) happens before it and can add up
+to 600 seconds.
+
+With `--detail --on HOST`, the host values in the snapshot are measured on
+`HOST`. If the host's own bakar answers and has the same version but lacks
+`--detail`, it exits 2 with its own usage error.
 
 ## Next-step hint
 
