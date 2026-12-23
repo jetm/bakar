@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `bakar doctor` warns when a sysctl restricts the unprivileged user namespaces BitBake uses to cut tasks off the network
+- An `--on` command that needs bakar on the host now runs a copy of your local bakar, installed there on first use in a directory of its own, with the same code, dependency versions and Python minor version; `feed refresh --from` does the same and `bakar init` accepts a host that can be given a copy. The host's own bakar is not changed, and it is checked as before when no copy is possible. See `docs/dispatch.md`
+- `bakar dispatch prune HOST` lists the copies of bakar on a host and, with `--yes`, removes the unused ones
+
+### Changed
+
+- **BREAKING** After a dispatched build that ran from a copy under a unit, the printed follow-up command is now `bakar triage <run-id> --on <host>` instead of an ssh command that ran the host's own bakar. Otherwise it is still an ssh command, which names the bakar that ran the build
 
 ### Removed
 
@@ -45,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `bakar feed sync` command printed after a failed `build --feed` publish now starts with `KAS_MACHINE=<machine>` when the kas file it names does not name the built machine
 - The central hash server and PR service checks of `bakar doctor` mask an endpoint's credential, also when the endpoint has no scheme
 - `bakar sched-triage` now reads IPv6 server addresses, so an IPv6 cluster is no longer undercounted
+- The version check of an `--on` command compared the `bakar` found first on `PATH` instead of the one that is running, so a bakar started by its full path could hide a real mismatch with the host
 - **BREAKING** `bakar clean-cache --full` now exits 2 before doing anything, in a dry run too, when a directory it would empty or remove is the filesystem root, the home directory or an ancestor of it, a workspace root or an ancestor of the current workspace, when a directory flag is empty or `.`, or when `BUILD_DIR` names a non-empty directory that is not recognisably a build directory, such as a poky checkout or a BSP root (name such a directory with `--build-dir` to remove it anyway). A symlinked ccache directory is still checked at its own step. The confirmation prompt lists every step of the reset, and a relative build directory is made absolute, so a secondary node acts on the same path
 - **BREAKING** The age prune of `bakar clean-cache` now refuses an unsafe `SSTATE_DIR` (the filesystem root, the home directory or an ancestor of it, a workspace root or an ancestor of the current workspace) with exit 2, in a dry run too. It counts only files that are really gone from disk, names where leftovers remain, prints why a ccache eviction failed, and exits 1 when something could not be deleted or evicted. An sstate failure no longer stops the ccache eviction
 - **BREAKING** `bakar report` now takes the run's recorded exit code as its status, so it agrees with `bakar status`: a successful run without a build step reads success, and a run that failed after its build step reads failure. A run with no recorded exit code still reads success only when it has a successful build step

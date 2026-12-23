@@ -26,6 +26,8 @@
 | [`layers inspect`](layers.md) / [`layers status`](layers.md) | Reads the layers of a kas file on `HOST`; the bare `layers` stays local |
 | [`show`](show.md) | Shows the resolved build picture (config, overlays, layers, command) on `HOST` |
 
+Every query runs from a copy of your own bakar, installed on the host on first use; [dispatch.md](dispatch.md) says what the host needs and what happens when no copy is possible. `sync`, `drift` and `stop` run no bakar there.
+
 `bitbake --on` takes only `--task listtasks` because every other task builds, cleans or is interactive, and a build on a host is `bakar build --on HOST`.
 
 A stack such as `KAS:OVL` and a `-f FILE.yml` kas file are accepted by `dump`, `getvar`, `bitbake`, `inspect`, `graph`, `diffsigs`, `layers inspect`, `layers status` and `show`, with `--on` and without it. `build`, `sync` and `drift` are not among them.
@@ -76,6 +78,7 @@ These commands stay local, each for a stated reason. The individual command page
 | `sched-triage` | same as `gen-kas` |
 | `hashserv` | same as `gen-kas` |
 | `prserv` | same as `gen-kas` |
+| `dispatch` | it takes the host as an argument; use `dispatch prune HOST` (see [dispatch.md](dispatch.md#bakar-dispatch-prune)) |
 
 ## Validated on pc2
 
