@@ -12,12 +12,15 @@ Ignored, because a move has to change them:
 
 Every name is followed through imports, ``module.attr`` and re-exports to the
 bakar module that defines it, so a call that now reaches a same-named function
-elsewhere is reported. Both sides are compared by the module a definition had at
-the base revision, so moving the function that is called is no difference.
+elsewhere is reported. A name that stands for a bakar module itself is followed
+the same way. Both sides are compared by the module a definition had at the base
+revision, so moving the function that is called is no difference, and neither is
+renaming a module.
 
 Statements that run at import, which is all but imports, the docstring and
-functions without a decorator, have to keep their order when they came from one
-module and still share one. The one that overtook another is reported.
+functions without a decorator or a non-constant default value, have to keep their
+order when they came from one module and still share one. The one that overtook
+another is reported.
 
 Not detected: an import from outside bakar that binds the same name to something
 else.
@@ -59,9 +62,10 @@ type _Origins = dict[tuple[str, str], tuple[str, ...]]
 # Module -> (name, which of its definitions there) -> position, for the statements that run at import.
 type _Order = dict[str, dict[tuple[str, int], int]]
 
-# "@" cannot occur in an identifier, so a dump holds it in a name only where _reference put it.
-_REFERENCE = re.compile(r"(Name\(id='[^' ]+) @([\w.]+)\.(\w+)'")
-_LABEL_REFERENCE = re.compile(r"(?<=\w) @bakar\.[\w.]+")
+# Stands for a module itself where a definition's name is expected; no identifier can equal it.
+_MODULE = "<module>"
+# "@" cannot occur in an identifier, so a dump holds it in a name only where the normalizer put it.
+_REFERENCE = re.compile(rf"(Name\(id='[^' ]+) @([\w.]+)\.(\w+|{_MODULE})'")
 
 
 class CheckError(Exception):
@@ -165,13 +169,19 @@ class _Revision:
         self.scopes = {module: _Scope().collect(tree.body) for module, tree in self.trees.items()}
 
     def definer(self, module: str, name: str) -> str | None:
-        """Return the dotted path of the definition *name* reaches in *module*, or None outside bakar."""
+        """Return the dotted path of the definition *name* reaches in *module*, or None outside bakar.
+
+        A name imported for a module reaches that module's ``<module>``.
+        """
         seen: set[tuple[str, str]] = set()
         while (module, name) not in seen and (scope := self.scopes.get(module)) is not None:
             if name in scope.bound:
                 return f"{module}.{name}"
             seen.add((module, name))
-            module, _, name = scope.imports.get(name, "").rpartition(".")
+            target = scope.imports.get(name, "")
+            if target in self.trees:
+                return f"{target}.{_MODULE}"
+            module, _, name = target.rpartition(".")
         return None
 
 
@@ -180,7 +190,7 @@ class _Normalizer(ast.NodeTransformer):
 
     Names that resolve to a local binding are marked, so ``module.value`` and a
     local variable ``value`` stay different. Names that reach a definition in
-    bakar carry its dotted path.
+    bakar, or one of its modules, carry its dotted path.
     """
 
     def __init__(self, revision: _Revision, module: str) -> None:
@@ -242,7 +252,9 @@ class _Normalizer(ast.NodeTransformer):
             node.id = f"{node.id} (local)"
         elif target is None:
             node.id = self._reference(node.id, self._module, node.id)
-        elif target not in self._revision.trees:
+        elif target in self._revision.trees:
+            node.id = f"{node.id} @{target}.{_MODULE}"
+        else:
             module, _, name = target.rpartition(".")
             node.id = self._reference(node.id, module, name)
         return node
@@ -252,7 +264,7 @@ class _Normalizer(ast.NodeTransformer):
             if isinstance(node.ctx, ast.Load):
                 return ast.Name(id=self._reference(node.attr, module, node.attr), ctx=node.ctx)
             # Assigning a module's attribute is not assigning a variable, so keep it apart.
-            node.value = ast.Name(id=self._reference("<module>", module, node.attr), ctx=ast.Load())
+            node.value = ast.Name(id=self._reference(_MODULE, module, node.attr), ctx=ast.Load())
             return node
         return self.generic_visit(node)
 
@@ -318,8 +330,19 @@ def _only_imports(statement: ast.stmt) -> bool:
     )
 
 
+def _is_constant(node: ast.expr) -> bool:
+    try:
+        ast.literal_eval(node)
+    except ValueError, TypeError:
+        return False
+    return True
+
+
 def _runs_at_import(statement: ast.stmt) -> bool:
-    return not isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) or bool(statement.decorator_list)
+    if not isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+        return True
+    defaults = [*statement.args.defaults, *statement.args.kw_defaults]
+    return bool(statement.decorator_list) or not all(node is None or _is_constant(node) for node in defaults)
 
 
 def _definitions(revision: _Revision, module: str) -> tuple[dict[str, list[str]], dict[tuple[str, int], int]]:
@@ -341,8 +364,10 @@ def _definitions(revision: _Revision, module: str) -> tuple[dict[str, list[str]]
         normalized = normalizer.visit(statement)
         dump = ast.dump(normalized)
         if not names:
-            text = _LABEL_REFERENCE.sub("", ast.unparse(normalized))
-            names = {text.strip().partition("\n")[0][:_LABEL_WIDTH]}
+            for node in ast.walk(normalized):
+                if isinstance(node, ast.Name):
+                    node.id = node.id.partition(" @")[0]
+            names = {ast.unparse(normalized).strip().partition("\n")[0][:_LABEL_WIDTH]}
         for name in sorted(names):
             if _runs_at_import(statement):
                 order[name, len(found[name])] = position
@@ -449,17 +474,34 @@ def _first_origins(base: _Index, current: _Index) -> _Origins:
     return origins
 
 
-def _resolve_origins(base: _Index, current: _Index) -> tuple[_Index, _Index, _Origins, _Origins]:
+def _module_origins(base: _Contents, current: _Contents, origins: _Origins) -> _Origins:
+    """Map each new module to the vanished base modules whose every definition it holds."""
+    held: defaultdict[str, set[tuple[str, str]]] = defaultdict(set)
+    for (module, name), sources in origins.items():
+        held[module].update((source, name) for source in sources)
+    wanted: defaultdict[str, set[tuple[str, str]]] = defaultdict(set)
+    for name, modules in base.index.items():
+        for source in modules.keys() - current.order.keys():
+            wanted[source].add((source, name))
+    found: _Origins = {}
+    for module in current.order.keys() - base.order.keys():
+        if sources := tuple(sorted(source for source, names in wanted.items() if names <= held[module])):
+            found[module, _MODULE] = sources
+    return found
+
+
+def _resolve_origins(base: _Contents, current: _Contents) -> tuple[_Index, _Index, _Origins, _Origins]:
     """Return both indexes with references named by base module, and the origins used for each.
 
     Namesakes with one text that all moved are told apart by what they reach,
     which can tell their callers apart in turn. Those that stay alike count as
     one definition, named by the first of their modules.
     """
-    origins = _first_origins(_plain(base), _plain(current))
+    origins = _first_origins(_plain(base.index), _plain(current.index))
     while True:
-        alike: _Origins = {(source, name): group for (_, name), group in origins.items() for source in group}
-        before, after = _with_origins(base, alike), _with_origins(current, origins)
+        reached = origins | _module_origins(base, current, origins)
+        alike: _Origins = {(source, name): group for (_, name), group in reached.items() for source in group}
+        before, after = _with_origins(base.index, alike), _with_origins(current.index, reached)
         narrowed = dict(origins)
         for (module, name), group in origins.items():
             if len(group) > 1:
@@ -506,7 +548,7 @@ def differences(base: _Contents, current: _Contents) -> dict[str, str]:
     """Return a verdict for each base name whose definitions are not all intact and in order."""
     verdicts: dict[str, str] = {}
     plain_base, plain_current = _plain(base.index), _plain(current.index)
-    resolved_base, resolved_current, base_origins, origins = _resolve_origins(base.index, current.index)
+    resolved_base, resolved_current, base_origins, origins = _resolve_origins(base, current)
     for name, modules in plain_base.items():
         before = Counter(modules.values())
         after = Counter(plain_current.get(name, {}).values())

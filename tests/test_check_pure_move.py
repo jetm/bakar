@@ -489,3 +489,102 @@ def test_alike_namesakes_keep_their_own_order(check: Check) -> None:
     one, two = "A = 1\nB = 2\n", "B = 2\nA = 1\n"
     code, out = check({"a.py": one, "b.py": two}, {"c.py": one, "d.py": two})
     assert code == 0, out
+
+
+_MODULE_USE = "def use():\n    return inspect(m)\n"
+
+
+@pytest.mark.parametrize(("source", "expected"), [("a", 0), ("b", 1)])
+@pytest.mark.parametrize("header", ["from bakar import {} as m\n", "import bakar.{} as m\n"])
+def test_redirected_module_reference_is_reported(check: Check, header: str, source: str, expected: int) -> None:
+    before = {**_NAMESAKES, "c.py": f"from bakar import a as m\n{_MODULE_USE}"}
+    code, out = check(before, {**_NAMESAKES, "d.py": f"{header.format(source)}{_MODULE_USE}"})
+    assert code == expected, out
+    assert ("reaches another definition: use\n" in out) is bool(expected)
+
+
+@pytest.mark.parametrize(("source", "expected"), [("a", 0), ("b", 1)])
+def test_module_reference_is_followed_through_a_reexport(check: Check, source: str, expected: int) -> None:
+    before = {**_NAMESAKES, "c.py": f"from bakar import a as m\n{_MODULE_USE}"}
+    after = {
+        **_NAMESAKES,
+        "facade.py": f"from bakar import {source} as inner\n",
+        "c.py": f"from bakar.facade import inner as m\n{_MODULE_USE}",
+    }
+    code, out = check(before, after)
+    assert code == expected, out
+
+
+def test_redirected_module_in_a_statement_without_a_name_is_reported(check: Check) -> None:
+    before = {**_NAMESAKES, "c.py": "from bakar import a as m\napp.register(m)\n"}
+    code, out = check(before, {**_NAMESAKES, "c.py": "from bakar import b as m\napp.register(m)\n"})
+    assert code == 1
+    assert "reaches another definition: app.register(m)\n" in out
+
+
+@pytest.mark.parametrize(("source", "expected"), [("a", 0), ("b", 1)])
+def test_reference_to_a_renamed_module_follows_it(check: Check, source: str, expected: int) -> None:
+    before = {**_NAMESAKES, "c.py": f"from bakar import a as m\n{_MODULE_USE}"}
+    after = {
+        "steps/a.py": _NAMESAKES["a.py"],
+        "steps/b.py": _NAMESAKES["b.py"],
+        "c.py": f"from bakar.steps import {source} as m\n{_MODULE_USE}",
+    }
+    code, out = check(before, after)
+    assert code == expected, out
+
+
+def test_reference_to_a_module_that_was_split_is_reported(check: Check) -> None:
+    before = {"a.py": "X = 1\nY = 2\n", "c.py": f"from bakar import a as m\n{_MODULE_USE}"}
+    after = {"x.py": "X = 1\n", "y.py": "Y = 2\n", "c.py": f"from bakar import x as m\n{_MODULE_USE}"}
+    code, out = check(before, after)
+    assert code == 1
+    assert "reaches another definition: use\n" in out
+
+
+def test_references_to_identical_renamed_modules_pass(check: Check) -> None:
+    before = {"a.py": "X = 1\n", "b.py": "X = 1\n", "c.py": f"from bakar import b as m\n{_MODULE_USE}"}
+    after = {"steps/a.py": "X = 1\n", "steps/b.py": "X = 1\n", "c.py": f"from bakar.steps import b as m\n{_MODULE_USE}"}
+    code, out = check(before, after)
+    assert code == 0, out
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        "def f(x=LIMIT):\n    return x\n",
+        "def f(*, x=make()):\n    return x\n",
+        "async def f(x=(1, LIMIT)):\n    return x\n",
+    ],
+)
+def test_reversed_non_constant_default_is_reported(check: Check, function: str) -> None:
+    code, out = check({"a.py": f"LIMIT = 3\n{function}"}, {"b.py": f"{function}LIMIT = 3\n"})
+    assert code == 1, out
+    assert "moved ahead of LIMIT: f\n" in out
+
+
+def test_function_with_constant_defaults_may_change_order(check: Check) -> None:
+    function = "def f(a, b=-1, c=(), *, d, e=None):\n    return LIMIT\n"
+    code, out = check({"a.py": f"LIMIT = 3\n{function}"}, {"b.py": f"{function}LIMIT = 3\n"})
+    assert code == 0, out
+
+
+def test_module_level_assignment_through_a_moved_module_passes(check: Check) -> None:
+    before = {"a.py": "STATE = 0\n", "b.py": "from bakar import a\na.STATE = 1\n"}
+    after = {"steps/a.py": "STATE = 0\n", "c.py": "from bakar.steps import a\na.STATE = 1\n"}
+    code, out = check(before, after)
+    assert code == 0, out
+
+
+def test_label_keeps_the_attribute_of_a_bakar_definition(check: Check) -> None:
+    code, out = check({"a.py": "app = make()\napp.register(1)\n"}, {"a.py": "app = make()\n"})
+    assert code == 1
+    assert "vanished: app.register(1)\n" in out
+
+
+def test_redirected_module_level_assignment_is_reported(check: Check) -> None:
+    state = {"a.py": "STATE = 0\n", "b.py": "STATE = 0\n"}
+    before = {**state, "c.py": "from bakar import a\na.STATE = 1\n"}
+    code, out = check(before, {**state, "c.py": "from bakar import b\nb.STATE = 1\n"})
+    assert code == 1
+    assert "reaches another definition: <module>.STATE = 1\n" in out
