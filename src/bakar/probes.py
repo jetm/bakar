@@ -11,6 +11,8 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -85,6 +87,28 @@ def _parse_cluster_capacity(stdout: str) -> str | None:
     return None if cap is None else _format_capacity(cap)
 
 
+def _withhold_config_error(detail: str) -> str:
+    """``detail``, or only its position when sccache failed to load its config file.
+
+    Such an error quotes the file, in the line it names and again in the reason,
+    with whatever password or token sits there. The sccache build-start guard has
+    the same rule; a BitBake class cannot import bakar.
+    """
+    if "Failed to load config file" not in detail:
+        return detail
+    at = re.search(r"at line \d+,? column \d+", detail)
+    # Name the file in the command: a shell would otherwise load its own.
+    path = re.search(r"config file from (.+)", detail)
+    command = "sccache --show-stats"
+    if path:
+        command = f"SCCACHE_CONF={shlex.quote(path.group(1).strip())} {command}"
+    position = f" ({at.group()})" if at else ""
+    return (
+        f"sccache could not load its config file{position}. Its error quotes the file, so it "
+        f"is not shown here; run `{command}` to read it."
+    )
+
+
 def probe_cluster(scheduler_url: str | None = None) -> ClusterReport:
     """Query the dist scheduler via ``sccache --dist-status`` and report capacity.
 
@@ -110,12 +134,12 @@ def probe_cluster(scheduler_url: str | None = None) -> ClusterReport:
     except (OSError, subprocess.SubprocessError) as exc:
         return ClusterReport(reachable=False, error=f"sccache --dist-status failed: {exc}")
     if status.returncode != 0:
-        detail = status.stderr.strip() or status.stdout.strip()
+        detail = _withhold_config_error(status.stderr.strip() or status.stdout.strip())
         msg = f"sccache --dist-status exited {status.returncode}"
         return ClusterReport(reachable=False, error=f"{msg}: {detail}" if detail else msg)
     cap = _parse_cluster_status(status.stdout)
     if cap is None:
-        detail = status.stderr.strip()
+        detail = _withhold_config_error(status.stderr.strip())
         base = "scheduler unreachable or returned no capacity"
         return ClusterReport(reachable=False, error=f"{base}: {detail}" if detail else base)
     return ClusterReport(reachable=True, capacity=cap)
