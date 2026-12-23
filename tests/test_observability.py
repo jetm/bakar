@@ -13,9 +13,11 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
+import click
 import pytest
 import typer
 
+from bakar.kas_read import KasYamlError
 from bakar.observability import (
     RUN_ID_TS_FORMAT,
     RunEventStats,
@@ -800,7 +802,9 @@ def test_run_error_writes_the_message_to_console_log_only(tmp_path: Path) -> Non
     lines = log.console_path.read_text().splitlines()
     header = re.compile(r"^── \[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] run_error ──$")
     idx = next(i for i, ln in enumerate(lines) if header.match(ln))
-    assert "\n".join(lines[idx + 1 :]) == f"RuntimeError: {_REFUSAL}"
+    section = "\n".join(lines[idx + 1 :])
+    assert section.startswith("Traceback")
+    assert section.endswith(f"RuntimeError: {_REFUSAL}")
     mock_print.assert_not_called()
 
 
@@ -826,10 +830,10 @@ def test_run_error_event_keeps_its_fields(tmp_path: Path) -> None:
         typer.Exit(code=0),
         SystemExit(2),
         KeyboardInterrupt(),
-        RuntimeError(""),
-        RuntimeError("1"),
+        click.exceptions.Exit(2),
+        KasYamlError(""),
     ],
-    ids=["clean", "typer-exit-1", "typer-exit-0", "systemexit-2", "keyboard-interrupt", "empty", "code-as-text"],
+    ids=["clean", "typer-exit-1", "typer-exit-0", "systemexit-2", "keyboard-interrupt", "click-exit-2", "bakar-empty"],
 )
 def test_deliberate_exits_write_no_run_error_section(tmp_path: Path, exc: BaseException | None) -> None:
     runs_dir = tmp_path / "runs"
@@ -849,6 +853,40 @@ def test_systemexit_with_text_writes_that_text(tmp_path: Path) -> None:
     lines = log.console_path.read_text().splitlines()
     assert "run_error" in lines[0]
     assert lines[1] == "SystemExit: boom"
+
+
+def _run_error_section(tmp_path: Path, exc: Exception) -> list[str]:
+    """End a run on ``exc`` and return the console.log lines below the ``run_error`` header."""
+    with pytest.raises(type(exc)), RunLogger(tmp_path / "runs") as log:
+        raise exc
+    lines = log.console_path.read_text().splitlines()
+    assert "run_error" in lines[0]
+    return lines[1:]
+
+
+@pytest.mark.unit
+def test_unexpected_exception_section_names_the_raising_file(tmp_path: Path) -> None:
+    section = _run_error_section(tmp_path, KeyError("MACHINE"))
+    assert section[0].startswith("Traceback")
+    assert any(__file__ in ln for ln in section)
+    assert section[-1] == "KeyError: 'MACHINE'"
+
+
+@pytest.mark.unit
+def test_empty_assertion_error_writes_its_traceback(tmp_path: Path) -> None:
+    section = _run_error_section(tmp_path, AssertionError())
+    assert section[0].startswith("Traceback")
+    assert section[-1] == "AssertionError"
+
+
+@pytest.mark.unit
+def test_bakar_error_type_keeps_its_one_line(tmp_path: Path) -> None:
+    assert _run_error_section(tmp_path, KasYamlError("bad overlay")) == ["KasYamlError: bad overlay"]
+
+
+@pytest.mark.unit
+def test_click_error_type_keeps_its_one_line(tmp_path: Path) -> None:
+    assert _run_error_section(tmp_path, click.UsageError("no such option")) == ["UsageError: no such option"]
 
 
 @pytest.mark.unit

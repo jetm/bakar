@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import time
+import traceback
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -87,6 +88,16 @@ def _exit_code_for(exc: BaseException) -> int:
     if isinstance(exc, KeyboardInterrupt):
         return 130
     return 1
+
+
+def _is_unexpected(exc: BaseException) -> bool:
+    """True for an error whose type neither bakar nor its CLI framework defines.
+
+    Such a message says little without the frames it came from. Exits and
+    interrupts that are not ``Exception`` subclasses never count.
+    """
+    package = type(exc).__module__.partition(".")[0]
+    return isinstance(exc, Exception) and package not in ("bakar", "click", "typer")
 
 
 def _absolute_or_none(path: Path | None) -> str | None:
@@ -224,8 +235,11 @@ class RunLogger:
             self._emit("run_error", error=message, error_type=exc_type.__name__, exit_code=code)
             # An Exit or SystemExit raised with a code stringifies to that code,
             # so equal text is a deliberate exit, not a message.
-            if code != 0 and message and message != str(code):
-                self._console_error(exc_type.__name__, message)
+            if code != 0:
+                if _is_unexpected(exc):
+                    self._console_error(exc_type.__name__, "".join(traceback.format_exception(exc)))
+                elif message and message != str(code):
+                    self._console_error(exc_type.__name__, f"{exc_type.__name__}: {message}\n")
         else:
             self._emit("run_end", exit_code=self.exit_status)
         if self._events_fh is not None:
@@ -285,7 +299,7 @@ class RunLogger:
         except OSError as exc:
             self._logger.warning(f"failed to write console header for {step!r}: {exc}")
 
-    def _console_error(self, error_type: str, message: str) -> None:
+    def _console_error(self, error_type: str, text: str) -> None:
         """Append the error that ended the run to console.log only.
 
         Writes directly to the file like :meth:`_console_header`: the logger's
@@ -295,7 +309,7 @@ class RunLogger:
         self._console_header("run_error")
         try:
             with self.console_path.open("a") as fh:
-                fh.write(f"{error_type}: {message}\n")
+                fh.write(text)
         except (OSError, ValueError) as exc:
             # ValueError covers UnicodeEncodeError: a message carrying a
             # surrogate-escaped (non-UTF-8) path must not replace the real exception.
