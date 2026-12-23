@@ -235,3 +235,37 @@ def test_cluster_info_human_shows_per_language(runner: _CliRunner, monkeypatch: 
     assert result.exit_code == 0
     assert "cache[Rust]:" in result.output
     assert "0/400 hit/miss" in result.output
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"]], ids=["human", "json"])
+def test_cluster_info_hides_password_of_url_without_scheme(
+    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, flags: list[str]
+) -> None:
+    probed: list[str | None] = []
+
+    def _probe(url: str | None) -> ClusterReport:
+        probed.append(url)
+        return _reachable()
+
+    monkeypatch.setattr(cluster_info_module, "probe_cluster", _probe)
+
+    result = runner.invoke(app, ["cluster-info", "--scheduler", "u:hunter@host:1", *flags])
+
+    assert result.exit_code == 0
+    assert probed == ["u:hunter@host:1"]
+    assert "***@host:1" in result.output
+    assert "hunter" not in result.output
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"]], ids=["human", "json"])
+def test_cluster_info_error_quoting_url_without_scheme_hides_password(
+    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, flags: list[str]
+) -> None:
+    report = ClusterReport(reachable=False, error="invalid scheduler url u:hunter@host:1")
+    monkeypatch.setattr(cluster_info_module, "probe_cluster", lambda _url: report)
+
+    result = runner.invoke(app, ["cluster-info", "--scheduler", "u:hunter@host:1", *flags])
+
+    assert result.exit_code == 1
+    assert "invalid scheduler url ***@host:1" in result.output
+    assert "hunter" not in result.output

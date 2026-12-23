@@ -9,10 +9,10 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar.cache_render import daemon_doc
+from bakar.cache_render import daemon_doc, mask_cluster_error
 from bakar.commands._app import app, console
 from bakar.commands._global_flags import global_sccache_scheduler
-from bakar.fmt import mask_url_userinfo
+from bakar.fmt import mask_endpoint, mask_url_userinfo
 from bakar.probes import probe_build_daemon, probe_cluster
 
 
@@ -48,8 +48,8 @@ def cluster_info(
     cap = report.capacity
     daemon = probe_build_daemon()
     # The probe above takes the real URL; everything printed below takes these.
-    shown_url = None if url is None else mask_url_userinfo(url)
-    error = None if report.error is None else mask_url_userinfo(report.error)
+    shown_url = None if url is None else mask_endpoint(url)
+    error = None if report.error is None else mask_cluster_error(report.error, url)
 
     if output_json:
         doc = {

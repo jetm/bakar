@@ -14,18 +14,32 @@ from typing import TYPE_CHECKING, Any
 
 from rich.text import Text
 
-from bakar.fmt import mask_url_userinfo
+from bakar.fmt import mask_endpoint, mask_url_userinfo
 
 if TYPE_CHECKING:
     from bakar.probes import BuildDaemonReport, CcacheReport, ClusterReport
+
+
+def mask_cluster_error(error: object, url: str | None) -> str:
+    """Return the text of a cluster probe error with the scheduler credential masked.
+
+    sccache can quote the scheduler URL. Without a scheme its credential is not
+    recognizable in free text, so the credential of the known ``url`` is replaced
+    by value. Pass the raw URL: an already masked one names nothing to replace.
+    """
+    text = str(error)
+    if url and "@" in url:
+        credential = url[: url.rindex("@") + 1]
+        text = text.replace(credential, mask_endpoint(credential))
+    return mask_url_userinfo(text)
 
 
 def cluster_doc(report: ClusterReport, url: str | None) -> dict[str, Any]:
     cap = report.capacity
     return {
         "reachable": report.reachable,
-        "scheduler_url": None if url is None else mask_url_userinfo(url),
-        "error": None if report.error is None else mask_url_userinfo(report.error),
+        "scheduler_url": None if url is None else mask_endpoint(url),
+        "error": None if report.error is None else mask_cluster_error(report.error, url),
         "capacity": (
             {
                 "num_servers": cap.num_servers,
@@ -43,7 +57,7 @@ def daemon_doc(report: BuildDaemonReport) -> dict[str, Any] | None:
     if not report.running:
         return None
     return {
-        "error": report.error,
+        "error": None if report.error is None else mask_url_userinfo(report.error),
         "cache_hits": report.cache_hits,
         "cache_misses": report.cache_misses,
         "distributed": report.distributed,

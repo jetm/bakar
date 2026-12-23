@@ -8,12 +8,16 @@ hashserv/prserv checks classify reachable/unreachable/unset/loopback endpoints.
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from bakar.cache_render import cluster_doc, daemon_doc
+from bakar.commands import monitor
 from bakar.config import BuildConfig, ResolveRequest, resolve
 from bakar.diagnostics import (
     CHECK_GROUPS,
@@ -21,9 +25,12 @@ from bakar.diagnostics import (
     Status,
     check_central_hashserv,
     check_central_prserv,
+    check_sccache_dist,
     check_shared_cache_mounts,
     run_all,
 )
+from bakar.probes import BuildDaemonReport, ClusterReport
+from bakar.steps.kas_overlay import _derive_parallelism_plan
 from bakar.user_config import UserConfig
 from bakar.workspace_config import WorkspaceConfig
 
@@ -332,3 +339,155 @@ def test_central_hashserv_bracketed_ipv6_loopback_warns(monkeypatch: pytest.Monk
     result = check_central_hashserv(_cfg(cluster=True, bb_hashserve="[::1]:8686"))
     assert result.status == Status.FAIL
     assert result.severity == Severity.WARN
+
+
+# --- Scheduler password masking --------------------------------------------
+
+
+def _sccache_dist_text(monkeypatch: pytest.MonkeyPatch, url: str, *, connect: Any, status: str | None = None) -> str:
+    """Run the sccache-dist check with a faked client and socket; return all its text."""
+
+    def _status(*_a: Any, **_k: Any) -> subprocess.CompletedProcess[str]:
+        if status is None:
+            raise OSError("sccache failed")
+        return subprocess.CompletedProcess([], 0, stdout=status, stderr="")
+
+    monkeypatch.setattr("bakar.diagnostics.shutil.which", lambda _n: "/usr/bin/sccache")
+    monkeypatch.setattr("bakar.diagnostics.socket.create_connection", connect)
+    monkeypatch.setattr("bakar.diagnostics.subprocess.run", _status)
+    result = check_sccache_dist(_cfg(sccache_dist=True, sccache_scheduler_url=url))
+    return f"{result.message} {result.fix_hint}"
+
+
+def _cluster_warning(monkeypatch: pytest.MonkeyPatch, report: ClusterReport, url: str | None) -> str:
+    """Return the one warning a build prints for a failed cluster probe."""
+    monkeypatch.setattr("bakar.steps.kas_overlay.probe_cluster", lambda _url: report)
+    warnings: list[str] = []
+    cfg = _cfg(sccache_dist=True, sccache_scheduler_url=url)
+    _derive_parallelism_plan(cfg, probe_cluster_ok=True, warn=warnings.append)
+    assert len(warnings) == 1
+    return warnings[0]
+
+
+class _Sock:
+    def close(self) -> None:
+        pass
+
+
+def _accept(*_a: Any, **_k: Any) -> Any:
+    return _Sock()
+
+
+def _refuse(*_a: Any, **_k: Any) -> Any:
+    raise ConnectionRefusedError
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://u:hunter#x@host:1",  # the port read raises
+        "http://u:99999#hunter@host:1",  # port out of range
+        "http://u:[hunter@host:1",  # urlparse raises
+        "u:hunter@host:1",  # no scheme, so no host
+    ],
+)
+def test_sccache_dist_malformed_url_hides_password(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    text = _sccache_dist_text(monkeypatch, url, connect=_refuse)
+    assert "has no host:port to probe" in text
+    assert "***@host:1" in text
+    assert "hunter" not in text
+    assert "99999" not in text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("connect", "status"),
+    [(_refuse, None), (_accept, None), (_accept, "{}")],
+    ids=["unreachable", "status-error", "reachable"],
+)
+def test_sccache_dist_password_parsed_as_port_is_hidden(
+    monkeypatch: pytest.MonkeyPatch, connect: Any, status: str | None
+) -> None:
+    text = _sccache_dist_text(monkeypatch, "http://u:1234#x@host:1", connect=connect, status=status)
+    assert "http://***@host:1" in text
+    assert "1234" not in text
+    assert "#x" not in text
+
+
+@pytest.mark.unit
+def test_sccache_dist_unencodable_host_label_hides_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The resolver raises UnicodeError, not OSError, for a label it cannot encode."""
+
+    def _encode(address: tuple[str, int], **_k: Any) -> Any:
+        address[0].encode("idna")
+        raise AssertionError("the label was accepted")
+
+    text = _sccache_dist_text(monkeypatch, f"http://{'u' * 70}:1234#x@host:1", connect=_encode)
+    assert "scheduler unreachable at http://***@host:1" in text
+    assert "1234" not in text
+
+
+@pytest.mark.unit
+def test_sccache_dist_url_without_credential_shows_host_and_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = _sccache_dist_text(monkeypatch, "http://host:10600", connect=_refuse)
+    assert "scheduler unreachable at host:10600" in text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("password", ["hunter", "hunter" * 400], ids=["short", "cut-by-length-bound"])
+def test_cluster_unreachable_warning_hides_password(monkeypatch: pytest.MonkeyPatch, password: str) -> None:
+    report = ClusterReport(reachable=False, error=f"no route to http://u:{password}@host:1/status")
+    text = _cluster_warning(monkeypatch, report, None)
+    assert "http://***@host:1/status" in text
+    assert "hunter" not in text
+
+
+@pytest.mark.unit
+def test_cluster_unreachable_warning_quoting_url_without_scheme_hides_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    report = ClusterReport(reachable=False, error="invalid scheduler url u:hunter@host:1")
+    text = _cluster_warning(monkeypatch, report, "u:hunter@host:1")
+    assert "invalid scheduler url ***@host:1" in text
+    assert "hunter" not in text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("url", ["u:hunter@host:1", "u:hunter@host:1/"], ids=["same", "configured-with-slash"])
+def test_cluster_doc_error_quoting_url_without_scheme_hides_password(url: str) -> None:
+    doc = cluster_doc(ClusterReport(reachable=False, error="invalid scheduler url u:hunter@host:1"), url)
+    assert doc["error"] == "invalid scheduler url ***@host:1"
+
+
+@pytest.mark.unit
+def test_daemon_doc_error_hides_password() -> None:
+    doc = daemon_doc(BuildDaemonReport(running=True, error="stats query failed: http://u:hunter@host:1 refused"))
+    assert doc is not None
+    assert doc["error"] == "stats query failed: http://***@host:1 refused"
+
+
+@pytest.mark.unit
+def test_cluster_doc_url_without_scheme_hides_password() -> None:
+    doc = cluster_doc(ClusterReport(reachable=False), "u:hunter@host:1")
+    assert doc["scheduler_url"] == "***@host:1"
+
+
+@pytest.mark.unit
+def test_monitor_error_quoting_url_without_scheme_hides_password(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    probed: list[str | None] = []
+
+    def _probe(url: str | None) -> ClusterReport:
+        probed.append(url)
+        return ClusterReport(reachable=False, error=f"invalid scheduler url {url}")
+
+    monkeypatch.setattr(monitor, "probe_cluster", _probe)
+    monkeypatch.setattr(monitor, "probe_build_daemon", lambda: BuildDaemonReport(running=False))
+    cfg = _cfg(sccache_dist=True)
+
+    doc = monitor._snapshot(tmp_path, cfg, "u:hunter@host:1", monitor._DaemonProbe(), {})
+
+    assert probed == ["u:hunter@host:1"]
+    assert doc["cluster"]["scheduler_url"] == "***@host:1"
+    assert doc["cluster"]["error"] == "invalid scheduler url ***@host:1"
+    assert "hunter" not in json.dumps(doc)

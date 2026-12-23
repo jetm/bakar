@@ -384,7 +384,7 @@ def _snapshot(
     build_daemon = None
     ccache = None
     if cfg.use_sccache_dist:
-        cluster = cluster_doc(probe_cluster(url), None if url is None else mask_endpoint(url))
+        cluster = cluster_doc(probe_cluster(url), url)
         build_daemon = daemon_doc(daemon_probe.get())
     elif cfg.ccache:
         ccache = ccache_doc(probe_ccache(cfg.effective_ccache_dir))

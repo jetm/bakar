@@ -86,7 +86,12 @@ def _derive_parallelism_plan(
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             error = exc
         if error is not None and warn is not None:
-            warn(f"compiler cluster not reachable ({neutralize(error)}); this build uses local parallelism")
+            # Deferred: cache_render loads rich, which only a printed warning needs.
+            from bakar.cache_render import mask_cluster_error
+
+            # Masked first: the length bound in neutralize can cut the ``@`` off a credential.
+            shown = neutralize(mask_cluster_error(error, cfg.sccache_scheduler_url))
+            warn(f"compiler cluster not reachable ({shown}); this build uses local parallelism")
     return tuning.derive_parallelism(
         nproc_local=nproc_local,
         ram_gb=tuning.host_ram_gb(),

@@ -3276,25 +3276,30 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
             fix_hint="Set [build] sccache_scheduler_url or pass --sccache-scheduler URL.",
         )
 
-    parsed = urllib.parse.urlparse(url)
-    host = parsed.hostname
-    port = parsed.port
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host, port = parsed.hostname, parsed.port
+    except ValueError:
+        # The parser's error quotes the part it rejects, which can be the password.
+        host = port = None
     if host is None or port is None:
-        shown = mask_endpoint(url)
         return _fail(
             name,
             Severity.BLOCK,
-            f"scheduler URL `{shown}` has no host:port to probe",
+            f"scheduler URL `{mask_endpoint(url)}` has no host:port to probe",
             fix_hint="Use a URL like http://localhost:10600 with an explicit port.",
         )
 
+    # A `#`, `?` or `/` in the password ends the parsed host early, so the parsed
+    # host and port can be the user and the start of the password.
+    shown = mask_endpoint(url) if "@" in url else f"{host}:{port}"
     try:
         sock = socket.create_connection((host, port), timeout=1.0)
-    except OSError:
+    except OSError, UnicodeError:
         return _fail(
             name,
             Severity.BLOCK,
-            f"scheduler unreachable at {host}:{port}",
+            f"scheduler unreachable at {shown}",
             fix_hint="Start the sccache-dist scheduler and confirm the URL/port.",
         )
     sock.close()
@@ -3314,7 +3319,7 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
             check=False,
         )
     except OSError, subprocess.SubprocessError:
-        return _ok(name, Severity.BLOCK, f"sccache present; scheduler reachable at {host}:{port}")
+        return _ok(name, Severity.BLOCK, f"sccache present; scheduler reachable at {shown}")
 
     if "Disabled" in status.stdout:
         return _fail(
@@ -3328,7 +3333,7 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
             ),
         )
 
-    base = f"sccache present; scheduler reachable at {host}:{port}; client dist enabled"
+    base = f"sccache present; scheduler reachable at {shown}; client dist enabled"
     capacity = _parse_cluster_capacity(status.stdout)
     message = f"{base}; cluster: {capacity}" if capacity else base
     return _ok(name, Severity.BLOCK, message)
