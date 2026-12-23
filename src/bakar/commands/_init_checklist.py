@@ -312,7 +312,10 @@ def run_feature_step(workspace: Path) -> None:
     if not _ask(questionary.confirm("Apply this plan?", default=False)):
         _say("Nothing was changed.")
         return
-    runner.apply_plan(plan, confirmed=True)
+    try:
+        runner.apply_plan(plan, confirmed=True)
+    except runner.SetupApplyError as exc:
+        raise typer.Exit(1) from exc
 
     # 8. replay line
     _say("To repeat this without prompts:")

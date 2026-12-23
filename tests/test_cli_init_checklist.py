@@ -288,6 +288,20 @@ def test_replay_line_lists_features_and_masked_set_values(env: SimpleNamespace) 
     assert "secret" not in result.output
 
 
+def test_apply_error_exits_1_without_replay_hint(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_a, **_k):
+        raise setup_runner.SetupApplyError("privileged script failed")
+
+    monkeypatch.setattr(setup_runner, "apply_plan", refuse)
+    _init_ws(env.ws)
+    env.extra_checked = ["ccache"]
+    result = _run(env.ws)
+    # CliRunner also reports 1 for an unhandled exception, so check the type too.
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 1
+    assert "To repeat this without prompts" not in result.output
+
+
 def test_abort_at_checklist_leaves_scaffold_only(env: SimpleNamespace) -> None:
     env.checkbox_answer = None
     result = _run_aborting(env)
