@@ -38,6 +38,13 @@ env:
   # to survive into the build. Unset -> the os.environ.get falls back to NPROC.
   BAKAR_PARALLEL_MAKE: null
   BAKAR_BB_NUMBER_THREADS: null
+  # Passthrough-only (null = no default): the value is resolved per-host in
+  # _provision_buildtools, which points it at the CA bundle the relocated
+  # buildtools tarball ships but never wires up. It has to be whitelisted here
+  # because the consumer is a bitbake task - cve-update-nvd2-native's do_fetch -
+  # and clean_environment scrubs anything absent from
+  # BB_ENV_PASSTHROUGH_ADDITIONS. Reaching kas is not enough.
+  SSL_CERT_FILE: null
   # Passthrough-only (null = no default): bakar supplies the host-mode launch
   # PATH (py_bin : bitbake_bin : buildtools_bindir : inherited) via _build_env.
   # The YAML literal is irrelevant because kas's get_environment prefers
@@ -128,7 +135,7 @@ local_conf_header:
     # :append leaves no wget binary in the command).
     FETCHCMD_wget = "/usr/bin/env wget --tries=2 --timeout=100 -U 'bitbake/2.0'"
 
-    PREMIRRORS:prepend = "git://github.com/varigit/linux-imx.* git:///work/forks/linux-imx;protocol=file \n "
+    PREMIRRORS:prepend = "git://github.com/varigit/linux-imx.* git://${TOPDIR}/../forks/linux-imx;protocol=file \n "
 
 repos:
   meta-varis-overrides:

@@ -10,10 +10,26 @@ in CI before it lands in a build.
 from __future__ import annotations
 
 import importlib.resources
+import re
 from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 import yaml
+
+from bakar.diagnostics import (
+    CheckResult,
+    Status,
+    check_forks_linux_imx,
+    check_forks_ti_linux_kernel,
+    check_forks_ti_u_boot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from bakar.config import BuildConfig
 
 pytestmark = pytest.mark.unit
 
@@ -47,7 +63,7 @@ _NXP_ONLY_LINES = (
     'CMAKE_CXX_COMPILER_LAUNCHER:pn-renderdoc = ""',
     'CMAKE_C_COMPILER_LAUNCHER:pn-renderdoc = ""',
     "varigit/linux-imx",
-    "/work/forks/linux-imx",
+    "git://${TOPDIR}/../forks/linux-imx",
 )
 
 
@@ -106,8 +122,8 @@ def test_ti_overlay_omits_nxp_specific_knobs(ti_overlay: dict) -> None:
 
 def test_ti_overlay_carries_ti_fork_premirrors(ti_overlay: dict) -> None:
     body = ti_overlay["local_conf_header"]["zz-bakar-10-base"]
-    assert "/work/forks/ti-linux-kernel" in body
-    assert "/work/forks/ti-u-boot" in body
+    assert "git://${TOPDIR}/../forks/ti-linux-kernel" in body
+    assert "git://${TOPDIR}/../forks/ti-u-boot" in body
 
 
 def test_nxp_overlay_carries_meta_varis_overrides(nxp_overlay: dict) -> None:
@@ -361,3 +377,42 @@ def test_all_bakar_overlay_keys_sort_last() -> None:
         overlay = _load(Path(path))
         for key in overlay.get("local_conf_header") or {}:
             assert key.startswith("zz-bakar-"), f"{path}: local_conf_header key {key!r} does not sort last"
+
+
+def test_no_overlay_names_a_container_path() -> None:
+    """``/work`` was a mount inside the removed container; no host path starts there."""
+    offenders = [p.name for p in sorted(_OVERLAY_DIR.glob("*.yml")) if "/work/" in p.read_text(encoding="utf-8")]
+    assert offenders == []
+
+
+def test_base_overlays_declare_the_same_env_keys(nxp_overlay: dict, ti_overlay: dict, generic_overlay: dict) -> None:
+    overlays = {"nxp": nxp_overlay, "ti": ti_overlay, "generic": generic_overlay}
+    every_key = set().union(*(overlay["env"] for overlay in overlays.values()))
+    missing = [
+        f"{name}: {key}" for name, overlay in overlays.items() for key in sorted(every_key - set(overlay["env"]))
+    ]
+    assert missing == [], f"overlay is missing env keys: {missing}"
+
+
+@pytest.mark.parametrize(
+    ("overlay_path", "family", "fork", "check"),
+    [
+        (NXP_OVERLAY, "nxp", "linux-imx", check_forks_linux_imx),
+        (TI_OVERLAY, "ti", "ti-linux-kernel", check_forks_ti_linux_kernel),
+        (TI_OVERLAY, "ti", "ti-u-boot", check_forks_ti_u_boot),
+    ],
+)
+def test_fork_mirror_is_the_directory_the_doctor_checks(
+    tmp_path: Path, overlay_path: Path, family: str, fork: str, check: Callable[[BuildConfig], CheckResult]
+) -> None:
+    body = _load(overlay_path)["local_conf_header"]["zz-bakar-10-base"]
+    mirrors = re.findall(rf"git://github\.com/varigit/{fork}\.\* git://(\S+?);protocol=file", body)
+    assert len(mirrors) == 1, f"expected one {fork} mirror, got {mirrors}"
+    topdir = tmp_path / family / "build"
+    topdir.mkdir(parents=True)
+    cfg = cast("BuildConfig", SimpleNamespace(workspace=tmp_path))
+    assert check(cfg).status is Status.FAIL
+
+    Path(mirrors[0].replace("${TOPDIR}", str(topdir))).mkdir(parents=True)
+
+    assert check(cfg).status is Status.PASS
