@@ -113,9 +113,55 @@ def test_parse_dist_status_dedupes_and_strips_port() -> None:
     assert _parse_dist_status_servers(status, set()) == ["10.0.0.5", "10.0.0.6"]
 
 
-def test_parse_dist_status_malformed_json_returns_empty() -> None:
-    """Non-JSON input is swallowed to []."""
-    assert _parse_dist_status_servers("not json", set()) == []
+def test_parse_dist_status_malformed_json_returns_none() -> None:
+    """Non-JSON input gives no server list, which is not an empty one."""
+    assert _parse_dist_status_servers("not json", set()) is None
+
+
+_LOCAL_ONLY = '{"SchedulerStatus":["ok",{"servers":[{"id":"192.168.8.172:10501"}]}]}'
+
+
+def _fake_status(monkeypatch: pytest.MonkeyPatch, status: str | BaseException, other: Callable | None = None) -> None:
+    """``sccache`` is installed and ``--dist-status`` gives *status*; every other command goes to *other*."""
+
+    def _run(cmd, **kwargs):
+        if cmd[:2] == ["sccache", "--dist-status"]:
+            if isinstance(status, BaseException):
+                raise status
+            return subprocess.CompletedProcess(cmd, 0, stdout=status, stderr="")
+        if cmd[:2] == ["ip", "-o"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="2: eth0 inet 192.168.8.172/24\n", stderr="")
+        if other is None:
+            raise AssertionError(f"unexpected command {cmd}")
+        return other(cmd, **kwargs)
+
+    monkeypatch.delenv("SECONDARY_NODES", raising=False)
+    monkeypatch.setattr("bakar.sccache_cluster.shutil.which", lambda _n: "/usr/bin/sccache")
+    monkeypatch.setattr("bakar.sccache_cluster.subprocess.run", _run)
+    monkeypatch.setattr("bakar.sccache_cluster.time.sleep", lambda _s: None)
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (subprocess.TimeoutExpired("sccache", 15), None),
+        ("", None),
+        ("not json", None),
+        ('{"NotConnected":["http://h:10600/","connection refused"]}', None),
+        ('{"SchedulerStatus":["ok",{"num_servers":2}]}', None),
+        ('{"Disabled":"disabled"}', []),
+        ('{"SchedulerStatus":["ok",{"servers":[]}]}', []),
+        (_LOCAL_ONLY, []),
+        (FileNotFoundError("sccache"), []),
+    ],
+    ids=["timeout", "empty", "unreadable", "not-connected", "no-list", "disabled", "no-server", "local", "gone"],
+)
+def test_resolve_secondaries_tells_no_list_from_no_node(
+    monkeypatch: pytest.MonkeyPatch, status: str | BaseException, expected: list[str] | None
+) -> None:
+    _fake_status(monkeypatch, status)
+
+    assert _resolve_secondaries() == expected
 
 
 # ---------------------------------------------------------------------------
@@ -486,7 +532,7 @@ def test_full_verifies_distribution_reports_ok(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr("bakar.commands._cache_reset.time.sleep", lambda *_a: None)
     monkeypatch.setattr(
         "bakar.commands._cache_reset.subprocess.run",
-        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout=""),
+        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout='{"Disabled":"disabled"}'),
     )
     monkeypatch.setattr(
         "bakar.probes.probe_cluster",
@@ -517,7 +563,7 @@ def test_full_verify_distribution_warns_when_no_server(tmp_path: Path, monkeypat
     monkeypatch.setattr("bakar.commands._cache_reset.time.sleep", lambda *_a: None)
     monkeypatch.setattr(
         "bakar.commands._cache_reset.subprocess.run",
-        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout=""),
+        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout='{"Disabled":"disabled"}'),
     )
     monkeypatch.setattr(
         "bakar.probes.probe_cluster",
@@ -1817,3 +1863,52 @@ def test_full_without_a_checked_question_has_no_second_round(
     assert len(local) == rounds
     assert asked == ["node-a"] * rounds
     assert _reset_nodes(calls) == ["node-a"]
+
+
+def _unlisted_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str | BaseException):
+    """A --full run on a host with sccache whose status is *status*; return (sstate, build, calls)."""
+    sstate, calls = _full_env(tmp_path, monkeypatch)
+    (sstate / "old.zst").write_bytes(b"payload")
+    _fake_status(
+        monkeypatch,
+        status,
+        other=lambda cmd, **_k: calls.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0),
+    )
+    build = tmp_path / "build-one"
+    build.mkdir()
+    return sstate, build, calls
+
+
+@pytest.mark.parametrize(
+    "options", [("-y",), ("--force", "-y"), (), ("--force",)], ids=["yes", "forced-yes", "ask", "f"]
+)
+def test_full_status_timeout_says_no_node_is_reset_and_exits_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...]
+) -> None:
+    sstate, build, calls = _unlisted_env(tmp_path, monkeypatch, subprocess.TimeoutExpired("sccache", 15))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), *options], input="y\n")
+
+    assert result.exit_code == 1, result.output
+    out = _flat(result.output)
+    assert out.count("couldnotlistthesecondarybuildservers") == 1, result.output
+    assert "nonewillbereset" in out
+    assert "nosecondarybuildserversdetected" not in out
+    assert "finishedwith1leftover(s)" in out
+    # Before the question; with --force at the step itself, after the question.
+    if "-y" not in options:
+        assert (out.index("couldnotlist") < out.index("Proceedwiththecoldreset?")) == ("--force" not in options)
+    assert not any(c[:1] == ["ssh"] for c in calls), calls
+    assert any(c[:2] == ["bash", "-c"] for c in calls), calls
+    assert not (sstate / "old.zst").exists()
+    assert not build.exists()
+
+
+def test_full_with_distribution_disabled_exits_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _sstate, build, calls = _unlisted_env(tmp_path, monkeypatch, '{"Disabled":"disabled"}')
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert "reset PC1 only" in result.output
+    assert not any(c[:1] == ["ssh"] for c in calls), calls

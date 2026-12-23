@@ -499,7 +499,8 @@ def _run_full_reset(
     answered that none runs are reset. When the confirmation was asked, both are
     checked again after the answer, asking only those nodes. Resolving the nodes
     requires a live ``sccache --dist-status`` call, so a ``--dry-run`` returns
-    before it.
+    before it. When that call gives no server list, no node is reset and the
+    reset counts one failure.
     """
     # An empty value, usually an unset shell variable, parses as "." and would
     # make the current directory the one to delete, here and on every secondary.
@@ -596,6 +597,15 @@ def _run_full_reset(
     # Set by the checks before the question; None with --force, which asks no node.
     idle_nodes: list[str] | None = None
     left_out = 0
+    unlisted = False
+
+    def _say_unlisted() -> None:
+        console.print(
+            "[red]could not list the secondary build servers[/] (sccache --dist-status gave no server list); "
+            "none will be reset. Set SECONDARY_NODES to name them.",
+            highlight=False,
+            soft_wrap=True,
+        )
 
     def _reset_secondaries() -> int:
         guarded = idle_nodes is not None
@@ -603,6 +613,9 @@ def _run_full_reset(
             targets, failed = idle_nodes, 0
         else:
             nodes = _resolve_secondaries()
+            if nodes is None:
+                _say_unlisted()
+                return 1
             targets = _valid_nodes(nodes)
             failed = len(nodes) - len(targets)
         if not targets:
@@ -678,7 +691,13 @@ def _run_full_reset(
     listed: list[str] = []
 
     def _list_nodes() -> list[str]:
-        listed.extend(_resolve_secondaries())
+        nonlocal unlisted
+        nodes = _resolve_secondaries()
+        if nodes is None:
+            unlisted = True
+            _say_unlisted()
+            return []
+        listed.extend(nodes)
         return _valid_nodes(listed)
 
     if not force:
@@ -698,7 +717,7 @@ def _run_full_reset(
             idle_nodes = _check_for_builds(lambda: answered)
 
     if idle_nodes is not None:
-        left_out = len(listed) - len(idle_nodes)
+        left_out = len(listed) - len(idle_nodes) + unlisted
 
     # A node that was left out is a failure of the reset, like a step that failed.
     leftovers = left_out

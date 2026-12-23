@@ -98,21 +98,29 @@ def _local_ips() -> set[str]:
     return ips
 
 
-def _parse_dist_status_servers(status_json: str, local_ips: set[str]) -> list[str]:
+def _parse_dist_status_servers(status_json: str, local_ips: set[str]) -> list[str] | None:
     """Return the secondary server hosts named in a ``sccache --dist-status`` blob.
 
     Mirrors the bash python filter: reads ``SchedulerStatus[1].servers[].id``,
     strips the ``:port`` suffix, drops this host's own IPs, and dedupes while
-    preserving order. Returns [] on malformed JSON or an unexpected shape.
+    preserving order. A ``Disabled`` client has no cluster and returns [].
+    Returns None when the blob holds no server list (malformed JSON,
+    ``NotConnected``, any other shape), because a cluster may still be there.
     """
     try:
         status = json.loads(status_json)
     except ValueError, TypeError:
+        return None
+    if not isinstance(status, dict):
+        return None
+    if "Disabled" in status:
         return []
-    sched = status.get("SchedulerStatus") if isinstance(status, dict) else None
+    sched = status.get("SchedulerStatus")
     if not isinstance(sched, list) or len(sched) < 2 or not isinstance(sched[1], dict):
-        return []
-    servers = sched[1].get("servers") or []
+        return None
+    servers = sched[1].get("servers")
+    if not isinstance(servers, list):
+        return None
     hosts: list[str] = []
     seen: set[str] = set()
     for srv in servers:
@@ -125,15 +133,16 @@ def _parse_dist_status_servers(status_json: str, local_ips: set[str]) -> list[st
     return hosts
 
 
-def _resolve_secondaries() -> list[str]:
+def _resolve_secondaries() -> list[str] | None:
     """Resolve the secondary (non-local) sccache-dist build servers to reset.
 
     Precedence mirrors clean-all-cache.sh: an explicit ``SECONDARY_NODES`` env
     override (space-split) wins; otherwise the live server list reported by
     ``sccache --dist-status`` with this host's own IPs filtered out. ``--dist-status``
     routes through the local client daemon, which the first call auto-starts, so it
-    is retried until the scheduler reports its ``servers``. Returns [] when sccache
-    is absent or the scheduler never reports its servers.
+    is retried until the scheduler reports its ``servers``. Returns [] when there
+    is no node to reset (no sccache, a ``Disabled`` client, or only this host) and
+    None when the status gives no server list, so the nodes are unknown.
     """
     override = os.environ.get("SECONDARY_NODES")
     if override:
@@ -150,15 +159,15 @@ def _resolve_secondaries() -> list[str]:
                 timeout=15,
                 check=False,
             )
-        except FileNotFoundError, subprocess.TimeoutExpired:
+        except FileNotFoundError:
             return []
+        except subprocess.TimeoutExpired:
+            return None
         status_json = out.stdout
         if '"servers"' in status_json:
             break
         if attempt < _DIST_STATUS_RETRIES - 1:
             time.sleep(1)
-    if not status_json:
-        return []
     return _parse_dist_status_servers(status_json, _local_ips())
 
 

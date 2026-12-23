@@ -121,6 +121,11 @@ own processes, or its name is not a valid ssh destination) is named before the
 confirmation and is not reset. The other nodes and this host are, and the command
 exits 1 at the end.
 
+The secondary nodes come from `SECONDARY_NODES` (space-separated) when it is set,
+else from `sccache --dist-status`. When sccache is installed and that status gives
+no server list (it times out, is unreadable or says `NotConnected`), the command
+says that no secondary node will be reset, runs every other step and exits 1.
+
 Emptying a large sstate directory takes a while, so each node looks again right
 before it deletes. When a build has started there meanwhile, or the node cannot
 tell, nothing is deleted on it, the output says that it was not reset, and the
