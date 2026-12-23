@@ -726,6 +726,11 @@ def _deliver(
                 f"Run `ssh {host} git -C {remote_repo} fetch` and retry.",
                 markup=False,
             )
+        # git exits 128 for a lost ssh and for a rejected push alike, and a
+        # query has a status of its own for a lost host.
+        if query and dispatch_ssh._ssh_bash_capture(host, "true").returncode == _SSH_FAILURE_EXIT:
+            console.print(f"{host} stopped answering over ssh", markup=False)
+            return _SSH_FAILURE_EXIT
         return push_rc
 
     script = layer_delivery_remote.ensure_worktree_script(

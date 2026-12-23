@@ -54,6 +54,7 @@ class Fake:
         self.install_failure: str | None = None
         self.query_result = subprocess.CompletedProcess(["ssh"], 0, "value\n", "")
         self.check_result = subprocess.CompletedProcess(["ssh"], 0, "", "")
+        self.link_result = subprocess.CompletedProcess(["ssh"], 0, "", "")
         self.query_script = ""
         self.check_timeout = 0.0
         self.options = dispatch_follow.FollowOptions()
@@ -71,6 +72,9 @@ class Fake:
             return self.install_failure
 
         def capture(host: str, script: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if script == "true":
+                self.rec.calls.append(("link_check", host))
+                return self.link_result
             if script.startswith("cd "):
                 self.rec.calls.append(("query", host))
                 self.query_script = script
@@ -601,3 +605,13 @@ def test_a_query_delivery_failure_exits_1_or_2(
 
     assert fake.query() == outcome
     assert fake.build() == build_rc
+
+
+def test_a_query_whose_push_loses_the_host_exits_2(fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    """git reports a dropped ssh as 128, the same as a push the host rejected."""
+    fake.rec.push_rc = 128
+    fake.link_result = subprocess.CompletedProcess(["ssh"], 255, "", "")
+
+    assert fake.query() == ad.QueryOutcome(kind="preflight", rc=2)
+    assert f"{HOST} stopped answering over ssh" in capsys.readouterr().err
+    assert fake.build() == 128
