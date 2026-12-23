@@ -134,6 +134,39 @@ def test_qcom_dry_run_step_ok_is_not_success(tmp_path: Path) -> None:
     assert assemble_report(run_dir, cfg).status == "failure"
 
 
+_DEPLOY = "/work/build/tmp/deploy/images/imx8mp-var-dart"
+_KAS_OK = {"ts": "2026-05-27T14:01:00Z", "event": "step_ok", "step": "kas_build", "deploy_dir": _DEPLOY}
+
+
+def _exit(code: int, event: str = "run_end") -> dict:
+    return {"ts": "2026-05-27T14:02:00Z", "event": event, "exit_code": code}
+
+
+@pytest.mark.parametrize(
+    ("records", "status", "deploy_dir"),
+    [
+        pytest.param([_exit(0)], "success", None, id="no-build-step-exit-0"),
+        pytest.param([_KAS_OK, _exit(1)], "failure", _DEPLOY, id="build-step-ok-then-exit-1"),
+        pytest.param([_KAS_OK, _exit(1, "run_error")], "failure", _DEPLOY, id="build-step-ok-then-run-error"),
+        pytest.param([_KAS_OK], "success", _DEPLOY, id="killed-after-build-step"),
+        pytest.param([{"event": "step_start", "step": "kas_build"}], "failure", None, id="killed-during-build"),
+        pytest.param([{**_KAS_OK, "dry_run": True}, _exit(0)], "success", None, id="dry-run-exit-0"),
+    ],
+)
+def test_status_follows_the_recorded_exit_code(
+    tmp_path: Path, records: list[dict], status: str, deploy_dir: str | None
+) -> None:
+    """The terminal event's exit code decides; without one the build step does."""
+    cfg = _nxp_cfg(tmp_path)
+    run_dir = tmp_path / "runs" / "20260527-140000"
+    _write_events(run_dir, records)
+
+    summary = assemble_report(run_dir, cfg)
+
+    assert summary.status == status
+    assert summary.deploy_dir == deploy_dir
+
+
 def _write_json(path: Path, payload: object) -> None:
     """Write ``payload`` as JSON into ``path`` (parent must already exist)."""
     path.write_text(json.dumps(payload))

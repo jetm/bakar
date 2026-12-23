@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bakar.layers import collect_layer_hashes
-from bakar.observability import last_run_event
+from bakar.observability import last_run_event, terminal_exit_code
 from bakar.task_rollup import FamilyStat, compute_task_rollup
 
 if TYPE_CHECKING:
@@ -333,10 +333,12 @@ def _dist_by_node(stats: dict) -> dict[str, int]:
 def assemble_report(run_dir: Path, cfg: BuildConfig) -> ReportSummary:
     """Assemble a best-effort summary of the run in ``run_dir``.
 
-    Reads ``events.jsonl`` for the ``run_start``/``run_end`` timestamps and the
-    ``kas_build``/``qcom_build`` ``step_ok``/``step_fail`` outcome, and ``collect_layer_hashes``
-    for the per-layer SHAs. Status is ``"success"`` when a ``kas_build`` or ``qcom_build``
-    ``step_ok`` exists, else ``"failure"``.
+    Reads ``events.jsonl`` for the ``run_start``/``run_end`` timestamps, the recorded
+    exit code and the ``kas_build``/``qcom_build`` ``step_ok``, and ``collect_layer_hashes``
+    for the per-layer SHAs. Status is ``"success"`` when the terminal event records exit
+    code 0 and ``"failure"`` for any other code. Without a recorded code, it is
+    ``"success"`` when a ``kas_build`` or ``qcom_build`` ``step_ok`` exists, dry runs
+    excluded. The deploy directory and image size come from that step.
     """
     events_path = run_dir / "events.jsonl"
 
@@ -352,7 +354,9 @@ def assemble_report(run_dir: Path, cfg: BuildConfig) -> ReportSummary:
         ),
     )
 
-    status = "success" if step_ok is not None else "failure"
+    exit_code = terminal_exit_code(run_dir)
+    succeeded = step_ok is not None if exit_code is None else exit_code == 0
+    status = "success" if succeeded else "failure"
     deploy_dir = step_ok.get("deploy_dir") if step_ok else None
 
     layers = collect_layer_hashes(cfg)

@@ -27,6 +27,11 @@ def _success(log: RunLogger) -> None:
     log.step_ok("kas_build")
 
 
+def _success_without_build_step(log: RunLogger) -> None:
+    log.step_start("bitbake")
+    log.step_ok("bitbake")
+
+
 def _failed(log: RunLogger) -> None:
     log.step_start("kas_build")
     log.step_fail("kas_build", reason="exit_code=2", exit_code=2)
@@ -50,6 +55,11 @@ class Expect(NamedTuple):
 
 CASES = [
     pytest.param(_success, Expect("succeeded", 0, 0, "success", None, "run_end"), id="success"),
+    pytest.param(
+        _success_without_build_step,
+        Expect("succeeded", 0, 0, "success", None, "run_end"),
+        id="success-without-build-step",
+    ),
     pytest.param(_failed, Expect("failed", 2, 1, "failure", "kas_build", "run_error"), id="failed"),
     pytest.param(_step_failed, Expect("failed", 7, 1, "failure", "kas_build", "run_end"), id="step-failed"),
 ]
