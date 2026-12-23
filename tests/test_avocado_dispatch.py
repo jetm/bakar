@@ -1712,5 +1712,5 @@ def test_capability_probe_failure_with_a_bracketed_host_does_not_raise(
     monkeypatch.setattr(
         dispatch_ssh, "_ssh_bash_capture", lambda host, cmd, **kw: subprocess.CompletedProcess(["ssh"], 255, "", "")
     )
-    assert ad._check_remote_capability("h[/x]", "some.key") is False
+    assert ad._check_remote_capability("h[/x]", "some.key") == 255
     assert "h[/x]" in capsys.readouterr().err

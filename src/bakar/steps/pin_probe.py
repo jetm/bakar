@@ -31,7 +31,14 @@ _DRAIN_TIMEOUT_S = 5.0
 
 
 class PinProbeIncomplete(RuntimeError):  # noqa: N818 - name fixed by the dispatch spec
-    """The probe could not observe every repository it was asked about."""
+    """The probe could not observe every repository it was asked about.
+
+    ``lost_host`` is True when ssh failed or the host did not answer in time.
+    """
+
+    def __init__(self, message: str, *, lost_host: bool = False) -> None:
+        super().__init__(message)
+        self.lost_host = lost_host
 
 
 def _probeable(entry: PinnedRepo) -> bool:
@@ -251,7 +258,7 @@ def probe_host(host: str, entries: list[PinnedRepo]) -> list[RepoFacts]:
     timeout = repo_reuse._GIT_READ_TIMEOUT_S
     rc, out, err, timed_out = run_bash(probe_script(entries), host=host, timeout=timeout)
     if timed_out:
-        raise PinProbeIncomplete(f"pin probe on {host} timed out after {timeout:g}s")
+        raise PinProbeIncomplete(f"pin probe on {host} timed out after {timeout:g}s", lost_host=True)
     if rc != 0:
-        raise PinProbeIncomplete(f"pin probe on {host} failed (exit {rc}): {err.strip()}")
+        raise PinProbeIncomplete(f"pin probe on {host} failed (exit {rc}): {err.strip()}", lost_host=rc == 255)
     return parse_probe(out, entries)

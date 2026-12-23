@@ -337,6 +337,10 @@ class DispatchError(Exception):
     """A dispatch pre-write check failed; the message is shown to the user as is."""
 
 
+class DispatchTransportError(DispatchError):
+    """A check failed because ssh did, or the host did not answer in time."""
+
+
 _WS_EXISTS_RE = re.compile(r"^BAKAR_WS_EXISTS=([01])$")
 _WS_GIT_RE = re.compile(r"^BAKAR_WS_GIT=([01])$")
 _WS_LAYERCONF_RE = re.compile(r"^BAKAR_WS_LAYERCONF=([01])$")
@@ -398,11 +402,12 @@ def check_remote_workspace(host: str, workspace: str, release: str) -> None:
     except ValueError as exc:
         raise DispatchError(str(exc)) from exc
     if result.returncode != 0:
-        detail = result.stderr.strip()
-        raise DispatchError(
-            f"could not inspect {workspace} on {host} (ssh exit {result.returncode})"
-            + (f": {detail}" if detail else "")
-        )
+        if isinstance(result, dispatch_ssh.CaptureTimedOut):
+            cause, detail = f"no answer within {result.timeout:g}s", result.child_stderr.strip()
+        else:
+            cause, detail = f"ssh exit {result.returncode}", result.stderr.strip()
+        error = DispatchTransportError if result.returncode == 255 else DispatchError
+        raise error(f"could not inspect {workspace} on {host} ({cause})" + (f": {detail}" if detail else ""))
     lines = result.stdout.splitlines()
     patterns = (_WS_EXISTS_RE, _WS_GIT_RE, _WS_LAYERCONF_RE)
     matches = [pattern.match(line) for pattern, line in zip(patterns, lines, strict=False)]
@@ -517,10 +522,9 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
 
     Each step gates the next: (1) guard the rsync destination; (2) look for a
     copy of the local bakar on the host (:func:`host_copy.probe`) and, when none
-    is possible, check the host's own bakar (:func:`own_bakar_ok`, whose version
-    check ``flags.assume_yes`` overrides); (3) print the dispatch plan, without a
     prompt; (4) install a missing copy, with the same check of the host's own
-    bakar when that fails; (5) run the additive ``rsync -a`` for
+    bakar when that fails, and ask a copy for a setting, so that one that cannot
+    start refuses before the mirror; (5) run the additive ``rsync -a`` for
     ``request.ws_root``, which adds and updates remote files and never removes a
     path that exists only on the host; (6) stream the remote build over
     ``ssh <host> bash -s`` stdin; (7) surface the run-id + triage command;
@@ -559,6 +563,11 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
         host_bakar = host_copy.settle(found, own_ok)
         if host_bakar is None:
             return 1
+
+    failure = host_copy.load_failure(host, host_bakar) if host_bakar.copy_dir is not None else None
+    if failure is not None:
+        dispatch_ssh.console.print(failure.message("nothing was mirrored"), markup=False, soft_wrap=True)
+        return failure.status if failure.gone else 1
 
     # An argv list run without a shell, and ``build_rsync_argv`` refuses a host
     # that begins with ``-``, so the host cannot parse as an rsync option. The

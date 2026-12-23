@@ -190,7 +190,8 @@ def test_dirty_delivered_worktree_is_refused_not_queried(
 ) -> None:
     rec.ensure_rc = layer_exit_dirty()
     outcome = ad.dispatch_query(HOST, _request(checkout))
-    assert outcome == ad.QueryOutcome(kind="refused", rc=rec.ensure_rc)
+    # The script's own status would read as the queried command's; a refusal exits 1.
+    assert outcome == ad.QueryOutcome(kind="refused", rc=1)
     assert "could not place the worktree" in capsys.readouterr().err
     assert "query" not in rec.names()
 

@@ -20,7 +20,7 @@ from bakar.steps.host_copy_script import (
     HOST_OWN,
     HostBakar,
 )
-from tests.test_avocado_dispatch import HOST, WORKSPACE, Recorder
+from tests.test_avocado_dispatch import HOST, PINNED, WORKSPACE, Recorder
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -377,7 +377,7 @@ def test_a_copy_that_cannot_start_stops_before_any_delivery_write(
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
-        (255, (ad.QueryOutcome(kind="transport", rc=255), 1, "could not check the copy of bakar")),
+        (255, (ad.QueryOutcome(kind="preflight", rc=2), 1, "could not check the copy of bakar")),
         (EXIT_COPY_GONE, (ad.QueryOutcome(kind="refused", rc=2), EXIT_COPY_GONE, "could not be used")),
         (EXIT_NO_COPY_LOCK, (ad.QueryOutcome(kind="refused", rc=2), EXIT_NO_COPY_LOCK, "could not be used")),
         (2, (ad.QueryOutcome(kind="refused", rc=1), 1, "cannot start")),
@@ -516,3 +516,88 @@ def test_the_same_status_from_the_hosts_own_bakar_is_its_result(fake: Fake) -> N
     fake.query_result = subprocess.CompletedProcess(["ssh"], EXIT_COPY_GONE, "", "x\n")
 
     assert fake.query() == ad.QueryOutcome(kind="ran", rc=EXIT_COPY_GONE, stderr="x\n")
+
+
+_CHECK_REMOTE_WORKSPACE = rd.check_remote_workspace
+
+
+def _timed_out() -> subprocess.CompletedProcess[str]:
+    result = dispatch_ssh.CaptureTimedOut(["ssh"], 255, "", "could not reach pc2: no response within 60s")
+    result.timeout = 60.0
+    return result
+
+
+def _answer_scripts_starting(monkeypatch: pytest.MonkeyPatch, start: str, result: object) -> None:
+    """Answer every captured script that begins with ``start``; pass the others on."""
+    passed_on = dispatch_ssh._ssh_bash_capture
+
+    def capture(host: str, script: str, **kw: Any) -> Any:
+        return result if script.startswith(start) else passed_on(host, script, **kw)
+
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
+
+
+def test_a_slow_capability_probe_is_not_called_an_ssh_failure(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.found = UNAVAILABLE
+    _answer_scripts_starting(monkeypatch, "bakar settings get ", _timed_out())
+
+    assert fake.build() == 1
+
+    err = capsys.readouterr().err
+    assert "no answer within 60s" in err
+    assert "ssh exit 255" not in err
+    assert "could not reach" not in err
+
+
+def test_query_that_loses_ssh_at_the_capability_probe_exits_2(fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.found = UNAVAILABLE
+    fake.rec.capability_rc = 255
+
+    assert fake.query() == ad.QueryOutcome(kind="preflight", rc=2)
+
+
+@pytest.mark.parametrize("result", [subprocess.CompletedProcess(["ssh"], 255, "", "Connection reset\n"), _timed_out()])
+def test_query_that_loses_ssh_at_the_workspace_check_exits_2(
+    fake: Fake,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    result: subprocess.CompletedProcess[str],
+) -> None:
+    monkeypatch.setattr(rd, "check_remote_workspace", _CHECK_REMOTE_WORKSPACE)
+    _answer_scripts_starting(monkeypatch, "ws=", result)
+
+    assert fake.query() == ad.QueryOutcome(kind="preflight", rc=2)
+    assert fake.build() == 1
+
+    err = capsys.readouterr().err
+    assert "could not inspect" in err
+    if isinstance(result, dispatch_ssh.CaptureTimedOut):
+        assert "no answer within 60s" in err
+        assert "ssh exit 255" not in err
+
+
+def test_query_that_loses_ssh_at_the_pin_check_exits_2(fake: Fake) -> None:
+    fake.rec.probe_error = 255
+
+    assert ad.dispatch_query(HOST, fake.request("getvar", PINNED)) == ad.QueryOutcome(kind="preflight", rc=2)
+    assert fake.build(pinned_repos=PINNED) == 1
+
+
+@pytest.mark.parametrize(
+    ("push_rc", "ensure_rc", "outcome", "build_rc"),
+    [
+        (128, 0, ad.QueryOutcome(kind="refused", rc=1), 128),
+        (0, 5, ad.QueryOutcome(kind="refused", rc=1), 5),
+        (0, 255, ad.QueryOutcome(kind="preflight", rc=2), 255),
+    ],
+)
+def test_a_query_delivery_failure_exits_1_or_2(
+    fake: Fake, push_rc: int, ensure_rc: int, outcome: ad.QueryOutcome, build_rc: int
+) -> None:
+    fake.rec.push_rc = push_rc
+    fake.rec.ensure_rc = ensure_rc
+
+    assert fake.query() == outcome
+    assert fake.build() == build_rc

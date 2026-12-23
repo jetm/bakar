@@ -23,6 +23,7 @@ from bakar.log_text import one_line
 from bakar.ssh_host import require_ssh_host
 from bakar.steps import dispatch_ssh
 from bakar.steps.host_copy_script import (
+    COPY_USE_LOCK_WAIT_SECONDS,
     EXIT_COPY_BUSY,
     EXIT_COPY_GONE,
     EXIT_COPY_MISMATCH,
@@ -43,6 +44,8 @@ _INSTALL_LIMIT_SECONDS = 600
 # the script's own message.
 _LOCK_WAIT_SECONDS = 540
 _UV_LINES = 5
+# bakar reads the host's configuration before any command, so any setting shows whether the copy loads it.
+_LOAD_CHECK_KEY = "dispatch.snapshot_untracked_cap_mb"
 
 # The whole answer up to its end: an answer that was cut off does not match. A
 # login shell may print something before it.
@@ -180,6 +183,53 @@ def stopped_before_start(result: subprocess.CompletedProcess[str], host_bakar: H
         return None
     subject = f"bakar: the copy {host_bakar.copy_dir}"
     return _line_with(subject, result.stderr) or f"{subject} could not be used; run the command again"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LoadFailure:
+    """Why a copy that is there cannot run a command.
+
+    ``status`` is the exit status of the check, 255 when ssh failed or did not
+    answer in time. ``gone`` is a copy that went away or could not be locked,
+    whose ``summary`` is the host's own line and needs nothing after it.
+    """
+
+    status: int
+    summary: str
+    detail: str = ""
+    gone: bool = False
+
+    def message(self, outcome: str) -> str:
+        """The text to show the user; ``outcome`` says what the failure left undone."""
+        return self.summary if self.gone else f"{self.summary}; {outcome}:\n{self.detail}"
+
+
+def load_failure(host: str, host_bakar: HostBakar) -> LoadFailure | None:
+    """Ask the copy for a setting, which changes nothing; return None, or why it cannot answer.
+
+    A file the copy rejects would otherwise stop a build only after its files are
+    on the host. A failed connection and a copy that went away say so, because
+    neither is a fault of the host's configuration.
+    """
+    script = host_bakar.script(f"bakar settings get {_LOAD_CHECK_KEY}")
+    # Longer than the script's own lock wait, so a held lock is reported by the host and not cut off here.
+    timeout = COPY_USE_LOCK_WAIT_SECONDS + dispatch_ssh.PROBE_TIMEOUT_SECONDS
+    result = dispatch_ssh._ssh_bash_capture(host, script, timeout=timeout)
+    if result.returncode == 0:
+        return None
+    gone = stopped_before_start(result, host_bakar)
+    if gone is not None:
+        return LoadFailure(status=result.returncode, summary=gone, gone=True)
+    # A timed-out capture ends its stderr with "could not reach", which a host that is only slow does not deserve.
+    timed_out = isinstance(result, dispatch_ssh.CaptureTimedOut)
+    stderr = result.child_stderr if isinstance(result, dispatch_ssh.CaptureTimedOut) else result.stderr
+    if result.returncode == _SSH_FAILED:
+        cause = f"no answer within {timeout}s" if timed_out else "ssh exit 255"
+        summary = f"could not check the copy of bakar on {host} ({cause})"
+    else:
+        summary = f"the copy of bakar cannot start on {host} (exit {result.returncode})"
+    detail = "\n".join(stderr.strip().splitlines()[-_UV_LINES:]) or "(no stderr)"
+    return LoadFailure(status=result.returncode, summary=summary, detail=detail)
 
 
 def _line_with(text: str, stderr: str) -> str | None:

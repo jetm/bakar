@@ -40,6 +40,13 @@ class Dispatch:
         self.events: list[str] = []
         self.script = ""
         self.options = dispatch_follow.FollowOptions()
+        self.check_result: subprocess.CompletedProcess[str] = subprocess.CompletedProcess(["ssh"], 0, "", "")
+
+    def capture(self, host: str, script: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert "bakar settings get " in script, "a test must not reach a host"
+        assert script.startswith(HostBakar(COPY).path_lines()[0])
+        self.events.append("copy_check")
+        return self.check_result
 
     def probe(self, host: str) -> CopyProbe:
         assert host == HOST
@@ -83,9 +90,6 @@ class Dispatch:
 def dispatch(monkeypatch: pytest.MonkeyPatch) -> Dispatch:
     fake = Dispatch()
 
-    def no_ssh(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("a test must not reach a host")
-
     monkeypatch.setattr(host_copy, "probe", fake.probe)
     monkeypatch.setattr(host_copy, "install", fake.install)
     monkeypatch.setattr(self_package, "running", lambda: SimpleNamespace(label=LABEL))
@@ -93,7 +97,7 @@ def dispatch(monkeypatch: pytest.MonkeyPatch) -> Dispatch:
     monkeypatch.setattr(rd, "_local_bakar_version", lambda: LABEL)
     monkeypatch.setattr(rd, "print_dispatch_plan", fake.plan)
     monkeypatch.setattr(rd, "subprocess", SimpleNamespace(run=fake.rsync))
-    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", no_ssh)
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", fake.capture)
     monkeypatch.setattr(dispatch_follow, "run_remote_build", fake.follow)
     return fake
 
@@ -106,7 +110,7 @@ def test_ready_copy_builds_without_an_install_or_a_version_check(
 
     assert dispatch.run(detach=detach) == 0
 
-    assert dispatch.events == ["probe", "plan", "rsync", "build"]
+    assert dispatch.events == ["probe", "plan", "copy_check", "rsync", "build"]
     for line in HostBakar(COPY).path_lines():
         assert line in dispatch.script.splitlines()
     assert dispatch.options.host_bakar == HostBakar(COPY)
@@ -123,7 +127,7 @@ def test_missing_copy_is_planned_then_installed_then_the_workspace_is_sent(
 
     assert dispatch.run() == 0
 
-    assert dispatch.events == ["probe", "plan", "install", "rsync", "build"]
+    assert dispatch.events == ["probe", "plan", "install", "copy_check", "rsync", "build"]
     assert dispatch.options.host_bakar == HostBakar(COPY)
     lines = capsys.readouterr().err.splitlines()
     assert f"  bakar: {LABEL}, to be installed in {COPY}; the host's own bakar stays unchanged" in lines
@@ -215,6 +219,34 @@ def test_unreachable_host_is_contacted_once(
     err = capsys.readouterr().err
     assert f"remote preflight failed for {HOST}" in err
     assert err.endswith(f"{detail}\n")
+
+
+@pytest.mark.parametrize(
+    ("result", "rc", "said"),
+    [
+        (subprocess.CompletedProcess(["ssh"], 2, "", "Invalid bakar config: [/x]\n"), 1, "cannot start"),
+        (subprocess.CompletedProcess(["ssh"], 11, "", ""), 11, "could not be used"),
+        (subprocess.CompletedProcess(["ssh"], 255, "", "Connection reset\n"), 1, "ssh exit 255"),
+        (dispatch_ssh.CaptureTimedOut(["ssh"], 255, "", "could not reach pc2"), 1, "no answer within"),
+    ],
+)
+def test_copy_that_cannot_start_is_found_before_anything_is_mirrored(
+    dispatch: Dispatch,
+    capsys: pytest.CaptureFixture[str],
+    result: subprocess.CompletedProcess[str],
+    rc: int,
+    said: str,
+) -> None:
+    dispatch.check_result = result
+
+    assert dispatch.run() == rc
+
+    assert dispatch.events == ["probe", "plan", "copy_check"]
+    err = capsys.readouterr().err
+    assert said in err
+    assert "could not reach" not in err
+    if result.returncode == 2:
+        assert "Invalid bakar config: [/x]" in err
 
 
 def test_unsafe_workspace_is_refused_before_the_look_for_a_copy(dispatch: Dispatch) -> None:

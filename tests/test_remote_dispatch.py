@@ -2319,7 +2319,7 @@ def test_preflight_timeout_reads_as_unreachable(fake_sp: FakeSubprocess) -> None
 
 def test_capture_timeout_takes_the_existing_failure_path(fake_sp: FakeSubprocess) -> None:
     fake_sp.run_times_out = True
-    with pytest.raises(rd.DispatchError, match=f"could not reach {HOST}"):
+    with pytest.raises(rd.DispatchTransportError, match=f"on {HOST} \\(no answer within"):
         rd.check_remote_workspace(HOST, "/ws", "wrynose")
     assert dispatch_stop._running_dispatch_units(HOST) is None
     # No write was attempted: only ssh probes ran, no rsync.

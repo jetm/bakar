@@ -954,7 +954,10 @@ workspace at the same absolute path as the local machine.
    workspace root is refused before anything runs.
 2. **Host preflight** - the same look for a copy as above, with the same
    fallback to the host's own `bakar` and its version check. This form has no
-   layer or release-workspace capability probe.
+   layer or release-workspace capability probe. A missing copy is installed
+   after the plan below, and the copy is then asked for a setting: a copy that
+   cannot start, such as on a `config.toml` it rejects, refuses the build
+   before anything is mirrored.
 3. **Plan** - bakar prints the plan, one additive transfer of the workspace
    root, with no prompt.
 4. **Mirror** - `rsync -a` copies the workspace root to the same absolute path
@@ -1192,7 +1195,7 @@ release workspace's own kas file.
 | `commit <sha> of meta-avocado is not in <clone>; bakar does not fetch into a shared clone` | the pinned `meta-avocado` commit is absent from the workspace's clone on the machine running the build | run the printed `git -C <clone> fetch origin <sha>` |
 | `the workspace has no meta-avocado clone at <clone>, so the pin <sha> of meta-avocado cannot be read` | the routed workspace has no `meta-avocado` directory on the machine running the build | create the clone there at the release branch |
 | `<entry> includes files from repositories other than <layer> and meta-avocado (<repos>)` | a layer entry's include stack names a third repository (exit 2) | include only files from the layer repository and `meta-avocado` |
-| `could not probe the bakar on <host>` (ssh exit 255) | no copy could be used, and the ssh connection failed at the capability probe of the host's own bakar (exit 1; `--yes` does not override it) | fix ssh to the host |
+| `could not probe the bakar on <host>` (`ssh exit 255`, or `no answer within 60s`) | no copy could be used, and the capability probe of the host's own bakar lost the connection or got no answer in time (a build exits 1, a query 2; `--yes` does not override it) | fix ssh to the host, or retry a slow one |
 | `could not confirm that the bakar on <host> supports layer-repository dispatch (exit N): ...` | no copy could be used, and the probe of the host's own bakar failed: it does not know `dispatch.layer_repo_dir` (older than layer dispatch) or has a broken config; an older bakar would build the layer entry with the kas policy and move the shared clones (exit 1; `--yes` does not override it) | install `uv` on the host so a copy can run there, or update bakar on the host |
 | `remote preflight failed for <host>` | host unreachable or no key auth; or no copy could be used and there is no `bakar` on the remote non-login PATH | fix ssh; for a missing `bakar`, fix the reason given for the copy (see [dispatch.md](dispatch.md)) or install bakar on the remote |
 | `bakar mismatch: local '...' vs remote '...'` | no copy could be used, and the host's own bakar is a different build | fix the reason given for the copy, or pass `--yes` to run the host's own bakar, which is your decision |

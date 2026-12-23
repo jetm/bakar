@@ -49,7 +49,6 @@ from bakar.steps import (
     repo_reuse,
 )
 from bakar.steps import remote_dispatch as rd
-from bakar.steps.host_copy_script import COPY_USE_LOCK_WAIT_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -209,22 +208,27 @@ def remote_env(build_dir_template: str | None, worktree_value: str, *, kas_arg: 
     return env
 
 
-def _check_remote_capability(host: str, capability_key: str) -> bool:
+def _check_remote_capability(host: str, capability_key: str) -> int:
     """Refuse a host whose own bakar predates release-workspace dispatch, whatever ``--yes`` says.
 
     The version check is overridable, and an older remote bakar runs plain kas:
     it ignores ``BAKAR_REPO_POLICY=reuse`` and moves the workspace's shared
     clones to their pins. Asking for a setting only this change added is a
-    read-only probe that such a bakar fails.
+    read-only probe that such a bakar fails. Returns 0, or the probe's status
+    (255 when ssh failed or the host did not answer), its reason printed.
     """
     result = dispatch_ssh._ssh_bash_capture(host, f"bakar settings get {shlex.quote(capability_key)}\n")
     if result.returncode == 0:
-        return True
-    if result.returncode == 255:
-        console.print(f"[red]could not probe the bakar on {escape(host)}[/] (ssh exit 255).")
-        if result.stderr.strip():
-            console.print(result.stderr.strip(), markup=False)
-        return False
+        return 0
+    if result.returncode == _SSH_FAILURE_EXIT:
+        if isinstance(result, dispatch_ssh.CaptureTimedOut):
+            cause, detail = f"no answer within {result.timeout:g}s", result.child_stderr.strip()
+        else:
+            cause, detail = "ssh exit 255", result.stderr.strip()
+        console.print(f"[red]could not probe the bakar on {escape(host)}[/] ({escape(cause)}).")
+        if detail:
+            console.print(detail, markup=False)
+        return result.returncode
     # Any other exit is ambiguous: an older bakar rejects the unknown key, but a
     # current one with a broken config fails the same probe, so the remote's own
     # words are shown instead of asserting which it was.
@@ -239,7 +243,7 @@ def _check_remote_capability(host: str, capability_key: str) -> bool:
             "the host, or install uv on the host, so that a copy of this bakar can run there. "
             "--yes does not override this."
         )
-        return False
+        return result.returncode
     console.print(
         f"[red]could not confirm that the bakar on {escape(host)} supports release-workspace dispatch[/] "
         f"(exit {result.returncode}): {shown}; if that bakar predates this "
@@ -247,48 +251,23 @@ def _check_remote_capability(host: str, capability_key: str) -> bool:
         f"Without the feature {REPO_POLICY_ENV} would be ignored "
         "and the workspace's shared clones moved off their pins; --yes does not override this."
     )
-    return False
+    return result.returncode
 
 
 def _check_copy_loads(host: str, host_bakar: HostBakar, *, query: bool = False) -> int:
-    """Refuse, before the first write of the delivery, a host whose configuration the copy cannot load.
+    """Refuse, before the first write of the delivery, a host whose copy cannot run a command.
 
-    bakar reads the host's configuration before any command, so a file the copy
-    rejects would otherwise stop the build only after the ref and the worktree
-    are in place. Returns 0, or the status the dispatch exits with. A failed
-    connection and a copy that went away say so, because neither is a fault of
-    the host's configuration; ``query`` picks the statuses a query documents.
+    Returns 0, or the status the dispatch exits with; ``query`` picks the statuses
+    a query documents.
     """
-    script = host_bakar.script(f"bakar settings get {_CAPABILITY_KEY}")
-    # Longer than the script's own lock wait, so a held lock is reported by the host and not cut off here.
-    timeout = COPY_USE_LOCK_WAIT_SECONDS + dispatch_ssh.PROBE_TIMEOUT_SECONDS
-    result = dispatch_ssh._ssh_bash_capture(host, script, timeout=timeout)
-    if result.returncode == 0:
+    failure = host_copy.load_failure(host, host_bakar)
+    if failure is None:
         return 0
-    gone = host_copy.stopped_before_start(result, host_bakar)
-    if gone is not None:
-        console.print(gone, markup=False, soft_wrap=True)
-        return 2 if query else result.returncode
-    # A timed-out capture ends its stderr with "could not reach", which a host that is only slow does not deserve.
-    timed_out = isinstance(result, dispatch_ssh.CaptureTimedOut)
-    stderr = result.child_stderr if isinstance(result, dispatch_ssh.CaptureTimedOut) else result.stderr
-    lines = "\n".join(stderr.strip().splitlines()[-5:]) or "(no stderr)"
-    if result.returncode == _SSH_FAILURE_EXIT:
-        cause = f"no answer within {timeout}s" if timed_out else "ssh exit 255"
-        console.print(
-            f"could not check the copy of bakar on {host} ({cause}); nothing was delivered:\n{lines}",
-            markup=False,
-            soft_wrap=True,
-        )
-        if query and timed_out:
-            # Already reported; as a transport failure the caller would add "ssh failed".
-            raise _QueryPreflightFailedError
+    console.print(failure.message("nothing was delivered"), markup=False, soft_wrap=True)
+    if failure.gone:
+        return 2 if query else failure.status
+    if failure.status == _SSH_FAILURE_EXIT:
         return _SSH_FAILURE_EXIT if query else 1
-    console.print(
-        f"the copy of bakar cannot start on {host} (exit {result.returncode}); nothing was delivered:\n{lines}",
-        markup=False,
-        soft_wrap=True,
-    )
     return 1
 
 
@@ -583,9 +562,12 @@ def _deliver(
                 raise _QueryPreflightFailedError
         elif not rd.own_bakar_ok(host, reason, assume_yes=assume_yes):
             return False
-        if target.capability_key is None or _check_remote_capability(host, target.capability_key):
+        status = 0 if target.capability_key is None else _check_remote_capability(host, target.capability_key)
+        if status == 0:
             return True
         console.print(f"bakar could not use a copy of itself on {host}: {reason}", markup=False, soft_wrap=True)
+        if query and status == _SSH_FAILURE_EXIT:
+            raise _QueryPreflightFailedError
         return False
 
     found = host_copy.probe(host)
@@ -635,7 +617,7 @@ def _deliver(
         if flags.dry_run and target.plan_before_refusal:
             show_plan([])
         console.print(f"[red]remote workspace check failed:[/] {escape(str(exc))}")
-        return 1
+        return _SSH_FAILURE_EXIT if query and isinstance(exc, rd.DispatchTransportError) else 1
 
     # Classified on the host by the build's own rules, before anything is written
     # there; --yes does not reach this check. A target with a pin-check note leaves
@@ -660,7 +642,7 @@ def _deliver(
                 f"[red]the shared-clone pin check on {escape(host)} did not complete:[/] "
                 f"{escape(repo_reuse.printable(exc))}"
             )
-            return 1
+            return _SSH_FAILURE_EXIT if query and exc.lost_host else 1
         states = repo_reuse.classify_facts(entries, facts, pair_core_with_bitbake=True)
         blocked = bool(repo_reuse.blocking(states))
         # A dry run still prints the table before it refuses, so the refusal waits for it.
@@ -916,12 +898,13 @@ class QueryOutcome:
     """What one query on the host came to.
 
     ``kind`` is ``ran`` when the host command finished (``rc`` is its status),
-    ``refused`` when a check refused before it could run (``rc`` is the dispatch's
-    exit status, the reason already printed) or the copy of bakar it was to run went
-    away (``rc`` is 2), ``preflight`` when the host was unreachable, or no copy was
-    possible and the host lacks bakar or has another version (the reason already
-    printed, ``rc`` is 2), ``transport`` when ssh itself failed
-    and ``timeout`` when the host command did not finish within the capture bound.
+    ``refused`` when a check refused before it could run (the reason already
+    printed, ``rc`` is 1, or 2 for a request that cannot be dispatched and for a
+    copy of bakar that went away), ``preflight`` when the host was lost before the
+    command ran, or no copy was possible and the host lacks bakar or has another
+    version (the reason already printed, ``rc`` is 2), ``transport`` when ssh
+    failed while the command ran and ``timeout`` when the command did not finish
+    within the capture bound.
     """
 
     kind: Literal["ran", "refused", "preflight", "transport", "timeout"]
@@ -967,7 +950,11 @@ def dispatch_query(
     except _QueryPreflightFailedError:
         return QueryOutcome(kind="preflight", rc=2)
     if isinstance(delivered, int):
-        return QueryOutcome(kind="transport" if delivered == _SSH_FAILURE_EXIT else "refused", rc=delivered)
+        # The delivery printed why. A query exits 2 for a lost host and 1 for any
+        # other refusal, whatever status git or the host's scripts gave.
+        if delivered == _SSH_FAILURE_EXIT:
+            return QueryOutcome(kind="preflight", rc=2)
+        return QueryOutcome(kind="refused", rc=2 if delivered == 2 else 1)
     script = dispatch_script.build_query_script(
         _remote_script_spec(query_request, delivered, sccache_off=True, detach=False)
     )
