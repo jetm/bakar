@@ -281,6 +281,80 @@ def test_threshold_in_message_pass_unchanged(tmp_path: Path, monkeypatch: pytest
     assert result.message == ">= 50G free on each checked mount"
 
 
+def _check_before_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: str | None, sstate: str | None, *, linked: bool = False
+) -> diagnostics.CheckResult:
+    """Check a full sstate and a full build directory, both 1000G, before the build directory is removed.
+
+    ``build`` and ``sstate`` are the ``source fstype`` of their mounts. None for
+    ``sstate`` leaves it out of the table; None for ``build`` makes the table unreadable.
+    """
+    monkeypatch.delenv("DL_DIR", raising=False)
+    sstate_dir = tmp_path / "sstate"
+    sstate_dir.mkdir()
+    monkeypatch.setenv("SSTATE_DIR", str(sstate_dir))
+    tree = tmp_path / "build"
+    real_tree = tmp_path / "target" if linked else tree
+    real_tree.mkdir()
+    if linked:
+        tree.symlink_to(real_tree)
+
+    rows = [(build, real_tree), (sstate, sstate_dir)]
+    table = "".join(
+        f"{mount.split()[0]} {path.resolve()} {mount.split()[1]} rw 0 0\n" for mount, path in rows if mount is not None
+    )
+    real_read_text = type(tmp_path).read_text
+
+    def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if str(self) != "/proc/mounts":
+            return real_read_text(self, *args, **kwargs)
+        if build is None:
+            raise PermissionError(str(self))
+        return table
+
+    monkeypatch.setattr(type(tmp_path), "read_text", read_text)
+    _patch_stat_distinct(monkeypatch)
+    monkeypatch.setattr(
+        diagnostics.shutil,
+        "disk_usage",
+        lambda path: _Usage(total=1000 * _GiB, used=0, free=1000 * _GiB if path == tmp_path else 0),
+    )
+    return check_disk_free(_build_cfg(tmp_path), removed_tree=tree)
+
+
+def test_btrfs_pool_of_the_removed_tree_is_not_judged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Subvolumes have their own st_dev but share the space the removal frees."""
+    result = _check_before_removal(tmp_path, monkeypatch, "/dev/sda2 btrfs", "/dev/sda2 btrfs")
+
+    assert result.status is Status.PASS
+
+
+@pytest.mark.parametrize(
+    ("build", "sstate"),
+    [
+        pytest.param("/dev/sda2 btrfs", "/dev/sdb1 btrfs", id="two-pools-of-equal-size"),
+        pytest.param("/dev/sda2 ext4", "/dev/sda2 ext4", id="not-btrfs"),
+        pytest.param("/dev/sda2 btrfs", "/dev/sda2 ext4", id="one-btrfs"),
+        pytest.param("/dev/sda2 btrfs", None, id="sstate-not-in-table"),
+        pytest.param(None, None, id="table-unreadable"),
+    ],
+)
+def test_other_full_mount_is_judged_before_a_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: str | None, sstate: str | None
+) -> None:
+    result = _check_before_removal(tmp_path, monkeypatch, build, sstate)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
+    assert "sstate@" in result.message
+
+
+def test_linked_removed_tree_frees_nothing_on_its_btrfs_pool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _check_before_removal(tmp_path, monkeypatch, "/dev/sda2 btrfs", "/dev/sda2 btrfs", linked=True)
+
+    assert result.status is Status.FAIL
+    assert "sstate@" in result.message
+
+
 @pytest.mark.unit
 def test_user_config_rejects_zero_threshold(tmp_path: Path) -> None:
     """load_user_config raises ValueError when disk_free_threshold_gb = 0."""

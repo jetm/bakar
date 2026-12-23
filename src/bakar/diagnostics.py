@@ -515,6 +515,25 @@ def _device_freed_by_removing(tree: Path | None) -> int | None:
     return st.st_dev if stat.S_ISDIR(st.st_mode) else None
 
 
+def _on_one_btrfs_pool(a: Path, b: Path) -> bool:
+    """Whether the mount table puts both paths on btrfs with the same source device.
+
+    Subvolumes of one pool have different ``st_dev`` values. Anything the table
+    does not settle counts as separate. Sizes are no evidence: two disks can match.
+    """
+    try:
+        mounts_raw = Path("/proc/mounts").read_text()
+    except OSError:
+        return False
+    sources: list[str] = []
+    for target in _resolve_bounded([a, b]).values():
+        entry = None if target is None else _mount_entry_for_target(mounts_raw, target)
+        if entry is None or entry[2] != "btrfs":
+            return False
+        sources.append(entry[0])
+    return len(set(sources)) == 1
+
+
 def check_disk_free(cfg: BuildConfig, *, removed_tree: Path | None = None) -> CheckResult:
     """Each checked mount needs at least ``cfg.disk_free_threshold_gb`` free.
 
@@ -526,7 +545,8 @@ def check_disk_free(cfg: BuildConfig, *, removed_tree: Path | None = None) -> Ch
     the same partition are measured once.
 
     ``removed_tree`` is a directory the caller is about to remove: the device
-    that holds it is not judged, because the removal frees space there.
+    that holds it, and any mount of the same btrfs pool, is not judged, because
+    the removal frees space there.
     """
     sstate = os.environ.get("SSTATE_DIR") or cfg.sstate_dir
     dl = os.environ.get("DL_DIR") or cfg.dl_dir
@@ -551,6 +571,8 @@ def check_disk_free(cfg: BuildConfig, *, removed_tree: Path | None = None) -> Ch
         st = shutil.disk_usage(path)
         free_gb = st.free / (1024**3)
         if free_gb < cfg.disk_free_threshold_gb:
+            if removed_tree is not None and freed_dev is not None and _on_one_btrfs_pool(removed_tree, path):
+                continue
             low.append(f"{label}@{path} free={free_gb:.1f}G < {cfg.disk_free_threshold_gb:g}G threshold")
     if low:
         return _fail(
