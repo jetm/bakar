@@ -44,6 +44,9 @@ _SECRET_NAME_PARTS = (
     "BB_GIT_SHALLOW_FETCH_EXTRA_OPTIONS",
 )
 
+# Variables holding one endpoint, which may have a credential but no scheme.
+_ENDPOINT_NAMES = frozenset({"BB_HASHSERVE", "BB_HASHSERVE_UPSTREAM", "PRSERV_HOST", "BAKAR_SCCACHE_SCHEDULER_URL"})
+
 
 def neutralize(value: object) -> str:
     """Render an untrusted value safe to print through a markup-enabled Rich console.
@@ -94,13 +97,14 @@ def shown_value(name: str, value: str) -> str:
     """Return what output may show of the environment variable ``name``.
 
     ``***`` for the whole value when the name says it holds a credential, else
-    ``value`` through :func:`mask_url_userinfo`. An empty value holds none and
-    stays empty. A result that differs from ``value`` therefore means the value
-    holds a credential.
+    ``value`` through :func:`mask_endpoint` for a variable that holds one
+    endpoint and :func:`mask_url_userinfo` for any other. An empty value holds
+    none and stays empty. A result that differs from ``value`` therefore means
+    the value holds a credential.
     """
     if value and any(part in name.upper() for part in _SECRET_NAME_PARTS):
         return "***"
-    return mask_url_userinfo(value)
+    return mask_endpoint(value) if name in _ENDPOINT_NAMES else mask_url_userinfo(value)
 
 
 def fmt_duration(seconds: float) -> str:

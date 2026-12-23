@@ -57,6 +57,7 @@ from bakar.commands.log import _resolve_run_dir
 from bakar.config import BSPSpec, BuildConfig, ResolveRequest
 from bakar.diagnostics import split_host_port
 from bakar.eventlog import IncrementalEventLog, running_from_rows
+from bakar.fmt import mask_endpoint
 from bakar.launch_record import is_build_running
 from bakar.observability import frontend_alive, last_record_at, run_ended_at
 from bakar.output_mode import OutputMode, resolve_output_mode
@@ -66,6 +67,8 @@ from bakar.steps.build_ui_phase import _fmt_stall
 from bakar.steps.build_ui_render import _task_style
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from bakar.probes import BuildDaemonReport
 
 # Never call probe_build_daemon more than once per this window so a fast
@@ -257,10 +260,8 @@ def _build_progress(run_dir: Path) -> dict[str, Any]:
 
 
 # Extracted to bakar.diagnostics.split_host_port for reuse by the cluster
-# preflight checks; kept as a module-local alias so the call sites below and the
-# tests that patch them are unchanged.
-# remaining callers: monitor.py:224, monitor.py:227. Removing this alias
-# requires migrating both call sites to ``split_host_port`` first.
+# preflight checks; kept as a module-local alias so the call site below and the
+# tests that patch it are unchanged. The remaining caller is _central_running.
 _split_host_port = split_host_port
 
 
@@ -270,15 +271,28 @@ def _central_daemon_status(cfg: BuildConfig) -> dict[str, Any]:
     When ``cfg.bb_hashserve`` / ``cfg.prserv_host`` are set the build points
     BB_HASHSERVE / PRSERV_HOST at the shared Rust/PostgreSQL services, so probe
     those endpoints (a plain TCP connect) rather than the per-workspace ports.
+    The probe takes the configured value; the report masks its credential.
     """
     status: dict[str, Any] = {}
     if cfg.bb_hashserve:
-        host, port = _split_host_port(cfg.bb_hashserve, hashserv.CENTRAL_DEFAULT_PORT)
-        status["hashserv"] = {"url": cfg.bb_hashserve, "running": hashserv.central_listening(host, port)}
+        running = _central_running(hashserv.central_listening, cfg.bb_hashserve, hashserv.CENTRAL_DEFAULT_PORT)
+        status["hashserv"] = {"url": mask_endpoint(cfg.bb_hashserve), "running": running}
     if cfg.prserv_host:
-        host, port = _split_host_port(cfg.prserv_host, prserv.CENTRAL_DEFAULT_PORT)
-        status["prserv"] = {"host": cfg.prserv_host, "running": prserv.central_listening(host, port)}
+        running = _central_running(prserv.central_listening, cfg.prserv_host, prserv.CENTRAL_DEFAULT_PORT)
+        status["prserv"] = {"host": mask_endpoint(cfg.prserv_host), "running": running}
     return status
+
+
+def _central_running(listening: Callable[[str, int], bool], endpoint: str, default_port: int) -> bool:
+    """Probe ``endpoint``; a host name the IDNA codec rejects counts as down.
+
+    The codec's error quotes the host, which holds the password of a
+    ``user:secret@host`` endpoint, so it must not reach a traceback.
+    """
+    try:
+        return listening(*_split_host_port(endpoint, default_port))
+    except UnicodeError:
+        return False
 
 
 def _daemon_status(cfg: BuildConfig) -> dict[str, Any]:
@@ -370,7 +384,7 @@ def _snapshot(
     build_daemon = None
     ccache = None
     if cfg.use_sccache_dist:
-        cluster = cluster_doc(probe_cluster(url), url)
+        cluster = cluster_doc(probe_cluster(url), None if url is None else mask_endpoint(url))
         build_daemon = daemon_doc(daemon_probe.get())
     elif cfg.ccache:
         ccache = ccache_doc(probe_ccache(cfg.effective_ccache_dir))
