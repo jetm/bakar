@@ -40,6 +40,7 @@ detection is out of scope for the TI path.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field, replace
@@ -157,22 +158,40 @@ def find_sha_drift(workspace: Path, pins: list[tuple[str, str]]) -> list[tuple[s
     return drift
 
 
+def _has_no_files(checkout: Path) -> bool:
+    """Whether ``checkout`` is absent or an empty directory. A link or an unreadable path is not."""
+    if checkout.is_symlink():
+        return False
+    try:
+        with os.scandir(checkout) as entries:
+            return next(entries, None) is None
+    except FileNotFoundError:
+        return True
+    except OSError, ValueError:
+        return False
+
+
 def find_missing_projects(root: Path, pins: list[tuple[str, str]]) -> list[str]:
-    """Return the pinned project paths with no ``.git``, limited to the ones ``repo`` selected.
+    """Return the project paths ``repo`` selected that have no checkout.
 
     ``repo sync`` writes the selected projects to ``.repo/project.list``. Without
-    that file every pinned project counts as selected.
+    that file every pinned project counts as selected, and no other project does.
+
+    A pinned project is missing without a ``.git``. Any other one only when it has
+    no files at all: the sync this starts would overwrite a plain copy of a layer.
     """
     missing = [path for path, _ in pins if not (root / path / ".git").exists()]
     project_list = root / ".repo" / "project.list"
-    if not missing or not project_list.is_file():
+    if not project_list.is_file():
         return missing
     try:
-        selected = set(project_list.read_text(encoding="utf-8").splitlines())
+        selected = [line for line in project_list.read_text(encoding="utf-8").splitlines() if line.strip()]
     except OSError, UnicodeDecodeError:
         return []
     # repo strips a trailing slash from the manifest's path.
-    return [path for path in missing if path.rstrip("/") in selected]
+    pinned = {path.rstrip("/") for path, _ in pins}
+    unpinned = [path for path in selected if path not in pinned and _has_no_files(root / path)]
+    return [path for path in missing if path.rstrip("/") in selected] + unpinned
 
 
 def _read_ti_recorded_config(ti_root: Path) -> str | None:
@@ -270,7 +289,7 @@ class WorkspaceState:
     sha_drift: tuple[tuple[str, str, str], ...] = field(default_factory=tuple)
     # Config file the TI layers were last set up from (TI only; ``None`` when not recorded)
     recorded_config: str | None = None
-    # Selected pinned projects with no checkout (NXP only)
+    # Selected projects with no checkout (NXP only)
     missing_projects: tuple[str, ...] = ()
     # Set when an explicitly set repo URL is not the checkout's origin (NXP and Qualcomm)
     new_repo_url: RepoUrlDifference | None = None

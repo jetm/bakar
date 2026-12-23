@@ -507,3 +507,85 @@ def test_detect_nxp_git_failure_does_not_need_a_sync(
     monkeypatch.setattr("bakar.workspace.subprocess.run", MagicMock(side_effect=error, return_value=failed))
 
     assert not detect(cfg).needs_repo_sync
+
+
+def _nxp_with_tag_pinned_layer(workspace: Path, *, listed: list[str] | None) -> tuple[BuildConfig, Path]:
+    """An NXP tree with both SHA pins checked out, and the path of a tag-pinned layer that is not there."""
+    cfg = _synced_nxp(workspace, listed=listed)
+    (workspace / "nxp" / "sources" / "meta-imx" / ".git").mkdir(parents=True)
+    tagged = '<project path="sources/meta-tagged" revision="refs/tags/v1"/></manifest>'
+    cfg.manifest_path.write_text(cfg.manifest_path.read_text().replace("</manifest>", tagged))
+    return cfg, workspace / "nxp" / "sources" / "meta-tagged"
+
+
+# The blank line must not count as a project.
+_ALL_LISTED = ["", "sources/meta-imx", "sources/meta-tagged", "sources/poky", "  "]
+
+
+@pytest.mark.parametrize("empty_dir", [False, True], ids=["absent", "empty"])
+def test_detect_nxp_tag_pinned_layer_without_files_needs_a_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, empty_dir: bool
+) -> None:
+    monkeypatch.setattr("bakar.workspace._head_sha", lambda _path: "a" * 40)
+    cfg, layer = _nxp_with_tag_pinned_layer(tmp_path, listed=_ALL_LISTED)
+    if empty_dir:
+        layer.mkdir()
+
+    state = detect(cfg)
+
+    assert state.missing_projects == ("sources/meta-tagged",)
+    assert state.needs_repo_sync
+    assert not state.needs_full_reinit
+
+
+def test_detect_nxp_reports_pinned_and_tag_pinned_layers_once_each(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bakar.workspace._head_sha", lambda _path: "a" * 40)
+    cfg, _ = _nxp_with_tag_pinned_layer(tmp_path, listed=_ALL_LISTED)
+    pinned = tmp_path / "nxp" / "sources" / "meta-imx"
+    (pinned / ".git").rmdir()
+    pinned.rmdir()
+
+    # The manifest spells the pinned path with a trailing slash, project.list does not.
+    assert detect(cfg).missing_projects == ("sources/meta-imx/", "sources/meta-tagged")
+
+
+@pytest.mark.parametrize("listed", [["sources/meta-imx", "sources/poky"], None], ids=["not-listed", "no-list"])
+def test_detect_nxp_tag_pinned_layer_not_listed_does_not_need_a_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listed: list[str] | None
+) -> None:
+    monkeypatch.setattr("bakar.workspace._head_sha", lambda _path: "a" * 40)
+    cfg, _ = _nxp_with_tag_pinned_layer(tmp_path, listed=listed)
+
+    assert not detect(cfg).needs_repo_sync
+
+
+@pytest.mark.parametrize("kind", ["plain-copy", "link", "link-to-empty", "dangling-link", "file", "unreadable"])
+def test_detect_nxp_replaced_tag_pinned_layer_does_not_need_a_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A forced sync overwrites files, so a layer the user replaced must not start one."""
+    monkeypatch.setattr("bakar.workspace._head_sha", lambda _path: "a" * 40)
+    cfg, layer = _nxp_with_tag_pinned_layer(tmp_path, listed=_ALL_LISTED)
+    target = tmp_path / "elsewhere"
+    if kind == "plain-copy":
+        (layer / "conf").mkdir(parents=True)
+    elif kind == "link":
+        (target / "conf").mkdir(parents=True)
+        layer.symlink_to(target)
+    elif kind == "link-to-empty":
+        target.mkdir()
+        layer.symlink_to(target)
+    elif kind == "dangling-link":
+        layer.symlink_to(target)
+    elif kind == "file":
+        layer.write_text("")
+    else:
+        layer.mkdir()
+        monkeypatch.setattr("bakar.workspace.os.scandir", MagicMock(side_effect=PermissionError))
+
+    state = detect(cfg)
+
+    assert state.missing_projects == ()
+    assert not state.needs_repo_sync
