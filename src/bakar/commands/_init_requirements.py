@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from bakar import config, diagnostics, user_config
+from bakar.setup.actions.feature_config import shown_setting
 from bakar.setup.features import Feature, Requirement, feature_by_id
 
 if TYPE_CHECKING:
@@ -59,6 +60,10 @@ def _default_user_config_path() -> Path:
     return Path.home() / ".config" / "bakar" / "config.toml"
 
 
+def _shown(key: str, value: object) -> str:
+    return repr(shown_setting(key, value) if isinstance(value, str) else value)
+
+
 def proposed_config(
     workspace: Path,
     sets: Mapping[str, str],
@@ -91,14 +96,12 @@ def proposed_config(
         resolved = getattr(cfg, field_name, None)
         if proposed == resolved:
             continue
+        values = f"(resolved to {_shown(key, resolved)}, proposed {_shown(key, proposed)})"
         env_name = "BAKAR_" + key.rsplit(".", 1)[-1].upper()
         if env_name in os.environ:
-            warnings.append(f"{key} is overridden by {env_name} (resolved to {resolved!r}, proposed {proposed!r})")
+            warnings.append(f"{key} is overridden by {env_name} {values}")
         else:
-            warnings.append(
-                f"{key} is overridden by an environment variable or the workspace .bakar.toml "
-                f"(resolved to {resolved!r}, proposed {proposed!r})"
-            )
+            warnings.append(f"{key} is overridden by an environment variable or the workspace .bakar.toml {values}")
     return cfg, warnings
 
 

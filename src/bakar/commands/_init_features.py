@@ -13,6 +13,7 @@ Helpers here (:func:`derive_central_values`,
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 from typing import TYPE_CHECKING
@@ -22,7 +23,7 @@ import typer
 from bakar import hashserv, prserv, user_config
 from bakar.commands import _init_probes, _init_requirements
 from bakar.commands._app import console
-from bakar.fmt import mask_url_userinfo
+from bakar.fmt import mask_endpoint, mask_url_userinfo
 from bakar.setup import plan as setup_plan
 from bakar.setup import runner
 from bakar.setup.actions.base import RunCommand
@@ -42,6 +43,10 @@ if TYPE_CHECKING:
 _CENTRAL_NODE = "central-node"
 _NODE_UNIT = "avocado-hashserv.service"
 _UNIT_TIMEOUT = 10.0
+_PLAIN_KEY = re.compile(r"[\w.-]+")
+# What mask_endpoint and mask_url_userinfo leave of a credential, so a value
+# copied from masked output and not a password that merely contains ``***``.
+_MASKED_CREDENTIAL = re.compile(r"(?:\A\s*|://)\*\*\*@(?![^/\s]*@)")
 
 
 def _say(message: str, *, style: str | None = None) -> None:
@@ -144,9 +149,33 @@ def _parse_sets(items: Sequence[str]) -> dict[str, str]:
     for item in items:
         key, sep, value = item.partition("=")
         if not sep or not key:
-            raise _fail(f"invalid --set {item.split('=', 1)[0]!r}: expected KEY=VALUE")
+            shown = mask_endpoint(item) if "@" in item else _shown_key(key, value)
+            raise _fail(f"invalid --set {shown!r}: expected KEY=VALUE")
         parsed[key] = value
     return parsed
+
+
+def _shown_key(key: str, value: str) -> str:
+    """``key``, or ``***`` when it can be the start of an endpoint typed without its key.
+
+    ``--set user:pass=@host`` splits inside the password.
+    """
+    sections = {known.split(".", 1)[0] for known in (*_all_catalog_keys(), *FEATURE_IDS)}
+    if _PLAIN_KEY.fullmatch(key) and (key.split(".", 1)[0] in sections or "@" not in value):
+        return key
+    return "***"
+
+
+def refused_value(key: str, value: str) -> str | None:
+    """Why init must not use ``value`` for ``key`` (a setting or ``<feature-id>.<name>``), or None.
+
+    The reason never quotes the value.
+    """
+    if key == f"{_CENTRAL_NODE}.bind_host" and "@" in value:
+        return f"{key} must be a plain address without '@'"
+    if _MASKED_CREDENTIAL.search(value):
+        return f"{key} holds the placeholder *** where a user:password belongs; give the real one"
+    return None
 
 
 def _split_sets(parsed: Mapping[str, str]) -> tuple[dict[str, str], dict[str, str]]:
@@ -167,10 +196,10 @@ def _check_stray_keys(selected: set[str], settings: Mapping[str, str], inputs: M
     allowed_inputs = {f"{f.id}.{i.key}" for f in chosen for i in f.inputs}
     for key in settings:
         if key not in allowed_settings:
-            raise _fail(f"--set {key}: the key belongs to no selected feature")
+            raise _fail(f"--set {_shown_key(key, settings[key])}: the key belongs to no selected feature")
     for key in inputs:
         if key not in allowed_inputs:
-            raise _fail(f"--set {key}: the input belongs to no selected feature")
+            raise _fail(f"--set {_shown_key(key, inputs[key])}: the input belongs to no selected feature")
 
 
 def _has_set_values(feature: Feature, settings: Mapping[str, str], inputs: Mapping[str, str]) -> bool:
@@ -306,6 +335,10 @@ def run_noninteractive(
             _say(message, style="red")
         raise typer.Exit(1)
     _check_stray_keys(selected, settings, inputs)
+    for key, value in (*settings.items(), *inputs.items()):
+        refusal = refused_value(key, value)
+        if refusal is not None:
+            raise _fail(refusal)
 
     # 5. values
     configure = plan_changes(selected, enabled, {}).configure

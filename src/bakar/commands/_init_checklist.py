@@ -32,13 +32,14 @@ from bakar.commands._init_features import (
     _say,
     central_node_units_enabled,
     derive_central_values,
+    refused_value,
 )
 from bakar.commands._prompts import _ask
 from bakar.fmt import mask_url_userinfo
 from bakar.setup import plan as setup_plan
 from bakar.setup import runner
 from bakar.setup.actions.central_tier import CentralTierAction, CentralTierConfig
-from bakar.setup.actions.feature_config import FeatureConfigAction
+from bakar.setup.actions.feature_config import FeatureConfigAction, shown_setting
 from bakar.setup.feature_selection import derive_enabled, plan_changes, validate_selection
 from bakar.setup.features import CATALOG, Feature, FeatureSetting, feature_by_id
 from bakar.setup.profile import HostProfile
@@ -57,17 +58,30 @@ def _truthy(value: object) -> bool:
     return str(value).strip().lower() not in ("", "false", "0", "none")
 
 
-def _prompt_one(spec: FeatureSetting, preset: object) -> str:
-    """Prompt one setting or input; ``preset`` (config or earlier entry) beats the default."""
+def _prompt_one(spec: FeatureSetting, key: str, preset: object) -> str:
+    """Prompt one setting or input; ``preset`` (config or earlier entry) beats the default.
+
+    A preset holding a password is shown masked in the prompt text and never
+    offered as the editable default; an empty answer keeps it.
+    """
     default = preset if preset is not None else spec.default
     if spec.kind == "bool":
         answer = _ask(questionary.confirm(spec.prompt, default=_truthy(default) if default is not None else False))
         return "true" if answer else "false"
+    current = "" if default is None else str(default)
+    shown = shown_setting(key, current)
+    prompt, offered, kept = spec.prompt, current, ""
+    if shown != current:
+        prompt, offered, kept = f"{spec.prompt} (Enter keeps {shown})", "", current
     while True:
-        text = str(_ask(questionary.text(spec.prompt, default="" if default is None else str(default)))).strip()
-        if text or not spec.required:
+        text = str(_ask(questionary.text(prompt, default=offered))).strip() or kept
+        if not text and spec.required:
+            _say(f"{spec.key} is required", style="red")
+            continue
+        refusal = refused_value(key, text)
+        if refusal is None:
             return text
-        _say(f"{spec.key} is required", style="red")
+        _say(refusal, style="red")
 
 
 def _prompt_feature(
@@ -84,12 +98,12 @@ def _prompt_feature(
         if preset is None:
             current = raw.get(setting.key)
             preset = None if current is None else str(current)
-        values[setting.key] = _prompt_one(setting, preset)
+        values[setting.key] = _prompt_one(setting, setting.key, preset)
     for spec in feature.inputs:
         if not spec.prompt:
             continue
         key = f"{feature.id}.{spec.key}"
-        inputs[key] = _prompt_one(spec, inputs.get(key))
+        inputs[key] = _prompt_one(spec, key, inputs.get(key))
     if feature.id == _CENTRAL_NODE:
         values.update(derive_central_values(inputs))
 
@@ -168,20 +182,20 @@ def _replay_line(
         parts += ["--feature", feature_id]
     for feature_id in removed:
         parts += ["--disable", feature_id]
-    entered: list[str] = []
+    entered: list[tuple[str, str]] = []
     for feature_id in configure:
         feature = feature_by_id(feature_id)
         entered.extend(
-            f"{setting.key}={values[setting.key]}"
+            (setting.key, values[setting.key])
             for setting in feature.settings
             if setting.prompt and values.get(setting.key)
         )
         for spec in feature.inputs:
             key = f"{feature_id}.{spec.key}"
             if spec.prompt and inputs.get(key):
-                entered.append(f"{key}={inputs[key]}")
-    for item in entered:
-        parts += ["--set", item]
+                entered.append((key, inputs[key]))
+    for key, value in entered:
+        parts += ["--set", f"{key}={shown_setting(key, value)}"]
     return " ".join(shlex.quote(mask_url_userinfo(part)) for part in parts)
 
 

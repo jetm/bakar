@@ -605,11 +605,12 @@ def test_endpoint_checks_never_show_the_password(
 @pytest.mark.unit
 @pytest.mark.parametrize("cluster", [True, False])
 def test_endpoint_check_with_an_unencodable_host_hides_the_password(*, cluster: bool) -> None:
-    """The resolver refuses a host label over 63 characters with an error that quotes the host."""
-    results = _endpoint_results(f"user:{_SECRET * 10}@hub:8686", cluster=cluster)
+    """The resolver refuses a host label over 63 characters with an error, before any lookup."""
+    host = f"{'a' * 70}.example"
+    results = _endpoint_results(f"user:{_SECRET}@{host}:8686", cluster=cluster)
     text = repr(results)
     assert _SECRET not in text
-    assert "at ***@hub:8686" in text
+    assert f"at ***@{host}:8686" in text
     assert "unreachable" in text
     failed = [r.severity for r in results if r.status is diagnostics.Status.FAIL]
     severity = diagnostics.Severity.BLOCK if cluster else diagnostics.Severity.WARN

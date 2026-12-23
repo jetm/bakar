@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from bakar.fmt import mask_endpoint, mask_url_userinfo
 from bakar.user_config import apply_settings
 
 if TYPE_CHECKING:
@@ -23,6 +24,17 @@ if TYPE_CHECKING:
 
     from bakar.setup.actions.base import RunCommand, WriteFile
     from bakar.setup.profile import HostProfile
+
+# Settings holding one endpoint, which may have a credential but no scheme.
+_ENDPOINT_KEYS = frozenset({"build.bb_hashserve", "build.prserv_host", "build.sccache_scheduler_url"})
+
+
+def shown_setting(key: str, value: str) -> str:
+    """Return what output may show of ``value``, the value of setting ``key``.
+
+    A result that differs from ``value`` means the value holds a credential.
+    """
+    return mask_endpoint(value) if key in _ENDPOINT_KEYS else mask_url_userinfo(value)
 
 
 class FeatureConfigAction:
@@ -47,7 +59,7 @@ class FeatureConfigAction:
         self._path = path
 
     def describe(self) -> str:
-        parts = [f"set {key} = {value}" for key, value in sorted(self._sets.items())]
+        parts = [f"set {key} = {shown_setting(key, value)}" for key, value in sorted(self._sets.items())]
         parts.extend(f"unset {key}" for key in sorted(self._unsets))
         return "record feature settings in the global config: " + ", ".join(parts)
 

@@ -286,8 +286,8 @@ def _central_daemon_status(cfg: BuildConfig) -> dict[str, Any]:
 def _central_running(listening: Callable[[str, int], bool], endpoint: str, default_port: int) -> bool:
     """Probe ``endpoint``; a host name the IDNA codec rejects counts as down.
 
-    The codec's error quotes the host, which holds the password of a
-    ``user:secret@host`` endpoint, so it must not reach a traceback.
+    The endpoint's credential is dropped before the probe, so only the host
+    and port reach the resolver.
     """
     try:
         return listening(*_split_host_port(endpoint, default_port))

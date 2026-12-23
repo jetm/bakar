@@ -181,7 +181,11 @@ def split_host_port(endpoint: str, default_port: int) -> tuple[str, int]:
     brackets and reading the port after ``]:``, and bare IPv6 literals with no
     port (``::1``) by treating the whole string as the host instead of
     naively splitting on the last colon (which would chop a hextet off).
+
+    Everything up to the last ``@`` is a credential and is dropped, so no probe
+    hands a password to the name resolver.
     """
+    endpoint = endpoint.rpartition("@")[2]
     if endpoint.startswith("["):
         closing = endpoint.find("]")
         if closing != -1:
@@ -3636,15 +3640,13 @@ def _is_loopback(host: str) -> bool:
 
 def _probe_endpoint(endpoint: str, default_port: int, probe: Callable[[str, int], bool]) -> tuple[bool, str]:
     """Return whether ``endpoint`` answers, and its ``host:port`` with any credential masked."""
-    # Masked before the split, which can cut the ``@`` off the credential.
-    shown_host, shown_port = split_host_port(mask_endpoint(endpoint), default_port)
     host, port = split_host_port(endpoint, default_port)
     try:
         answers = probe(host, port)
     except UnicodeError:
-        # The resolver refuses a label over 63 characters, and its error quotes the unmasked host.
+        # The resolver refuses a label over 63 characters.
         answers = False
-    return answers, f"{shown_host}:{shown_port}"
+    return answers, f"{'***@' if '@' in endpoint else ''}{host}:{port}"
 
 
 def _check_central_endpoint(
