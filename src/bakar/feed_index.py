@@ -46,7 +46,8 @@ def derive_targets(channel_root: Path) -> Iterator[str]:
     if not target_dir.is_dir():
         return
     for entry in sorted(target_dir.iterdir()):
-        if not entry.is_dir() or entry.name.endswith(_EXT_SUFFIX):
+        # A dot name is a killed import's ``.<machine>-ext.new`` or ``.old``, not a machine.
+        if not entry.is_dir() or entry.name.startswith(".") or entry.name.endswith(_EXT_SUFFIX):
             continue
         if (entry / "repodata" / _INDEX).is_file():
             yield entry.name

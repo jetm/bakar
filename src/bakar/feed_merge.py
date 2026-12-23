@@ -1,0 +1,326 @@
+"""Carry what a channel publishes into its next sync, without ever shortening it.
+
+A repository is rendered from a staged tree, so a package that is not staged
+disappears from the published list. The channel's own package lists are the
+memory: each package a repository lists now is linked into the staged tree
+beside the new build's, the renderer sees both, and the stage can be emptied.
+
+``createrepo_c`` skips a link that points nowhere, prints nothing and exits 0.
+So every rendered repository is read back and compared with what it must list.
+
+Nothing here decides what is published or when; the caller orders these steps so
+that the published lists stay whole.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from bakar.feed_compose_source import ComposeError, PrimaryEntry, package_path, primary_entries
+from bakar.feed_mirror_paths import UnsafePathError, validate_repo_path
+from bakar.feed_selfcontained import SelfContainedError, write_repository
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+_REPODATA = "repodata"
+_INDEX = "repomd.xml"
+_SNAPSHOTS = "snapshots"
+_POINTERS = "target"
+_POINTER = "snapshots-latest.json"
+_SIDE_PREFIX = ".next-"
+
+# Where links to already published packages go inside a staged repository. The
+# renderer drops the location from the metadata, so the name reaches no client.
+_CARRIED = "_carried"
+
+
+class FeedMergeError(RuntimeError):
+    """A sync that would lose published packages, or could not tell; the message is one line."""
+
+    def __init__(self, message: str) -> None:
+        # Some reasons quote text from metadata or the file system.
+        super().__init__(" ".join(message.splitlines()))
+
+
+@dataclass(frozen=True, slots=True)
+class Published:
+    """What a repository lists now: package file name to the file that holds it.
+
+    ``exists`` says whether the repository has a readable index.
+    """
+
+    packages: Mapping[str, Path]
+    exists: bool = False
+    warning: str | None = None
+
+
+def _present(path: Path) -> bool:
+    """Whether ``path`` has a directory entry; any other doubt raises ``OSError``."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _file_name(entry: PrimaryEntry) -> str:
+    """Return the name a build gives this package's file."""
+    name = f"{entry.name}-{entry.version}-{entry.release}.{entry.arch}.rpm"
+    if "/" in name or "\0" in name:
+        # A mirrored list is another publisher's text, and this becomes a file name.
+        raise ComposeError(f"package {entry.name!r} has a name, version or release that is not a file name")
+    return name
+
+
+def _entries(repo_dir: Path, repo: str) -> dict[str, PrimaryEntry]:
+    """Read a repository's list by file name; of two entries with one name the first counts."""
+    entries: dict[str, PrimaryEntry] = {}
+    for entry in primary_entries(repo_dir, repo):
+        entries.setdefault(_file_name(entry), entry)
+    return entries
+
+
+def _announced_snapshot(channel_dir: Path, repo: str) -> Path | None:
+    """Return ``repo`` in the newest snapshot a pointer announces and that holds it.
+
+    Raises when a pointer cannot be read, because "none" would then be a guess.
+    """
+    try:
+        machines = list((channel_dir / _POINTERS).iterdir())
+    except FileNotFoundError:
+        return None
+    found: list[tuple[str, str]] = []
+    for machine in machines:
+        try:
+            text = (machine / _POINTER).read_text(encoding="utf-8")
+        except FileNotFoundError, NotADirectoryError:
+            continue
+        data = json.loads(text)
+        snapshot = str(data["id"])
+        if snapshot in {"", ".", ".."} or "/" in snapshot:
+            raise ValueError(f"{machine / _POINTER} names no snapshot")
+        if _present(channel_dir / _SNAPSHOTS / snapshot / repo / _REPODATA / _INDEX):
+            found.append((str(data.get("created", "")), snapshot))
+    return channel_dir / _SNAPSHOTS / max(found)[1] / repo if found else None
+
+
+def _refusal(channel_dir: Path, repo: str, reason: object) -> FeedMergeError:
+    repo_dir = channel_dir / repo
+    try:
+        copy = _announced_snapshot(channel_dir, repo)
+    except OSError, ValueError, KeyError, TypeError:
+        where = "bakar cannot tell which announced snapshot holds it"
+    else:
+        where = (
+            f"the newest announced snapshot that holds it is {copy}"
+            if copy
+            else f"no announced snapshot holds it, so deleting {repo_dir} loses nothing that was announced"
+        )
+    return FeedMergeError(
+        f"cannot read what repository {repo!r} publishes at {repo_dir}: {reason}. Nothing was staged; {where}"
+    )
+
+
+def _held_by_a_snapshot(channel_dir: Path, repo: str) -> bool:
+    # Not a glob: that skips a directory it cannot read, and the repository would pass for new.
+    try:
+        snapshots = list((channel_dir / _SNAPSHOTS).iterdir())
+    except FileNotFoundError:
+        return False
+    return any(_present(snapshot / repo / _REPODATA / _INDEX) for snapshot in snapshots)
+
+
+def _refuse_dead_links(channel_dir: Path, repo: str) -> None:
+    """Refuse a link that points nowhere on the way to the list: it reads like "never published"."""
+    path = channel_dir
+    for part in (*repo.split("/"), _REPODATA):
+        path /= part
+        if path.is_symlink():
+            path.stat()
+
+
+def recover_swap(repo_dir: Path) -> str | None:
+    """Put back a repository that a killed ``write_repository`` left under ``.<name>.old``.
+
+    Returns a warning when it did. ``.old`` without ``.new`` cannot be told from
+    a directory deleted on purpose after a finished write, so it refuses.
+    """
+    old = repo_dir.parent / f".{repo_dir.name}.old"
+    new = repo_dir.parent / f".{repo_dir.name}.new"
+    try:
+        if _present(repo_dir) or not _present(old):
+            return None
+        if _present(new):
+            old.rename(repo_dir)
+            return f"a write of {repo_dir} was killed half way; put the previous repository back"
+    except OSError as exc:
+        raise FeedMergeError(f"cannot recover the repository {repo_dir}: {exc}") from None
+    raise FeedMergeError(f"{repo_dir} is missing and {old} is left over; rename {old} back or delete it")
+
+
+def read_published(channel_dir: Path, repo: str) -> Published:
+    """Return the packages ``repo`` lists now; none when it was never published.
+
+    Any doubt refuses: reading "nothing" from a list that does hold packages
+    would publish a list without them.
+    """
+    try:
+        validate_repo_path(repo, origin="repo map")
+    except UnsafePathError as exc:
+        raise FeedMergeError(str(exc)) from None
+    channel_dir = channel_dir.resolve()
+    repo_dir = channel_dir / repo
+    try:
+        recovered = recover_swap(repo_dir)
+    except FeedMergeError as exc:
+        raise FeedMergeError(f"{exc}. Nothing was staged") from None
+    try:
+        _refuse_dead_links(channel_dir, repo)
+        if not _present(repo_dir / _REPODATA / _INDEX):
+            if not _present(repo_dir / _REPODATA):
+                return Published({}, warning=recovered)
+            if _held_by_a_snapshot(channel_dir, repo):
+                raise _refusal(channel_dir, repo, "it has metadata but no index, and a snapshot holds a copy")
+            unfinished = f"{repo_dir} has metadata but no index, so its first sync never finished"
+            return Published({}, warning="; ".join(filter(None, (recovered, unfinished))))
+        packages = {name: package_path(channel_dir, entry, repo) for name, entry in _entries(repo_dir, repo).items()}
+    except (OSError, ComposeError) as exc:
+        raise _refusal(channel_dir, repo, exc) from None
+    return Published(packages, exists=True, warning=recovered)
+
+
+def side_path(repo: str) -> str:
+    """Return where ``repo`` is rendered before it is published: same depth, so the same pool locations."""
+    return f"{_SIDE_PREFIX}{repo}"
+
+
+def clear_side(channel_dir: Path) -> None:
+    """Remove every side directory of the channel, of any repository.
+
+    One left by a killed sync names files that may be gone and keeps ``gc`` from
+    reclaiming the pool.
+    """
+    try:
+        for entry in channel_dir.iterdir():
+            if not entry.name.startswith(_SIDE_PREFIX):
+                continue
+            if entry.is_symlink():
+                entry.unlink()
+            elif entry.is_dir():
+                shutil.rmtree(entry)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise FeedMergeError(f"cannot remove a side directory below {channel_dir}: {exc}") from None
+
+
+def publish(channel_dir: Path, repo: str) -> None:
+    """Move the checked metadata at ``side_path(repo)`` to ``repo``; readers see the old list or the new one."""
+    new = channel_dir / side_path(repo) / _REPODATA
+    live = channel_dir / repo / _REPODATA
+    try:
+        if not (new / _INDEX).is_file():
+            raise FeedMergeError(f"cannot publish {live.parent}: {new} has no index")
+        if not _present(live):
+            live.parent.mkdir(parents=True, exist_ok=True)
+            new.rename(live)
+            return
+        # The other names carry their content hash, so nothing the old index names is overwritten.
+        for entry in new.iterdir():
+            if entry.name != _INDEX:
+                entry.replace(live / entry.name)
+        (new / _INDEX).replace(live / _INDEX)
+    except OSError as exc:
+        raise FeedMergeError(f"cannot publish {live.parent}: {exc}") from None
+
+
+def empty_stage(stage_root: Path, release: str, channel: str) -> None:
+    """Remove ``<stage_root>/<release>/<channel>``, and nothing that a link leads to."""
+    for name in (release, channel):
+        # An empty or "." part vanishes from the joined path and would widen what is removed.
+        if name in {"", ".", ".."} or "/" in name or "\0" in name:
+            raise FeedMergeError(f"{name!r} is not a single directory name; the stage was not touched")
+    target = stage_root / release / channel
+    try:
+        if target.resolve() != stage_root.resolve() / release / channel:
+            raise FeedMergeError(f"{target} leads outside the stage directory; remove that link, then retry")
+        shutil.rmtree(target)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise FeedMergeError(f"cannot empty the stage directory {target}: {exc}") from None
+
+
+def carry_over(published: Mapping[str, Path], staged: Path) -> Mapping[str, Path]:
+    """Link each published package the build did not stage into ``staged``.
+
+    Returns every file name there with its staged path.
+    """
+    links = staged / _CARRIED
+    try:
+        files = {rpm.name: rpm for rpm in staged.rglob("*.rpm")}
+        for name, source in published.items():
+            if name not in files:
+                links.mkdir(parents=True, exist_ok=True)
+                files[name] = links / name
+                files[name].symlink_to(source.absolute())
+    except OSError as exc:
+        raise FeedMergeError(f"cannot link the published packages into {links}: {exc}") from None
+    return files
+
+
+def _repair(pooled: Path, staged: Path) -> None:
+    """Replace ``pooled`` by a copy of ``staged``, with one rename."""
+    fd, name = tempfile.mkstemp(dir=pooled.parent, prefix=f".{pooled.name}.", suffix=".part")
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        # copy2 takes the mode too: mkstemp's 0600 would hide the file from the web server.
+        shutil.copy2(staged, temporary)
+        temporary.replace(pooled)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def check_rendered(channel_dir: Path, subpath: str, expected: Mapping[str, Path]) -> None:
+    """Fail unless the repository at ``subpath`` lists every file of ``expected``, then repair short pool files.
+
+    The renderer copies to the final name and skips a file that exists, so a
+    killed or full-disk render leaves a short file that a retry would publish.
+    """
+    if not expected:
+        # The renderer writes nothing for a staged tree without packages.
+        return
+    where = channel_dir / subpath
+    try:
+        listed = _entries(where, subpath)
+    except ComposeError as exc:
+        raise FeedMergeError(f"cannot read {where} back after rendering it: {exc}") from None
+    missing = sorted(expected.keys() - listed.keys())
+    if missing:
+        raise FeedMergeError(
+            f"{where} lists {len(expected) - len(missing)} of {len(expected)} expected packages after rendering; "
+            f"missing: {', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}"
+        )
+    try:
+        for name, staged in expected.items():
+            pooled = package_path(channel_dir, listed[name], subpath)
+            if pooled.stat().st_size != staged.stat().st_size:
+                _repair(pooled, staged)
+    except (OSError, ComposeError) as exc:
+        raise FeedMergeError(f"cannot check the package files of {where}: {exc}") from None
+
+
+def create_empty_repository(repo_dir: Path) -> None:
+    """Write a repository that lists nothing, replacing what ``repo_dir`` holds."""
+    try:
+        write_repository(repo_dir, {})
+    except (SelfContainedError, OSError) as exc:
+        raise FeedMergeError(f"cannot create the empty repository {repo_dir}: {exc}") from None
