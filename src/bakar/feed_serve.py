@@ -32,10 +32,17 @@ offers one. The render output needs nothing more than a static server, and the
 container path's only advantage - reaching the feed by hostname from inside a
 container network - matters on macOS rather than here. The two-image confusion
 it brings is the top troubleshooting item in the existing tier's own guide.
+
+**One channel alone** is served from a view: a directory that holds one symbolic
+link to the channel, at the same ``<release>/<channel>`` path the whole feed has,
+so a client's address does not change. The view is the server's root, so every
+other channel is outside it. It lies in the user's state directory, because the
+folder that holds the feed can belong to root.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -46,7 +53,7 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
-from bakar import central_service, proc_tree
+from bakar import central_service, daemon_log, proc_tree
 from bakar.atomic_write import atomic_write_text
 from bakar.feed import DEFAULT_CHANNEL, DEFAULT_RELEASE, channel_root
 from bakar.feed_index import derive_targets
@@ -57,6 +64,7 @@ if TYPE_CHECKING:
 
 _STATE_SUBDIR = ".bakar"
 _STATEFILE = "serve.json"
+_VIEWS_SUBDIR = "feed-serve"
 
 DEFAULT_PORT = 8080
 
@@ -94,6 +102,41 @@ def serving_root(feed_root: Path) -> Path:
     if not is_serving(feed_root) and is_serving(delta):
         return delta
     return feed_root
+
+
+def _views_dir(feed_root: Path) -> Path:
+    """Return the directory of this feed's channel views, the same for every path to the feed."""
+    resolved = feed_root.resolve()
+    digest = hashlib.sha256(os.fsencode(resolved)).hexdigest()[:12]
+    return daemon_log.STATE_DIR / _VIEWS_SUBDIR / f"{resolved.name}-{digest}"
+
+
+def channel_view(feed_root: Path, release: str, channel: str) -> Path:
+    """Return the root a server of only ``<release>/<channel>`` is given and recorded under."""
+    return _views_dir(feed_root) / release / channel
+
+
+def open_channel_view(feed_root: Path, release: str, channel: str) -> Path:
+    """Create the view of one channel and return it.
+
+    Raises ``OSError`` when the channel does not exist, before anything is
+    created, and when something other than a link is where the link belongs.
+    """
+    target = channel_root(feed_root, release=release, channel=channel).resolve(strict=True)
+    view = channel_view(feed_root, release, channel)
+    link = view / release / channel
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink():
+        if link.readlink() == target:
+            return view
+        link.unlink()
+    link.symlink_to(target)
+    return view
+
+
+def channel_views(feed_root: Path) -> list[Path]:
+    """Return the views of this feed that have a state file, running or not."""
+    return sorted(view for view in _views_dir(feed_root).glob("*/*") if _statefile(view).is_file())
 
 
 def serve_argv(feed_root: Path, *, port: int = DEFAULT_PORT, bind: str = DEFAULT_BIND) -> list[str]:

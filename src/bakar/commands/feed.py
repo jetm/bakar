@@ -908,30 +908,67 @@ def _write_index(feed_root: Path, release: str, channel: str) -> None:
     console.print(f"targets: {', '.join(machines) or '(none rendered yet)'}")
 
 
+# No default, unlike ReleaseOption and ChannelOption: without them the whole feed is served.
+ServeReleaseOption = Annotated[
+    str | None, typer.Option("--release", help="Serve only one channel of this release; needs --channel")
+]
+ServeChannelOption = Annotated[str | None, typer.Option("--channel", help="Serve only this channel; needs --release")]
+
+
+def _served_channel(release: str | None, channel: str | None) -> tuple[str, str] | None:
+    """Return the one channel to serve, or None for the whole feed."""
+    if release is None and channel is None:
+        return None
+    if release is None or channel is None:
+        console.print("--release and --channel go together: give both to serve one channel, or neither")
+        raise typer.Exit(code=2)
+    for option, value in (("--release", release), ("--channel", channel)):
+        if not feed_mod.is_directory_name(value):
+            console.print(f"{option} must be one directory name, got {markup_safe(repr(value))}", soft_wrap=True)
+            raise typer.Exit(code=2)
+    return release, channel
+
+
+def _open_view(feed_root: Path, release: str, channel: str) -> Path:
+    _require_index_channel(feed_root, release, channel)
+    try:
+        return feed_serve.open_channel_view(feed_root, release, channel)
+    except OSError as exc:
+        console.print(f"cannot serve {markup_safe(f'{release}/{channel}')}: {markup_safe(str(exc))}", soft_wrap=True)
+        raise typer.Exit(code=1) from exc
+
+
 @feed_app.command("serve")
 def serve(
     kas_yaml: OptionalKasYaml = None,
     workspace: WorkspaceOption = None,
+    release: ServeReleaseOption = None,
+    channel: ServeChannelOption = None,
     port: PortOption = feed_serve.DEFAULT_PORT,
     bind: BindOption = feed_serve.DEFAULT_BIND,
 ) -> None:
-    """Serve the feed root over HTTP in the background."""
+    """Serve the feed root, or one channel of it, over HTTP in the background."""
+    only = _served_channel(release, channel)
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
     root = feed_mod.resolve_feed_root(cfg)
+    what = str(root)
+    if only is not None:
+        what = markup_safe(f"{root} {'/'.join(only)}")
+        root = _open_view(root, *only)
     if feed_serve.is_serving(root):
         running_port = feed_serve.recorded_port(root)
         where = f" at http://localhost:{running_port}" if running_port is not None else ""
-        console.print(f"already serving {root}{where}")
+        console.print(f"already serving {what}{where}")
         return
 
     pid = feed_serve.start_serving(root, port=port, bind=bind)
     if pid is None:
         console.print(
-            f"failed to serve {root}: nothing came up on {bind}:{port} - the port is "
+            f"failed to serve {what}: nothing came up on {bind}:{port} - the port is "
             "most likely already in use. Pass --port to pick another."
         )
         raise typer.Exit(code=1)
-    console.print(f"serving {root} at http://localhost:{port} (bind {bind}, pid {pid})")
+    console.print(f"serving {what} at http://localhost:{port} (bind {bind}, pid {pid})")
 
 
 @feed_app.command("stop")
@@ -939,13 +976,14 @@ def stop(
     kas_yaml: OptionalKasYaml = None,
     workspace: WorkspaceOption = None,
 ) -> None:
-    """Stop the feed's static server."""
+    """Stop the feed's static servers, those of single channels included."""
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
     feed_root = feed_mod.resolve_feed_root(cfg)
-    # Both roots, not one: a plain `feed serve` and a `refresh --serve` can run side by side.
-    stopped_feed = feed_serve.stop_serving(feed_root)
-    stopped_delta = feed_serve.stop_serving(feed_serve.delta_root_of(feed_root))
-    if stopped_feed or stopped_delta:
+    # Every root, not the first that runs: a plain `feed serve`, a `refresh --serve`
+    # and servers of single channels can run side by side.
+    roots = [feed_root, feed_serve.delta_root_of(feed_root), *feed_serve.channel_views(feed_root)]
+    stopped = [feed_serve.stop_serving(root) for root in roots]
+    if any(stopped):
         console.print("stopped")
     else:
         console.print("not running")
@@ -961,8 +999,9 @@ def status(
 ) -> None:
     """Report what the feed holds, without starting anything."""
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
+    feed_root = feed_mod.resolve_feed_root(cfg)
     report = feed_serve.feed_status(
-        feed_mod.resolve_feed_root(cfg),
+        feed_root,
         release=release,
         channel=channel,
         port=port,
@@ -974,6 +1013,10 @@ def status(
     console.print(f"packages: {report['pool_entries']}")
     console.print(f"snapshot: {', '.join(cast('list[str]', report['snapshots'])) or '(none)'}")
     console.print(f"serving:  {'yes, ' + str(report['url']) if report['serving'] else 'no'}")
+    for view in feed_serve.channel_views(feed_root):
+        if feed_serve.is_serving(view):
+            url = f"http://localhost:{feed_serve.recorded_port(view)}"
+            console.print(f"serving:  {markup_safe(f'{view.parent.name}/{view.name}')}, {markup_safe(url)}")
 
     # The stage holds files only while a sync runs or after one stopped, and `gc`
     # does not touch it, so its size is reported here: "gc freed nothing" must not
