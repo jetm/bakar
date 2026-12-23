@@ -5,7 +5,8 @@ containing:
 
     events.jsonl    one JSON object per step_start/step_ok/step_fail/step_skip (machine-readable)
     console.log     the same content in human-readable lines
-    env.txt         snapshot of BAKAR_*, KAS_*, NPROC, DL_DIR, SSTATE_DIR at start
+    env.txt         snapshot of BAKAR_*, KAS_*, NPROC, DL_DIR, SSTATE_DIR at start,
+                    credentials masked
     kas.log         stdout+stderr from the kas build
 
 This layout lets `bakar triage` post-mortem a failure without re-running
@@ -31,6 +32,7 @@ from rich.logging import RichHandler
 from rich.markup import escape
 
 from bakar import detach_records, eventlog
+from bakar.fmt import shown_value
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -264,7 +266,7 @@ class RunLogger:
 
     def _snapshot_env(self) -> None:
         keep_prefixes = ("BAKAR_", "KAS_", "BB_", "DL_", "SSTATE_", "NPROC", "MACHINE", "DISTRO")
-        lines = [f"{k}={v}" for k, v in sorted(os.environ.items()) if k.startswith(keep_prefixes)]
+        lines = [f"{k}={shown_value(k, v)}" for k, v in sorted(os.environ.items()) if k.startswith(keep_prefixes)]
         self.env_snapshot_path.write_text("\n".join(lines) + "\n")
 
     # Public API -----------------------------------------------------------

@@ -958,3 +958,30 @@ def test_step_fail_and_skip_record_a_reason_that_looks_like_markup(tmp_path: Pat
         log.step_skip("probe2", reason)
     events = [json.loads(ln) for ln in log.events_path.read_text().splitlines() if ln]
     assert [e["reason"] for e in events if e["event"] in ("step_fail", "step_skip")] == [reason, reason]
+
+
+@pytest.mark.unit
+def test_env_snapshot_masks_credentials_and_keeps_dispatch_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded = {
+        "BB_HASHSERVE_PASSWORD": "hunter2-hashserve",
+        "BAKAR_FEED_TOKEN": "hunter2-token",
+        "SSTATE_MIRRORS": "file://.* https://u:hunter2-url@h/sstate/PATH",
+        "BB_GIT_SHALLOW_FETCH_EXTRA_OPTIONS": "hunter2-options",
+        "BAKAR_DISPATCH_KAS": "/ws/kas/a.yml:/ws/kas/b.yml",
+        "BAKAR_DISPATCH_WORKSPACE": "/ws",
+        "DL_DIR": "/srv/downloads",
+    }
+    for name, value in recorded.items():
+        monkeypatch.setenv(name, value)
+
+    with RunLogger(tmp_path / "runs") as log:
+        content = log.env_snapshot_path.read_text()
+
+    assert "hunter2" not in content
+    lines = content.splitlines()
+    assert "BB_HASHSERVE_PASSWORD=***" in lines
+    assert "SSTATE_MIRRORS=file://.* https://***@h/sstate/PATH" in lines
+    for name in ("BAKAR_DISPATCH_KAS", "BAKAR_DISPATCH_WORKSPACE", "DL_DIR"):
+        assert f"{name}={recorded[name]}" in lines
