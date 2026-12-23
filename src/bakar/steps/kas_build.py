@@ -64,6 +64,7 @@ from bakar.bsp_detect import (
 )
 from bakar.buildtools import BUILDTOOLS_DIR_ENV, detect_buildtools, resolve_oe_core_release_key
 from bakar.config import GENERATED_BUILD_YAML, BuildConfig, _overlay_dir, layer_reuse_applies
+from bakar.detach_records import BUILD_ENV_PREFIXES
 from bakar.fmt import neutralize
 from bakar.kas import KasGenOptions, write_yaml
 from bakar.kas_read import KasYamlError, read_kas_yaml
@@ -1664,21 +1665,21 @@ def _build_env(
 ) -> dict[str, str]:
     """Return the environment to hand to kas.
 
-    Keeps SSTATE_DIR, DL_DIR, NPROC, and KAS_* from the caller's shell
-    (these are the knobs kas actually reads) plus a stable
-    PATH and HOME so the subprocess behaves the same as an interactive
-    shell run. NPROC defaults to os.cpu_count() when not set by the
-    caller, so BB_NUMBER_THREADS and PARALLEL_MAKE in the overlay pick
-    up the actual machine core count instead of the hardcoded fallback.
+    Keeps the variables named by ``BUILD_ENV_PREFIXES`` (shared with the
+    detached launch) from the caller's shell, plus PATH, HOME, USER,
+    SSL_CERT_FILE and BAKAR_DL_MIRROR_URL, so the subprocess behaves the
+    same as an interactive shell run. NPROC defaults to cfg.nproc, then
+    os.cpu_count(), when not set by the caller, so BB_NUMBER_THREADS and
+    PARALLEL_MAKE in the overlay pick up the actual machine core count
+    instead of the hardcoded fallback.
 
-    KAS_WORK_DIR is forced to the BSP-specific subtree
-    (``cfg.bsp_root`` = ``workspace/<bsp_family>``).
+    KAS_WORK_DIR is forced to ``cfg.kas_work_dir``.
 
-    ``python_executable`` overrides the host-mode BB_PYTHON3 and PATH
-    interpreter. Lets stress-parse point bitbake at a
-    locally-built CPython (e.g. one with the obmalloc atfork patch)
-    without reinstalling bakar under it. When None, host mode defaults
-    to ``sys.executable``.
+    ``python_executable`` overrides the BB_PYTHON3 and PATH interpreter.
+    Lets stress-parse point bitbake at a locally-built CPython (e.g. one
+    with the obmalloc atfork patch) without reinstalling bakar under it.
+    When None, the buildtools SDK python is used, or ``sys.executable``
+    when ``ensure_hashserv`` is False and no SDK is provisioned.
     """
     passthrough = {
         k: v
@@ -1688,15 +1689,10 @@ def _build_env(
         # one, not a policy about which CAs to trust.
         if k.startswith(
             (
-                "KAS_",
-                "BB_",
-                "SSTATE_",
-                "DL_",
-                "NPROC",
+                *BUILD_ENV_PREFIXES,
                 "PATH",
                 "HOME",
                 "USER",
-                "SDKMACHINE",
                 "SSL_CERT_FILE",
                 # Named exactly, not by a BAKAR_ prefix: the hub download mirror
                 # a caller exports must survive into the build, and nothing else

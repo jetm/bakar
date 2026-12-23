@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.config import BuildConfig
+from bakar.detach import forwarded_env
+from bakar.detach_records import BUILD_ENV_PREFIXES
 from bakar.steps.kas_build import _build_env
 from tests.conftest import make_build_config
 
@@ -319,3 +321,25 @@ def test_omits_kas_image_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     env = _build_env(cfg)
 
     assert "KAS_CONTAINER_IMAGE" not in env
+
+
+@pytest.mark.parametrize("prefix", BUILD_ENV_PREFIXES)
+def test_shared_prefix_is_kept_by_build_env_and_detach(
+    prefix: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A variable a detached launch forwards must also reach the build."""
+    name = f"{prefix}DRIFT_PROBE"
+    monkeypatch.setenv(name, "1")
+
+    assert name in _build_env(_make_cfg(tmp_path), ensure_hashserv=False), f"_build_env dropped {name}"
+    assert name in forwarded_env({name: "1"}), f"detach.forwarded_env dropped {name}"
+
+
+def test_build_env_reads_the_shared_prefix_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A prefix added to the shared list is kept without editing ``_build_env``."""
+    monkeypatch.setattr("bakar.steps.kas_build.BUILD_ENV_PREFIXES", ("ADDED_",))
+    monkeypatch.setenv("ADDED_DRIFT_PROBE", "1")
+
+    env = _build_env(_make_cfg(tmp_path), ensure_hashserv=False)
+
+    assert "ADDED_DRIFT_PROBE" in env, "_build_env dropped ADDED_DRIFT_PROBE"
