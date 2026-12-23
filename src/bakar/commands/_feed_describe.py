@@ -165,14 +165,15 @@ def describe_build(
             f"run {run_id} is a {family} build; remote refresh covers avocado release-workspace and layer builds only"
         )
     state, exit_code = _run_state(run_dir)
-    machine = config.get("machine")
+    recorded_machine = config.get("machine")
+    machine = recorded_machine if isinstance(recorded_machine, str) else ""
     tmpdir, _sstate = observability.last_build_paths(run_dir)
     if state != "succeeded":
         return _document(
             run_id,
             state,
             exit_code,
-            machine=machine if isinstance(machine, str) else "",
+            machine=machine,
             tmpdir=tmpdir,
             live=state == "running",
             live_reason=f"run is {state}" if state == "running" else None,
@@ -201,9 +202,10 @@ def describe_build(
     from_codename = declared_release is not None
     # A feed-ready build with no usable codename leaves the pair undeclared for the caller's refusal.
     if declared_release is None and not (ready and not ready["codename"]):
-        declared_release, channel = feed_consolidate.declared_release_channel(deploy_root)
+        declared_release, channel = feed_consolidate.declared_release_channel(deploy_root, machine or None)
     entries, warnings = _entries(
         cfg,
+        machine or cfg.machine,
         kas_yaml,
         declared_release or release or feed.DEFAULT_RELEASE,
         recipes=recipes,
@@ -224,7 +226,7 @@ def describe_build(
         run_id,
         state,
         exit_code,
-        machine=machine if isinstance(machine, str) else "",
+        machine=machine,
         tmpdir=tmpdir,
         live=live,
         live_reason=live_reason,
@@ -254,6 +256,7 @@ def _require_feed_ready(run_id: str, recipes: tuple[str, ...], ready: dict[str, 
 
 def _entries(
     cfg: BuildConfig,
+    built_machine: str,
     kas_yaml: Path,
     release: str,
     *,
@@ -275,7 +278,7 @@ def _entries(
             f"(layers are read from {getattr(cfg, 'bblayers_conf', 'the build configuration')})"
         )
     try:
-        machine = feed_refresh_recipes.target_slug(cfg.machine, deploy_rpm)
+        machine = feed_refresh_recipes.target_slug(built_machine, deploy_rpm)
     except UnicodeDecodeError as exc:
         raise DescribeError(
             f"{feed_filter.REPO_MAP_NAME} is not valid UTF-8 ({exc.reason} at byte {exc.start})"

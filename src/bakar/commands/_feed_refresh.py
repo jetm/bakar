@@ -338,8 +338,9 @@ def run_refresh(
             raise feed_refresh.RefreshFailedError(
                 f"the build produced no packages for {', '.join(missing)}; the previous delta is untouched"
             )
+        built = feed_ops.built_machine(req.cfg)
         try:
-            machine = feed_refresh_recipes.target_slug(req.cfg.machine, deploy)
+            machine = feed_refresh_recipes.target_slug(built, deploy)
         except UnicodeDecodeError as exc:
             raise feed_refresh.RefreshFailedError(
                 f"{feed_filter.REPO_MAP_NAME} is not valid UTF-8 ({exc.reason} at byte {exc.start}); "
@@ -356,7 +357,7 @@ def run_refresh(
         declared_release, declared_channel = (
             from_codename
             if from_codename[0] is not None or not result.codename
-            else feed_consolidate.declared_release_channel(deploy.parent)
+            else feed_consolidate.declared_release_channel(deploy.parent, built)
         )
         pair_release, pair_channel, pair_warnings = feed_refresh.resolve_publish_pair(
             declared_release, declared_channel, requested_release, requested_channel
