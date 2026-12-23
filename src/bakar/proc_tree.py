@@ -1,4 +1,4 @@
-"""Process-tree walking and signalling for the stop path.
+"""Process-tree walking and signalling for the stop path and step child groups.
 
 Leaf module: imports nothing from the bakar package.
 """
@@ -6,6 +6,8 @@ Leaf module: imports nothing from the bakar package.
 from __future__ import annotations
 
 import os
+import signal
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -363,6 +365,27 @@ def _killpg(pgid: int, sig: int) -> bool:
     except OSError:
         return False
     return True
+
+
+def terminate_group(proc: subprocess.Popen[bytes], *, grace: float) -> None:
+    """Stop and reap ``proc`` through its own process group, and only that group.
+
+    SIGTERM, then SIGKILL after ``grace`` seconds. A child that does not lead
+    its group is neither signalled nor waited on.
+    """
+    # The child leads its own session, so its group holds only itself and its
+    # descendants; refuse to signal anything else.
+    try:
+        if os.getpgid(proc.pid) != proc.pid:
+            return
+        os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
 
 
 def _host_build_alive(pgid: int | None, run_dir: Path) -> bool:

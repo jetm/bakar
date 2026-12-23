@@ -18,15 +18,14 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import stat
 import subprocess
 import tempfile
-import time
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from bakar.feed_mirror_paths import UnsafePathError, resolve_destination
+from bakar.proc_tree import terminate_group
 from bakar.ssh_host import require_ssh_host
 from bakar.steps.remote_dispatch import RSYNC_IO_TIMEOUT_SECONDS, SSH_BOUND_OPTS
 
@@ -264,22 +263,6 @@ def _first_line(text: str) -> str:
     return "no output"
 
 
-def _terminate_group(proc: subprocess.Popen[bytes]) -> None:
-    """Stop ``proc``'s own process group, and only that group."""
-    if os.getpgid(proc.pid) != proc.pid:
-        return
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-        except ProcessLookupError:
-            return
-        deadline = time.monotonic() + _KILL_GRACE_SECONDS
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                return
-            time.sleep(0.05)
-
-
 def _run_rsync(argv: list[str], timeout: float) -> tuple[int, str]:
     """Run ``argv`` in its own session with output in files; return (exit code, stderr text)."""
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -289,8 +272,7 @@ def _run_rsync(argv: list[str], timeout: float) -> tuple[int, str]:
         except BaseException:
             # A timeout or a Ctrl-C alike: rsync is in its own session, so nothing
             # else stops it, and it would race the caller removing staging.
-            _terminate_group(proc)
-            proc.wait()
+            terminate_group(proc, grace=_KILL_GRACE_SECONDS)
             raise
         err.seek(0)
         return code, err.read(65536).decode("utf-8", "replace")

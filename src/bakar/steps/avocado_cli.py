@@ -12,10 +12,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import signal
 import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from bakar.proc_tree import terminate_group
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -116,22 +117,6 @@ def command_lines() -> list[str]:
     return [f"avocado {sub}" for sub in AVOCADO_COMMANDS]
 
 
-def _terminate_group(proc: subprocess.Popen[bytes], grace: float) -> None:
-    # The child leads its own session, so its group holds only itself and its
-    # descendants; refuse to signal anything else.
-    try:
-        if os.getpgid(proc.pid) != proc.pid:
-            return
-        os.killpg(proc.pid, signal.SIGTERM)
-        try:
-            proc.wait(timeout=grace)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    proc.wait()
-
-
 def _run_one(sub: str, project_dir: Path, timeout: float, grace: float) -> tuple[int, bool]:
     try:
         proc = subprocess.Popen(
@@ -144,13 +129,13 @@ def _run_one(sub: str, project_dir: Path, timeout: float, grace: float) -> tuple
     try:
         return proc.wait(timeout=timeout), False
     except subprocess.TimeoutExpired:
-        _terminate_group(proc, grace)
+        terminate_group(proc, grace=grace)
         return proc.returncode if proc.returncode is not None else -1, True
     except KeyboardInterrupt:
         # start_new_session detaches the child from the terminal's foreground
         # group, so Ctrl-C reaches only this process and the child would be
         # orphaned and keep running.
-        _terminate_group(proc, grace)
+        terminate_group(proc, grace=grace)
         raise
 
 
