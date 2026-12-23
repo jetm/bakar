@@ -30,7 +30,8 @@ from bakar.ssh_host import require_ssh_host
 
 # stderr so `bakar build --on <host> > log` keeps chrome (plan, run-id) out of
 # the piped build log, matching the project convention in commands/_app.py.
-console = Console(stderr=True)
+# No emoji codes: most of what this prints quotes the host, where ":name:" is text.
+console = Console(stderr=True, emoji=False)
 
 _STREAM_POLL_SECONDS = 0.5
 _STREAM_CHUNK_BYTES = 65536

@@ -249,6 +249,12 @@ def test_copy_that_cannot_start_is_found_before_anything_is_mirrored(
         assert "Invalid bakar config: [/x]" in err
 
 
+def test_text_from_the_host_keeps_its_emoji_codes(capsys: pytest.CaptureFixture[str]) -> None:
+    rd.report_unreachable(HOST, "motd :smile: [/x]")
+
+    assert "motd :smile: [/x]" in capsys.readouterr().err
+
+
 def test_unsafe_workspace_is_refused_before_the_look_for_a_copy(dispatch: Dispatch) -> None:
     rc = rd.dispatch_remote_build(
         HOST,
