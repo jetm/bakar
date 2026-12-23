@@ -9,6 +9,7 @@ whether the arguments it hands ``apply_retention`` are the ones it resolved.
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -17,7 +18,7 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from bakar import feed_retention
+from bakar import feed, feed_merge, feed_retention
 from bakar.commands import app
 
 pytestmark = pytest.mark.unit
@@ -210,6 +211,153 @@ def test_sync_reports_a_failed_render_script_rather_than_a_traceback(cli: CliRun
     assert result.exit_code == 1
     assert "render-pool-local.py exited 2" in result.output
     assert "still serves the previous snapshot" in result.output
+
+
+# --- sync: index, warnings and refusals -----------------------------------
+
+
+def _sync_result(cfg, **extra: object) -> dict[str, object]:
+    return {
+        "snapshot": "20260823T000000Z",
+        "channel_root": cfg.effective_feed_dir / "2024" / "edge",
+        "repos": ["target/qemux86-64"],
+        "declared": ["target/qemux86-64"],
+        "unstaged": [],
+        "machines": ["qemux86-64"],
+        "pointers": [],
+        **extra,
+    }
+
+
+def _invoke_sync(cli: CliRunner, cfg, tmp_path: Path, *extra: str, synced: mock.Mock | None = None):
+    """Run ``feed sync`` past preflight; ``synced`` stands in for ``feed.sync``."""
+    with (
+        _patch_cfg(cfg),
+        _tools_present(),
+        mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
+        mock.patch("bakar.feed.sync", synced) if synced else contextlib.nullcontext(),
+    ):
+        return cli.invoke(app, ["feed", "sync", str(_yaml(tmp_path)), *extra])
+
+
+def _assert_one_line_refusal(result, *fragments: str) -> None:
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    lines = [line for line in result.output.splitlines() if line.startswith("feed sync failed: ")]
+    assert len(lines) == 1, result.output
+    assert result.output.rstrip("\n").endswith(lines[0]), result.output
+    for fragment in fragments:
+        assert fragment in lines[0]
+
+
+def test_sync_prints_each_warning(cli: CliRunner, cfg, tmp_path: Path) -> None:
+    _with_repo_map(cfg)
+    long_tail = "x" * 200
+    warnings = ["[red]target/a[/red] has no index", f"stage not emptied [/] {long_tail}"]
+
+    result = _invoke_sync(cli, cfg, tmp_path, synced=mock.Mock(return_value=_sync_result(cfg, warnings=warnings)))
+
+    assert result.exit_code == 0, result.output
+    for warning in warnings:
+        assert f"warning: {warning}\n" in result.output
+
+
+def test_sync_writes_the_index_and_prints_its_path(cli: CliRunner, cfg, feed_root: Path, tmp_path: Path) -> None:
+    _with_repo_map(cfg)
+
+    result = _invoke_sync(cli, cfg, tmp_path, synced=mock.Mock(return_value=_sync_result(cfg)))
+
+    index = feed_root / "2024" / "edge" / "targets.json"
+    assert result.exit_code == 0, result.output
+    assert index.is_file()
+    assert str(index) in result.output.replace("\n", "")
+    assert "warning:" not in result.output
+
+
+def test_sync_holds_one_lock_around_the_sync_and_the_index(cli: CliRunner, cfg, tmp_path: Path) -> None:
+    _with_repo_map(cfg)
+    events: list[str] = []
+
+    @contextlib.contextmanager
+    def lock(_root: Path):
+        events.append("enter")
+        yield
+        events.append("exit")
+
+    def stage(*_args, **_kwargs):
+        events.append("sync")
+        return _sync_result(cfg)
+
+    def indexed(channel: Path) -> Path:
+        events.append("index")
+        return channel / "targets.json"
+
+    with (
+        mock.patch("bakar.feed_lock.feed_lock", lock),
+        mock.patch("bakar.feed_index.write_targets_index", side_effect=indexed),
+    ):
+        result = _invoke_sync(cli, cfg, tmp_path, synced=mock.Mock(side_effect=stage))
+
+    assert result.exit_code == 0, result.output
+    assert events == ["enter", "sync", "index", "exit"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        feed_merge.FeedMergeError("cannot read [/nope] sdk/all"),
+        feed.MirrorMarkerError("refusing to sync into [/nope] sdk/all"),
+        OSError("No space left on device: [/nope] sdk/all"),
+        UnicodeDecodeError("utf-8", b"\xff", 0, 1, "[/nope] sdk/all"),
+    ],
+    ids=["merge", "mirror", "oserror", "not-utf8"],
+)
+def test_sync_refuses_in_one_line(cli: CliRunner, cfg, tmp_path: Path, error: Exception) -> None:
+    _with_repo_map(cfg)
+
+    result = _invoke_sync(cli, cfg, tmp_path, synced=mock.Mock(side_effect=error))
+
+    _assert_one_line_refusal(result, "[/nope] sdk/all")
+
+
+def test_sync_reports_a_failed_index_write_in_one_line(cli: CliRunner, cfg, tmp_path: Path) -> None:
+    _with_repo_map(cfg)
+    full = OSError(28, "No space left on device", f"/{'long/' * 40}targets.json")
+
+    with mock.patch("bakar.feed_index.write_targets_index", side_effect=full):
+        result = _invoke_sync(cli, cfg, tmp_path, synced=mock.Mock(return_value=_sync_result(cfg)))
+
+    _assert_one_line_refusal(result, "No space left on device", "targets.json")
+
+
+def test_sync_refuses_the_channel_name_dot_dot(cli: CliRunner, cfg, tmp_path: Path) -> None:
+    _with_repo_map(cfg)
+
+    result = _invoke_sync(cli, cfg, tmp_path, "--release", "2024", "--channel", "..")
+
+    _assert_one_line_refusal(result, "'..'", "nothing was written")
+
+
+def test_sync_refuses_a_mirrored_channel(cli: CliRunner, cfg, feed_root: Path, tmp_path: Path) -> None:
+    _with_repo_map(cfg)
+    mirrored = feed_root / "2024" / "edge" / "sdk" / "all"
+    mirrored.mkdir(parents=True)
+    (mirrored / feed.MIRROR_MARKER).write_text("{}")
+
+    result = _invoke_sync(cli, cfg, tmp_path, "--release", "2024", "--channel", "edge")
+
+    _assert_one_line_refusal(result, "feed mirror")
+
+
+def test_sync_refuses_an_unreadable_published_list(cli: CliRunner, cfg, feed_root: Path, tmp_path: Path) -> None:
+    _with_repo_map(cfg)
+    repodata = feed_root / "2024" / "edge" / "target" / "qemux86-64" / "repodata"
+    repodata.mkdir(parents=True)
+    (repodata / "repomd.xml").write_text("not xml")
+
+    result = _invoke_sync(cli, cfg, tmp_path, "--release", "2024", "--channel", "edge")
+
+    _assert_one_line_refusal(result, "target/qemux86-64")
 
 
 # --- index -----------------------------------------------------------------
@@ -1328,3 +1476,28 @@ def test_refresh_from_host_sends_the_run_id_and_never_runs_avocado(cli: CliRunne
     assert remote.call_args.kwargs["host"] == "pc2"
     assert remote.call_args.kwargs["run_id"] == "r1"
     assert presented.call_args.args[2].run_avocado is False
+
+
+# --- status: the stage ----------------------------------------------------
+
+
+def test_status_says_nothing_about_a_stage_that_holds_no_files(cli: CliRunner, cfg, feed_root: Path) -> None:
+    (feed.resolve_stage_root(cfg) / "2024" / "edge").mkdir(parents=True)
+
+    with _patch_cfg(cfg):
+        result = cli.invoke(app, ["feed", "status"])
+
+    assert result.exit_code == 0, result.output
+    assert "stage:" not in result.output
+
+
+def test_status_says_what_clears_a_stage_that_holds_files(cli: CliRunner, cfg, feed_root: Path) -> None:
+    staged = feed.resolve_stage_root(cfg) / "2024" / "edge"
+    staged.mkdir(parents=True)
+    (staged / "a.rpm").write_bytes(b"x")
+
+    with _patch_cfg(cfg):
+        result = cli.invoke(app, ["feed", "status"])
+
+    assert result.exit_code == 0, result.output
+    assert "GiB, not pruned by gc; the next sync of a channel clears its part)\n" in result.output

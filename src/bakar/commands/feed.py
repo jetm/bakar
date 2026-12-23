@@ -43,6 +43,7 @@ from bakar import (
     feed_import_args,
     feed_index,
     feed_lock,
+    feed_merge,
     feed_mirror,
     feed_ops,
     feed_preflight,
@@ -298,22 +299,28 @@ def sync(
     console.print(f"feed: {feed_mod.resolve_feed_root(cfg)}")
     try:
         with _locked(feed_mod.resolve_feed_root(cfg)):
-            result = feed_mod.sync(
+            result = feed_ops.publish_and_index(
                 cfg,
-                publish=feed_mod.FeedPublish(
+                feed_mod.FeedPublish(
                     deploy_dir=feed_ops.deploy_dir(cfg),
                     scripts=scripts,
                     release=release,
                     channel=channel,
                 ),
             )
-    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+    except (
+        subprocess.CalledProcessError,
+        feed_merge.FeedMergeError,
+        feed_mod.MirrorMarkerError,
+        OSError,
+        ValueError,
+    ) as exc:
         # The staging and render scripts run with check=True. A non-zero exit
         # leaves the snapshot pointer unwritten by design, so the feed is intact;
         # what the user needs is which script failed, not a traceback. The
         # message is shared with `bakar build --feed` so the two paths cannot
         # drift into describing the same failure differently.
-        console.print(f"feed sync failed: {escape(feed_ops.describe_failure(exc))}")
+        console.print(f"feed sync failed: {markup_safe(feed_ops.describe_failure(exc))}", soft_wrap=True)
         raise typer.Exit(code=1) from exc
 
     console.print(f"snapshot: {result['snapshot']}")
@@ -324,6 +331,9 @@ def sync(
         # Declared-but-absent is normal - a map lists what a machine could
         # publish - so this is reported rather than treated as a failure.
         console.print(f"declared but not built: {', '.join(cast('list[str]', result['unstaged']))}")
+    console.print(f"index:    {markup_safe(str(result['index']))}", soft_wrap=True)
+    for warning in cast("list[str]", result.get("warnings", [])):
+        console.print(f"warning: {markup_safe(warning)}", soft_wrap=True)
 
 
 def _resolve_refresh_cfg(workspace: Path | None, kas_yaml: Path):
@@ -965,24 +975,32 @@ def status(
     console.print(f"snapshot: {', '.join(cast('list[str]', report['snapshots'])) or '(none)'}")
     console.print(f"serving:  {'yes, ' + str(report['url']) if report['serving'] else 'no'}")
 
-    # The stage root is a fourth growth source and `gc` does not touch it, so
-    # reporting its size here is what keeps "gc freed nothing" from reading as
-    # "nothing is using disk".
+    # The stage holds files only while a sync runs or after one stopped, and `gc`
+    # does not touch it, so its size is reported here: "gc freed nothing" must not
+    # read as "nothing is using disk".
     stage = feed_mod.resolve_stage_root(cfg)
-    if stage.is_dir():
-        console.print(f"stage:    {stage} ({_tree_gib(stage):.2f} GiB, not pruned by gc)")
+    size = _tree_gib(stage) if stage.is_dir() else None
+    if size is not None:
+        console.print(
+            f"stage:    {markup_safe(str(stage))} "
+            f"({size:.2f} GiB, not pruned by gc; the next sync of a channel clears its part)",
+            soft_wrap=True,
+        )
 
 
-def _tree_gib(root: Path) -> float:
-    """Return a directory's size in GiB, ignoring what cannot be stat'd."""
-    total = 0
+def _tree_gib(root: Path) -> float | None:
+    """Return the size of a directory's files in GiB, or None when it holds none.
+
+    Links are not files here, and what cannot be stat'd is ignored.
+    """
+    total = None
     for entry in root.rglob("*"):
         if entry.is_file() and not entry.is_symlink():
             try:
-                total += entry.stat().st_size
+                total = (total or 0) + entry.stat().st_size
             except OSError:
                 continue
-    return total / 2**30
+    return None if total is None else total / 2**30
 
 
 @feed_app.command("gc")

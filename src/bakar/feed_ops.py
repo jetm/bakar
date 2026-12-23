@@ -169,15 +169,8 @@ def describe_failure(exc: BaseException) -> str:
     return str(exc)
 
 
-def sync_then_index(
-    cfg: BuildConfig,
-    kas_yaml: Path,
-    *,
-    release: str = feed.DEFAULT_RELEASE,
-    channel: str = feed.DEFAULT_CHANNEL,
-    sboms: list[Path] | None = None,
-) -> dict[str, object]:
-    """Stage a finished build, render what it declares, then rewrite the index.
+def publish_and_index(cfg: BuildConfig, publish: feed.FeedPublish) -> dict[str, object]:
+    """Sync ``publish``, then rewrite the index of the channel it published into.
 
     Index runs second and never alone: it derives the target list from what the
     channel has actually rendered, so indexing first would publish a
@@ -189,16 +182,34 @@ def sync_then_index(
     would write - and ``write_targets_index`` MKDIRS its channel rather than
     refusing - a second, empty channel beside the one the sync just filled.
 
+    The caller holds the feed lock: another writer slipping in between the two
+    steps would index the wrong channel contents.
+    """
+    result = feed.sync(cfg, publish=publish)
+    result["index"] = feed_index.write_targets_index(Path(str(result["channel_root"])))
+    return result
+
+
+def sync_then_index(
+    cfg: BuildConfig,
+    kas_yaml: Path,
+    *,
+    release: str = feed.DEFAULT_RELEASE,
+    channel: str = feed.DEFAULT_CHANNEL,
+    sboms: list[Path] | None = None,
+) -> dict[str, object]:
+    """Stage a finished build, render what it declares, then rewrite the index.
+
+    Takes the feed lock around :func:`publish_and_index`.
+
     Preconditions: the caller has already run :func:`preflight_results` and
     refused on a blocking result. This does not re-check, because the useful
     place to fail is before a multi-hour build rather than after it.
     """
-    # Locked once here for stage, render and index together: another writer
-    # slipping in between them would index the wrong channel contents.
     with feed_lock.feed_lock(feed.resolve_feed_root(cfg)):
-        result = feed.sync(
+        return publish_and_index(
             cfg,
-            publish=feed.FeedPublish(
+            feed.FeedPublish(
                 deploy_dir=deploy_dir(cfg),
                 scripts=feed.meta_avocado_scripts(kas_yaml),
                 release=release,
@@ -206,5 +217,3 @@ def sync_then_index(
                 sboms=sboms,
             ),
         )
-        result["index"] = feed_index.write_targets_index(Path(str(result["channel_root"])))
-    return result
