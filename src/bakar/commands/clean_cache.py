@@ -4,9 +4,10 @@ With ``--full`` the command instead runs a total cold-reset of the sccache-dist
 cluster and Yocto caches (ported from the former ``scripts/clean-all-cache.sh``):
 it empties the shared sstate in place (NFS-safe), wipes each node's build dir, the
 sccache client disk cache, and the local ccache dir, stops the client daemon, then
-wipes and reinitialises the sccache-dist server on every cluster node. It refuses
-to run while a bitbake build is live (the reset would abort it) unless ``--force``
-is passed, and verifies distribution is back before returning.
+wipes and reinitialises the sccache-dist server on every cluster node. Unless
+``--force`` is passed, it refuses to run while a bitbake build is live (the reset
+would abort it) or when a node cannot be asked, and stops midway when a build
+starts on this host. It verifies distribution is back before returning.
 """
 
 from __future__ import annotations
@@ -121,7 +122,11 @@ def clean_cache(
     ] = False,
     force: Annotated[
         bool,
-        typer.Option("--force", help="With --full, reset even when a bitbake build is running"),
+        typer.Option(
+            "--force",
+            help="With --full, reset without looking for a running bitbake build here or on the secondary "
+            "nodes, even when the nodes cannot be listed or give no answer",
+        ),
     ] = False,
 ) -> None:
     """Prune sstate and ccache entries older than N days.
@@ -143,9 +148,11 @@ def clean_cache(
     the sccache client cache, and the local ccache dir (resolved as above),
     stops the client daemon, and resets the sccache-dist server on every cluster
     node. --full ignores the age-based prune options (--older-than / --sstate /
-    --ccache). It refuses when a bitbake build is running (the reset would abort
-    it) unless --force is given, and verifies the sccache-dist server is serving
-    again before returning.
+    --ccache). Unless --force is given, it refuses when a bitbake build is
+    running (the reset would abort it) or when the secondary nodes cannot be
+    listed or do not answer, and skips the remaining steps when a build starts
+    on this host meanwhile. It verifies the sccache-dist server is serving again
+    before returning.
     """
     # Checked as typed: ``Path("")`` is ``Path(".")``. --full has its own refusal.
     for option, value in (("--sstate-dir", sstate_dir), ("--ccache-dir", ccache_dir)):

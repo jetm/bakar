@@ -408,6 +408,25 @@ def _refuse_if_build_running_here() -> None:
         raise typer.Exit(code=1)
 
 
+def _build_started_here() -> bool:
+    """Whether the reset must stop midway: a build runs on this host now, or the scan cannot tell."""
+    try:
+        running, evidence = _bitbake_build_running()
+    except OSError as exc:
+        why = f"could not check this host again for a running bitbake build ({exc})"
+    else:
+        if not running:
+            return False
+        why = f"a bitbake build started on this host: {evidence}"
+    console.print(
+        f"[red]cold-reset stopped:[/] {neutralize(why)}. The remaining steps are skipped; "
+        "run the reset again when no build runs.",
+        highlight=False,
+        soft_wrap=True,
+    )
+    return True
+
+
 def _valid_nodes(nodes: list[str]) -> list[str]:
     """The *nodes* ssh can take as a destination; every other one is named and dropped."""
     valid: list[str] = []
@@ -527,7 +546,10 @@ def _run_full_reset(
     execution from drifting apart. A real run without ``force`` first looks for a
     running build on this host and asks every secondary node, and removes nothing
     unless the nodes could be listed and each one answered that none runs. When
-    the confirmation was asked, both are checked again after the answer. Resolving
+    the confirmation was asked, both are checked again after the answer. This host
+    is also scanned right before each local step: a build found before the first one
+    refuses the reset, and one found later skips every step left, the secondaries
+    included, and counts each as a failure. Resolving
     the nodes requires a live ``sccache --dist-status`` call, so a ``--dry-run``
     returns before it. With ``force``, when that call gives no server list, no
     node is reset and the reset counts one failure.
@@ -729,8 +751,20 @@ def _run_full_reset(
             answered = idle_nodes
             idle_nodes = _check_for_builds(lambda: answered)
 
+    if not force:
+        # Asking the nodes can take minutes; refuse while still nothing is stopped or removed.
+        _refuse_if_build_running_here()
+
     leftovers = 0
-    for desc, thunk in actions:
+    stopped = False
+    for i, (desc, thunk) in enumerate(actions):
+        # The first step was checked just above, and each secondary looks for a build itself.
+        if not force and not stopped and i > 0 and thunk is not _reset_secondaries:
+            stopped = _build_started_here()
+        if stopped:
+            _log(f"skipped: {neutralize(desc)}")
+            leftovers += 1
+            continue
         # One failing step must not skip the rest of the reset.
         try:
             leftovers += thunk()
@@ -739,7 +773,9 @@ def _run_full_reset(
             console.print(f"[red]cold-reset step failed[/] ({shown_step}): {shown_exc}", highlight=False)
             leftovers += 1
 
-    _verify_distribution()
+    # A stopped reset never reached the server restart, the last local step.
+    if not stopped:
+        _verify_distribution()
     if leftovers:
         console.print(f"[red]cold-reset finished with {leftovers} leftover(s); see above[/]", highlight=False)
         raise typer.Exit(code=1)

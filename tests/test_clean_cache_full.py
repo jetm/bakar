@@ -1902,11 +1902,18 @@ def test_full_second_round_refuses_a_node_that_stopped_answering(
     _assert_nothing_done(tmp_path, build, calls)
 
 
-@pytest.mark.parametrize(("option", "rounds"), [("--yes", 1), ("--force", 0)], ids=["yes", "forced"])
+@pytest.mark.parametrize(
+    ("option", "rounds", "scans"),
+    # One scan before the nodes are asked, then one before each local step: the daemons, sstate,
+    # the build dir, the two client cache dirs, the sccache client and the server.
+    [("--yes", 1, 8), ("--force", 0, 0)],
+    ids=["yes", "forced"],
+)
 def test_full_without_a_checked_question_has_no_second_round(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str, rounds: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str, rounds: int, scans: int
 ) -> None:
-    """``--yes`` asks each node once; ``--force`` asks nobody, question or not."""
+    """``--yes`` asks each node once; ``--force`` asks nobody and never scans, question or not."""
+    monkeypatch.chdir(tmp_path)
     build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
     local: list[str] = []
 
@@ -1919,9 +1926,97 @@ def test_full_without_a_checked_question_has_no_second_round(
     result = _invoke_full(build, option, answer="y\n")
 
     assert result.exit_code == 0, result.output
-    assert len(local) == rounds
+    assert len(local) == scans
     assert asked == ["node-a"] * rounds
     assert _reset_nodes(calls) == ["node-a"]
+
+
+# ---------------------------------------------------------------------------
+# A local build that starts during the reset
+# ---------------------------------------------------------------------------
+
+
+def _scan_finds_a_build_when(
+    monkeypatch: pytest.MonkeyPatch, started: Callable[[], bool], error: OSError | None = None
+) -> None:
+    """The local scan finds a build, or raises *error*, from the moment *started* is true."""
+
+    def _scan() -> tuple[bool, str | None]:
+        if not started():
+            return (False, None)
+        if error is not None:
+            raise error
+        return (True, "bitbake [bold]late-image[/]")
+
+    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", _scan)
+
+
+@pytest.mark.parametrize("error", [None, OSError("proc is gone")], ids=["build", "scan-fails"])
+def test_full_refuses_a_local_build_started_while_the_nodes_are_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: OSError | None
+) -> None:
+    """The scan before the first step refuses the whole reset, daemon stop included."""
+    build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
+    _scan_finds_a_build_when(monkeypatch, lambda: bool(asked), error)
+
+    result = _invoke_full(build, "-y")
+
+    assert result.exit_code == 1, result.output
+    assert asked == ["node-a"]
+    assert "Refusing --full" in result.output
+    _assert_nothing_done(tmp_path, build, calls)
+
+
+# The local steps in order, each named by what shows that it ran.
+_LOCAL_STEPS = ["daemons", "sstate", "build-a", "build-b", "client-cache", "ccache", "client", "server"]
+
+
+@pytest.mark.parametrize("error", [None, OSError("proc is gone")], ids=["build", "scan-fails"])
+@pytest.mark.parametrize("during", _LOCAL_STEPS[:-1])
+def test_full_stops_before_the_next_step_once_a_local_build_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, during: str, error: OSError | None
+) -> None:
+    """A build that starts during one step keeps everything that the later steps would take."""
+    _build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
+    ws = _workspace(tmp_path / "ws")
+    monkeypatch.chdir(ws)
+    kept = {
+        "sstate": tmp_path / "sstate" / "sentinel",
+        "build-a": ws / "build-a" / "sentinel",
+        "build-b": ws / "build-b" / "sentinel",
+        "client-cache": tmp_path / "client-cache" / "sentinel",
+        "ccache": ws / "ccache" / "sentinel",
+    }
+    for sentinel in kept.values():
+        sentinel.parent.mkdir(exist_ok=True)
+        sentinel.write_text("keep")
+    monkeypatch.setattr("bakar.commands._cache_reset._sccache_client_cache_dirs", lambda: [tmp_path / "client-cache"])
+    verified: list[str] = []
+    monkeypatch.setattr("bakar.commands._cache_reset._verify_distribution", lambda: verified.append("v"))
+
+    def _ran() -> list[str]:
+        programs = {c[0] for c in calls}
+        shown = {name for name, sentinel in kept.items() if not sentinel.exists()}
+        shown |= {
+            n for n, prog in (("daemons", "prserv.stop"), ("client", "pkill"), ("server", "bash")) if prog in programs
+        }
+        return [n for n in _LOCAL_STEPS if n in shown]
+
+    _scan_finds_a_build_when(monkeypatch, lambda: during in _ran(), error)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    done = _LOCAL_STEPS[: _LOCAL_STEPS.index(during) + 1]
+    assert result.exit_code == 1, result.output
+    assert _ran() == done, result.output
+    assert _reset_nodes(calls) == []
+    assert verified == [], "no server was restarted, so there is nothing to wait for"
+    flat = _flat(result.output)
+    assert _flat("bitbake [bold]late-image[/]" if error is None else "proc is gone") in flat, result.output
+    # Every skipped local step and the secondaries.
+    skipped = len(_LOCAL_STEPS) - len(done) + 1
+    assert flat.count("cold-reset:skipped:") == skipped, result.output
+    assert f"finishedwith{skipped}leftover(s)" in flat, result.output
 
 
 def _unlisted_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str | BaseException):
