@@ -206,12 +206,17 @@ def read_published(channel_dir: Path, repo: str) -> Published:
         _refuse_dead_links(channel_dir, repo)
         if not _present(repo_dir / _REPODATA / _INDEX):
             if not _present(repo_dir / _REPODATA):
-                # A reset deletes the repository's directory; one that lost only its metadata is damaged.
-                # Announced only: a first publish that failed leaves the directory and an unannounced copy.
-                # An empty copy, which every sync writes for an extension repository, holds nothing to lose.
-                copy = _announced_snapshot(channel_dir, repo)
-                if _present(repo_dir) and copy and _entries(copy, repo):
-                    raise _refusal(channel_dir, repo, "its metadata is gone and an announced snapshot holds it")
+                # A reset deletes the repository's directory. One left without metadata was emptied
+                # or its disk is not there, unless a publish across disks stopped while filling it.
+                # An empty snapshot copy, which every sync writes for an extension repository, holds
+                # nothing to lose.
+                stopped = _present(repo_dir / f".{_REPODATA}.part")
+                if _present(repo_dir) and not stopped and _held_by_a_snapshot(channel_dir, repo):
+                    raise FeedMergeError(
+                        f"cannot read what repository {repo!r} publishes at {repo_dir}: its metadata is gone "
+                        "and a snapshot lists its packages. Nothing was staged; mount its disk or restore it, "
+                        "or delete the directory to publish only new builds"
+                    )
                 return Published({}, warning=recovered)
             if _held_by_a_snapshot(channel_dir, repo):
                 raise _refusal(channel_dir, repo, "it has metadata but no index, and a snapshot holds a copy")
@@ -285,7 +290,11 @@ def publish(channel_dir: Path, repo: str) -> None:
         if _present(live):
             _move_metadata(new, live)
             return
-        live.parent.mkdir(parents=True, exist_ok=True)
+        if not _present(live.parent):
+            # A new repository arrives whole, so a failed first publish leaves no directory behind.
+            live.parent.parent.mkdir(parents=True, exist_ok=True)
+            new.parent.rename(live.parent)
+            return
         try:
             new.rename(live)
         except OSError as exc:
@@ -380,14 +389,19 @@ def _digest(path: Path) -> str:
 
 
 def check_rendered(
-    channel_dir: Path, subpath: str, expected: Mapping[str, Path], published: Mapping[str, str] | None = None
+    channel_dir: Path,
+    subpath: str,
+    expected: Mapping[str, Path],
+    published: Mapping[str, str] | None = None,
+    verified: set[Path] | None = None,
 ) -> None:
-    """Fail unless the repository at ``subpath`` lists every file of ``expected``, then repair short pool files.
+    """Fail unless the repository at ``subpath`` lists every file of ``expected``, then repair damaged pool files.
 
     The renderer copies to the final name and skips a file that exists, so a
-    killed or full-disk render leaves a short file that a retry would publish.
+    killed or full-disk render, or damage since, would be published again.
     A carried package must also list the checksum ``published`` had for it:
-    the renderer hashes whatever the file holds now.
+    the renderer hashes whatever the file holds now. ``verified`` collects the
+    pool files read, so that one sync reads each once.
     """
     if not expected:
         # The renderer writes nothing for a staged tree without packages.
@@ -416,11 +430,19 @@ def check_rendered(
         for name, staged in expected.items():
             pooled = _pooled_path(channel_dir, listed[name], subpath)
             checksum = listed[name].checksum
-            # A size that differs is a short pool file, or another staged file of the same name.
-            if pooled.stat().st_size != staged.stat().st_size and _digest(pooled) != checksum:
+            # A carried package is its own pool file, so only its size is looked at here. The
+            # renderer skipped a file that was there for a built one, so that one is read.
+            if pooled in (verified or ()) or (
+                staged.parent.name == _CARRIED and pooled.stat().st_size == staged.stat().st_size
+            ):
+                continue
+            # A mismatch against the staged file itself may be another staged file of the same name.
+            if _digest(pooled) != checksum:
                 if _digest(staged) != checksum:
                     raise FeedMergeError(f"{pooled} is damaged and no staged file of {name} can replace it")
                 _repair(pooled, staged)
+            if verified is not None:
+                verified.add(pooled)
     except (OSError, ComposeError) as exc:
         raise FeedMergeError(f"cannot check the package files of {where}: {exc}") from None
 

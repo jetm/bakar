@@ -247,7 +247,8 @@ def test_a_failed_first_publish_is_repeated(world: World, monkeypatch: pytest.Mo
     rename = Path.rename
 
     def failing(self: Path, target: Path) -> Path:
-        if self.name == "repodata":
+        # A new repository is moved from its side directory as a whole.
+        if self.parent.name.startswith(".next-"):
             raise OSError(5, "Input/output error")
         return rename(self, target)
 

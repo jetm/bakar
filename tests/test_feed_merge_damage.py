@@ -196,3 +196,24 @@ def test_a_first_publish_that_fails_on_another_disk_is_repeated(world: World, mo
     world.sync(deploy, "S1")
 
     assert listed(world.channel / TARGET) == [KERNEL]
+
+
+def test_an_emptied_machine_directory_is_not_taken_for_a_new_one(world: World, second: Path, tmp_path: Path) -> None:
+    # An unmounted disk leaves an empty directory, and the pointer that announced the list went with it.
+    (world.channel / TARGET).rename(tmp_path / "moved-away")
+    (world.channel / TARGET).mkdir()
+
+    with pytest.raises(FeedMergeError, match="its metadata is gone"):
+        world.sync(second, "S2")
+
+
+def test_a_build_repairs_a_damaged_package_of_unchanged_size(world: World) -> None:
+    deploy = world.build("first", {SDK: ["tool"], TARGET: ["kernel"]})
+    world.sync(deploy, "S1")
+    pooled = world.pooled(SDK, "tool-1.0-r0.noarch.rpm")
+    good = pooled.read_bytes()
+    pooled.write_bytes(good[::-1])
+
+    world.sync(deploy, "S2")
+
+    assert pooled.read_bytes() == good

@@ -219,6 +219,11 @@ so deleting <repository> loses nothing that was announced`. Delete the directory
 and repeat the sync. Otherwise it says that the directory may be the only copy of
 its packages: fix the cause the message names and do not delete it.
 
+**The directory is there and its metadata is not.** When a snapshot lists packages
+of the repository, a sync refuses rather than start the list over, because an
+unmounted disk looks like this. Mount the disk, or delete the directory to publish
+only new builds.
+
 **A published package file is damaged.** A sync also refuses when a package the
 channel lists no longer has the size or the checksum the list declares, because
 rendering it again would give the damaged file a checksum that verifies. The
