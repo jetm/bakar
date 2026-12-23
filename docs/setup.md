@@ -99,7 +99,7 @@ privileged script, or the command, file or config write) and gives its exit
 status or the reason:
 
 ```text
-Setup failed at the privileged script: exit status 1. The steps before it stay applied.
+Setup failed at the privileged script: exit status 1. The steps before it stay applied. Part of the script may already be applied.
 ```
 
 No later step runs. Nothing is rolled back, so what ran before stays applied.

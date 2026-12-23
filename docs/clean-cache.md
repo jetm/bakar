@@ -113,8 +113,14 @@ Stop the build with `bakar stop` on the host it runs on, or pass `--force`, whic
 skips the checks for a running build: no node is asked and all of them are reset.
 
 When you answer yes to the confirmation, both checks run again before the first
-step, with the same outcomes (with `--yes` there is no question and no second
-check).
+step, with the same outcomes.
+
+With or without the confirmation, this host is scanned again right before each
+local step. A build found before the first step refuses the reset with nothing
+removed. One found later skips every step left, the secondary nodes included;
+each skipped step counts as a leftover, so the command exits 1. A scan that fails
+counts as a running build. A step already under way is not interrupted, and
+`--force` skips these scans.
 
 Without `--force`, `--full` also refuses with exit 1, before anything is removed
 or stopped on any host, when it cannot ask every node:
@@ -147,7 +153,8 @@ command exits 1.
 After the reset the command polls `sccache --dist-status` and confirms a server
 is serving again before returning, warning if distribution did not come back.
 
-Every step runs even when an earlier one leaves something behind. Each leftover
+Unless a build starts on this host (see above), every step runs even when an
+earlier one leaves something behind. Each leftover
 (cache, ccache and sstate wipes included) is printed as it happens, and the
 command exits 1 after the last step when any leftover remains, or when a
 secondary node was left out or not reset. It exits 0 only when nothing was left.
@@ -177,6 +184,12 @@ directory with `conf/bblayers.conf` or `build/conf/bblayers.conf`, or another
 directory with `conf/bblayers.conf` and no `.git`, `.repo` or `sources`. A poky
 checkout or a BSP root is refused this way. To remove it anyway, name it with
 `--build-dir`, which skips this one check.
+
+A build directory that holds the download directory is refused too: `DL_DIR`
+from the environment, else `dl_dir` from the bakar configuration, when it is the
+build directory or lies inside it, or when its path cannot be resolved, is
+relative or holds a `${...}` variable. A
+`DL_DIR` set only in a kas file or in `local.conf` is not seen.
 
 An empty or `.` value for `--sstate-dir`, `--build-dir` or `--ccache-dir`, usually
 an unset shell variable, is refused before anything else.
