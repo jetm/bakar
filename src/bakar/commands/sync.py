@@ -41,33 +41,28 @@ def _print_dry_run(cfg, family) -> None:
     """Print the sync commands that would run as structured ``key: value`` lines.
 
     Reflects the actual resolved manifest/branch/paths so the preview matches
-    what a real sync would invoke. NXP checks workspace state and emits only
-    the steps that a real sync would execute (``repo init`` is skipped when
-    the workspace is already initialised with the right manifest/branch); TI
-    emits the ``oe-layertool-setup.sh`` invocation unconditionally. Qualcomm
-    runs ``repo`` in ``<ws>/qcom``, with ``repo init`` when ``.repo/`` is missing
-    there or the workspace state calls for a full re-init, and nothing when the
-    workspace is already synced.
+    what a real sync would invoke. NXP and Qualcomm check workspace state and
+    emit ``repo init`` only when ``.repo/`` is missing or the state calls for a
+    full re-init. NXP emits nothing when the workspace is already synced;
+    Qualcomm, which runs ``repo`` in ``<ws>/qcom``, always syncs. TI emits the
+    ``oe-layertool-setup.sh`` invocation unconditionally.
     """
     nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
     sync_cmd = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
     if family == "qcom":
         state = detect(cfg)
-        if state.needs_repo_sync:
-            init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest}"
-            # The condition the real sync runs ``repo init`` on.
-            needs_init = state.needs_full_reinit or not state.repo_initialized
-            steps = f"{init} && {sync_cmd}" if needs_init else sync_cmd
-            command = f"cd {shlex.quote(str(cfg.bsp_root))} && {steps}"
-        else:
-            command = "(already synced)"
+        init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest}"
+        # The condition the real sync runs ``repo init`` on.
+        needs_init = state.needs_full_reinit or not state.repo_initialized
+        steps = f"{init} && {sync_cmd}" if needs_init else sync_cmd
+        command = f"cd {shlex.quote(str(cfg.bsp_root))} && {steps}"
     elif family == "nxp":
         state = detect(cfg)
-        if state.needs_full_reinit:
+        if state.needs_repo_sync:
             init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest} --config-name"
-            command = f"{init} && {sync_cmd}"
-        elif state.needs_repo_sync:
-            command = sync_cmd
+            # The condition the real sync runs ``repo init`` on.
+            needs_init = state.needs_full_reinit or not state.repo_initialized
+            command = f"{init} && {sync_cmd}" if needs_init else sync_cmd
         else:
             command = "(already synced)"
     else:
@@ -95,6 +90,8 @@ def _run_sync_body(
     _run_doctor_gate(cfg, log, bsp)
 
     state = detect(cfg)
+    # Read now: after the sync the manifest matches again.
+    reinit = state.needs_full_reinit
     if state.needs_repo_sync:
         reasons: list[str] = []
         if state.repo_broken:
@@ -115,7 +112,7 @@ def _run_sync_body(
         )
 
     state = detect(cfg)
-    if state.needs_setup_env:
+    if state.needs_setup_env or reinit:
         bsp.setup_env_step(cfg, log)
     else:
         log.step_skip("setup_env", reason="bblayers.conf present")

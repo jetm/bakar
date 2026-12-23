@@ -377,6 +377,34 @@ def test_sync_dry_run_masks_repo_url_credentials(
     assert "user:pw" not in result.output
 
 
+@pytest.mark.parametrize("initialized", [False, True])
+def test_sync_dry_run_nxp_previews_repo_init_only_without_a_repo_dir(
+    runner: CliRunner,
+    fake_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    initialized: bool,
+) -> None:
+    """The real sync runs ``repo init`` when ``.repo/`` is missing, so the preview lists it."""
+    from dataclasses import replace
+
+    monkeypatch.chdir(fake_workspace)
+    monkeypatch.setenv("NPROC", "4")
+    if initialized:
+        # A readable manifest that matches the request: initialized, not broken.
+        unpopulated = replace(_state_needing_sync("nxp"), repo_initialized=True, repo_manifest_include="")
+        monkeypatch.setattr("bakar.commands.sync.detect", lambda cfg: unpopulated)
+
+    result = runner.invoke(app, ["sync", "--manifest", "imx-6.6.52-2.2.2.xml", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    sync_cmd = "repo sync -j 4 --force-sync --no-clone-bundle"
+    if initialized:
+        assert result.stderr.splitlines() == [f"command: {sync_cmd}"]
+    else:
+        assert result.stderr.startswith("command: repo init -u ")
+        assert result.stderr.endswith(f" -m imx-6.6.52-2.2.2.xml --config-name && {sync_cmd}\n")
+
+
 _QCOM_MANIFEST = "qcom-6.6.119-QLI.1.8-Ver.1.1_qim-product-sdk-2.3.1.xml"
 
 
@@ -547,10 +575,10 @@ def test_sync_ctx_sets_only_the_flag_passed(
 
 @pytest.mark.parametrize(
     ("family", "expected"),
-    [("nxp", "repo_sync"), ("qcom", "repo_sync"), ("ti", "ti_layertool")],
+    [("nxp", "repo_sync"), ("ti", "ti_layertool")],
 )
 def test_sync_skip_label_follows_family(monkeypatch: pytest.MonkeyPatch, family: str, expected: str) -> None:
-    """A skipped sync step is labelled repo_sync for repo families (nxp, qcom), ti_layertool for ti."""
+    """A skipped sync step is labelled repo_sync for nxp, ti_layertool for ti; qcom never skips."""
     from dataclasses import replace
 
     from bakar.commands.sync import _run_sync_body
@@ -568,8 +596,6 @@ def test_sync_skip_label_follows_family(monkeypatch: pytest.MonkeyPatch, family:
     _run_sync_body(MagicMock(), log, bsp=MagicMock(), family=family, effective_show_layers=False)
     skipped = [c.args[0] for c in log.step_skip.call_args_list]
     assert expected in skipped
-    if family == "qcom":
-        assert "ti_layertool" not in skipped
 
 
 def test_sync_clean_refuses_when_a_peer_holds_the_marker(
@@ -1198,7 +1224,7 @@ def test_sync_dry_run_qualcomm_previews_the_init_of_a_full_reinit(
     assert " repo init -u " in result.stderr
 
 
-def test_sync_dry_run_qualcomm_skips_repo_when_already_synced(
+def test_sync_dry_run_qualcomm_syncs_a_synced_tree_without_init(
     runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(fake_workspace)
@@ -1207,27 +1233,33 @@ def test_sync_dry_run_qualcomm_skips_repo_when_already_synced(
     result = runner.invoke(app, ["sync", "--manifest", _QCOM_MANIFEST, "--dry-run"])
 
     assert result.exit_code == 0, result.output
-    assert result.stderr.splitlines() == ["command: (already synced)"]
+    assert "repo sync " in result.stderr
+    assert "repo init " not in result.stderr
 
 
-def test_sync_qualcomm_changed_manifest_inits_and_drops_stale_conf(
+def test_sync_qualcomm_changed_manifest_inits_and_keeps_local_settings(
     runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A changed manifest runs ``repo init`` first; the old build configuration is regenerated."""
+    """A changed manifest runs ``repo init`` first; setup runs again and the user's ``local.conf`` stays."""
     monkeypatch.chdir(fake_workspace)
     root = _qcom_repo(fake_workspace, manifest="qcom-older.xml")
     (root / "setup-environment").write_text("")
     bblayers = root / "build-qcom-wayland" / "conf" / "bblayers.conf"
     bblayers.parent.mkdir(parents=True)
     bblayers.write_text("# stale\n")
+    local_conf = bblayers.with_name("local.conf")
+    local_conf.write_text("# mine\n")
     repo_calls: list[str] = []
 
     # ``subprocess`` is one shared module, so this one fake serves every step.
     def _run(argv: list[str], **_kwargs: Any) -> MagicMock:
         if argv[0] == "repo":
             repo_calls.append(argv[1])
+            if argv[1] == "init":
+                (root / ".repo" / "manifest.xml").write_text(
+                    f'<manifest><include name="{_QCOM_MANIFEST}"/></manifest>\n'
+                )
         elif argv[0] == "bash" and "setup-environment" in argv[-1]:
-            assert not bblayers.exists(), "stale bblayers.conf survived the re-init"
             bblayers.parent.mkdir(parents=True, exist_ok=True)
             bblayers.write_text("# fresh\n")
         return _fake_completed()
@@ -1239,3 +1271,4 @@ def test_sync_qualcomm_changed_manifest_inits_and_drops_stale_conf(
     assert result.exit_code == 0, result.output
     assert repo_calls == ["init", "sync"]
     assert bblayers.read_text() == "# fresh\n"
+    assert local_conf.read_text() == "# mine\n"
