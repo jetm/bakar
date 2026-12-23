@@ -227,7 +227,7 @@ def check_typed_pair(requested_release: str | None, requested_channel: str | Non
     knowable without the build.
     """
     for what, value in (("release", requested_release), ("channel", requested_channel)):
-        if value is not None and (value in {"", ".", ".."} or any(c in value for c in "/\\\0")):
+        if value is not None and not feed.is_directory_name(value):
             raise RefreshFailedError(f"requested {what} {value!r} is not a single directory name; nothing was built")
 
 
@@ -450,6 +450,9 @@ def publish_delta(  # noqa: PLR0913
                 release=req.release,
                 channel=req.channel,
                 head_only=not req.snapshot,
+                # A delta lists only its own packages, and
+                # `make_repos_self_contained` reads the stage after the sync.
+                accumulate=False,
             ),
             feed_root=new_delta,
             stage_root=new_stage,

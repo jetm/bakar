@@ -85,6 +85,10 @@ class FeedPublish:
     # A first-build loop wants packages resolvable at the live head without
     # minting a snapshot a client could pin against.
     head_only: bool = False
+    # Will select merging into the channel: keep the packages it publishes,
+    # publish the extension repositories and empty the stage afterwards. On by
+    # default because a caller that forgets it must not publish a shortened list.
+    accumulate: bool = True
 
 
 # Suffix appended to the feed root's own name to derive the stage root. A suffix
@@ -125,6 +129,11 @@ MIRROR_MARKER = ".bakar-mirror.json"
 
 class MirrorMarkerError(RuntimeError):
     """A sync was aimed at a channel directory a mirror run created."""
+
+
+def is_directory_name(value: str) -> bool:
+    """Whether ``value`` names one directory, so joining it cannot leave its parent."""
+    return value not in {"", ".", ".."} and not any(c in value for c in "/\\\0")
 
 
 def _refuse_mirrored_channel(channel_dir: Path) -> None:
@@ -421,6 +430,11 @@ def sync_paths(*, roots: FeedRoots, publish: FeedPublish) -> dict[str, object]:
     deploy_dir, scripts = publish.deploy_dir, publish.scripts
     release, channel = publish.release, publish.channel
     head_only = publish.head_only
+    if publish.accumulate and head_only:
+        raise ValueError(
+            "accumulate cannot be combined with head_only: a head-only publish has no snapshot to check "
+            "before the published list changes"
+        )
     snap = None if head_only else (publish.snapshot or snapshot_id())
     channel_dir = channel_root(feed_root, release=release, channel=channel)
     _refuse_mirrored_channel(channel_dir)

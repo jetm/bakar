@@ -47,7 +47,7 @@ def _roots(tmp_path: Path) -> feed_mod.FeedRoots:
 
 
 def test_head_only_writes_no_pointer(tmp_path, calls) -> None:
-    result = feed_mod.sync_paths(roots=_roots(tmp_path), publish=_publish(tmp_path, head_only=True))
+    result = feed_mod.sync_paths(roots=_roots(tmp_path), publish=_publish(tmp_path, head_only=True, accumulate=False))
 
     assert result["snapshot"] is None
     assert result["pointers"] == []
@@ -61,7 +61,7 @@ def test_head_only_skips_sbom_publication(tmp_path, calls, monkeypatch) -> None:
     monkeypatch.setattr(feed_mod.feed_sbom, "publish_sbom", sbom)
     feed_mod.sync_paths(
         roots=_roots(tmp_path),
-        publish=_publish(tmp_path, head_only=True, sboms=[tmp_path / "x.json"]),
+        publish=_publish(tmp_path, head_only=True, accumulate=False, sboms=[tmp_path / "x.json"]),
     )
 
     sbom.assert_not_called()
@@ -97,8 +97,34 @@ def test_sync_rejects_snapshot_with_head_only(tmp_path) -> None:
     with pytest.raises(ValueError, match="head_only"):
         feed_mod.sync(
             cfg,
-            publish=_publish(tmp_path, head_only=True),
+            publish=_publish(tmp_path, head_only=True, accumulate=False),
             feed_root=tmp_path / "feed",
             stage_root=tmp_path / "stage",
             snapshot="20260101",
         )
+
+
+def test_accumulate_with_head_only_is_refused_before_anything_is_written(tmp_path, calls) -> None:
+    with pytest.raises(ValueError, match=r"accumulate.*head_only"):
+        feed_mod.sync_paths(roots=_roots(tmp_path), publish=_publish(tmp_path, head_only=True))
+
+    assert calls == []
+    assert not (tmp_path / "feed").exists()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("edge", True),
+        ("2026", True),
+        ("..edge", True),
+        ("", False),
+        (".", False),
+        ("..", False),
+        ("a/b", False),
+        ("a\\b", False),
+        ("a\0b", False),
+    ],
+)
+def test_is_directory_name(value: str, expected: bool) -> None:
+    assert feed_mod.is_directory_name(value) is expected
