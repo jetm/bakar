@@ -32,8 +32,12 @@ import pytest
 import typer
 
 from bakar import sbom_publish
+from bakar.cli import app
+from bakar.commands import _app as _state
 from bakar.commands import _post_build as post_build
 from bakar.commands import build as build_mod
+from bakar.preset_config import PresetEntry
+from bakar.user_config import UserConfig
 
 pytestmark = pytest.mark.unit
 
@@ -227,3 +231,51 @@ def test_a_checkout_with_the_filter_resolves_to_a_request(cfg) -> None:
 
     assert request is not None
     assert request.workspace == cfg.workspace
+
+
+@pytest.fixture
+def unfiltered_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A workspace where every build path without SBOM filtering is stubbed to record its calls."""
+    (tmp_path / ".bakar.toml").write_text("")
+    (tmp_path / "nxp").mkdir()
+    monkeypatch.chdir(tmp_path)
+    preset = PresetEntry(
+        name="two-releases",
+        family="nxp",
+        machine="imx8mp-var-dart",
+        distro="fsl-imx-xwayland",
+        image="core-image-minimal",
+        manifests=["imx-6.6.52-2.2.2.xml", "imx-6.12.0-1.0.0.xml"],
+        branches=["scarthgap", "styhead"],
+    )
+    monkeypatch.setattr(_state, "_load_user_config_safe", lambda: UserConfig(hashserv=False))
+    monkeypatch.setattr(_state, "_load_presets_safe", lambda: None)
+    monkeypatch.setattr(_state, "_PRESETS", [preset], raising=False)
+    # A checkout that carries the filter, so the missing-filter refusal cannot stand in for this one.
+    monkeypatch.setattr(sbom_publish, "has_filter", lambda _lib: True)
+
+    calls: list[str] = []
+    for name in ("_run_bbsetup_build", "_run_manifest_build", "_clean_build_dir"):
+        monkeypatch.setattr(build_mod, name, lambda *_a, _name=name, **_kw: calls.append(_name))
+    monkeypatch.setattr(build_mod, "_run_single_preset_release", lambda *_a, **_kw: calls.append("release") or 0)
+    monkeypatch.setattr(build_mod, "_refuse_clean_if_blocked", lambda *_a, **_kw: None)
+    return calls
+
+
+@pytest.mark.parametrize("path", ["manifest", "bbsetup", "multi-release"])
+def test_a_path_without_filtering_refuses_before_anything_runs(
+    path: str, unfiltered_paths: list[str], runner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = {
+        "manifest": ["--manifest", "imx-6.6.52-2.2.2.xml"],
+        "bbsetup": [],
+        "multi-release": ["--preset", "two-releases"],
+    }[path]
+    if path == "bbsetup":
+        monkeypatch.setattr(build_mod, "_bbsetup_workspace", lambda _ws: tmp_path)
+
+    result = runner.invoke(app, ["build", *args, "--clean", "--sbom"])
+
+    assert result.exit_code == 2, result.output
+    assert "--sbom" in _plain(result.output)
+    assert unfiltered_paths == []

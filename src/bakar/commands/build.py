@@ -487,6 +487,18 @@ def build(
                 "report. Build the releases, then run `bakar build <yaml> -t avocado-cve-report` per release."
             )
             raise typer.Exit(code=2)
+
+    # Manifest and bitbake-setup builds (no kas YAML) and the multi-release
+    # fan-out do not filter the SBOM.
+    if sbom:
+        if kas_yaml is None:
+            console.print("[red]--sbom needs a kas YAML[/]: manifest and bitbake-setup builds do not filter the SBOM.")
+            raise typer.Exit(code=2)
+        if active_preset is not None and _is_multi_release(active_preset):
+            console.print(
+                "[red]--sbom cannot be combined with a multi-release preset[/]: no release's SBOM is filtered."
+            )
+            raise typer.Exit(code=2)
     # Multi-release fan-out: when a preset defines more than one release,
     # run each release sequentially, collect results, print a summary table,
     # and exit with code 1 if any release failed.
