@@ -41,6 +41,31 @@ Proceed to delete 1,247 sstate files (14.3 GiB) and evict ccache entries older t
 Restrict to one cache with `--no-ccache` (sstate only) or `--no-sstate`
 (ccache only).
 
+### Refused SSTATE_DIR
+
+The prune refuses a resolved sstate directory, from any source, that is one of
+these:
+
+- `/`, the home directory, or an ancestor of the home directory,
+- a workspace root (a directory holding `.bakar.toml`, `nxp/`, `ti/` or
+  `qcom/`, or a bitbake-setup workspace),
+- equal to or an ancestor of the workspace you run the command from.
+
+It prints `refusing to prune: SSTATE_DIR <path> is <reason>; nothing was
+removed` and exits 2 before scanning anything, `--dry-run` included. ccache is
+not evicted either. A directory nested inside the workspace is allowed.
+
+### Failures
+
+The command exits 1, after handling both caches, when either of these happens:
+
+- A stale sstate file could not be deleted. It prints
+  `sstate: could not delete N file(s), left in <dir>`. A file that another
+  process removed or rewrote in the meantime does not count.
+- The ccache eviction failed. It prints `ccache: eviction failed: <reason>`,
+  where the reason is `ccache not found`, a 120 s timeout, or ccache's exit code
+  with the last line of its stderr.
+
 ## Full cold-reset (`--full`)
 
 `--full` ignores the age-based options and instead runs a total cold-reset of
@@ -68,10 +93,32 @@ Every step runs even when an earlier one leaves something behind. Each leftover
 command exits 1 after the last step when any leftover remains. It exits 0 only
 when nothing was left.
 
-A ccache or sccache root that is a symlink is shown as `<link> -> <target>` in the plan line and in the `--full` prompt. `--full` refuses it, naming the target and exiting 1, when the target is `/`, the home directory, or equal to or an ancestor of the workspace root or a build directory. A target nested inside the workspace, or elsewhere, is emptied in place and the link is kept.
+A ccache or sccache root that is a symlink is shown as `<link> -> <target>` in the plan. `--full` refuses it at its own step, after the earlier steps have run, naming the target and exiting 1, when the target is `/`, the home directory or an ancestor of it, a workspace root, or equal to or an ancestor of the current workspace or a build directory. A target nested inside the workspace, or elsewhere, is emptied in place and the link is kept.
 
-Use `--dry-run` to print the ordered plan without touching anything (the
-running-build guard does not apply to a dry run).
+Without `--yes`, the command prints the plan, every step with its path, and then
+asks `Proceed with the cold reset?`. Use `--dry-run` to print the ordered plan
+without touching anything (the running-build guard does not apply to a dry run).
+
+### Refused directories
+
+Before doing anything, `--full` checks the sstate directory, the ccache
+directory (unless it is a symlink, see above) and each build directory. It
+refuses one that is:
+
+- `/`, the home directory, or an ancestor of the home directory,
+- a workspace root (a directory holding `.bakar.toml`, `nxp/`, `ti/` or
+  `qcom/`, or a bitbake-setup workspace),
+- equal to or an ancestor of the workspace you run the command from,
+- for the sstate and ccache directories, also equal to or an ancestor of a build
+  directory.
+
+A build directory taken from the `BUILD_DIR` env var is refused as well when it
+exists, is not empty and holds neither `conf/bblayers.conf` nor
+`build/conf/bblayers.conf`. To remove it anyway, name it with `--build-dir`,
+which skips this one check.
+
+A refusal prints `refusing --full: <setting> <path> is <reason>; nothing was
+removed` and exits 2, `--dry-run` included.
 
 ## sstate vs ccache pruning
 
@@ -175,8 +222,9 @@ bakar clean-cache --sstate-dir /mnt/shared/sstate --ccache-dir /mnt/shared/ccach
   before deletion, so a build reading an sstate entry never sees it disappear
   mid-read. See "sstate vs ccache pruning" above for the recovery path if the
   command is interrupted.
-- sstate files that cannot be moved into the staging directory (permissions,
-  race) are silently skipped; the command does not abort on partial failures.
+- sstate files that cannot be moved into the staging directory or deleted from
+  it do not stop the prune; they are counted and the command exits 1. See
+  "Failures" above.
 - ccache pruning needs the `ccache` binary on PATH; it is skipped with a note
   otherwise.
 

@@ -22,7 +22,7 @@ when given, the daemon is resolved next to that YAML (the same dispatch as
 
 | Verb | Description |
 |------|-------------|
-| `start` | Spawn the daemon if it is not already running. Idempotent: a second `start` does nothing when the PID is alive. Exits 1 when the workspace's `bitbake-hashserv` binary is missing, the derived port is busy, a live daemon without a PID file cannot be adopted, or the startup TCP probe fails. |
+| `start` | Spawn the daemon if it is not already running. Idempotent: a second `start` does nothing when the PID is alive and the daemon is bound to the requested address. Exits 1 when the workspace's `bitbake-hashserv` binary is missing, the derived port is busy, the running daemon is bound to another address, a live daemon without a PID file cannot be adopted, or the startup TCP probe fails. |
 | `stop` | Signal SIGTERM, wait up to 5 s for a graceful flush, then SIGKILL if still alive. Removes the PID and port state files. Also stops a daemon that has no PID file (found by its command line; only the current user's processes running the tool against this state key's database are considered). The SQLite hash database is preserved so the next `start` resumes the cache. |
 | `status` | Print `running, pid=<N>, url=ws://localhost:<port>` or `not running`. Exits 0 either way. It reads the PID file, so a daemon without one is reported as `not running` (as the doctor does); `start` adopts it and `stop` stops it. |
 
@@ -49,7 +49,7 @@ Keying state to `SSTATE_DIR` means every workspace that shares one sstate cache 
 
 When `[build] hashserv = true` is set in `~/.config/bakar/config.toml`, every `bakar build` calls `hashserv.ensure_running(state_key, binary_root=bsp_root)` before launching kas-container:
 
-1. If a live daemon already exists for this state key, it is reused.
+1. If a live daemon already exists for this state key and its own `--bind` names the requested address (`[build] cluster_bind_host`, or `localhost` when unset), it is reused. A daemon whose command line cannot be read is reused too. A daemon bound to another address is not used: it keeps running with its state files, a line naming its PID, both addresses and `bakar hashserv stop` is appended to `hashserv.stderr`, and the build proceeds without it. Run `bakar hashserv stop` and start again.
 2. Otherwise, a bind test of the derived port runs on every address the daemon will bind. A held port ends the start with no daemon spawned (see "When the daemon will not start"). When the port is free, `<bsp_root>/sources/poky/bitbake/bin/bitbake-hashserv` is spawned with `--bind ws://localhost:<port>` and `--database <state_key>/.bakar/hashserv.db`, detached from the bakar process group via `start_new_session=True`.
 3. A 2 s TCP probe gates the return: until `socket.create_connection` succeeds, the daemon is not considered ready. If the probe times out the spawned process is SIGTERMed, its stderr is captured to `hashserv.stderr`, and the build falls through to `BB_HASHSERVE=auto` (the legacy transient behaviour).
 
@@ -58,6 +58,24 @@ The daemon persists across `bakar` exits. A subsequent build, doctor invocation,
 ### Explicit stop
 
 `bakar hashserv stop` always stops the daemon for the current state key. `bakar clean --all` stops it *before* removing workspace directories **only when the daemon is workspace-local** (the no-shared-sstate fallback). When the daemon is keyed to a shared `SSTATE_DIR`, `clean --all` leaves it running: its DB lives outside the build dir and sibling workspaces depend on it, so wiping one workspace must not stop the shared daemon.
+
+## Anonymous client rights
+
+A daemon bound to `localhost` keeps BitBake's default rights for anonymous
+clients, which include database administration. A daemon that bakar spawns on
+any other address (`[build] cluster_bind_host`) lets anonymous clients read and
+report only: bakar starts it with `HASHSERVER_ANON_PERMS=@read,@report`.
+
+Export `HASHSERVER_ANON_PERMS` to choose other rights; your value wins. The
+rights are fixed when the daemon starts, so run `bakar hashserv stop` to apply a
+change to a running one.
+
+BitBake older than 2.8 has no such rights. It ignores the variable, so every
+client that can reach the daemon keeps full access.
+
+`--detach` does not forward `HASHSERVER_ANON_PERMS` to the detached build.
+Export it for `bakar hashserv start` or for a foreground build, and a later
+detached build reuses that daemon.
 
 ## Container build wiring
 
@@ -186,7 +204,7 @@ silently falling through to `auto`.
 
 ## When the daemon will not start
 
-`ensure_running` returns `None` (silently - no error) and the build falls through to `BB_HASHSERVE=auto` in these cases:
+`ensure_running` returns `None` (no error) and the build falls through to `BB_HASHSERVE=auto` in the cases below. When the workspace's `bitbake-hashserv` binary is present and you have not exported `BB_HASHSERVE`, `bakar build` says so with a warning: `persistent hashserv is not serving this build, which uses BitBake's own per-build server; see <state_key>/.bakar/hashserv.stderr`.
 
 - The workspace bitbake-hashserv binary is missing (sources not yet synced).
 - The SQLite database under `<state_key>/.bakar/hashserv.db` cannot be written (read-only filesystem, exhausted quota).
@@ -197,15 +215,16 @@ silently falling through to `auto`.
   - It is refused when it never answers, its database file was deleted, or it listens on another address than the one requested. The process id and the stop hint are written to `hashserv.stderr`: `bitbake-hashserv pid <pid> already serves <db> but cannot be adopted (<reason>); run 'bakar hashserv stop'`. Run `bakar hashserv stop` and start again.
   - Only processes of the current user that run the tool against the state key's database are considered. On a host that hides the user's own process command lines, the start degrades to the previous refusal: the daemon holds the derived port and the start is refused as a busy port.
 - The 2 s startup TCP probe times out (the daemon spawned but never opened its socket).
+- The recorded daemon is alive but bound to another address than the one requested (see "Auto-start with `bakar build`").
 
-In every failure case the daemon stderr is captured to `<state_key>/.bakar/hashserv.stderr` for diagnosis.
+Except for a missing binary, the reason or the daemon's own stderr is in `<state_key>/.bakar/hashserv.stderr`.
 
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | `start` succeeded, `stop` ran, or `status` reported (regardless of running state) |
-| 1 | `start` failed (binary missing, derived port busy, a live daemon that cannot be adopted, or startup probe failed) |
+| 1 | `start` failed (binary missing, derived port busy, a running daemon bound to another address, a live daemon that cannot be adopted, or startup probe failed) |
 
 ## See also
 
