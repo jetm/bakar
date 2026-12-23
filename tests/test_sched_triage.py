@@ -267,3 +267,64 @@ def test_compile_intervals_filters_to_do_compile(tmp_path) -> None:
         "]}"
     )
     assert _compile_intervals(events) == [(100.0, 200.0)]
+
+
+# Rust renders an IPv6 SocketAddr as "[addr]:port", with "%<scope>" for link-local.
+_V6_ADDRS = ["[fd00::1]:10501", "[fe80::1%2]:10501", "[::ffff:10.42.0.2]:10501"]
+
+
+@pytest.mark.parametrize("addr", _V6_ADDRS)
+def test_parse_dist_alloc_reads_ipv6_servers(addr: str) -> None:
+    """An IPv6 cluster's alloc lines are counted and routed like IPv4 ones."""
+    line = (
+        f"dist-alloc: job 1 -> ServerId({addr}) (now 6/32 jobs, load 0.1875); "
+        f"candidates [(ServerId({addr}), 0.15625, 5, 32), (ServerId([fd00::2]:10501), 0.0, 0, 32)]"
+    )
+    stats = parse_dist_alloc([line])
+    assert stats.total == 1
+    assert stats.idle_skips == 1
+    assert stats.per_node_chosen[addr] == 1
+
+
+@pytest.mark.parametrize("addr", _V6_ADDRS)
+def test_parse_dist_status_reads_ipv6_servers(addr: str) -> None:
+    """IPv6 servers contribute to the ceiling and to the per-server series."""
+    line = f'dist-status poll: 8 in-progress jobs; servers [("{addr}", 8, 32)]'
+    assert parse_dist_status([line]).ceiling == 32
+    assert parse_dist_status_series([line])[0].per_server_jobs == {addr: 8}
+
+
+@pytest.mark.parametrize("addr", _V6_ADDRS)
+def test_parse_client_log_reads_ipv6_server(addr: str) -> None:
+    """A dist-job line naming an IPv6 server counts as a client job."""
+    line = f"[a.o]: dist-job done on {addr} in 5ms (put_tc 1ms, alloc 0ms, submit 0ms, run+fetch 4ms, in_flight 1)"
+    stats = parse_client_log([line])
+    assert stats.jobs == 1
+    assert stats.per_node_jobs[addr] == 1
+
+
+def test_sched_triage_report_prints_ipv6_addresses(tmp_path, monkeypatch) -> None:
+    """The bracketed address survives Rich markup parsing in the printed report."""
+    from types import SimpleNamespace
+
+    from typer.testing import CliRunner
+
+    from bakar.cli import app
+    from bakar.commands import sched_triage
+
+    journal = (
+        "dist-alloc: job 1 -> ServerId([fd00::1]:10501) (now 6/32 jobs, load 0.1875); "
+        "candidates [(ServerId([fd00::1]:10501), 0.15625, 5, 32)]\n"
+    )
+    client_log = tmp_path / "client.log"
+    client_log.write_text(
+        "[a.o]: dist-job done on [fd00::2]:10501 in 5ms "
+        "(put_tc 1ms, alloc 0ms, submit 0ms, run+fetch 4ms, in_flight 1)\n"
+    )
+    monkeypatch.setattr(sched_triage.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout=journal))
+
+    result = CliRunner().invoke(app, ["sched-triage", "--client-log", str(client_log)])
+
+    assert result.exit_code == 0, result.output
+    assert "chosen per node: [fd00::1]:10501 1" in result.output
+    assert "per node: [fd00::2]:10501 1" in result.output

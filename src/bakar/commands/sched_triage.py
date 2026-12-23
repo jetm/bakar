@@ -184,7 +184,7 @@ def sched_triage(
         )
     if alloc.per_node_chosen:
         nodes = ", ".join(f"{addr} {n}" for addr, n in sorted(alloc.per_node_chosen.items()))
-        console.print(f"  chosen per node: {nodes}", highlight=False)
+        console.print(f"  chosen per node: {escape(nodes)}", highlight=False)
 
     console.print("[bold]cluster saturation:[/]", highlight=False)
     console.print(
@@ -225,7 +225,7 @@ def sched_triage(
     console.print(f"  distributed jobs: {client.jobs}", highlight=False)
     if client.per_node_jobs:
         nodes = ", ".join(f"{addr} {n}" for addr, n in sorted(client.per_node_jobs.items()))
-        console.print(f"  per node: {nodes}", highlight=False)
+        console.print(f"  per node: {escape(nodes)}", highlight=False)
     if client.jobs:
         preproc = f", preprocess {client.mean_preprocess_ms:.0f}ms" if client.mean_preprocess_ms is not None else ""
         console.print(

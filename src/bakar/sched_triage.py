@@ -31,16 +31,19 @@ if TYPE_CHECKING:
 
 # --- scheduler journal ------------------------------------------------------
 
+# A server address as Rust renders a SocketAddr: "10.0.0.1:10501" or "[fd00::1%2]:10501".
+_ADDR = r"(?:\[[0-9A-Fa-f:.]+(?:%\w+)?\]|[\d.]+):\d+"
+
 # dist-alloc: job 87379 -> ServerId(10.42.0.2:10501) (now 5/32 jobs, load 0.156);
 #   candidates [(ServerId(192.168.8.172:10501), 0.15625, 5, 32), (ServerId(10.42.0.2:10501), 0.125, 4, 32)]
 _ALLOC_CHOSEN_RE = re.compile(
-    r"dist-alloc: job \d+ -> ServerId\((?P<addr>[\d.]+:\d+)\) \(now \d+/\d+ jobs, load (?P<load>[\d.]+)\)"
+    rf"dist-alloc: job \d+ -> ServerId\((?P<addr>{_ADDR})\) \(now \d+/\d+ jobs, load (?P<load>[\d.]+)\)"
 )
-_ALLOC_CAND_RE = re.compile(r"ServerId\((?P<addr>[\d.]+:\d+)\), (?P<load>[\d.]+), (?P<jobs>\d+), (?P<cores>\d+)")
+_ALLOC_CAND_RE = re.compile(rf"ServerId\((?P<addr>{_ADDR})\), (?P<load>[\d.]+), (?P<jobs>\d+), (?P<cores>\d+)")
 
 # dist-status poll: 11 in-progress jobs; servers [("192.168.8.172:10501", 5, 32), ("10.42.0.2:10501", 6, 32)]
 _STATUS_RE = re.compile(r"dist-status poll: (?P<inflight>\d+) in-progress jobs; servers \[(?P<servers>.*)\]")
-_STATUS_SERVER_RE = re.compile(r'"(?P<addr>[\d.]+:\d+)", (?P<jobs>\d+), (?P<cores>\d+)')
+_STATUS_SERVER_RE = re.compile(rf'"(?P<addr>{_ADDR})", (?P<jobs>\d+), (?P<cores>\d+)')
 # journalctl -o short-unix prefixes each line with an epoch (10+ digits . micros).
 _TS_RE = re.compile(r"(?P<ts>\d{9,}\.\d+)")
 
@@ -323,7 +326,7 @@ def time_weighted_util(series: list[PollSample], max_gap_multiple: float = 5.0) 
 # and is not part of the "in <total>ms" round-trip. The prefix is optional so the
 # parser matches both the pre- and post-timer log formats.
 _JOB_RE = re.compile(
-    r"dist-job done on (?P<addr>[\d.]+:\d+) in (?P<total>\d+)ms "
+    rf"dist-job done on (?P<addr>{_ADDR}) in (?P<total>\d+)ms "
     r"\((?:preprocess (?P<preprocess>\d+)ms, )?put_tc (?P<put_tc>\d+)ms, alloc (?P<alloc>\d+)ms, "
     r"submit (?P<submit>\d+)ms, run\+fetch (?P<run_fetch>\d+)ms, in_flight (?P<in_flight>\d+)\)"
 )
