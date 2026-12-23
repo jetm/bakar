@@ -630,16 +630,17 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
     live build is found (PGID alive and cmdline verified) in ``build_dir_name``,
     the directory the new build will use, prints a warning that
     a build is already running and returns; a live build in another directory
-    does not conflict and is passed over. A build directory whose ownership
-    marker names another host is left alone, because its process groups cannot
-    be checked from here. Otherwise, each stale pidfile is reported and its run
+    does not conflict and is passed over. A run whose launch record names
+    another host, and a build directory whose ownership
+    marker names another host, are left alone, because their process groups
+    cannot be checked from here. Otherwise, each stale pidfile is reported and its run
     dir marked so later builds skip it. A live group whose leader is
     not the process the launch record names has taken over a dead build's number,
     so its run counts as interrupted. A run whose bakar process is
     still alive, or whose pidfile is gone by the time it is looked at again, is
-    finishing and is neither reported nor marked. A run in a directory with no
-    named owner on shared storage is neither reported nor marked, because it can
-    be another host's. The pidfile stays:
+    finishing and is neither reported nor marked. A run whose record names no
+    host, in a directory with no named owner on shared storage, is neither
+    reported nor marked, because it can be another host's. The pidfile stays:
     ``bakar stop`` and the lock checks still read it.
 
     Never raises: the entire body is wrapped in ``try/except`` so a detection
@@ -656,7 +657,10 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
                 continue
             if lock_gate.marker_names_another_host(run_dir.parent.parent):
                 continue
-
+            # Before the liveness check: a peer's group number means nothing here.
+            record = launch_record.read_launch_record(run_dir)
+            if record.host is not None and record.host != socket.gethostname():
+                continue
             live, pgid, cmdline_ok = launch_record.is_build_running(run_dir)
             if live and cmdline_ok:
                 if run_dir.parent.parent != bsp_root / build_dir_name:
@@ -675,7 +679,6 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
 
             # A live group led by something else took over a dead build's
             # number. An unreadable leader (None) still counts as alive.
-            record = launch_record.read_launch_record(run_dir)
             recycled = live and pgid is not None and launch_record._leader_matches(pgid, record.leader) is False
             if (live and not recycled) or (run_dir / _UNCLEAN_REPORTED_FILENAME).exists():
                 continue
@@ -688,7 +691,7 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
                 continue
             # A record naming this host settles it: the lock cleanup that runs before
             # this check removes the marker. Last: the other check starts a child process.
-            if record.host != socket.gethostname() and lock_gate.ownership_unknown(run_dir.parent.parent):
+            if record.host is None and lock_gate.ownership_unknown(run_dir.parent.parent):
                 continue
 
             step = _interrupted_step(run_dir)

@@ -232,7 +232,7 @@ Recognized patterns include:
 - missing host tools
 - disk full
 - compiler OOM-kill (`cc1plus: out of memory`, killed signal) - suggests lowering `BB_NUMBER_THREADS` / `PARALLEL_MAKE`
-- GitHub rate-limit (`HTTP Error 429`, API rate limit exceeded) - suggests waiting or authenticating
+- GitHub rate-limit (`HTTP Error 429`, API rate limit exceeded) - suggests waiting for the limit to reset
 - network/DNS failure (`Name or service not known`, `Temporary failure in name resolution`, `Connection timed out`)
 - PREMIRROR connection failure (`Connection refused` during a mirror fetch)
 

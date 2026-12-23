@@ -1179,6 +1179,23 @@ def test_check_unclean_stop_reports_runs_of_two_build_directories(
     assert "builder/runs" not in output
 
 
+@pytest.mark.parametrize("live", [True, False], ids=["live", "dead"])
+def test_check_unclean_stop_leaves_a_run_another_host_recorded_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, live: bool
+) -> None:
+    """A share that looks local holds a peer's run: no running or interrupted report, no marker."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (live, 9999999, live))
+    monkeypatch.setattr(launch_record, "_leader_matches", lambda _pgid, _leader: True)
+    monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _path: False)
+    run_dir = _make_run_dir(tmp_path, "20260618-120000-99999999")
+    with monkeypatch.context() as peer:
+        peer.setattr(launch_record.socket, "gethostname", lambda: "another-node")
+        launch_record.write_launch_record(run_dir, pgid=9999999, mode="host")
+
+    assert _unclean_stop_output(tmp_path).strip() == ""
+    assert not (run_dir / "unclean-stop-reported").exists()
+
+
 def _write_marker_state(build_dir: Path, state: str) -> None:
     """Put ``build_dir``'s ownership marker into one of the states that name no owner."""
     marker = build_dir / ".bakar-lock-host"

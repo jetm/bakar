@@ -308,6 +308,11 @@ or `bakar rebuild <recipe>`).
 
 Some runs with a `build.pid` are neither reported nor marked:
 
+- A run whose launch record names another host, whatever file system the build
+  directory is on. It is not reported as already running either. A host that was
+  renamed loses the warning for the runs it recorded under its old name. A
+  container that gets a new hostname on each start loses it the same way; give it
+  a fixed hostname (`--hostname`) to keep it.
 - A run in a build directory whose ownership marker names another host.
 - A run in a build directory on shared storage (or on a file system that cannot
   be determined) whose marker is missing or unreadable, so the owner is unknown.
