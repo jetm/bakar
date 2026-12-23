@@ -1062,6 +1062,12 @@ exits 3 with `could not confirm the remote build started` on stderr. Exit 3 is
 also a code a remote build can return itself, so before re-dispatching, run
 `bakar status <unit> --on <host>`: dispatching again would start a second build.
 
+That command, and the `wait` and `status` hints printed for a detached build,
+use `--on` when a copy of your bakar runs the build. When the host's own
+`bakar` runs it, they are `ssh <host> bakar status <unit>` and
+`ssh <host> bakar wait <unit>`, because `--on` refuses a host bakar of another
+version.
+
 If the host cannot create a user unit, nothing is built. The remote script does
 not fall back to the foreground build for `--detach`; the dispatcher prints
 `<host> cannot create a user unit; run without --detach or enable the user

@@ -74,21 +74,24 @@ def after_failed_record(record: Mapping[str, Any], on: str | None = None) -> lis
     return after_finish(run_id if _SAFE_RUN_ID.fullmatch(run_id) else "<run_id>", 1, on)
 
 
-def after_detach(handle: str, run_id: str | None, on: str | None = None) -> list[str]:
+def after_detach(handle: str, run_id: str | None, on: str | None = None, *, over_ssh: bool = False) -> list[str]:
     """Follow-ups for a detached run: wait, status and stop.
 
     ``handle`` and ``run_id`` may come from a remote record, so a value that is not a plain token
-    is left out of every line; ``on`` is validated at the command boundary.
+    is left out of every line; ``on`` is validated at the command boundary. ``over_ssh`` runs
+    ``wait`` and ``status`` on ``on`` through ssh, for a build its own bakar runs, which ``--on``
+    may refuse; ``stop --on`` needs no bakar there.
     """
-    suffix = f" --on {on}" if on else ""
+    prefix = f"ssh {on} " if on and over_ssh else ""
+    suffix = f" --on {on}" if on and not over_ssh else ""
     handle_ok = isinstance(handle, str) and _SAFE_RUN_ID.fullmatch(handle) is not None
     run_ok = isinstance(run_id, str) and _SAFE_RUN_ID.fullmatch(run_id) is not None
     lines: list[str] = []
     if handle_ok:
         lines = [
-            f"hint: wait: `bakar wait {handle} --timeout {_WAIT_TIMEOUT}{suffix}`"
+            f"hint: wait: `{prefix}bakar wait {handle} --timeout {_WAIT_TIMEOUT}{suffix}`"
             " - run it in the background so the session is notified when the build ends; re-run it on exit 124",
-            f"hint: status: `bakar status {handle} --json{suffix}`",
+            f"hint: status: `{prefix}bakar status {handle} --json{suffix}`",
         ]
     if on:
         # `bakar stop` ignores --run when --on is given.

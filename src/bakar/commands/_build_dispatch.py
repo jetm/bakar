@@ -79,9 +79,9 @@ def _same_path(a: Path, b: Path) -> bool:
     return bool(spellings & {os.path.normpath(b.expanduser()), os.path.realpath(b.expanduser())})
 
 
-def _detach_hint_lines(handle: str, run_id: str | None, host: str) -> list[str]:
+def _detach_hint_lines(handle: str, run_id: str | None, host: str, over_ssh: bool = False) -> list[str]:
     """Hint builder injected into DispatchFlags: steps/ may not import commands/_hints."""
-    return _hints.after_detach(handle, run_id, on=host)
+    return _hints.after_detach(handle, run_id, on=host, over_ssh=over_ssh)
 
 
 def _dispatch_meta_avocado(

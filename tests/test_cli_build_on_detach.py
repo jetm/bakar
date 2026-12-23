@@ -90,7 +90,7 @@ def test_detach_is_not_forwarded_to_the_remote_from_meta_avocado(
 
     monkeypatch.setattr(dispatch_script, "build_remote_script", spy)
     monkeypatch.setattr(dispatch_follow, "run_remote_build", fake_run)
-    hints = lambda h, r, host: [h]  # noqa: E731
+    hints = lambda h, r, host, over_ssh: [h]  # noqa: E731
     kas = str(checkout / "kas" / "machine" / "m.yml")
     flags = rd.DispatchFlags(sccache_dist=False, assume_yes=True, detach=True, hint_lines=hints)
     rc = ad.dispatch_avocado_build(

@@ -550,10 +550,21 @@ def _poll_detached_status(
         sleep(_DETACH_POLL_SECONDS)
 
 
+def _status_command(host: str, unit: str, host_bakar: HostBakar) -> str:
+    """The ``status`` command that reaches the bakar which runs the build.
+
+    Without a copy that is the host's own, which ``--on`` refuses when its version
+    differs (``--yes``), so the command goes over ssh.
+    """
+    if host_bakar.copy_dir is None:
+        return f"ssh {host} bakar status {unit}"
+    return f"bakar status {unit} --on {host}"
+
+
 def _report_detached(
     host: str,
     launch: list[str],
-    hint_lines: Callable[[str, str | None, str], Iterable[str]] | None,
+    hint_lines: Callable[[str, str | None, str, bool], Iterable[str]] | None,
     *,
     host_bakar: HostBakar = HOST_OWN,
 ) -> int:
@@ -576,7 +587,8 @@ def _report_detached(
             f"[yellow]Ctrl-C does not stop the remote build[/] - it keeps running as {escape(unit)} on {escape(host)}.",
             highlight=False,
         )
-        dispatch_ssh.console.print(f"check it:   bakar status {unit} --on {escape(host)}", highlight=False)
+        check = _status_command(host, unit, host_bakar)
+        dispatch_ssh.console.print(f"check it:   {check}", markup=False, highlight=False, soft_wrap=True)
         dispatch_ssh.console.print(f"stop it:    bakar stop --on {escape(host)}", highlight=False)
         return 130
     state = record.get("state") or "starting"
@@ -587,12 +599,12 @@ def _report_detached(
     handle = {"run_id": run_id, "unit": unit, "host": host, "log": record.get("log") or log, "state": state}
     print(json.dumps(handle))
     if hint_lines is not None:
-        for line in hint_lines(unit, run_id, host):
+        for line in hint_lines(unit, run_id, host, host_bakar.copy_dir is None):
             dispatch_ssh.console.print(line, markup=False, highlight=False, soft_wrap=True)
     if unconfirmed:
         reason = f"; last failure: {failure}" if failure else "; the build had not reported a start"
         print(
-            f"could not confirm the remote build started; check with bakar status {unit} --on {host}{reason}",
+            f"could not confirm the remote build started; check with {_status_command(host, unit, host_bakar)}{reason}",
             file=sys.stderr,
         )
         return _DETACH_UNCONFIRMED_EXIT
@@ -607,7 +619,7 @@ class FollowOptions:
     """How :func:`run_remote_build` follows the launch and what it prints for a detached unit."""
 
     detach: bool = False
-    hint_lines: Callable[[str, str | None, str], Iterable[str]] | None = None
+    hint_lines: Callable[[str, str | None, str, bool], Iterable[str]] | None = None
     host_bakar: HostBakar = HOST_OWN
 
 

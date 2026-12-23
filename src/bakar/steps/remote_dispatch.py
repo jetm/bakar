@@ -506,7 +506,8 @@ class DispatchFlags:
     """The user's ``--sccache-dist``, ``--yes`` and ``--detach`` choices for one dispatch.
 
     ``hint_lines`` builds the next-step hints for a detached dispatch from
-    ``(handle, run_id, host)``. It is injected because the hint builder lives in
+    ``(handle, run_id, host, over_ssh)``, ``over_ssh`` being True when the host's
+    own bakar runs the build. It is injected because the hint builder lives in
     the commands layer, which this module may not import.
     """
 
@@ -514,7 +515,7 @@ class DispatchFlags:
     assume_yes: bool
     detach: bool = False
     dry_run: bool = False
-    hint_lines: Callable[[str, str | None, str], Iterable[str]] | None = None
+    hint_lines: Callable[[str, str | None, str, bool], Iterable[str]] | None = None
 
 
 def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlags) -> int:

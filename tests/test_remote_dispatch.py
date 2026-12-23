@@ -711,6 +711,7 @@ class FakeSubprocess:
         return proc
 
 
+from bakar.commands import _build_dispatch  # noqa: E402
 from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh, dispatch_stop  # noqa: E402
 from bakar.steps import remote_dispatch as rd  # noqa: E402
 
@@ -2640,8 +2641,8 @@ def test_detached_dispatch_prints_one_handle_and_never_follows(
     ]
     hint_calls: list[tuple] = []
 
-    def hints(handle, run_id, host):
-        hint_calls.append((handle, run_id, host))
+    def hints(handle, run_id, host, over_ssh):
+        hint_calls.append((handle, run_id, host, over_ssh))
         return ["hint: wait: x"]
 
     rc, asked = _detach_dispatch(fake_sp, monkeypatch, statuses, hints)
@@ -2658,7 +2659,7 @@ def test_detached_dispatch_prints_one_handle_and_never_follows(
         "state": "running",
     }
     assert "hint: wait: x" in cap.err
-    assert hint_calls == [(_DETACH_UNIT, "20260716-120005", HOST)]
+    assert hint_calls == [(_DETACH_UNIT, "20260716-120005", HOST, True)]
     assert len(asked) == 2
     assert all(f"bakar status {_DETACH_UNIT} --json" in script for script in asked)
     assert len([a for k, a in fake_sp.calls if k == "Popen"]) == 1
@@ -2713,12 +2714,43 @@ def test_report_detached_unconfirmed_start_exits_3(
     cap = capsys.readouterr()
     assert json.loads(cap.out)["state"] == "starting"
     assert "could not confirm the remote build started" in cap.err
-    assert f"bakar status {_DETACH_UNIT} --on {HOST}" in cap.err
+    assert f"ssh {HOST} bakar status {_DETACH_UNIT}" in cap.err
 
 
 def test_report_detached_running_exits_0(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     assert _report(monkeypatch, {"state": "running", "run_id": "r1"}) == 0
     assert "could not confirm" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("host_bakar", "status", "wait"),
+    [
+        (HOST_OWN, f"ssh {HOST} bakar status u --json", f"ssh {HOST} bakar wait u --timeout 18000"),
+        (HostBakar("/d/k"), f"bakar status u --json --on {HOST}", f"bakar wait u --timeout 18000 --on {HOST}"),
+    ],
+)
+def test_detached_hints_reach_the_bakar_that_runs_the_build(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    host_bakar: HostBakar,
+    status: str,
+    wait: str,
+) -> None:
+    monkeypatch.setattr(
+        dispatch_follow, "_poll_detached_status", lambda host, unit, **_kw: dispatch_follow.DetachedPoll({}, None)
+    )
+
+    rc = dispatch_follow._report_detached(
+        HOST, ["BAKAR_DISPATCH_UNIT=u\n"], _build_dispatch._detach_hint_lines, host_bakar=host_bakar
+    )
+
+    assert rc == 3
+    err = capsys.readouterr().err
+    assert f"`{status}`" in err
+    assert f"`{wait}`" in err
+    assert f"`bakar stop --on {HOST}`" in err
+    command = status.replace(" --json", "")
+    assert f"check with {command};" in err
 
 
 def test_poll_detached_status_stops_at_the_deadline_when_every_capture_fails(
@@ -2779,7 +2811,7 @@ def test_unconfirmed_detached_start_names_the_last_failure(
     assert _report_polled(monkeypatch, [answer]) == 3
     cap = capsys.readouterr()
     assert json.loads(cap.out)["unit"] == _DETACH_UNIT
-    assert f"bakar status {_DETACH_UNIT} --on {HOST}; last failure: {failure}\n" in cap.err
+    assert f"ssh {HOST} bakar status {_DETACH_UNIT}; last failure: {failure}\n" in cap.err
     assert "\x1b" not in cap.err
 
 
@@ -2795,7 +2827,7 @@ def test_unconfirmed_detached_start_keeps_the_last_failure_across_readable_recor
 ) -> None:
     assert _report_polled(monkeypatch, answers) == 3
     err = capsys.readouterr().err
-    assert f"--on {HOST}; {reason}\n" in err
+    assert f"ssh {HOST} bakar status {_DETACH_UNIT}; {reason}\n" in err
 
 
 def test_report_detached_ctrl_c_during_the_poll_exits_130(
@@ -2810,7 +2842,7 @@ def test_report_detached_ctrl_c_during_the_poll_exits_130(
     assert rc == 130
     assert cap.out == ""
     assert "Ctrl-C does not stop the remote build" in cap.err
-    assert f"bakar status {_DETACH_UNIT} --on {HOST}" in cap.err
+    assert f"ssh {HOST} bakar status {_DETACH_UNIT}" in cap.err
     assert f"bakar stop --on {HOST}" in cap.err
 
 
