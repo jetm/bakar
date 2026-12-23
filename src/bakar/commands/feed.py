@@ -46,6 +46,7 @@ from bakar import (
     feed_mirror,
     feed_ops,
     feed_preflight,
+    feed_refresh,
     feed_retention,
     feed_serve,
     feed_shadow,
@@ -451,7 +452,7 @@ def refresh(
     base_channel = base_channel or channel
     # Siblings of the feed root, never inside it: the feed root is served, and a
     # refresh wipes both of these.
-    request = _feed_refresh.RefreshRequest(
+    request = feed_refresh.RefreshRequest(
         cfg=cfg,
         kas_yaml=kas_yaml,
         recipes=recipes,
@@ -510,7 +511,7 @@ def refresh(
                 requested_base_release=requested_base_release,
                 requested_base_channel=requested_base_channel,
             )
-    except (_feed_refresh.RefreshRefusedError, _feed_refresh.RefreshFailedError) as exc:
+    except (feed_refresh.RefreshRefusedError, feed_refresh.RefreshFailedError) as exc:
         console.print(f"feed refresh failed: {markup_safe(str(exc))}")
         raise typer.Exit(code=1) from exc
     except subprocess.CalledProcessError as exc:

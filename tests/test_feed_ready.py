@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from bakar.commands._feed_refresh import RefreshFailedError, split_multiconfig
 from bakar.feed_ready import FeedReadyError, split_recipe_name
+from bakar.feed_refresh import RefreshFailedError
+from bakar.feed_refresh_recipes import split_multiconfig
 
 
 def test_plain_name_is_primary_multiconfig() -> None:

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from bakar import feed, feed_delta, layers
+from bakar import feed, feed_delta, feed_refresh, feed_refresh_recipes, layers
 from bakar.commands import _feed_refresh as refresh
 from bakar.commands.bitbake import RecipeFiles
 from tests._feed_world import HASH, World, make_world
@@ -36,7 +36,7 @@ def _delta_rpms(w: World) -> list[str]:
     return sorted(p.name for p in chan.rglob("*.rpm"))
 
 
-def _with(w: World, **over: Any) -> refresh.RefreshRequest:
+def _with(w: World, **over: Any) -> feed_refresh.RefreshRequest:
     import dataclasses
 
     return dataclasses.replace(w.req, **over)
@@ -73,14 +73,14 @@ def test_renamed_package_is_selected_by_its_rpm_name(world: World) -> None:
 
 
 def test_no_recipe_builds_nothing(world: World) -> None:
-    with pytest.raises(refresh.RefreshFailedError, match="at least one recipe"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="at least one recipe"):
         world.run(_with(world, recipes=()))
     assert world.build_calls == []
 
 
 def test_unknown_recipe_fails_before_build_and_names_it(world: World) -> None:
     world.recipe("htop")
-    with pytest.raises(refresh.RefreshFailedError, match="nosuch"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="nosuch"):
         refresh.run_refresh(
             _with(world, recipes=("htop", "nosuch")),
             builder=world.builder,
@@ -96,10 +96,10 @@ def test_find_recipes_matches_exact_and_versioned_names(tmp_path: Path) -> None:
     (tmp_path / "ws" / "layers" / "meta-oe" / "recipes-support" / "nano.bb").write_text("")
     cfg = SimpleNamespace(workspace=tmp_path / "ws", bsp_root=tmp_path / "ws")
     # SimpleNamespace stands in for BuildConfig.
-    assert refresh.find_recipes(cfg, "htop")  # ty: ignore[invalid-argument-type]
-    assert refresh.find_recipes(cfg, "nano")  # ty: ignore[invalid-argument-type]
-    assert refresh.find_recipes(cfg, "ht") == []  # ty: ignore[invalid-argument-type]
-    assert refresh.find_recipes(cfg, "bash") == []  # ty: ignore[invalid-argument-type]
+    assert feed_refresh_recipes.find_recipes(cfg, "htop")  # ty: ignore[invalid-argument-type]
+    assert feed_refresh_recipes.find_recipes(cfg, "nano")  # ty: ignore[invalid-argument-type]
+    assert feed_refresh_recipes.find_recipes(cfg, "ht") == []  # ty: ignore[invalid-argument-type]
+    assert feed_refresh_recipes.find_recipes(cfg, "bash") == []  # ty: ignore[invalid-argument-type]
 
 
 def test_failed_build_keeps_previous_delta(world: World) -> None:
@@ -107,14 +107,14 @@ def test_failed_build_keeps_previous_delta(world: World) -> None:
     world.run()
     before = _delta_rpms(world)
     world.build_exit = 2
-    with pytest.raises(refresh.RefreshFailedError, match="build failed"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="build failed"):
         world.run()
     assert _delta_rpms(world) == before
 
 
 def test_guard_refusal_happens_before_build(world: World) -> None:
     world.recipe("htop")
-    with pytest.raises(refresh.RefreshRefusedError, match="synced feed root"):
+    with pytest.raises(feed_refresh.RefreshRefusedError, match="synced feed root"):
         world.run(_with(world, delta_root=world.feed_root))
     assert world.build_calls == []
 
@@ -163,7 +163,7 @@ def test_missing_packages_for_a_recipe_refuses_and_keeps_delta(world: World) -> 
     ghost_dir = world.workspace / "sources" / "meta-oe" / "recipes" / "ghost"
     ghost_dir.mkdir(parents=True)
     (ghost_dir / "ghost_1.0.bb").write_text("")
-    with pytest.raises(refresh.RefreshFailedError, match="no packages for ghost"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="no packages for ghost"):
         world.run(_with(world, recipes=("htop", "ghost")))
     assert _delta_rpms(world) == before
 
@@ -174,7 +174,7 @@ def test_stale_map_against_preexisting_packages_refuses_before_wipe(world: World
     before = _delta_rpms(world)
     # A package from an earlier build is newer than the map.
     _make_rpm(world.deploy, "core2_64", "older-build", mtime=4_000_000)
-    with pytest.raises(refresh.RefreshFailedError, match=r"avocado-repo\.map"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match=r"avocado-repo\.map"):
         world.run()
     assert _delta_rpms(world) == before
 
@@ -184,7 +184,7 @@ def test_non_utf8_repo_map_is_a_refresh_failure(world: World) -> None:
     world.run()
     before = _delta_files(world)
     (world.deploy / "avocado-repo.map").write_bytes(b"core2_64 \xff\n")
-    with pytest.raises(refresh.RefreshFailedError, match=r"avocado-repo\.map") as info:
+    with pytest.raises(feed_refresh.RefreshFailedError, match=r"avocado-repo\.map") as info:
         world.run()
     assert "previous delta is untouched" in str(info.value)
     assert _delta_files(world) == before
@@ -230,12 +230,12 @@ def test_find_recipes_follows_a_symlinked_layer_and_skips_tmp(tmp_path: Path) ->
     cfg = SimpleNamespace(workspace=ws, bsp_root=build)
 
     # SimpleNamespace stands in for BuildConfig.
-    found = refresh.find_recipes(cfg, "foo")[0]  # ty: ignore[invalid-argument-type]
+    found = feed_refresh_recipes.find_recipes(cfg, "foo")[0]  # ty: ignore[invalid-argument-type]
 
     assert found.layer == "meta-avocado"
     assert found.path.name == "foo_1.0.bb"
     # SimpleNamespace stands in for BuildConfig.
-    assert refresh.find_recipes(cfg, "inside-tmp") == []  # ty: ignore[invalid-argument-type]
+    assert feed_refresh_recipes.find_recipes(cfg, "inside-tmp") == []  # ty: ignore[invalid-argument-type]
 
 
 def test_layer_and_srcrev_come_from_the_recipe_file_not_pkgdata(world: World) -> None:
@@ -298,7 +298,7 @@ def test_published_but_unrecordable_refresh_never_replaces_the_delta(world: Worl
     # htop-doc moves on, htop does not: the recipe's files now disagree.
     _make_rpm(world.deploy, "core2_64", "htop-doc", version="2.0", mtime=2_000_000)
 
-    with pytest.raises(refresh.RefreshFailedError, match="disagree"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="disagree"):
         world.run()
 
     assert _delta_files(world) == before
@@ -396,24 +396,24 @@ def test_find_recipes_reads_layers_from_bblayers_conf(tmp_path: Path) -> None:
     cfg = _real_shape_workspace(tmp_path)
 
     # SimpleNamespace stands in for BuildConfig.
-    found = refresh.find_recipes(cfg, "htop")[0]  # ty: ignore[invalid-argument-type]
+    found = feed_refresh_recipes.find_recipes(cfg, "htop")[0]  # ty: ignore[invalid-argument-type]
     assert found.layer == "meta-oe"  # the layer directory; the map records the repository
     assert found.path == cfg.workspace.resolve() / "meta-openembedded/meta-oe/recipes-support/htop/htop_3.5.0.bb"
     assert found.repo_path == (cfg.workspace / "meta-openembedded").resolve()
     # SimpleNamespace stands in for BuildConfig.
-    foo = refresh.find_recipes(cfg, "foo")[0]  # ty: ignore[invalid-argument-type]
+    foo = feed_refresh_recipes.find_recipes(cfg, "foo")[0]  # ty: ignore[invalid-argument-type]
     assert foo.layer == "meta-avocado"
     assert foo.repo_path.name == "meta-avocado"
     assert foo.repo_path.parent.name == "wrynose"
     # SimpleNamespace stands in for BuildConfig.
-    assert refresh.find_recipes(cfg, "stray") == []  # ty: ignore[invalid-argument-type]
-    assert refresh.find_recipes(cfg, "bash") == []  # ty: ignore[invalid-argument-type]
+    assert feed_refresh_recipes.find_recipes(cfg, "stray") == []  # ty: ignore[invalid-argument-type]
+    assert feed_refresh_recipes.find_recipes(cfg, "bash") == []  # ty: ignore[invalid-argument-type]
 
 
 def test_layer_commit_is_the_layer_repository_head(tmp_path: Path) -> None:
     cfg = _real_shape_workspace(tmp_path)
     # SimpleNamespace stands in for BuildConfig.
-    found = refresh.find_recipes(cfg, "htop")[0]  # ty: ignore[invalid-argument-type]
+    found = feed_refresh_recipes.find_recipes(cfg, "htop")[0]  # ty: ignore[invalid-argument-type]
 
     commit = refresh._layer_commit(found, [])
 
@@ -424,7 +424,9 @@ def test_layer_commit_is_the_layer_repository_head(tmp_path: Path) -> None:
 def test_unknown_recipe_with_no_bblayers_conf_names_the_unbuilt_directory(world: World) -> None:
     world.cfg.bblayers_conf = world.workspace / "build-x" / "build" / "conf" / "bblayers.conf"
 
-    with pytest.raises(refresh.RefreshFailedError, match=r"bblayers\.conf does not exist.*BAKAR_WORKTREE_BUILD_DIR"):
+    with pytest.raises(
+        feed_refresh.RefreshFailedError, match=r"bblayers\.conf does not exist.*BAKAR_WORKTREE_BUILD_DIR"
+    ):
         refresh.run_refresh(world.req, builder=world.builder, locate_recipe=lambda _c, _r: [])
 
     assert world.build_calls == []
@@ -485,7 +487,7 @@ def test_real_createrepo_hrefs_resolve_inside_the_repository_directory(tmp_path:
     chan = tmp_path / "delta" / "2026" / "edge"
     (chan / "_pkgs").mkdir(parents=True)
 
-    refresh.make_repos_self_contained(chan, stage, {"snapshot": None, "repos": ["target/m"]})
+    feed_refresh.make_repos_self_contained(chan, stage, {"snapshot": None, "repos": ["target/m"]})
 
     repo = chan / "target" / "m"
     (primary,) = (repo / "repodata").glob("*primary.xml.gz")
@@ -520,14 +522,14 @@ def test_target_slug_comes_from_the_repo_map(tmp_path: Path, machine: str, repos
     deploy = tmp_path / "rpm"
     deploy.mkdir()
     (deploy / "avocado-repo.map").write_text("".join(f"repo=$releasever/{r}\n" for r in repos))
-    assert refresh.target_slug(machine, deploy) == expected
-    assert refresh.target_slug(machine, tmp_path / "no-map") == machine
+    assert feed_refresh_recipes.target_slug(machine, deploy) == expected
+    assert feed_refresh_recipes.target_slug(machine, tmp_path / "no-map") == machine
 
 
 def test_entry_layer_is_the_layer_repository_name_not_the_layer_directory(world: World) -> None:
     world.recipe("htop")
     repo = world.workspace / "meta-openembedded"
-    loc = refresh.RecipeLocation(path=repo / "meta-oe" / "htop_1.0.bb", layer="meta-oe", repo_path=repo)
+    loc = feed_refresh_recipes.RecipeLocation(path=repo / "meta-oe" / "htop_1.0.bb", layer="meta-oe", repo_path=repo)
 
     (entry,) = refresh.run_refresh(
         world.req,
@@ -554,7 +556,7 @@ def test_mirror_aimed_at_the_channel_during_the_build_is_not_wiped(world: World,
     world.recipe("htop")
     _mirror_marker_during_build(world, getattr(world.req, which))
 
-    with pytest.raises(refresh.RefreshRefusedError, match="mirror"):
+    with pytest.raises(feed_refresh.RefreshRefusedError, match="mirror"):
         world.run()
 
     marker = (
@@ -587,12 +589,14 @@ def test_target_only_recipe_leaves_no_sdk_directory(world: World, monkeypatch: p
     assert (result.channel_dir / "target" / "qemux86-64" / "core2_64" / "htop-1.0-r0.1.core2_64.rpm").is_file()
 
 
-def _two_layer_loc(world: World) -> list[refresh.RecipeLocation]:
+def _two_layer_loc(world: World) -> list[feed_refresh_recipes.RecipeLocation]:
     out = []
     for name in ("meta-first", "meta-second"):
         repo = world.workspace / name
         (repo / "recipes").mkdir(parents=True, exist_ok=True)
-        out.append(refresh.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo))
+        out.append(
+            feed_refresh_recipes.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo)
+        )
     return out
 
 
@@ -638,7 +642,7 @@ def test_layers_of_one_repository_share_its_known_commit(world: World) -> None:
     repo = world.workspace / "meta-oe"
     (repo / "recipes").mkdir(parents=True, exist_ok=True)
     locs = [
-        refresh.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo)
+        feed_refresh_recipes.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo)
         for name in ("meta-oe", "meta-python")
     ]
 
@@ -663,8 +667,10 @@ def test_warning_names_the_repository_it_writes(world: World) -> None:
     for r in (repo, other):
         (r / "recipes").mkdir(parents=True, exist_ok=True)
     locs = [
-        refresh.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer="meta-oe", repo_path=repo),
-        refresh.RecipeLocation(path=other / "recipes" / "htop_1.0.bb", layer="meta-other", repo_path=other),
+        feed_refresh_recipes.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer="meta-oe", repo_path=repo),
+        feed_refresh_recipes.RecipeLocation(
+            path=other / "recipes" / "htop_1.0.bb", layer="meta-other", repo_path=other
+        ),
     ]
 
     result = refresh.run_refresh(
@@ -684,7 +690,7 @@ def test_malformed_lock_timeout_refuses_before_the_build(
     world.recipe("htop")
     monkeypatch.setenv("BAKAR_FEED_LOCK_TIMEOUT", bad)
 
-    with pytest.raises(refresh.RefreshFailedError, match=r"BAKAR_FEED_LOCK_TIMEOUT.*nothing was built"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match=r"BAKAR_FEED_LOCK_TIMEOUT.*nothing was built"):
         world.run()
 
     assert world.build_calls == []
@@ -703,9 +709,9 @@ def test_unreadable_pkgdata_refuses_and_keeps_the_previous_delta(world: World, m
     def deny(_path: Path) -> dict[str, str]:
         raise PermissionError("denied")
 
-    monkeypatch.setattr(refresh, "_read_pkgdata", deny)
+    monkeypatch.setattr(feed_refresh_recipes, "_read_pkgdata", deny)
 
-    with pytest.raises(refresh.RefreshFailedError, match="previous delta is untouched"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="previous delta is untouched"):
         world.run()
 
     assert _delta_files(world) == before
@@ -722,9 +728,9 @@ def test_scratch_directory_failure_refuses_and_keeps_the_previous_delta(
     def full_disk(**_kw: Any) -> str:
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(refresh.tempfile, "mkdtemp", full_disk)
+    monkeypatch.setattr(feed_refresh.tempfile, "mkdtemp", full_disk)
 
-    with pytest.raises(refresh.RefreshFailedError, match="previous delta is untouched"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="previous delta is untouched"):
         world.run()
 
     assert _delta_files(world) == before
@@ -766,7 +772,7 @@ def test_refresh_does_not_swap_while_a_mirror_holds_the_root_lock(
 
     world.during_build.append(hold)
     try:
-        with pytest.raises(refresh.RefreshFailedError, match="locked by another bakar process"):
+        with pytest.raises(feed_refresh.RefreshFailedError, match="locked by another bakar process"):
             world.run()
     finally:
         for proc in holders:
@@ -782,7 +788,7 @@ def test_locate_runs_once_per_recipe(world: World) -> None:
     calls: list[str] = []
     locs = _two_layer_loc(world)[:1]
 
-    def locate(_cfg: object, recipe: str) -> list[refresh.RecipeLocation]:
+    def locate(_cfg: object, recipe: str) -> list[feed_refresh_recipes.RecipeLocation]:
         calls.append(recipe)
         return locs
 
@@ -791,12 +797,16 @@ def test_locate_runs_once_per_recipe(world: World) -> None:
     assert calls == ["htop"]
 
 
-def _provider_locs(world: World, names: tuple[str, ...] = ("meta-first", "meta-oe")) -> list[refresh.RecipeLocation]:
+def _provider_locs(
+    world: World, names: tuple[str, ...] = ("meta-first", "meta-oe")
+) -> list[feed_refresh_recipes.RecipeLocation]:
     out = []
     for name in names:
         repo = world.workspace / name
         (repo / "recipes").mkdir(parents=True, exist_ok=True)
-        out.append(refresh.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo))
+        out.append(
+            feed_refresh_recipes.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo)
+        )
     return out
 
 
@@ -829,7 +839,7 @@ def test_provider_resolved_through_a_symlinked_repository_still_matches(world: W
     locs = _provider_locs(world)
     link = tmp_path / "link-to-meta-oe"
     link.symlink_to(locs[1].repo_path)
-    locs[1] = refresh.RecipeLocation(path=locs[1].path, layer="meta-oe", repo_path=link)
+    locs[1] = feed_refresh_recipes.RecipeLocation(path=locs[1].path, layer="meta-oe", repo_path=link)
     real_file = locs[1].repo_path.resolve() / "recipes" / "htop_1.0.bb"
 
     result = refresh.run_refresh(
@@ -915,7 +925,7 @@ def test_provider_single_layer_recipe_never_calls_the_resolver(world: World) -> 
 def test_provider_is_asked_once_for_only_the_ambiguous_recipes(world: World) -> None:
     world.recipe("htop")
     world.recipe("nano")
-    req = refresh.RefreshRequest(
+    req = feed_refresh.RefreshRequest(
         # Heterogeneous dict splatted into a typed call.
         **{  # ty: ignore[invalid-argument-type]
             **{f.name: getattr(world.req, f.name) for f in refresh.dataclasses.fields(world.req)},
@@ -945,7 +955,7 @@ def test_provider_same_repository_candidates_keep_the_known_commit(world: World)
     repo = world.workspace / "meta-oe"
     (repo / "recipes").mkdir(parents=True, exist_ok=True)
     locs = [
-        refresh.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo)
+        feed_refresh_recipes.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo)
         for name in ("meta-oe", "meta-python")
     ]
 
@@ -1024,7 +1034,7 @@ def test_provider_shared_repository_with_unknown_commit_does_not_blame_ambiguity
     repo = world.workspace / "meta-unhashed"
     (repo / "recipes").mkdir(parents=True, exist_ok=True)
     locs = [
-        refresh.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo)
+        feed_refresh_recipes.RecipeLocation(path=repo / "recipes" / "htop_1.0.bb", layer=name, repo_path=repo)
         for name in ("meta-a", "meta-b")
     ]
 
@@ -1066,8 +1076,8 @@ def test_provider_of_prefers_the_innermost_of_nested_repositories(tmp_path: Path
     outer, inner = tmp_path / "outer", tmp_path / "outer" / "nested"
     recipe = inner / "recipes" / "htop_1.0.bb"
     recipe.parent.mkdir(parents=True)
-    outer_loc = refresh.RecipeLocation(path=outer / "x.bb", layer="meta-outer", repo_path=outer)
-    inner_loc = refresh.RecipeLocation(path=recipe, layer="meta-inner", repo_path=inner)
+    outer_loc = feed_refresh_recipes.RecipeLocation(path=outer / "x.bb", layer="meta-outer", repo_path=outer)
+    inner_loc = feed_refresh_recipes.RecipeLocation(path=recipe, layer="meta-inner", repo_path=inner)
 
     assert refresh._provider_of(recipe.resolve(), [outer_loc, inner_loc]) is inner_loc
     assert refresh._provider_of(recipe.resolve(), [inner_loc, outer_loc]) is inner_loc
@@ -1154,7 +1164,7 @@ def test_recipe_with_neither_target_nor_nativesdk_pkgdata_still_refuses(world: W
     ghost_dir.mkdir(parents=True)
     (ghost_dir / "ghost_1.0.bb").write_text("")
     world.nativesdk_recipe("stone")
-    with pytest.raises(refresh.RefreshFailedError, match="no packages for ghost"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="no packages for ghost"):
         world.run(_with(world, recipes=("stone", "ghost")))
 
 
@@ -1207,7 +1217,7 @@ def test_multiconfig_recipe_takes_its_task_hash_from_the_multiconfig_stamps(worl
 def test_multiconfig_without_a_tmpdir_is_refused_naming_it_and_the_path(world: World) -> None:
     world.recipe("nvidia-kernel-oot")
     missing = world.tmpdir.parent / "tmp-jetson-l4t" / "pkgdata"
-    with pytest.raises(refresh.RefreshFailedError) as exc:
+    with pytest.raises(feed_refresh.RefreshFailedError) as exc:
         world.run(_with(world, recipes=(MC_OOT,)))
     assert f"multiconfig jetson-l4t has no package data at {missing}" in str(exc.value)
     assert not feed.channel_root(world.req.delta_root, release="2026", channel="edge").exists()
@@ -1216,7 +1226,7 @@ def test_multiconfig_without_a_tmpdir_is_refused_naming_it_and_the_path(world: W
 def test_multiconfig_without_pkgdata_for_the_recipe_is_refused_naming_it_and_the_path(world: World) -> None:
     world.recipe("nvidia-kernel-oot")
     mc_tmpdir = world.mc_recipe("jetson-l4t", "avocado-shm", {"avocado-shm": "avocado-shm"})
-    with pytest.raises(refresh.RefreshFailedError) as exc:
+    with pytest.raises(feed_refresh.RefreshFailedError) as exc:
         world.run(_with(world, recipes=(MC_OOT,)))
     assert f"multiconfig jetson-l4t has no package data for nvidia-kernel-oot under {mc_tmpdir / 'pkgdata'}" in str(
         exc.value
@@ -1226,7 +1236,7 @@ def test_multiconfig_without_pkgdata_for_the_recipe_is_refused_naming_it_and_the
 @pytest.mark.parametrize("recipe", ["mc:jetson-l4t", "mc::nvidia-kernel-oot", "mc:jetson-l4t:"])
 def test_malformed_multiconfig_recipe_is_refused_before_the_build(world: World, recipe: str) -> None:
     with pytest.raises(
-        refresh.RefreshFailedError, match=f"recipe {recipe} is not of the form mc:<multiconfig>:<recipe>"
+        feed_refresh.RefreshFailedError, match=f"recipe {recipe} is not of the form mc:<multiconfig>:<recipe>"
     ):
         world.run(_with(world, recipes=(recipe,)))
     assert world.build_calls == []
@@ -1278,7 +1288,7 @@ def test_plain_recipe_still_takes_the_newest_file_of_a_shared_name(world: World)
 def test_multiconfig_recipe_without_its_version_of_a_package_is_refused_naming_it(world: World) -> None:
     _shared_kernel_names(world)
     (world.deploy / "core2_64" / "kernel-6.8.12-r1.0.core2_64.rpm").unlink()
-    with pytest.raises(refresh.RefreshFailedError) as exc:
+    with pytest.raises(feed_refresh.RefreshFailedError) as exc:
         world.run(_with(world, recipes=(MC_L4T,)))
     assert (
         "package kernel of mc:jetson-l4t:linux-l4t has no RPM at version-release 6.8.12-r1.0; "
@@ -1290,7 +1300,8 @@ def test_multiconfig_recipe_without_its_version_of_a_package_is_refused_naming_i
 def test_two_recipes_claiming_different_files_of_one_package_name_are_refused(world: World) -> None:
     _shared_kernel_names(world)
     with pytest.raises(
-        refresh.RefreshFailedError, match="package kernel is claimed by both linux-stock and mc:jetson-l4t:linux-l4t"
+        feed_refresh.RefreshFailedError,
+        match="package kernel is claimed by both linux-stock and mc:jetson-l4t:linux-l4t",
     ):
         world.run(_with(world, recipes=("linux-stock", MC_L4T)))
 
@@ -1305,7 +1316,7 @@ def test_builder_gets_the_feed_target_and_a_refusal_publishes_nothing(world: Wor
     world.recipe("htop")
     world.refusal = "avocado-distro waits on different entries than requested"
 
-    with pytest.raises(refresh.RefreshFailedError, match=r"different entries.*previous delta is untouched"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match=r"different entries.*previous delta is untouched"):
         world.run()
 
     assert world.build_calls == [["avocado-distro"]]
@@ -1337,7 +1348,7 @@ def test_an_unusable_codename_is_refused_before_bitbake_without_reading_testdata
     _declare(world, "2025/stable")
     world.codename = None
 
-    with pytest.raises(refresh.RefreshFailedError, match=r"--release and --channel.*previous delta is untouched"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match=r"--release and --channel.*previous delta is untouched"):
         world.run()
 
     assert world.bitbake_runs == 0
@@ -1355,7 +1366,9 @@ def test_one_typed_option_is_not_enough_for_an_unusable_codename(
     _declare(world, "2025/other")  # leftover test data must not fill the missing half
     world.codename = None
 
-    with pytest.raises(refresh.RefreshFailedError, match=rf"request one with {missing}.*previous delta is untouched"):
+    with pytest.raises(
+        feed_refresh.RefreshFailedError, match=rf"request one with {missing}.*previous delta is untouched"
+    ):
         world.run(**typed)  # ty: ignore[invalid-argument-type]
 
     assert world.bitbake_runs == 0
@@ -1378,7 +1391,9 @@ def test_the_post_build_backstop_refuses_when_a_builder_skips_pair_check(world: 
     def skipping_builder(targets: list[str], **kw: Any) -> Any:
         return SimpleNamespace(exit_code=0, run_id="run-1", codename=None, refusal=None)
 
-    with pytest.raises(refresh.RefreshFailedError, match=r"request one with --channel.*previous delta is untouched"):
+    with pytest.raises(
+        feed_refresh.RefreshFailedError, match=r"request one with --channel.*previous delta is untouched"
+    ):
         refresh.run_refresh(world.req, builder=skipping_builder, requested_release="2027")
 
     assert not world.req.delta_root.exists()
@@ -1403,7 +1418,7 @@ def test_a_malformed_typed_pair_is_refused_before_the_build(
 ) -> None:
     world.recipe("htop")
 
-    with pytest.raises(refresh.RefreshFailedError, match="single directory name; nothing was built"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="single directory name; nothing was built"):
         world.run(requested_release=release, requested_channel=channel)
 
     assert world.build_calls == []
@@ -1413,7 +1428,7 @@ def test_typed_release_differing_from_the_probe_codename_is_refused_before_bitba
     world.recipe("htop")
     world.codename = "2027/stable"
 
-    with pytest.raises(refresh.RefreshFailedError, match="requested release 2026"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="requested release 2026"):
         world.run(requested_release="2026")
 
     assert world.build_calls == [["avocado-distro"]]
@@ -1446,7 +1461,7 @@ def test_changed_pair_reruns_the_mirror_guard(world: World, which: str) -> None:
     chan.mkdir(parents=True)
     (chan / feed.MIRROR_MARKER).write_text("{}")
 
-    with pytest.raises(refresh.RefreshFailedError, match="mirror"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="mirror"):
         world.run()
 
     # The pair_check path refuses before bitbake starts, so a refused guard costs no build.
@@ -1459,8 +1474,8 @@ def test_pair_check_does_not_run_the_live_build_guard(world: World, monkeypatch:
     world.recipe("htop")
     world.codename = "2027/stable"
     calls: list[str] = []
-    real = refresh.check_no_live_build
-    monkeypatch.setattr(refresh, "check_no_live_build", lambda *a, **k: (calls.append("live"), real(*a, **k))[1])
+    real = feed_refresh.check_no_live_build
+    monkeypatch.setattr(feed_refresh, "check_no_live_build", lambda *a, **k: (calls.append("live"), real(*a, **k))[1])
 
     world.during_build.append(lambda: calls.append("build"))
     world.run()
@@ -1487,14 +1502,14 @@ def _interrupt_swap(root: Path, release: str = "2026", channel: str = "edge") ->
     return final, files
 
 
-def _publish(w: World, result: refresh.RefreshResult) -> None:
+def _publish(w: World, result: feed_refresh.RefreshResult) -> None:
     """Call ``publish_delta`` alone, as a refresh from another host does."""
-    refresh.publish_delta(
+    feed_refresh.publish_delta(
         w.req,
         deploy=w.deploy,
         scripts=w.tmp / "scripts",
         own_names=frozenset({"htop"}),
-        rpms=refresh.rpm_files(w.deploy),
+        rpms=feed_refresh_recipes.rpm_files(w.deploy),
         entries=result.entries,
         recipes=("htop",),
         run_id="run-2",
@@ -1515,7 +1530,7 @@ def test_interrupted_swap_is_repaired_before_a_build_that_fails(world: World, re
     world.during_build.append(lambda: during.append(delta.is_dir() and stage.is_dir()))
     world.build_exit = 2
 
-    with pytest.raises(refresh.RefreshFailedError, match="build failed"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="build failed"):
         world.run()
 
     assert during == [True]
@@ -1554,7 +1569,7 @@ def test_an_old_named_delta_with_no_channel_is_reported_not_moved(
     world.build_exit = 2
     capsys.readouterr()
 
-    with pytest.raises(refresh.RefreshFailedError, match="build failed"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="build failed"):
         world.run()
 
     captured = capsys.readouterr()
@@ -1573,7 +1588,7 @@ def test_set_aside_copy_never_replaces_a_delta_in_place(world: World) -> None:
     (aside / "older").write_text("older")
     world.build_exit = 2
 
-    with pytest.raises(refresh.RefreshFailedError, match="build failed"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="build failed"):
         world.run()
 
     assert _delta_files(world) == before
@@ -1600,7 +1615,7 @@ def test_repair_looks_again_once_it_holds_the_locks(world: World, monkeypatch: p
     monkeypatch.setattr(refresh.feed_lock, "feed_lock", other_writer_first)
     world.build_exit = 2
 
-    with pytest.raises(refresh.RefreshFailedError, match="build failed"):
+    with pytest.raises(feed_refresh.RefreshFailedError, match="build failed"):
         world.run()
 
     assert locked == [world.req.delta_root, world.req.work_root]
@@ -1643,7 +1658,7 @@ def test_repair_fails_before_the_build_while_a_feed_lock_is_held(
     ) as holder:
         assert holder.stdout is not None
         assert holder.stdout.readline().strip() == "locked"
-        with pytest.raises(refresh.RefreshFailedError, match="locked by another bakar process"):
+        with pytest.raises(feed_refresh.RefreshFailedError, match="locked by another bakar process"):
             world.run()
 
     assert world.build_calls == []
@@ -1662,7 +1677,7 @@ def test_repair_error_is_a_refresh_failure(world: World, monkeypatch: pytest.Mon
 
     monkeypatch.setattr(refresh.feed_lock, "feed_lock", refuse)
 
-    with pytest.raises(refresh.RefreshFailedError, match=re.escape(str(error))):
+    with pytest.raises(feed_refresh.RefreshFailedError, match=re.escape(str(error))):
         _publish(world, result)
 
 
@@ -1691,7 +1706,7 @@ def test_surviving_unfinished_tree_fails_naming_it(world: World, which: str) -> 
     # rmtree refuses a symlink, so this one survives the wipe for any user, root included.
     leftover.symlink_to(elsewhere)
 
-    with pytest.raises(refresh.RefreshFailedError, match=re.escape(str(leftover))):
+    with pytest.raises(feed_refresh.RefreshFailedError, match=re.escape(str(leftover))):
         world.run()
 
     assert "sync" not in world.events

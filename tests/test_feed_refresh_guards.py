@@ -12,8 +12,7 @@ from typing import Any
 
 import pytest
 
-from bakar import feed, run_discovery
-from bakar.commands import _feed_refresh as refresh
+from bakar import feed, feed_refresh, run_discovery
 from bakar.diagnostics import Status
 
 pytestmark = pytest.mark.unit
@@ -34,7 +33,7 @@ def _guards(tmp_path: Path, **over: Any) -> None:
         "channel": "edge",
     }
     kwargs.update(over)
-    refresh.check_guards(**kwargs)
+    feed_refresh.check_guards(**kwargs)
 
 
 @pytest.fixture(autouse=True)
@@ -46,13 +45,13 @@ def test_stage_root_equal_to_synced_root_is_refused(tmp_path: Path) -> None:
     feed_dir = tmp_path / "feed"
     feed_dir.mkdir()
     before = _snapshot(tmp_path)
-    with pytest.raises(refresh.RefreshRefusedError, match="synced feed root"):
+    with pytest.raises(feed_refresh.RefreshRefusedError, match="synced feed root"):
         _guards(tmp_path, delta_stage_root=feed_dir)
     assert _snapshot(tmp_path) == before
 
 
 def test_stage_root_equal_to_sync_stage_root_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(refresh.RefreshRefusedError, match="synced"):
+    with pytest.raises(feed_refresh.RefreshRefusedError, match="synced"):
         _guards(tmp_path, delta_stage_root=tmp_path / "feed-stage")
 
 
@@ -61,7 +60,7 @@ def test_stage_root_reaching_synced_root_through_symlink_is_refused(tmp_path: Pa
     feed_dir.mkdir()
     link = tmp_path / "link"
     link.symlink_to(feed_dir)
-    with pytest.raises(refresh.RefreshRefusedError, match="synced feed root"):
+    with pytest.raises(feed_refresh.RefreshRefusedError, match="synced feed root"):
         _guards(tmp_path, delta_stage_root=link)
 
 
@@ -74,7 +73,7 @@ def test_mirror_marker_in_any_subrepo_is_refused(tmp_path: Path) -> None:
     sub.mkdir(parents=True)
     (sub / feed.MIRROR_MARKER).write_text("{}", encoding="utf-8")
     before = _snapshot(tmp_path)
-    with pytest.raises(refresh.RefreshRefusedError, match="feed mirror"):
+    with pytest.raises(feed_refresh.RefreshRefusedError, match="feed mirror"):
         _guards(tmp_path)
     assert _snapshot(tmp_path) == before
 
@@ -93,7 +92,7 @@ def test_live_build_is_refused_and_named(tmp_path: Path, monkeypatch: pytest.Mon
         return [SimpleNamespace(run_dir=Path("/runs/abc"))]
 
     monkeypatch.setattr(run_discovery, "live_workspace_runs", live)
-    with pytest.raises(refresh.RefreshRefusedError, match="abc"):
+    with pytest.raises(feed_refresh.RefreshRefusedError, match="abc"):
         _guards(tmp_path)
     assert seen == [tmp_path / "ws"]
 
@@ -101,9 +100,12 @@ def test_live_build_is_refused_and_named(tmp_path: Path, monkeypatch: pytest.Mon
 def test_lock_held_by_another_process_is_refused_without_writing(tmp_path: Path) -> None:
     feed_dir = tmp_path / "feed"
     feed_dir.mkdir()
-    with refresh.refresh_lock(feed_dir):
+    with feed_refresh.refresh_lock(feed_dir):
         before = _snapshot(tmp_path)
-        with pytest.raises(refresh.RefreshRefusedError, match="another refresh"), refresh.refresh_lock(feed_dir):
+        with (
+            pytest.raises(feed_refresh.RefreshRefusedError, match="another refresh"),
+            feed_refresh.refresh_lock(feed_dir),
+        ):
             pytest.fail("second holder must not enter")
         assert _snapshot(tmp_path) == before
 
@@ -146,11 +148,14 @@ def _child_can_lock(path: Path, log: Path) -> bool:
 
 def test_lock_is_posix_lock_kept_across_a_nested_refusal_and_released_on_exit(tmp_path: Path) -> None:
     feed_dir = tmp_path / "feed"
-    path = refresh.lock_path(feed_dir)
+    path = feed_refresh.lock_path(feed_dir)
     log = tmp_path / "probe.log"
-    with refresh.refresh_lock(feed_dir):
+    with feed_refresh.refresh_lock(feed_dir):
         assert not _child_can_lock(path, log)
-        with pytest.raises(refresh.RefreshRefusedError, match="another refresh"), refresh.refresh_lock(feed_dir):
+        with (
+            pytest.raises(feed_refresh.RefreshRefusedError, match="another refresh"),
+            feed_refresh.refresh_lock(feed_dir),
+        ):
             pytest.fail("second holder must not enter")
         assert not _child_can_lock(path, log)
     assert _child_can_lock(path, log)
@@ -161,7 +166,7 @@ def test_posix_lock_of_another_process_refuses_the_refresh(tmp_path: Path) -> No
     ready = tmp_path / "ready"
     with (tmp_path / "holder.log").open("wb") as out:
         holder = subprocess.Popen(
-            [sys.executable, "-c", _POSIX_HOLDER, str(refresh.lock_path(feed_dir)), str(ready)],
+            [sys.executable, "-c", _POSIX_HOLDER, str(feed_refresh.lock_path(feed_dir)), str(ready)],
             stdin=subprocess.PIPE,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -172,11 +177,14 @@ def test_posix_lock_of_another_process_refuses_the_refresh(tmp_path: Path) -> No
         while not ready.exists():
             assert time.monotonic() < deadline, (tmp_path / "holder.log").read_text()
             time.sleep(0.02)
-        with pytest.raises(refresh.RefreshRefusedError, match="another refresh"), refresh.refresh_lock(feed_dir):
+        with (
+            pytest.raises(feed_refresh.RefreshRefusedError, match="another refresh"),
+            feed_refresh.refresh_lock(feed_dir),
+        ):
             pytest.fail("refresh ran while another process held the lock")
     finally:
         holder.communicate(timeout=30)
-    with refresh.refresh_lock(feed_dir):
+    with feed_refresh.refresh_lock(feed_dir):
         pass
 
 
@@ -185,8 +193,11 @@ def test_contention_errno_is_the_refusal(tmp_path: Path, monkeypatch: pytest.Mon
     def busy(*_a: object) -> None:
         raise OSError(code, "busy")
 
-    monkeypatch.setattr(refresh.fcntl, "lockf", busy)
-    with pytest.raises(refresh.RefreshRefusedError, match="another refresh"), refresh.refresh_lock(tmp_path / "feed"):
+    monkeypatch.setattr(feed_refresh.fcntl, "lockf", busy)
+    with (
+        pytest.raises(feed_refresh.RefreshRefusedError, match="another refresh"),
+        feed_refresh.refresh_lock(tmp_path / "feed"),
+    ):
         pytest.fail("body must not run")
 
 
@@ -198,34 +209,34 @@ def test_lock_failure_other_than_contention_is_not_another_refresh(
 
     feed_dir = tmp_path / "feed"
     with monkeypatch.context() as patched:
-        patched.setattr(refresh.fcntl, "lockf", no_locks)
-        with pytest.raises(OSError, match="No locks available") as excinfo, refresh.refresh_lock(feed_dir):
+        patched.setattr(feed_refresh.fcntl, "lockf", no_locks)
+        with pytest.raises(OSError, match="No locks available") as excinfo, feed_refresh.refresh_lock(feed_dir):
             pytest.fail("body must not run unlocked")
     assert excinfo.value.errno == errno.ENOLCK
-    with refresh.refresh_lock(feed_dir):
+    with feed_refresh.refresh_lock(feed_dir):
         pass
 
 
 def test_lock_lives_beside_the_feed_root_and_never_writes_into_it(tmp_path: Path) -> None:
     feed_dir = tmp_path / "feed"
     feed_dir.mkdir()
-    with refresh.refresh_lock(feed_dir):
+    with feed_refresh.refresh_lock(feed_dir):
         assert _snapshot(feed_dir) == []
-        assert refresh.lock_path(feed_dir) == tmp_path / "feed-delta.lock"
-        assert refresh.lock_path(feed_dir).is_file()
+        assert feed_refresh.lock_path(feed_dir) == tmp_path / "feed-delta.lock"
+        assert feed_refresh.lock_path(feed_dir).is_file()
 
 
 def test_lock_does_not_create_an_absent_feed_root(tmp_path: Path) -> None:
     feed_dir = tmp_path / "feed"
-    with refresh.refresh_lock(feed_dir):
+    with feed_refresh.refresh_lock(feed_dir):
         assert not feed_dir.exists()
 
 
 def test_refused_lock_leaves_holder_released_after_guard_failure(tmp_path: Path) -> None:
     feed_dir = tmp_path / "feed"
-    with pytest.raises(refresh.RefreshRefusedError), refresh.refresh_lock(feed_dir):
+    with pytest.raises(feed_refresh.RefreshRefusedError), feed_refresh.refresh_lock(feed_dir):
         _guards(tmp_path, delta_stage_root=feed_dir)
-    with refresh.refresh_lock(feed_dir):
+    with feed_refresh.refresh_lock(feed_dir):
         pass
 
 
@@ -239,7 +250,7 @@ def _scripts(tmp_path: Path) -> Path:
 
 
 def test_preflight_before_first_build_needs_no_deploy_dir(tmp_path: Path) -> None:
-    results = refresh.preflight_results(
+    results = feed_refresh.preflight_results(
         scripts=_scripts(tmp_path),
         deploy_dir=None,
         roots=feed.FeedRoots(feed_root=tmp_path / "feed", stage_root=tmp_path / "feed" / "delta"),
@@ -257,12 +268,12 @@ def test_preflight_before_first_build_needs_no_deploy_dir(tmp_path: Path) -> Non
 
 
 def test_preflight_before_first_build_still_reports_missing_scripts(tmp_path: Path) -> None:
-    results = refresh.preflight_results(scripts=None, deploy_dir=None, roots=None, release="2026", channel="edge")
+    results = feed_refresh.preflight_results(scripts=None, deploy_dir=None, roots=None, release="2026", channel="edge")
     assert any(r.name == "meta-avocado" and r.status is Status.FAIL for r in results)
 
 
 def test_preflight_after_build_checks_build_output(tmp_path: Path) -> None:
-    results = refresh.preflight_results(
+    results = feed_refresh.preflight_results(
         scripts=_scripts(tmp_path),
         deploy_dir=tmp_path / "deploy" / "rpm",
         roots=None,

@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from bakar import feed, feed_describe, feed_filter, run_discovery
+from bakar import feed, feed_describe, feed_filter, feed_refresh, run_discovery
 from bakar.commands import _app as app_state
 from bakar.commands import _feed_describe as describe
 from bakar.commands import _feed_refresh as refresh
@@ -416,9 +416,9 @@ def local_refresh(host: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         (repo / "repodata" / "primary.xml").write_text(hrefs)
 
     monkeypatch.setattr(refresh.feed, "sync", fake_sync)
-    monkeypatch.setattr(refresh, "_createrepo", fake_createrepo)
+    monkeypatch.setattr(feed_refresh, "_createrepo", fake_createrepo)
 
-    def run(*recipes: str) -> tuple[refresh.RefreshResult, list[dict[str, object]]]:
+    def run(*recipes: str) -> tuple[feed_refresh.RefreshResult, list[dict[str, object]]]:
         req = dataclasses.replace(w.req, recipes=recipes or ("htop",))
         result = refresh.run_refresh(req, builder=w.builder, resolve_provider=host.resolve_provider)
         chan = feed.channel_root(req.delta_root, release=req.release, channel=req.channel)

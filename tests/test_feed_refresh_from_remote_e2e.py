@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from typer.testing import CliRunner
 
-from bakar import feed, feed_delta, feed_describe, layers
+from bakar import feed, feed_delta, feed_describe, feed_refresh, layers
 from bakar.commands import _feed_describe as describe
 from bakar.commands import _feed_refresh as refresh
 from bakar.commands import _feed_refresh_remote as remote_mod
@@ -118,7 +118,7 @@ class FakeHost:
             (repo / "repodata" / "primary.xml").write_text(f'<metadata packages="{len(rpms)}">{pkgs}</metadata>')
 
         monkeypatch.setattr(refresh.feed, "sync", fake_sync)
-        monkeypatch.setattr(refresh, "_createrepo", fake_createrepo)
+        monkeypatch.setattr(feed_refresh, "_createrepo", fake_createrepo)
 
     def _stub_ssh(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """An ``ssh`` on PATH that logs the call, drops its options and host, and runs the rest locally."""
@@ -383,14 +383,14 @@ def test_pin_for_a_repository_the_host_did_not_report_says_there_was_no_evidence
 
 
 def test_second_refresh_is_refused_on_the_lock_before_the_host_is_contacted(fake: FakeHost) -> None:
-    with refresh.refresh_lock(fake.feed_root):
+    with feed_refresh.refresh_lock(fake.feed_root):
         result = fake.refresh()
 
     out = _words(result.output)
     assert result.exit_code == 1, result.output
     assert "feed refresh failed: another refresh holds" in out
     # rich may wrap the long path mid-word, so compare with all whitespace removed.
-    assert str(refresh.lock_path(fake.feed_root)) in "".join(out.split())
+    assert str(feed_refresh.lock_path(fake.feed_root)) in "".join(out.split())
     assert fake.ssh_runs == 0
     assert fake.describe_calls == []
     assert not fake.delta_root.exists()

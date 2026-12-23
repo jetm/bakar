@@ -757,7 +757,7 @@ def test_refresh_refused_port_exits_before_build(cli: CliRunner, cfg, tmp_path: 
 
 
 def test_refresh_failure_is_reported_not_raised(cli: CliRunner, cfg, tmp_path: Path) -> None:
-    from bakar.commands._feed_refresh import RefreshFailedError
+    from bakar.feed_refresh import RefreshFailedError
 
     project = tmp_path / "proj"
     project.mkdir()
@@ -1184,7 +1184,7 @@ def test_refresh_from_prints_stanzas_through_the_shared_output(cli: CliRunner, c
 
 
 def test_refresh_from_failure_exits_1_with_message(cli: CliRunner, cfg, tmp_path: Path) -> None:
-    from bakar.commands._feed_refresh import RefreshFailedError
+    from bakar.feed_refresh import RefreshFailedError
 
     project = tmp_path / "proj"
     project.mkdir(exist_ok=True)
@@ -1219,7 +1219,7 @@ def test_refresh_from_advertises_the_pair_the_delta_was_published_under(
     # A node with no local build falls back to 2024/edge; the host build declared
     # 2026-wrynose/local, and that is where the delta landed.
     from bakar.commands import _feed_refresh_output
-    from bakar.commands._feed_refresh import RefreshResult
+    from bakar.feed_refresh import RefreshResult
 
     project = tmp_path / "proj"
     project.mkdir(exist_ok=True)

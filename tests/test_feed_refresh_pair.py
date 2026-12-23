@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from bakar.commands._feed_refresh import RefreshFailedError, resolve_publish_pair
+from bakar.feed_refresh import RefreshFailedError, resolve_publish_pair
 
 
 def test_equal_pair_has_no_warning() -> None:

@@ -16,7 +16,7 @@ import shutil
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from bakar import feed, layers, run_discovery
+from bakar import feed, feed_refresh, layers, run_discovery
 from bakar.commands import _feed_refresh as refresh
 
 if TYPE_CHECKING:
@@ -67,7 +67,7 @@ class World:
             machine="avocado-qemux86-64",  # MACHINE / pkg arch, not the target slug
         )
         self.feed_root = tmp_path / "feed"
-        self.req = refresh.RefreshRequest(
+        self.req = feed_refresh.RefreshRequest(
             # SimpleNamespace stands in for BuildConfig.
             cfg=self.cfg,  # ty: ignore[invalid-argument-type]
             kas_yaml=tmp_path / "ws" / "meta-avocado" / "kas" / "m.yml",
@@ -182,7 +182,7 @@ class World:
         self.bitbake_runs += 1
         return SimpleNamespace(exit_code=self.build_exit, run_id="run-1", codename=self.codename, refusal=self.refusal)
 
-    def run(self, req: refresh.RefreshRequest | None = None, **kw: Any) -> refresh.RefreshResult:
+    def run(self, req: feed_refresh.RefreshRequest | None = None, **kw: Any) -> feed_refresh.RefreshResult:
         return refresh.run_refresh(req or self.req, builder=self.builder, **kw)
 
 
@@ -235,5 +235,5 @@ def make_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
         (repo / "repodata" / "primary.xml").write_text(f'<metadata packages="{len(rpms)}">{pkgs}</metadata>')
 
     monkeypatch.setattr(refresh.feed, "sync", fake_sync)
-    monkeypatch.setattr(refresh, "_createrepo", fake_createrepo)
+    monkeypatch.setattr(feed_refresh, "_createrepo", fake_createrepo)
     return w

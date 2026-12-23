@@ -588,6 +588,76 @@ RELOCATED_CLEAN_CACHE_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.commands._feed_refresh`` into the feed family. It
+# reads them as ``feed_refresh.name`` and ``feed_refresh_recipes.name``, so a stale
+# patch raises instead of letting a test run createrepo or scan for live builds.
+RELOCATED_FEED_REFRESH_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.commands._feed_refresh", name)
+    for name in (
+        # feed_refresh
+        "LOCK_SUFFIX",
+        "_ASIDE_PREFIX",
+        "_NOT_A_CHANNEL",
+        "_held_locks",
+        "RefreshRefusedError",
+        "lock_path",
+        "refresh_lock",
+        "check_stage_root",
+        "check_no_mirror_markers",
+        "check_no_live_build",
+        "check_guards",
+        "preflight_results",
+        "RefreshFailedError",
+        "RefreshRequest",
+        "RefreshResult",
+        "check_typed_pair",
+        "resolve_publish_pair",
+        "_createrepo",
+        "make_repos_self_contained",
+        "_prune_empty_parents",
+        "_wipe",
+        "_sibling",
+        "_swap_in",
+        "_swap_all",
+        "_set_aside_trees",
+        "_restore_interrupted_swap",
+        "publish_delta",
+        # feed_refresh_recipes
+        "_LAYER_DIRS",
+        "RecipeLocation",
+        "_is_pruned",
+        "_git_toplevel",
+        "_bblayers_layers",
+        "_convention_layers",
+        "find_recipes",
+        "_recipe_in_layer",
+        "_read_pkgdata",
+        "RecipePkgdata",
+        "split_multiconfig",
+        "recipe_tmpdir",
+        "read_recipe_pkgdata",
+        "_srcrev_of",
+        "_VersionKey",
+        "_version_key",
+        "rpm_files",
+        "pin_recipe_rpms",
+        "_rpm_snapshot",
+        "stale_map_message",
+        "target_slug",
+        # imports that left with them
+        "errno",
+        "fcntl",
+        "re",
+        "shutil",
+        "subprocess",
+        "tempfile",
+        "feed_preflight",
+        "run_discovery",
+        "run_git",
+        "_bblayers_bodies",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -651,6 +721,8 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/commands/_global_flags.py",
     "src/bakar/commands/_cache_prune.py",
     "src/bakar/commands/_cache_reset.py",
+    "src/bakar/feed_refresh.py",
+    "src/bakar/feed_refresh_recipes.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -806,6 +878,15 @@ def test_relocated_clean_cache_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_CLEAN_CACHE_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_feed_refresh_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_FEED_REFRESH_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1117,6 +1198,26 @@ def test_cache_split_outs_do_not_import_clean_cache(module: str) -> None:
             sys.executable,
             "-c",
             f"import sys, bakar.commands.{module}\nassert 'bakar.commands.clean_cache' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("module", ["feed_refresh", "feed_refresh_recipes"])
+def test_feed_refresh_split_outs_stay_below_the_command_layer(module: str) -> None:
+    """The feed family may load no command, step or layer analysis module, however indirectly."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import sys, bakar.{module}\n"
+            "banned = ('bakar.commands', 'bakar.steps', 'bakar.layers')\n"
+            "found = [m for m in sys.modules if m.startswith(banned)]\n"
+            "assert not found, found",
         ],
         capture_output=True,
         text=True,

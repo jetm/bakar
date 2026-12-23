@@ -253,7 +253,7 @@ def test_preflight_runs_without_deploy_dir_and_reports_blockers(
         seen.update(kw)
         return [_check(Status.FAIL)]
 
-    monkeypatch.setattr(out._refresh, "preflight_results", fake)
+    monkeypatch.setattr(out.feed_refresh, "preflight_results", fake)
     blocked = out.preflight_blocks(scripts=tmp_path, roots=None, release="2026", channel="edge")
     assert blocked is True
     assert seen["deploy_dir"] is None
@@ -263,7 +263,7 @@ def test_preflight_runs_without_deploy_dir_and_reports_blockers(
 
 
 def test_preflight_clean_does_not_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(out._refresh, "preflight_results", lambda **kw: [_check(Status.PASS)])
+    monkeypatch.setattr(out.feed_refresh, "preflight_results", lambda **kw: [_check(Status.PASS)])
     assert out.preflight_blocks(scripts=tmp_path, roots=None, release="2026", channel="edge") is False
 
 

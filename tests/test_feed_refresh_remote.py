@@ -13,14 +13,14 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import feed, feed_delta, feed_describe, layers, run_discovery
+from bakar import feed, feed_delta, feed_describe, feed_refresh, layers, run_discovery
 from bakar.commands import _feed_refresh as refresh
 from bakar.commands import _feed_refresh_remote as remote_mod
-from bakar.commands._feed_refresh import RefreshFailedError, RefreshRefusedError
 from bakar.commands._feed_refresh_remote import RemotePlan, plan_remote_refresh, run_refresh_remote
 from bakar.feed_delta import RecipeEntry
 from bakar.feed_describe import BuildDescription, DescribedFile, LayerCommit
 from bakar.feed_pins import DeliveredVerdict
+from bakar.feed_refresh import RefreshFailedError, RefreshRefusedError
 from bakar.steps import remote_dispatch
 from bakar.steps.dispatch_ssh import CaptureTimedOut
 from bakar.steps.remote_pull import PullRefused
@@ -358,7 +358,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
         (repo / "repodata" / "primary.xml").write_text(hrefs)
 
     monkeypatch.setattr(refresh.feed, "sync", fake_sync)
-    monkeypatch.setattr(refresh, "_createrepo", fake_createrepo)
+    monkeypatch.setattr(feed_refresh, "_createrepo", fake_createrepo)
     monkeypatch.setattr(
         layers, "collect_layer_hashes", lambda _cfg: [layers.LayerHash(repo="m", short_hash="abc", branch="")]
     )
@@ -454,7 +454,7 @@ def host(world: World, monkeypatch: pytest.MonkeyPatch) -> Host:
     return h
 
 
-def _go(world: World, host: Host, **over: Any) -> refresh.RefreshResult:
+def _go(world: World, host: Host, **over: Any) -> feed_refresh.RefreshResult:
     args: dict[str, Any] = {
         "host": HOST,
         "run_id": RUN,
@@ -634,7 +634,10 @@ def test_requested_pair_that_differs_refuses_naming_both(world: World, host: Hos
 
 
 def test_lock_held_refuses_before_the_host_is_contacted(world: World, host: Host) -> None:
-    with refresh.refresh_lock(world.req.feed_root), pytest.raises(RefreshRefusedError, match="another refresh holds"):
+    with (
+        feed_refresh.refresh_lock(world.req.feed_root),
+        pytest.raises(RefreshRefusedError, match="another refresh holds"),
+    ):
         _go(world, host)
     assert host.calls == []
 
@@ -760,7 +763,7 @@ def test_publish_failure_keeps_previous_delta_and_leaves_no_staging(
     def boom(_repo: Path) -> None:
         raise subprocess.CalledProcessError(1, "createrepo_c")
 
-    monkeypatch.setattr(refresh, "_createrepo", boom)
+    monkeypatch.setattr(feed_refresh, "_createrepo", boom)
     with pytest.raises(subprocess.CalledProcessError):
         _go(world, host)
 

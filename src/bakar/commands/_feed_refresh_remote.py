@@ -9,7 +9,7 @@ file tree, and a refusal raises before anything is pulled or written.
 first, so a second refresh is refused before the host is contacted. It builds
 nothing: the host's own build data is described, the described files are pulled
 into a private staging directory, and the shared publishing tail
-(:func:`bakar.commands._feed_refresh.publish_delta`) swaps the delta in.
+(:func:`bakar.feed_refresh.publish_delta`) swaps the delta in.
 """
 
 from __future__ import annotations
@@ -25,21 +25,7 @@ from typing import TYPE_CHECKING
 
 from bakar import feed, feed_describe, feed_lock, feed_ops
 from bakar.bsp_detect import meta_avocado_checkout
-from bakar.commands._feed_refresh import (
-    RefreshFailedError,
-    RefreshRequest,
-    RefreshResult,
-    _restore_interrupted_swap,
-    _warn_of_old_named_delta,
-    check_no_mirror_markers,
-    check_stage_root,
-    check_typed_pair,
-    publish_delta,
-    refresh_lock,
-    resolve_publish_pair,
-    rpm_files,
-    split_multiconfig,
-)
+from bakar.commands._feed_refresh import _warn_of_old_named_delta
 from bakar.feed_consolidate import publish_pair_refusal
 from bakar.feed_describe import LayerCommit
 from bakar.feed_pins import (
@@ -50,6 +36,19 @@ from bakar.feed_pins import (
     describe_refusal,
     judge_delivered,
 )
+from bakar.feed_refresh import (
+    RefreshFailedError,
+    RefreshRequest,
+    RefreshResult,
+    _restore_interrupted_swap,
+    check_no_mirror_markers,
+    check_stage_root,
+    check_typed_pair,
+    publish_delta,
+    refresh_lock,
+    resolve_publish_pair,
+)
+from bakar.feed_refresh_recipes import rpm_files, split_multiconfig
 from bakar.gitutil import run_git
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import dispatch_ssh, kas_pins

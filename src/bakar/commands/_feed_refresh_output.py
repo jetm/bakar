@@ -19,8 +19,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, TextIO, cast
 
-from bakar import feed_preflight
-from bakar.commands import _feed_refresh as _refresh
+from bakar import feed_preflight, feed_refresh
 from bakar.diagnostics import Status, markup_safe
 from bakar.feed_serve import DEFAULT_BIND, DEFAULT_PORT, port_available, start_serving
 from bakar.steps.avocado_cli import (
@@ -72,7 +71,7 @@ class OutputOptions:
     run_avocado: bool = False
 
 
-def apply_snapshot(req: _refresh.RefreshRequest, opts: OutputOptions) -> _refresh.RefreshRequest:
+def apply_snapshot(req: feed_refresh.RefreshRequest, opts: OutputOptions) -> feed_refresh.RefreshRequest:
     """Return ``req`` carrying the snapshot choice, which the publish step reads."""
     return dataclasses.replace(req, snapshot=opts.snapshot)
 
@@ -102,7 +101,7 @@ def preflight_blocks(
     Failures print to stderr with their fix hints.
     """
     err = err or sys.stderr
-    results = _refresh.preflight_results(
+    results = feed_refresh.preflight_results(
         scripts=scripts, deploy_dir=None, roots=roots, release=release, channel=channel
     )
     for result in (r for r in results if r.status is Status.FAIL):
@@ -152,7 +151,7 @@ def repo_package_count(path: Path) -> int:
     return sum(1 for _ in path.rglob("*.rpm"))
 
 
-def _overlay_repos(result: _refresh.RefreshResult) -> list[OverlayRepo]:
+def _overlay_repos(result: feed_refresh.RefreshResult) -> list[OverlayRepo]:
     roots = [str(r) for r in cast("list[object]", result.sync.get("repos", []))]
     repos = []
     for root in roots:
@@ -191,8 +190,8 @@ def _host(address: str) -> str:
 
 
 def present_refresh(
-    req: _refresh.RefreshRequest,
-    result: _refresh.RefreshResult,
+    req: feed_refresh.RefreshRequest,
+    result: feed_refresh.RefreshResult,
     opts: OutputOptions,
     *,
     out: TextIO | None = None,

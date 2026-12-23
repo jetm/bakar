@@ -37,6 +37,8 @@ from bakar import (
     feed_consolidate,
     feed_describe,
     feed_filter,
+    feed_refresh,
+    feed_refresh_recipes,
     layers,
     observability,
 )
@@ -256,14 +258,16 @@ def _entries(
     release: str,
     *,
     recipes: tuple[str, ...],
-    pkgdata: dict[str, refresh.RecipePkgdata],
+    pkgdata: dict[str, feed_refresh_recipes.RecipePkgdata],
     rpms: dict[str, list[str]],
     tmpdir: Path,
     deploy_rpm: Path,
     resolve_provider: refresh.ResolveProvider,
 ) -> tuple[list[feed_delta.RecipeEntry], tuple[str, ...]]:
     """The entries a local refresh would write, computed by the code it uses."""
-    locations = {r: refresh.find_recipes(cfg, refresh.split_multiconfig(r)[1]) for r in recipes}
+    locations = {
+        r: feed_refresh_recipes.find_recipes(cfg, feed_refresh_recipes.split_multiconfig(r)[1]) for r in recipes
+    }
     unknown = [r for r, found in locations.items() if not found]
     if unknown:
         raise DescribeError(
@@ -271,7 +275,7 @@ def _entries(
             f"(layers are read from {getattr(cfg, 'bblayers_conf', 'the build configuration')})"
         )
     try:
-        machine = refresh.target_slug(cfg.machine, deploy_rpm)
+        machine = feed_refresh_recipes.target_slug(cfg.machine, deploy_rpm)
     except UnicodeDecodeError as exc:
         raise DescribeError(
             f"{feed_filter.REPO_MAP_NAME} is not valid UTF-8 ({exc.reason} at byte {exc.start})"
@@ -289,7 +293,7 @@ def _entries(
             locations=locations,
             resolve_provider=resolve_provider,
         )
-    except refresh.RefreshFailedError as exc:
+    except feed_refresh.RefreshFailedError as exc:
         raise DescribeError(str(exc).removesuffix("; the previous delta is untouched")) from exc
 
 
@@ -322,7 +326,7 @@ def _layer_commits(cfg: BuildConfig) -> tuple[tuple[feed_describe.LayerCommit, .
     its own commit and a directory that is not a checkout by a null commit.
     """
     repos: dict[str, Path] = {}
-    for _layer, _layer_dir, repo in refresh._bblayers_layers(cfg):
+    for _layer, _layer_dir, repo in feed_refresh_recipes._bblayers_layers(cfg):
         repos.setdefault(_repo_key(repo), repo)
     commits = tuple(feed_describe.LayerCommit(repo=key, commit=_head_commit(repo)) for key, repo in repos.items())
     bitbake_dir = layers._find_bitbake_dir(cfg, list(repos.values()))
@@ -441,12 +445,14 @@ def _liveness(run_dir: Path, deps: DescribeDeps) -> tuple[bool, str | None]:
 def _before_run(rpm_dir: Path, run_start: float) -> dict[str, int]:
     """``<arch>/<file>`` to mtime for package files last written before the run started."""
     start_ns = int(run_start * 1_000_000_000)
-    return {key: mtime for key, mtime in refresh._rpm_snapshot(rpm_dir).items() if mtime < start_ns}
+    return {key: mtime for key, mtime in feed_refresh_recipes._rpm_snapshot(rpm_dir).items() if mtime < start_ns}
 
 
 def _files(
     run_id: str, tmpdir: Path, deploy_root: Path, recipes: tuple[str, ...]
-) -> tuple[tuple[feed_describe.DescribedFile, ...], dict[str, refresh.RecipePkgdata], dict[str, list[str]]]:
+) -> tuple[
+    tuple[feed_describe.DescribedFile, ...], dict[str, feed_refresh_recipes.RecipePkgdata], dict[str, list[str]]
+]:
     """The files to pull, with the package data and package listing they were derived from."""
     rpm_dir = deploy_root / "rpm"
     repo_map = rpm_dir / feed_filter.REPO_MAP_NAME
@@ -459,13 +465,13 @@ def _files(
     if run_start is None:
         raise DescribeError(f"run id {run_id} does not start with a UTC timestamp, so its start time is unknown")
     try:
-        pkgdata = {r: refresh.read_recipe_pkgdata(tmpdir, r) for r in recipes}
+        pkgdata = {r: feed_refresh_recipes.read_recipe_pkgdata(tmpdir, r) for r in recipes}
         own_names = frozenset(n for pd in pkgdata.values() for n in pd.packages)
-        stale = refresh.stale_map_message(rpm_dir, own_names, _before_run(rpm_dir, run_start))
-        rpms = refresh.pin_recipe_rpms(rpm_dir, refresh.rpm_files(rpm_dir), recipes, pkgdata)
+        stale = feed_refresh_recipes.stale_map_message(rpm_dir, own_names, _before_run(rpm_dir, run_start))
+        rpms = feed_refresh_recipes.pin_recipe_rpms(rpm_dir, feed_refresh_recipes.rpm_files(rpm_dir), recipes, pkgdata)
     except OSError as exc:
         raise DescribeError(f"could not read the build output under {deploy_root}: {exc}") from exc
-    except refresh.RefreshFailedError as exc:
+    except feed_refresh.RefreshFailedError as exc:
         raise DescribeError(str(exc).removesuffix("; the previous delta is untouched")) from exc
     if stale:
         raise DescribeError(stale)
