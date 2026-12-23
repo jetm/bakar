@@ -64,13 +64,15 @@ class CopyProbe:
 
     ``copy_dir`` is set when a copy is there (``ready``) or can be put there
     (``installable``); ``reason`` says why neither is so. An ``unreachable``
-    host can have an empty reason, when ssh gave none.
+    host can have an empty reason, when ssh gave none; ``timed_out`` marks one
+    that did not answer in time, which ``reason`` then says.
     """
 
     host: str
     state: Literal["ready", "installable", "unavailable", "unreachable"]
     copy_dir: str | None = None
     reason: str = ""
+    timed_out: bool = False
 
 
 def probe(host: str) -> CopyProbe:
@@ -81,6 +83,11 @@ def probe(host: str) -> CopyProbe:
     except (ValueError, self_package.SelfPackError) as exc:
         return CopyProbe(host=host, state="unavailable", reason=one_line(str(exc)))
     result = dispatch_ssh._ssh_bash_capture(host, probe_script(package.key, package.python))
+    if isinstance(result, dispatch_ssh.CaptureTimedOut):
+        reason = f"{host} did not answer the look for a copy of bakar within {result.timeout:g}s"
+        if result.child_stderr.strip():
+            reason = f"{reason}\n{result.child_stderr.strip()}"
+        return CopyProbe(host=host, state="unreachable", reason=reason, timed_out=True)
     if result.returncode == _SSH_FAILED:
         return CopyProbe(host=host, state="unreachable", reason=result.stderr.strip())
 

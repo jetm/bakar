@@ -27,10 +27,12 @@ _PROBE_SCRIPT = "command -v bakar >/dev/null 2>&1 || exit 127\nbakar --version 2
 _HOST_REMEDY = "remove what keeps a copy of this bakar from running there, or update the host's own bakar"
 
 
-def _report_transport(host: str, stderr: str) -> None:
+def _report_transport(host: str, stderr: str, *, timed_out: bool = False) -> None:
+    """Report a lost host; ``timed_out`` leaves ``stderr`` to speak, since ssh reported no failure."""
     if stderr:
         print(stderr.rstrip("\n"), file=sys.stderr)
-    print(f"ssh to {host} failed (ssh exit status {SSH_TRANSPORT_FAILURE})", file=sys.stderr)
+    if not timed_out:
+        print(f"ssh to {host} failed (ssh exit status {SSH_TRANSPORT_FAILURE})", file=sys.stderr)
 
 
 def _preflight(host: str, *, transport_exit: int) -> HostBakar | int:
@@ -50,7 +52,7 @@ def _preflight(host: str, *, transport_exit: int) -> HostBakar | int:
         return EXIT_REFUSED
     found = host_copy.probe(host)
     if found.state == "unreachable":
-        _report_transport(host, found.reason)
+        _report_transport(host, found.reason, timed_out=found.timed_out)
         return transport_exit
     refused = EXIT_REFUSED
 
@@ -86,6 +88,10 @@ def _check_own_bakar(host: str, reason: str, *, transport_exit: int) -> int | No
         print(f"bakar could not use a copy of itself on {host}: {reason}", file=sys.stderr)
 
     proc = dispatch_ssh._ssh_bash_capture(host, _PROBE_SCRIPT)
+    if isinstance(proc, dispatch_ssh.CaptureTimedOut):
+        slow = f"{host} did not answer the check of its bakar within {proc.timeout:g}s"
+        _report_transport(host, f"{proc.child_stderr.rstrip()}\n{slow}".lstrip(), timed_out=True)
+        return transport_exit
     if proc.returncode == SSH_TRANSPORT_FAILURE:
         _report_transport(host, proc.stderr)
         return transport_exit
