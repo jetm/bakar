@@ -305,6 +305,15 @@ blocks or auto-repairs the build. If the named recipe fails to rebuild with
 non-self-healing errors, run `bitbake -c cleansstate <recipe>` (via `bakar shell`
 or `bakar rebuild <recipe>`).
 
+Some runs with a `build.pid` are neither reported nor marked:
+
+- A run in a build directory whose ownership marker names another host.
+- A run in a build directory on shared storage (or on a file system that cannot
+  be determined) whose marker is missing or unreadable, so the owner is unknown.
+- A build that is still finishing: the build process has ended, but the `bakar`
+  process that started it is still alive, or it removed `build.pid` during the
+  check.
+
 ## Scope and safety
 
 - `bakar stop` targets only the recorded run for the workspace, by the recorded

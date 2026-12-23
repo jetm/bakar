@@ -29,7 +29,7 @@ from rich.console import Console  # noqa: TC002
 from rich.markup import escape
 from rich.panel import Panel
 
-from bakar import launch_record, lock_gate, proc_tree
+from bakar import launch_record, lock_gate, observability, proc_tree
 from bakar.eventlog import (
     IncrementalEventLog,
     RunningTask,
@@ -631,9 +631,9 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
     does not conflict and is passed over. A build directory whose ownership
     marker names another host is left alone, because its process groups cannot
     be checked from here. Otherwise, for each stale pidfile
-    (dead PGID) not reported before, prints a warning naming the interrupted step
-    (from ``events.jsonl``) and pointing at ``kas.log`` for the in-flight recipe,
-    then marks the run dir so later builds skip it. A run in a directory with no
+    then marks the run dir so later builds skip it. A run whose bakar process is
+    still alive, or whose pidfile is gone by the time it is looked at again, is
+    finishing and is neither reported nor marked. A run in a directory with no
     named owner on shared storage is neither reported nor marked, because it can
     be another host's. The pidfile stays:
     ``bakar stop`` and the lock checks still read it.
@@ -669,6 +669,10 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
                 return
 
             if live or (run_dir / _UNCLEAN_REPORTED_FILENAME).exists():
+                continue
+            # Front end first, record second: a front end that is gone can no
+            # longer remove the record, so this order leaves no window.
+            if observability.frontend_alive(run_dir) or not (run_dir / launch_record._PID_FILENAME).exists():
                 continue
             # Last check: it starts a child process.
             if lock_gate.ownership_unknown(run_dir.parent.parent):

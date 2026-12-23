@@ -945,10 +945,43 @@ def _unclean_stop_output(bsp_root: Path) -> str:
 
 
 def _interrupted_run(bsp_root: Path, run_id: str = "20260618-120000") -> Path:
-    """A run dir holding the pidfile of a build that left no live group behind."""
-    run_dir = _make_run_dir(bsp_root, run_id)
+    """A run dir holding the pidfile of a build that left no live group behind.
+
+    A run id ends in its front end's pid, and this test process has "bakar" in
+    its command line, so the id gets a suffix above the largest possible pid.
+    """
+    run_dir = _make_run_dir(bsp_root, f"{run_id}-99999999")
     launch_record.write_pid(run_dir, 9999999)
     return run_dir
+
+
+def test_check_unclean_stop_leaves_a_run_whose_front_end_is_alive_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The build process is gone but bakar is still storing results: no report, no marker."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    run_dir = _interrupted_run(tmp_path)
+    monkeypatch.setattr(observability, "frontend_alive", lambda rd: rd == run_dir)
+
+    assert _unclean_stop_output(tmp_path).strip() == ""
+    assert not (run_dir / "unclean-stop-reported").exists()
+
+
+def test_check_unclean_stop_leaves_a_run_that_removed_its_record_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record goes while the front end is looked up, so it is looked at afterwards."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    run_dir = _interrupted_run(tmp_path)
+
+    def finish(rd: Path) -> bool:
+        launch_record.remove_pid(rd)
+        return False
+
+    monkeypatch.setattr(observability, "frontend_alive", finish)
+
+    assert _unclean_stop_output(tmp_path).strip() == ""
+    assert not (run_dir / "unclean-stop-reported").exists()
 
 
 def test_check_unclean_stop_warns_once_and_keeps_the_pidfile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
