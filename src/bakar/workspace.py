@@ -32,10 +32,11 @@ from __future__ import annotations
 
 import re
 import subprocess
-import xml.dom.minidom
-import xml.parsers.expat
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
+
+from defusedxml import DefusedXmlException
+from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -61,14 +62,13 @@ def read_repo_manifest_include(repo_dir: Path) -> str | None:
     if not mfx.is_file():
         return None
     try:
-        doc = xml.dom.minidom.parse(str(mfx))
-    except OSError, xml.parsers.expat.ExpatError:
+        root = ET.parse(str(mfx)).getroot()
+    except OSError, ET.ParseError, DefusedXmlException:
         return None
-    includes = doc.getElementsByTagName("include")
-    if not includes:
+    include = next(root.iter("include"), None)
+    if include is None:
         return None
-    name = includes[0].getAttribute("name")
-    return name or None
+    return include.get("name") or None
 
 
 def read_repo_manifests_branch(repo_dir: Path) -> str | None:
@@ -99,13 +99,13 @@ def parse_manifest_pins(manifest_path: Path) -> list[tuple[str, str]]:
     if not manifest_path.is_file():
         return []
     try:
-        doc = xml.dom.minidom.parse(str(manifest_path))
-    except OSError, xml.parsers.expat.ExpatError:
+        root = ET.parse(str(manifest_path)).getroot()
+    except OSError, ET.ParseError, DefusedXmlException:
         return []
     pins: list[tuple[str, str]] = []
-    for proj in doc.getElementsByTagName("project"):
-        path = proj.getAttribute("path")
-        rev = proj.getAttribute("revision")
+    for proj in root.iter("project"):
+        path = proj.get("path")
+        rev = proj.get("revision")
         if path and rev and _HEX40_RE.match(rev):
             pins.append((path, rev))
     return pins
