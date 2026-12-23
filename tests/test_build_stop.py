@@ -984,6 +984,66 @@ def test_check_unclean_stop_leaves_a_run_that_removed_its_record_alone(
     assert not (run_dir / "unclean-stop-reported").exists()
 
 
+# ``ws[1]`` is not a tag to Rich, ``ws[red]`` is swallowed, and ``ws[/x]`` (a
+# directory ``ws[`` holding ``x]``) raises ``MarkupError``.
+_BRACKETED = ["ws[1]", "ws[red]", "ws[/x]"]
+
+
+@pytest.mark.parametrize("workspace", _BRACKETED)
+def test_check_unclean_stop_prints_a_bracketed_path_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workspace: str
+) -> None:
+    """Brackets in the workspace path neither garble the warning nor end the scan."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    bsp_root = tmp_path / workspace
+    first = _interrupted_run(bsp_root, "20260618-120000")
+    second = _interrupted_run(bsp_root, "20260618-130000")
+
+    output = _unclean_stop_output(bsp_root)
+
+    assert str(first) in output
+    assert str(second) in output
+
+
+@pytest.mark.parametrize("workspace", _BRACKETED)
+def test_check_unclean_stop_prints_a_bracketed_path_of_a_running_build_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workspace: str
+) -> None:
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
+    bsp_root = tmp_path / workspace
+    run_dir = _interrupted_run(bsp_root)
+
+    assert str(run_dir) in _unclean_stop_output(bsp_root)
+
+
+def test_check_unclean_stop_prints_a_bracketed_step_name_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    run_dir = _interrupted_run(tmp_path)
+    (run_dir / "events.jsonl").write_text(json.dumps({"event": "step_start", "step": "x[/]y"}) + "\n")
+
+    assert "during step x[/]y." in _unclean_stop_output(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("raw", "reported"),
+    [(b"sleep\x0060\x00", True), (b"", False), (None, False)],
+    ids=["unrelated-process", "empty-cmdline", "unreadable-cmdline"],
+)
+def test_check_unclean_stop_reports_a_run_whose_group_number_was_recycled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: bytes | None, reported: bool
+) -> None:
+    """A live group led by something else is no build; an unknown leader still counts as alive."""
+    _record_killpg(monkeypatch)
+    _fake_cmdline(monkeypatch, 4242, raw)
+    run_dir = _make_run_dir(tmp_path, "20260618-120000-99999999")
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+
+    output = _unclean_stop_output(tmp_path)
+
+    assert ("previous build interrupted uncleanly" in output) is reported
+    assert (run_dir / "unclean-stop-reported").exists() is reported
+
+
 def test_check_unclean_stop_warns_once_and_keeps_the_pidfile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The second build start is quiet about a run already reported."""
     monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))

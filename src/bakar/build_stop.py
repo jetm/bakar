@@ -34,6 +34,7 @@ from bakar.eventlog import (
     IncrementalEventLog,
     RunningTask,
 )
+from bakar.fmt import neutralize
 from bakar.observability import iter_run_events, write_stop_request
 
 if TYPE_CHECKING:
@@ -630,8 +631,10 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
     a build is already running and returns; a live build in another directory
     does not conflict and is passed over. A build directory whose ownership
     marker names another host is left alone, because its process groups cannot
-    be checked from here. Otherwise, for each stale pidfile
-    then marks the run dir so later builds skip it. A run whose bakar process is
+    be checked from here. Otherwise, each stale pidfile is reported and its run
+    dir marked so later builds skip it. A live group whose leader is
+    not the process the launch record names has taken over a dead build's number,
+    so its run counts as interrupted. A run whose bakar process is
     still alive, or whose pidfile is gone by the time it is looked at again, is
     finishing and is neither reported nor marked. A run in a directory with no
     named owner on shared storage is neither reported nor marked, because it can
@@ -660,15 +663,23 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
                 console.print(
                     Panel.fit(
                         f"A build is already running (PGID {pgid}) in\n"
-                        f"  {run_dir}\n\n"
+                        f"  {neutralize(run_dir)}\n\n"
                         f"Stop it first with [bold]bakar stop[/] before starting a new build.",
                         title="[bold yellow]build already running[/]",
                         border_style="yellow",
-                    )
+                    ),
+                    highlight=False,
                 )
                 return
 
-            if live or (run_dir / _UNCLEAN_REPORTED_FILENAME).exists():
+            # A live group led by something else took over a dead build's
+            # number. An unreadable leader (None) still counts as alive.
+            recycled = (
+                live
+                and pgid is not None
+                and launch_record._leader_matches(pgid, launch_record.read_launch_record(run_dir).leader) is False
+            )
+            if (live and not recycled) or (run_dir / _UNCLEAN_REPORTED_FILENAME).exists():
                 continue
             # Front end first, record second: a front end that is gone can no
             # longer remove the record, so this order leaves no window.
@@ -679,10 +690,10 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
                 continue
 
             step = _interrupted_step(run_dir)
-            during = f" during step [bold]{step}[/]" if step is not None else ""
+            during = f" during step [bold]{neutralize(step)}[/]" if step is not None else ""
             body = (
                 f"The previous build in\n"
-                f"  {run_dir}\n"
+                f"  {neutralize(run_dir)}\n"
                 f"was interrupted uncleanly{during}.\n\n"
                 f"Check [bold]kas.log[/] in that run dir for the recipe that was building."
             )
@@ -691,7 +702,8 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
                     body,
                     title="[bold yellow]previous build interrupted uncleanly[/]",
                     border_style="yellow",
-                )
+                ),
+                highlight=False,
             )
             # A run dir that cannot be written warns again next time.
             with contextlib.suppress(OSError):
