@@ -334,6 +334,8 @@ def _full_reset_refusal(
     """
     # First: resolving a relative path below would judge a directory the build never uses.
     unplaceable = _unplaceable_reason(*sstate)
+    if unplaceable is None and ccache[1] is not None:
+        unplaceable = _unplaceable_reason(ccache[0], ccache[1])
     if unplaceable is not None:
         return unplaceable
     build_setting, build_dirs = build

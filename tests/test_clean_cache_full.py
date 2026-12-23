@@ -2363,3 +2363,36 @@ def test_prune_accepts_a_typed_relative_sstate_dir(tmp_path: Path, monkeypatch: 
 
     assert result.exit_code == 0, result.output
     assert not stale.exists()
+
+
+def test_relative_ccache_setting_refuses_the_full_reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Called directly: the refusal only reads, so no reset step can run from this test."""
+    monkeypatch.chdir(tmp_path)
+
+    reason = cache_reset._full_reset_refusal(
+        sstate=("SSTATE_DIR", tmp_path / "sstate"),
+        build=("build directory", []),
+        ccache=("ccache_dir", Path("ccache")),
+        client_caches=[],
+    )
+
+    assert reason is not None
+    assert "ccache_dir ccache" in reason
+
+
+def test_relative_ccache_setting_is_refused_by_the_age_prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A relative ``ccache_dir`` would name a directory under wherever the command runs."""
+    victim = tmp_path / "ccache" / "keep"
+    victim.parent.mkdir()
+    victim.write_text("data")
+    sstate = tmp_path / "sstate"
+    sstate.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SSTATE_DIR", str(sstate))
+    monkeypatch.setattr("bakar.commands._app.load_user_config", lambda *_a, **_k: UserConfig(ccache_dir="ccache"))
+
+    result = runner.invoke(app, ["clean-cache", "--yes"])
+
+    assert result.exit_code == 2, result.output
+    assert "ccache_dir ccache" in " ".join((result.output + result.stderr).split())
+    assert victim.read_text() == "data"

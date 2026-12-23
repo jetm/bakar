@@ -270,6 +270,15 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
     ccache_before: int | None = None
     if ctx.ccache:
         ccache_effective = _resolve_ccache_dir(ctx.ccache_dir)
+        if ccache_effective is not None and ctx.ccache_dir is None:
+            unplaceable = _tree_removal._unplaceable_reason("ccache_dir", ccache_effective)
+            if unplaceable is not None:
+                console.print(
+                    f"[red]refusing to prune:[/] {neutralize(unplaceable)}; nothing was removed",
+                    highlight=False,
+                    soft_wrap=True,
+                )
+                raise typer.Exit(code=2)
         if ccache_effective is None:
             console.print(
                 "[yellow]ccache:[/] no cache directory (not in a workspace and no "
