@@ -44,11 +44,7 @@ def _synced_state() -> WorkspaceState:
         bsp_family="nxp",
         repo_initialized=True,
         sources_populated=True,
-        build_dir_exists=False,
         bblayers_present=True,
-        kas_yaml_present=True,
-        forks_linux_imx=False,
-        cache_dirs_ok=True,
         # Match the requested manifest/branch so neither repo_broken nor a
         # manifest/branch mismatch fires; that keeps needs_full_reinit (and
         # therefore needs_setup_env) False on this populated workspace.

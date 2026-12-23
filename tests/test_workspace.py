@@ -14,7 +14,7 @@ on a ``fake_workspace``.
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -22,9 +22,7 @@ import pytest
 from bakar import workspace
 from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.workspace import (
-    WorkspaceState,
     _detect_nxp,
-    detect,
     find_sha_drift,
     parse_manifest_pins,
     read_repo_manifest_include,
@@ -188,50 +186,6 @@ def test_find_sha_drift_skips_uncloned_layers(tmp_path: Path) -> None:
     drift = find_sha_drift(tmp_path, pins)
 
     assert drift == []
-
-
-# ---------------------------------------------------------------------------
-# fields nothing reads
-# ---------------------------------------------------------------------------
-
-
-def test_workspace_state_unread_fields_default_to_false() -> None:
-    """The four values nothing reads are optional and default to False."""
-    state = WorkspaceState(
-        bsp_family="nxp",
-        repo_initialized=False,
-        sources_populated=False,
-        bblayers_present=False,
-        repo_manifest_include=None,
-        repo_manifests_branch=None,
-        requested_manifest="imx.xml",
-        requested_branch="scarthgap",
-    )
-
-    assert (state.build_dir_exists, state.kas_yaml_present, state.forks_linux_imx, state.cache_dirs_ok) == (
-        False,
-        False,
-        False,
-        False,
-    )
-
-
-@pytest.mark.parametrize("family", ["nxp", "ti"])
-def test_detect_does_not_probe_unread_values(fake_workspace: Path, family: Literal["nxp", "ti"]) -> None:
-    """``detect()`` leaves the four unread values at False even when the paths exist."""
-    spec = BSPSpec(manifest="imx-6.1.55-2.2.0.xml") if family == "nxp" else BSPSpec()
-    cfg = resolve(ResolveRequest(workspace=fake_workspace, bsp_family=family, spec=spec))
-    (fake_workspace / family / "build").mkdir(parents=True, exist_ok=True)
-    (fake_workspace / family / "forks" / "linux-imx").mkdir(parents=True, exist_ok=True)
-    cfg.kas_yaml.parent.mkdir(parents=True, exist_ok=True)
-    cfg.kas_yaml.write_text("#" * 300)
-
-    state = detect(cfg)
-
-    assert state.build_dir_exists is False
-    assert state.kas_yaml_present is False
-    assert state.forks_linux_imx is False
-    assert state.cache_dirs_ok is False
 
 
 # ---------------------------------------------------------------------------

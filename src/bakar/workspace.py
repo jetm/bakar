@@ -167,11 +167,6 @@ class WorkspaceState:
     requested_manifest: str
     requested_branch: str
     sha_drift: tuple[tuple[str, str, str], ...] = field(default_factory=tuple)
-    # Nothing reads these four and detect() leaves them unset.
-    build_dir_exists: bool = False
-    kas_yaml_present: bool = False
-    forks_linux_imx: bool = False
-    cache_dirs_ok: bool = False
 
     @property
     def repo_broken(self) -> bool:
