@@ -7,7 +7,8 @@ so a separate ``bakar stop`` invocation can target the build precisely instead
 of brute-forcing a ``pkill`` that risks hitting other workspaces' daemons.
 
 Mirrors the procfs/PID-liveness pattern in :mod:`bakar.hashserv`: liveness via
-``os.kill(pgid, 0)``, identity via a ``/proc/<pgid>/cmdline`` substring check.
+``os.kill(pgid, 0)``, identity via a ``/proc/<pgid>/cmdline`` check whose rule
+the launch record's ``leader`` picks.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from bakar import mounts, proc_tree
+from bakar.atomic_write import atomic_write_text
 from bakar.eventlog import (
     IncrementalEventLog,
     RunningTask,
@@ -48,7 +50,6 @@ if TYPE_CHECKING:
 
 _PID_FILENAME = "build.pid"
 _META_FILENAME = "build.meta.json"
-_VALID_CMDLINE_TOKENS = ("kas",)
 _STOP_TERM_SECONDS = 5
 _EVENTS_FILENAME = "events.jsonl"
 
@@ -95,7 +96,7 @@ def _say(message: str) -> None:
 
 def write_pid(run_dir: Path, pgid: int) -> None:
     """Write ``pgid`` as a single decimal line to ``run_dir/build.pid``."""
-    (run_dir / _PID_FILENAME).write_text(f"{pgid}\n")
+    atomic_write_text(run_dir / _PID_FILENAME, f"{pgid}\n")
 
 
 def remove_pid(run_dir: Path) -> None:
@@ -107,6 +108,8 @@ def remove_pid(run_dir: Path) -> None:
 _PID_MAX = 2**31 - 1
 _HOST_MODE = "host"
 _UNKNOWN_MODE = "unknown"
+_LEADER_KAS = "kas"
+_LEADER_BITBAKE = "bitbake"
 
 
 @dataclass(frozen=True)
@@ -116,11 +119,14 @@ class LaunchRecord:
     ``mode`` is ``"host"`` for a build ``bakar stop`` can target, else
     ``"unknown"``: a legacy pidfile, a malformed sidecar, or a record naming a
     removed launch mode all read as unknown and have no stop path. ``pgid`` is
-    the recorded process-group id, or ``None`` for a missing run.
+    the recorded process-group id, or ``None`` for a missing run. ``leader`` is
+    the kind of process that leads the group, ``"kas"`` or ``"bitbake"``; a
+    record naming neither reads as ``"kas"``.
     """
 
     pgid: int | None
     mode: str
+    leader: str = _LEADER_KAS
 
 
 def write_launch_record(
@@ -128,18 +134,21 @@ def write_launch_record(
     *,
     pgid: int,
     mode: str,
+    leader: str = _LEADER_KAS,
 ) -> None:
     """Write the ``build.meta.json`` sidecar and the ``build.pid`` back-compat file.
 
-    The JSON sidecar records ``pgid``/``mode`` so ``bakar stop`` can target the
-    build. ``write_pid`` is still called so a ``build.pid`` holding the PGID
-    exists for back-compat with tooling that only knows about the pidfile.
+    The JSON sidecar records ``pgid``/``mode``/``leader`` so ``bakar stop`` can
+    target the build. ``write_pid`` is still called so a ``build.pid`` holding
+    the PGID exists for back-compat with tooling that only knows about the
+    pidfile.
     """
     payload = {
         "pgid": pgid,
         "mode": mode,
+        "leader": leader,
     }
-    (run_dir / _META_FILENAME).write_text(json.dumps(payload) + "\n")
+    atomic_write_text(run_dir / _META_FILENAME, json.dumps(payload) + "\n")
     write_pid(run_dir, pgid)
 
 
@@ -191,6 +200,7 @@ def _parse_meta(run_dir: Path) -> LaunchRecord | None:
     return LaunchRecord(
         pgid=pgid if isinstance(pgid, int) and not isinstance(pgid, bool) else None,
         mode=mode if mode == _HOST_MODE else _UNKNOWN_MODE,
+        leader=_LEADER_BITBAKE if obj.get("leader") == _LEADER_BITBAKE else _LEADER_KAS,
     )
 
 
@@ -399,11 +409,13 @@ def is_build_running(run_dir: Path) -> tuple[bool, int | None, bool]:
     - ``pgid`` is the recorded process-group id, or ``None`` when the pidfile
       is missing or unparseable.
     - ``live`` is True iff ``os.killpg(pgid, 0)`` confirms the group exists.
-    - ``cmdline_ok`` is True iff ``/proc/<pgid>/cmdline`` is readable and any
-      null-separated field contains ``kas``. The match is a substring test, so a
-      still-running build launched by an older bakar also matches; keep it a
-      substring test. It is False when the process is dead or the procfs entry
-      is unreadable.
+    - ``cmdline_ok`` is True iff ``/proc/<pgid>/cmdline`` is readable and is the
+      kind of process the launch record's ``leader`` names. For ``kas`` any
+      null-separated field containing ``kas`` matches. That is a substring test,
+      so a still-running build launched by an older bakar also matches; keep it
+      a substring test. For ``bitbake`` a field must contain
+      ``setup-environment`` or have the exact base name ``bitbake``. It is False
+      when the process is dead or the procfs entry is unreadable.
     """
     pid_file = run_dir / _PID_FILENAME
     try:
@@ -432,15 +444,28 @@ def is_build_running(run_dir: Path) -> tuple[bool, int | None, bool]:
         # alive and let the cmdline check decide identity.
         pass
 
-    cmdline_path = Path(f"/proc/{pgid}/cmdline")
-    try:
-        cmdline_bytes = cmdline_path.read_bytes()
-    except OSError:
-        return (True, pgid, False)
+    return (True, pgid, _leader_matches(pgid, read_launch_record(run_dir).leader) is True)
 
-    fields = cmdline_bytes.split(b"\x00")
-    cmdline_ok = any(token.encode() in field for field in fields for token in _VALID_CMDLINE_TOKENS)
-    return (True, pgid, cmdline_ok)
+
+def _leader_matches(pgid: int, leader: str) -> bool | None:
+    """Whether process ``pgid`` is the kind of group leader the record names.
+
+    ``None`` when its cmdline is unreadable or empty: the leader is dead. That
+    is no mismatch, because the kernel does not reuse a group id while the
+    group has members, so whatever is left in it still belongs to the build.
+    """
+    try:
+        raw = Path(f"/proc/{pgid}/cmdline").read_bytes()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    fields = raw.split(b"\x00")
+    if leader == _LEADER_BITBAKE:
+        # Exact base name: bakar's own bitbake-hashserv and bitbake-prserv
+        # daemons must never read as a build.
+        return any(b"setup-environment" in field or field.rsplit(b"/", 1)[-1] == b"bitbake" for field in fields)
+    return any(b"kas" in field for field in fields)
 
 
 @dataclass(frozen=True)
@@ -998,6 +1023,11 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
             live, pgid, cmdline_ok = is_build_running(run_dir)
             wrapper_live = bool(live and cmdline_ok and pgid is not None)
             if not wrapper_live:
+                if pgid is not None and pgid > 0 and _leader_matches(pgid, record.leader) is False:
+                    # The number now belongs to an unrelated process: drop it so
+                    # no signal, wait or final check below can reach that group.
+                    _say(f"recorded PGID {pgid} now belongs to another process - not signalling it")
+                    pgid = None
                 # The wrapper is gone, but a wedged detached cooker (killpg can
                 # not see it) or bitbake-server may still hold the build. Scan
                 # by argv; if nothing runs, this is an idempotent clean-tree
@@ -1020,8 +1050,13 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                 write_stop_request(run_dir, force=force)
             if not force:
                 if pgid is not None and pgid > 0:
-                    _say(f"Sent SIGINT to build PGID {pgid}...")
-                    os.killpg(pgid, signal.SIGINT)
+                    try:
+                        os.killpg(pgid, signal.SIGINT)
+                    except ProcessLookupError:
+                        # The group is already gone; a detached cooker may not be.
+                        pass
+                    else:
+                        _say(f"Sent SIGINT to build PGID {pgid}...")
                 bb_pid = proc_tree._read_bitbake_server_pid(run_dir)
                 if bb_pid is not None and proc_tree._bitbake_server_pid_verified(bb_pid, run_dir.parent.parent):
                     proc_tree._kill_pid(bb_pid, signal.SIGINT)

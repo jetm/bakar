@@ -2010,3 +2010,179 @@ def test_spinner_hint_keeps_bracketed_target_description() -> None:
     out = Console(file=buf, force_terminal=False, width=200)
     build_stop._render_spinner(out, 40.0, "detached cooker", show_hint=True)
     assert buf.getvalue().strip().endswith("press Ctrl-C to force [detached cooker]")
+
+
+# --- launch record leader kind ----------------------------------------------
+
+_HASHSERV_ARGV = ("python3", "/x/bin/bitbake-hashserv", "--bind", "y")
+
+
+def _fake_cmdline(monkeypatch: pytest.MonkeyPatch, pgid: int, raw: bytes | None) -> None:
+    """Serve ``raw`` as ``/proc/<pgid>/cmdline``; ``None`` makes the read fail."""
+    proc_cmdline = Path(f"/proc/{pgid}/cmdline")
+    real_read_bytes = Path.read_bytes
+
+    def fake_read_bytes(self: Path) -> bytes:
+        if self != proc_cmdline:
+            return real_read_bytes(self)
+        if raw is None:
+            raise FileNotFoundError(str(self))
+        return raw
+
+    monkeypatch.setattr(Path, "read_bytes", fake_read_bytes)
+
+
+def _argv_bytes(argv: tuple[str, ...]) -> bytes:
+    return b"".join(arg.encode() + b"\x00" for arg in argv)
+
+
+@pytest.mark.parametrize(
+    ("argv", "kas_ok", "bitbake_ok"),
+    [
+        (("python3", "/x/bin/kas", "build", "a.yml"), True, False),
+        (("/x/bin/kas-container", "build", "a.yml"), True, False),
+        (("/x/bin/bitbake", "img"), False, True),
+        (("python3", "/x/bin/bitbake", "img"), False, True),
+        (("bitbake", "img"), False, True),
+        (("bash", "-c", "source setup-environment build && exec bitbake img"), False, True),
+        (_HASHSERV_ARGV, False, False),
+        (("python3", "/x/bin/bitbake-prserv", "--start"), False, False),
+        (("python3", "/x/bin/bitbake-worker", "decafbad"), False, False),
+        (("python3", "/x/bin/bitbake-server", "decafbad"), False, False),
+        (("python3", "/x/bitbake/bin/other"), False, False),
+        (("sleep", "60"), False, False),
+        ((), False, False),
+    ],
+)
+def test_is_build_running_picks_the_rule_by_the_recorded_leader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: tuple[str, ...], kas_ok: bool, bitbake_ok: bool
+) -> None:
+    _record_killpg(monkeypatch)
+    _fake_cmdline(monkeypatch, 4242, _argv_bytes(argv))
+
+    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host")
+    assert build_stop.is_build_running(tmp_path) == (True, 4242, kas_ok)
+
+    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host", leader="bitbake")
+    assert build_stop.is_build_running(tmp_path) == (True, 4242, bitbake_ok)
+
+
+def test_launch_record_round_trips_the_leader(tmp_path: Path) -> None:
+    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host", leader="bitbake")
+    assert build_stop.read_launch_record(tmp_path).leader == "bitbake"
+    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host")
+    assert build_stop.read_launch_record(tmp_path).leader == "kas"
+
+
+@pytest.mark.parametrize("extra", [{}, {"leader": "make"}, {"leader": None}, {"leader": ["bitbake"]}])
+def test_launch_record_without_a_known_leader_reads_as_kas(tmp_path: Path, extra: dict[str, Any]) -> None:
+    (tmp_path / "build.meta.json").write_text(json.dumps({"pgid": 4242, "mode": "host", **extra}))
+    assert build_stop.read_launch_record(tmp_path) == build_stop.LaunchRecord(pgid=4242, mode="host", leader="kas")
+
+
+class _FakeHost:
+    """A made-up process group 4242 and cooker 777; records signals, sends none."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, cooker: bool, group: bool = True) -> None:
+        self.cooker = cooker
+        self.group = group
+        self.group_signals: list[tuple[int, int]] = []
+        self.pid_signals: list[tuple[int, int]] = []
+        self.scanned_groups: list[int | None] = []
+        monkeypatch.setattr(os, "killpg", self._killpg)
+        monkeypatch.setattr(os, "kill", self._kill)
+        monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
+        monkeypatch.setattr(proc_tree, "_collect_build_pids", self._collect)
+        monkeypatch.setattr(proc_tree, "_bitbake_server_alive", lambda _rd: self.cooker)
+        monkeypatch.setattr(proc_tree, "_bitbake_server_pid_verified", lambda _pid, _topdir: self.cooker)
+
+    def _killpg(self, pgid: int, sig: int) -> None:
+        if sig != 0:
+            self.group_signals.append((pgid, sig))
+        if not self.group:
+            raise ProcessLookupError
+        if sig != 0:
+            self.group = False
+
+    def _kill(self, pid: int, sig: int) -> None:
+        if not self.cooker:
+            raise ProcessLookupError
+        if sig != 0:
+            self.pid_signals.append((pid, sig))
+            self.cooker = False
+
+    def _collect(self, _topdir: Path, pgid: int | None) -> SimpleNamespace:
+        self.scanned_groups.append(pgid)
+        pids = frozenset({777}) if self.cooker else frozenset()
+        return SimpleNamespace(cooker=pids, all_pids=pids)
+
+
+def _bitbake_run(tmp_path: Path) -> Path:
+    run_dir = _make_run_dir(tmp_path)
+    build_stop.write_launch_record(run_dir, pgid=4242, mode="host", leader="bitbake")
+    (run_dir.parent.parent / "bitbake.lock").write_text("777\n")
+    return run_dir
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("cooker", [False, True])
+def test_stop_run_never_signals_a_group_recycled_by_a_hash_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cooker: bool, force: bool
+) -> None:
+    run_dir = _bitbake_run(tmp_path)
+    _fake_cmdline(monkeypatch, 4242, _argv_bytes(_HASHSERV_ARGV))
+    host = _FakeHost(monkeypatch, cooker=cooker)
+
+    # The group stays alive throughout, so True also proves neither the wait
+    # nor the final check looked at it.
+    assert build_stop.stop_run(run_dir, force=force) is True
+
+    assert host.group_signals == []
+    assert 4242 not in host.scanned_groups
+    assert host.pid_signals == ([(777, signal.SIGTERM if force else signal.SIGINT)] if cooker else [])
+    assert not (run_dir / "build.pid").exists()
+
+
+@pytest.mark.parametrize("raw", [None, b""])
+def test_stop_run_keeps_the_group_of_a_dead_leader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: bytes | None
+) -> None:
+    """The kernel does not reuse a group id while members remain, so they are still this build's."""
+    run_dir = _bitbake_run(tmp_path)
+    _fake_cmdline(monkeypatch, 4242, raw)
+    host = _FakeHost(monkeypatch, cooker=True)
+
+    assert build_stop.stop_run(run_dir) is True
+
+    assert host.group_signals == [(4242, signal.SIGINT)]
+    assert host.pid_signals == [(777, signal.SIGINT)]
+
+
+def test_stop_run_stops_the_cooker_when_the_group_is_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_dir = _bitbake_run(tmp_path)
+    _fake_cmdline(monkeypatch, 4242, None)
+    host = _FakeHost(monkeypatch, cooker=True, group=False)
+
+    assert build_stop.stop_run(run_dir) is True
+
+    assert host.pid_signals == [(777, signal.SIGINT)]
+
+
+@pytest.mark.parametrize("write", ["pid", "record"])
+def test_failed_launch_record_replace_keeps_the_old_files_and_no_temporary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    build_stop.write_launch_record(tmp_path, pgid=4242, mode="host")
+    before = {p.name: p.read_text() for p in tmp_path.iterdir()}
+
+    def failing_replace(*_args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+    with pytest.raises(OSError, match="disk full"):
+        if write == "pid":
+            build_stop.write_pid(tmp_path, 5555)
+        else:
+            build_stop.write_launch_record(tmp_path, pgid=5555, mode="host")
+
+    assert {p.name: p.read_text() for p in tmp_path.iterdir()} == before
