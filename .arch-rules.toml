@@ -128,6 +128,9 @@ paths = [
   "src/bakar/kas_read.py",
   # Atomic text writer (temp file then rename); imports nothing from bakar.
   "src/bakar/atomic_write.py",
+  # The running bakar packed as a wheel for a remote host; imports only the
+  # bakar package itself.
+  "src/bakar/self_package.py",
 ]
 
 [[modules]]
