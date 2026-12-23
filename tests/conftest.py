@@ -444,6 +444,26 @@ def _no_systemd_scope_probe(request, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_host_copy():
+    """Make ``host_copy.probe`` say that no copy is possible, on every host.
+
+    The real one opens an ssh connection. With this answer an ``--on`` command
+    takes the check of the host's own bakar, which most ``--on`` tests are about.
+    Session scope, because a test that calls ``monkeypatch.undo()`` would
+    otherwise get the real function back. ``test_host_copy`` imports the real
+    functions by name; a test that wants a copy patches ``host_copy.probe``.
+    """
+    from bakar.steps import host_copy
+
+    def probe(host: str) -> host_copy.CopyProbe:
+        return host_copy.CopyProbe(host=host, state="unavailable", reason="the test suite offers no copy")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(host_copy, "probe", probe)
+        yield
+
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Sequence
 
