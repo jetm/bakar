@@ -9,19 +9,26 @@ import signal
 import stat
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 import yaml
 
 from bakar.steps.avocado_cli import (
     AVOCADO_COMMANDS,
+    AvocadoConfigError,
     OverlayRepo,
     UrlRepo,
+    project_config,
     render_overlay_stanza,
     render_url_stanza,
     run_avocado_commands,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 pytestmark = pytest.mark.unit
 
@@ -228,16 +235,9 @@ def test_plain_paths_stay_unquoted(tmp_path: Path) -> None:
     assert "    path: ../d/t\n" in render_overlay_stanza(tmp_path / "proj", repos)
 
 
-def test_keyboard_interrupt_terminates_the_child_group_and_reraises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    pidfile = tmp_path / "pid"
-    exe = bin_dir / "avocado"
-    exe.write_text(f'#!/bin/sh\necho $$ > "{pidfile}"\nsleep 30\n', encoding="utf-8")
-    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+@contextmanager
+def _sigint_once_written(pidfile: Path) -> Generator[None]:
+    """Send this process SIGINT once the stub has written its pid to ``pidfile``."""
 
     def interrupt_once_running() -> None:
         for _ in range(200):
@@ -254,12 +254,123 @@ def test_keyboard_interrupt_terminates_the_child_group_and_reraises(
     old_mask = signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
     try:
         threading.Thread(target=interrupt_once_running, daemon=True).start()
-        with pytest.raises(KeyboardInterrupt):
-            run_avocado_commands(tmp_path, timeout=30, grace=1)
-
-        child = int(pidfile.read_text())
-        with pytest.raises(ProcessLookupError):
-            os.kill(child, 0)
+        yield
     finally:
         signal.signal(signal.SIGINT, previous)
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+
+
+def test_keyboard_interrupt_terminates_the_child_group_and_reraises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    pidfile = tmp_path / "pid"
+    exe = bin_dir / "avocado"
+    exe.write_text(f'#!/bin/sh\necho $$ > "{pidfile}"\nsleep 30\n', encoding="utf-8")
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+
+    with _sigint_once_written(pidfile), pytest.raises(KeyboardInterrupt):
+        run_avocado_commands(tmp_path, timeout=30, grace=1)
+
+    child = int(pidfile.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(child, 0)
+
+
+def _script(bin_dir: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    """Put a ``/bin/sh`` stub named ``avocado`` with ``body`` first on PATH."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    exe = bin_dir / "avocado"
+    exe.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+
+
+def test_project_config_returns_the_composed_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    config = project / "avocado.yaml"
+    config.write_text("not: [parsed\n", encoding="utf-8")
+    log = tmp_path / "log"
+    _script(
+        tmp_path / "bin",
+        monkeypatch,
+        # Field 6 of /proc/<pid>/stat is the session id.
+        f'echo "$*|$(pwd)|$MARKER|$$|$(cut -d" " -f6 /proc/$$/stat)" > "{log}"\n'
+        'echo "warming up" >&2\n'
+        """echo '{"default_target": "m", "detail": {"sdk": {}}}'""",
+    )
+    monkeypatch.setenv("MARKER", "from-caller")
+
+    assert project_config(project) == {"default_target": "m", "detail": {"sdk": {}}}
+
+    argv, cwd, marker, pid, sid = log.read_text().strip().split("|")
+    assert argv == "config show --detail --output json"
+    assert cwd == str(project)
+    assert marker == "from-caller"
+    assert sid == pid
+    assert config.read_text(encoding="utf-8") == "not: [parsed\n"
+
+
+def test_project_config_without_avocado_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    with pytest.raises(AvocadoConfigError, match="not on the search path"):
+        project_config(tmp_path)
+
+
+def test_project_config_in_a_missing_directory_does_not_blame_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _script(tmp_path / "bin", monkeypatch, "echo '{}'")
+    with pytest.raises(AvocadoConfigError, match="could not start") as caught:
+        project_config(tmp_path / "gone")
+    assert "search path" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "echo 'Error: first' >&2; echo 'no such target' >&2; echo >&2; exit 2",
+            "avocado config show failed: no such target",
+        ),
+        ("echo 'only on stdout'; exit 1", "avocado config show failed: only on stdout"),
+        ("exit 4", "avocado config show failed: exit status 4"),
+        (f"echo '{'x' * 400}' >&2; exit 1", f"avocado config show failed: {'x' * 300}"),
+        ("echo '{}'; echo boom >&2; exit 1", "avocado config show failed: boom"),
+        ("exit 0", "avocado config show printed no JSON object"),
+        ("echo 'not json'", "avocado config show printed no JSON object"),
+        ("echo '[1]'", "avocado config show printed no JSON object"),
+    ],
+)
+def test_project_config_failures_have_one_line_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, expected: str
+) -> None:
+    _script(tmp_path / "bin", monkeypatch, body)
+    with pytest.raises(AvocadoConfigError) as caught:
+        project_config(tmp_path)
+    assert str(caught.value) == expected
+
+
+def test_project_config_timeout_ends_the_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pidfile = tmp_path / "pid"
+    _script(tmp_path / "bin", monkeypatch, f'echo $$ > "{pidfile}"\nsleep 30')
+
+    with pytest.raises(AvocadoConfigError, match="no answer within 2s"):
+        project_config(tmp_path, timeout=2)
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text()), 0)
+
+
+def test_project_config_keyboard_interrupt_ends_the_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pidfile = tmp_path / "pid"
+    _script(tmp_path / "bin", monkeypatch, f'echo $$ > "{pidfile}"\nsleep 30')
+
+    with _sigint_once_written(pidfile), pytest.raises(KeyboardInterrupt):
+        project_config(tmp_path, timeout=20)
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text()), 0)

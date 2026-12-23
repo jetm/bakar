@@ -2,9 +2,10 @@
 
 Keeping both here makes the public repository's coupling to avocado-cli a single
 checkable module: every other module receives names and paths as parameters. The
-wrapper never reads or writes the project's avocado configuration - the stanza is
-printed for the user to paste, and the commands run with the project directory as
-their working directory and nothing else.
+wrapper asks avocado for the project's composed configuration and never parses or
+writes the configuration file - the stanza is printed for the user to paste, and
+the commands run with the project directory as their working directory and
+nothing else.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -26,6 +28,8 @@ AVOCADO_COMMANDS: tuple[str, ...] = ("unlock", "install", "build")
 
 _DEFAULT_TIMEOUT_S = 3600.0
 _DEFAULT_GRACE_S = 10.0
+_CONFIG_TIMEOUT_S = 60.0
+_ERROR_LINE_MAX = 300
 _EXEC_FAILED_RC = 127
 
 _YAML_INDICATOR_START = frozenset("-?:,[]{}#&*!|>'\"%@`")
@@ -155,3 +159,51 @@ def run_avocado_commands(
         if timed_out or rc != 0:
             return AvocadoRunResult(ok=False, failed_command=sub, returncode=rc, timed_out=timed_out)
     return AvocadoRunResult(ok=True)
+
+
+class AvocadoConfigError(RuntimeError):
+    """avocado did not return the project's configuration; the message is one line."""
+
+
+def project_config(project_dir: Path, *, timeout: float = _CONFIG_TIMEOUT_S) -> dict[str, object]:
+    """Return the configuration avocado composes for the project in ``project_dir``."""
+    # Files, not pipes: a grandchild that inherits a pipe would hold the read
+    # open after avocado itself is gone.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen(
+                ["avocado", "config", "show", "--detail", "--output", "json"],
+                cwd=project_dir,
+                stdout=out,
+                stderr=err,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            # A missing project_dir raises FileNotFoundError too, naming the directory.
+            if isinstance(exc, FileNotFoundError) and exc.filename == "avocado":
+                raise AvocadoConfigError("avocado is not on the search path") from exc
+            raise AvocadoConfigError(f"could not start avocado config show: {exc}") from exc
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            terminate_group(proc, grace=_DEFAULT_GRACE_S)
+            raise AvocadoConfigError(f"avocado config show gave no answer within {timeout:g}s") from exc
+        except KeyboardInterrupt:
+            terminate_group(proc, grace=_DEFAULT_GRACE_S)
+            raise
+        out.seek(0)
+        err.seek(0)
+        stdout = out.read().decode(errors="replace")
+        stderr = err.read().decode(errors="replace")
+
+    if returncode != 0:
+        lines = [line.strip() for line in (stderr.strip() or stdout).splitlines() if line.strip()]
+        reason = lines[-1][:_ERROR_LINE_MAX] if lines else f"exit status {returncode}"
+        raise AvocadoConfigError(f"avocado config show failed: {reason}")
+    try:
+        config = json.loads(stdout)
+    except ValueError:
+        config = None
+    if not isinstance(config, dict):
+        raise AvocadoConfigError("avocado config show printed no JSON object")
+    return config
