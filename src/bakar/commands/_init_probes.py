@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING
 
 from bakar import diagnostics, feed_preflight, user_config
 from bakar.diagnostics import Status
+from bakar.log_text import one_line
 from bakar.setup.actions.central_tier import CentralTierAction, CentralTierConfig
-from bakar.steps import remote_dispatch
+from bakar.steps import host_copy, remote_dispatch
 
 if TYPE_CHECKING:
     from bakar.config import BuildConfig
@@ -50,16 +51,31 @@ def _invalid_host(host: str) -> str | None:
 
 
 def _remote_host(_cfg: BuildConfig, _values: Mapping[str, str], inputs: Mapping[str, str]) -> tuple[bool, str]:
+    """Whether ``--on`` can use ``host``: it holds or can be given a copy, or its own bakar matches.
+
+    Only looks. The install happens on the first command that needs the copy.
+    """
     host = inputs.get("host") or ""
     invalid = _invalid_host(host)
     if invalid is not None:
         return False, invalid
+    found = host_copy.probe(host)
+    if found.state == "unreachable":
+        return False, found.reason or f"ssh to {host} failed (no detail)"
+    if found.state != "unavailable":
+        return True, f"{host} answers over ssh and will run {host_copy.plan_line(found)}"
+    met, reason = _own_bakar(host)
+    if not met:
+        reason = f"{reason}; no copy is possible, because {one_line(found.reason)}"
+    return met, reason
+
+
+def _own_bakar(host: str) -> tuple[bool, str]:
+    """Whether the bakar installed on ``host`` itself is exactly the local one."""
     ok, detail = remote_dispatch.preflight_remote(host)
     if not ok:
         return False, detail or f"ssh to {host} failed (no detail)"
     local = remote_dispatch._local_bakar_version()
-    if local is None:
-        return False, "local bakar version unknown"
     if detail is None:
         return False, "remote bakar version unknown"
     if detail != local:

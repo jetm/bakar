@@ -16,10 +16,11 @@ from bakar.commands._init_probes import PROBES
 from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.setup import features
 from bakar.setup.actions import central_tier
-from bakar.steps import remote_dispatch
+from bakar.steps import host_copy, remote_dispatch
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from typing import Literal
 
 pytestmark = pytest.mark.unit
 
@@ -54,6 +55,7 @@ def test_every_catalog_probe_target_is_registered() -> None:
 
 @pytest.mark.parametrize("host", ["-oProxyCommand=x", "", "a host", "pc3\t"])
 def test_remote_host_refuses_bad_alias_before_ssh(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    monkeypatch.setattr(host_copy, "probe", _forbid)
     monkeypatch.setattr(remote_dispatch, "preflight_remote", _forbid)
     monkeypatch.setattr(remote_dispatch, "_local_bakar_version", _forbid)
     met, reason = PROBES["remote-host"](CFG, {}, {"host": host})
@@ -85,25 +87,65 @@ def test_remote_host_exact_match_is_met(monkeypatch: pytest.MonkeyPatch) -> None
     assert met is True
 
 
+NO_COPY = "; no copy is possible, because the test suite offers no copy"
+
+
 def test_remote_host_preflight_error_passes_through(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(remote_dispatch, "preflight_remote", lambda _h: (False, "Permission denied (publickey)"))
     monkeypatch.setattr(remote_dispatch, "_local_bakar_version", _forbid)
-    assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (False, "Permission denied (publickey)")
+    assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (False, "Permission denied (publickey)" + NO_COPY)
 
 
 def test_remote_host_preflight_without_detail(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(remote_dispatch, "preflight_remote", lambda _h: (False, None))
-    assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (False, "ssh to pc3 failed (no detail)")
+    assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (False, "ssh to pc3 failed (no detail)" + NO_COPY)
 
 
-def test_remote_host_unknown_versions(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(remote_dispatch, "preflight_remote", lambda _h: (True, "bakar 1"))
-    monkeypatch.setattr(remote_dispatch, "_local_bakar_version", lambda: None)
-    assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (False, "local bakar version unknown")
-
+def test_remote_host_unknown_remote_version(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(remote_dispatch, "preflight_remote", lambda _h: (True, None))
     monkeypatch.setattr(remote_dispatch, "_local_bakar_version", lambda: "bakar 1")
-    assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (False, "remote bakar version unknown")
+    assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (False, "remote bakar version unknown" + NO_COPY)
+
+
+def test_remote_host_version_mismatch_says_why_no_copy_is_possible(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(remote_dispatch, "preflight_remote", lambda _h: (True, "bakar 0.40.0 (aaaa)"))
+    monkeypatch.setattr(remote_dispatch, "_local_bakar_version", lambda: "bakar 0.40.0 (bbbb)")
+    met, reason = PROBES["remote-host"](CFG, {}, {"host": "pc3"})
+    assert met is False
+    assert reason.endswith(NO_COPY)
+
+
+def _found(
+    monkeypatch: pytest.MonkeyPatch,
+    state: Literal["ready", "installable", "unreachable"],
+    **fields: Any,
+) -> host_copy.CopyProbe:
+    """Make ``host_copy.probe`` answer ``state``, and forbid everything that could follow it."""
+    found = host_copy.CopyProbe(host="pc3", state=state, **fields)
+    monkeypatch.setattr(host_copy, "probe", lambda _h: found)
+    monkeypatch.setattr(host_copy, "install", _forbid)
+    monkeypatch.setattr(host_copy, "settle", _forbid)
+    monkeypatch.setattr(remote_dispatch, "preflight_remote", _forbid)
+    monkeypatch.setattr(remote_dispatch, "_local_bakar_version", _forbid)
+    return found
+
+
+@pytest.mark.parametrize("state", ["ready", "installable"])
+def test_remote_host_with_a_copy_is_met_without_installing(
+    monkeypatch: pytest.MonkeyPatch, state: Literal["ready", "installable"]
+) -> None:
+    found = _found(monkeypatch, state, copy_dir="/home/u/.local/share/bakar/dispatch/k")
+    expected = f"pc3 answers over ssh and will run {host_copy.plan_line(found)}"
+    assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (True, expected)
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [("Connection timed out", "Connection timed out"), ("", "ssh to pc3 failed (no detail)")],
+)
+def test_remote_host_unreachable_is_unmet(monkeypatch: pytest.MonkeyPatch, reason: str, expected: str) -> None:
+    _found(monkeypatch, "unreachable", reason=reason)
+    assert PROBES["remote-host"](CFG, {}, {"host": "pc3"}) == (False, expected)
 
 
 # --- remote-release-workspace -------------------------------------------------
