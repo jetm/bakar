@@ -160,7 +160,9 @@ imx-6.12.49-2.2.0.xml Failed  09m 47s
 1 of 2 releases failed.
 ```
 
-The exit code is 0 only when all releases succeed. Partial outputs from failed releases remain in their per-release directories for inspection.
+The exit code is 0 only when all releases succeed. Partial outputs from failed releases remain in their directories for inspection.
+
+Releases whose generic kas files (outside meta-avocado) sit in one directory build in the same `build/` there. With `--clean` that directory is cleaned once, before the first release, so a later release does not build from scratch and bakar says so. Keep the kas files in separate directories when each release needs its own build.
 
 ## Managing presets
 

@@ -25,6 +25,9 @@ _NO_UNIT_EXIT = 97
 # full match came from somewhere other than the launch script and is not used.
 _DISPATCH_UNIT_NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
 
+# A name bash accepts in `export`; env(1) and the kernel accept more.
+_EXPORTABLE_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
 # Where a detached dispatch parks its log and exit-code sentinel. NOT the
 # workspace: the next `--on` dispatch mirrors the workspace over it, so a log
 # living there would be overwritten by the very next build - and `bakar stop --on`
@@ -105,17 +108,36 @@ class RemoteScriptSpec:
     detach: bool = False
 
 
-def _guarded_bakar_command(spec: RemoteScriptSpec) -> str:
-    """Return ``[guard] env <forwarded vars> bakar <argv>`` as one shell-quoted command line.
+def _forwarded_env(spec: RemoteScriptSpec) -> dict[str, str]:
+    """Return the variables the script exports, sorted by name, ``BAKAR_SCCACHE_DIST=0`` last when ``sccache_off``.
 
-    ``BAKAR_SCCACHE_DIST=0`` is appended last when ``sccache_off`` so it wins over a
-    forwarded value (env(1) applies ``NAME=value`` tokens left to right).
+    ``BAKAR_DETACH_UNIT`` is left out: only the detached branch sets it, to its own unit.
     """
-    env_tokens = ["env"]
-    env_tokens += [shlex.quote(f"{name}={spec.env_vars[name]}") for name in sorted(spec.env_vars)]
+    env = {name: spec.env_vars[name] for name in sorted(spec.env_vars) if name != detach_records.REGISTRATION_ENV}
     if spec.sccache_off:
-        env_tokens.append("BAKAR_SCCACHE_DIST=0")
-    return " ".join([*([spec.guard] if spec.guard else []), *env_tokens, "bakar", shlex.join(spec.remote_argv)])
+        env.pop("BAKAR_SCCACHE_DIST", None)
+        env["BAKAR_SCCACHE_DIST"] = "0"
+    return env
+
+
+def _export_lines(env: dict[str, str]) -> list[str]:
+    """Return the lines that export ``env`` in the script's own shell.
+
+    ``export`` is a builtin and the script arrives over stdin, so no value lands on
+    a command line, which other users of the host can read. A name bash cannot
+    export stops the script; the check is made here because bash's own error
+    message would print the value.
+    """
+    bad = [name for name in env if not _EXPORTABLE_NAME_RE.fullmatch(name)]
+    if bad:
+        message = f"bakar: cannot forward {', '.join(bad)}: not a variable name bash can export; unset it and retry"
+        return [f"echo {shlex.quote(message)} >&2", "exit 1"]
+    return [f"export {shlex.quote(f'{name}={value}')} || exit 1" for name, value in env.items()]
+
+
+def _guarded_bakar_command(spec: RemoteScriptSpec) -> str:
+    """Return ``[guard] bakar <argv>`` as one shell-quoted command line, without any variable."""
+    return " ".join([*([spec.guard] if spec.guard else []), "bakar", shlex.join(spec.remote_argv)])
 
 
 def build_query_script(spec: RemoteScriptSpec) -> str:
@@ -132,7 +154,13 @@ def build_query_script(spec: RemoteScriptSpec) -> str:
     """
     if not spec.guard:
         raise ValueError("a query script needs the delivered worktree's build guard")
-    return "\n".join([f"cd {shlex.quote(str(spec.cwd))} || exit 1", "exec " + _guarded_bakar_command(spec)])
+    return "\n".join(
+        [
+            f"cd {shlex.quote(str(spec.cwd))} || exit 1",
+            *_export_lines(_forwarded_env(spec)),
+            "exec " + _guarded_bakar_command(spec),
+        ]
+    )
 
 
 def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> str:
@@ -142,14 +170,15 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
     (the delivered worktree's shared build lock).
 
     The script changes into the invoking cwd (replicated on the identical-path
-    remote), echoes a machine-clock dispatch-start marker, and runs
-    ``env <forwarded> bakar <argv>``. ``env_vars`` are the local ``BAKAR_*`` /
+    remote), echoes a machine-clock dispatch-start marker, exports the forwarded
+    variables and runs ``bakar <argv>``. ``env_vars`` are the local ``BAKAR_*`` /
     ``KAS_*`` vars forwarded so the remote resolves the same build as the local
-    one would; each is emitted sorted and shlex-quoted. When ``sccache_off`` is
-    True the ``BAKAR_SCCACHE_DIST=0`` assignment is appended **last** so it wins
-    over any forwarded ``BAKAR_SCCACHE_DIST`` (env(1) applies ``NAME=value``
-    tokens left-to-right, last assignment wins); when False the token is omitted
-    and a forwarded ``--sccache-dist`` wins by CLI-over-env precedence.
+    one would. When ``sccache_off`` is True ``BAKAR_SCCACHE_DIST=0`` replaces any
+    forwarded value and is exported **last**; when False it is omitted and a
+    forwarded ``--sccache-dist`` wins by CLI-over-env precedence.
+
+    The unit is given variables by name (``--setenv=NAME``): systemd-run takes the
+    values from the script's exported environment, so none is on a command line.
 
     The build runs under a transient ``systemd-run --user`` unit, NOT as a child
     of the ssh session. As an ssh child it died with the session: when the local
@@ -162,9 +191,11 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
     ``systemd-run --user`` works is a property of the remote host that the local
     side cannot answer. The availability probe mirrors
     :func:`bakar.build_scope.systemd_run_available` (binary, ``XDG_RUNTIME_DIR``,
-    then a throwaway scope, since on WSL and in minimal containers the first two
-    pass while ``--user`` cannot reach the manager bus); when it fails the script
-    falls through to the original ``exec`` form rather than failing the dispatch.
+    then a throwaway service, since on WSL and in minimal containers the first two
+    pass while ``--user`` cannot reach the manager bus) and gives it a variable by
+    name. A service, unlike that function's scope, because an old systemd checks
+    the form only there; when the probe fails the script falls through to the
+    original ``exec`` form rather than failing the dispatch.
     """
     cwd = spec.cwd
     unit = unit or dispatch_unit_name()
@@ -178,15 +209,16 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
     # the log is complete.
     wrapped = f"{build_cmd} >{log} 2>&1; rc=$?; printf '%s\\n' \"$rc\" >{log}.rc; exit $rc"
     # The allowlist is materialised on the REMOTE, into an array, because the
-    # values live there: `${!v}` reads the session's value and the `[ -n ]` guard
+    # values live there: `${!v}` tests the session's value and the `[ -n ]` guard
     # keeps an unset var from becoming an empty-string OVERRIDE, which is not the
     # same as leaving it alone (an empty https_proxy disables a proxy the manager
-    # environment might otherwise have supplied). An array rather than a flat
-    # string so a value containing a space stays one argv element.
+    # environment might otherwise have supplied). The `export` covers a variable
+    # a shell startup file set without exporting: systemd-run could not see it.
+    env = _forwarded_env(spec)
     setenv_lines = [
         "  setenv=()",
         f"  for v in {' '.join(shlex.quote(name) for name in detach_records.SESSION_FORWARD_VARS)}; do",
-        '    if [ -n "${!v:-}" ]; then setenv+=("--setenv=$v=${!v}"); fi',
+        '    if [ -n "${!v:-}" ]; then export "$v"; setenv+=("--setenv=$v"); fi',
         "  done",
     ]
     detached = " ".join(
@@ -209,14 +241,15 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
             # ssh session's, and bakar is a uv tool on ~/.local/bin - absent from
             # the manager's PATH on a normal box. Hand over the session PATH,
             # which preflight_remote has already proven carries bakar.
-            '--setenv=PATH="$PATH"',
+            "--setenv=PATH",
             # The wrapper writes the log and the rc sentinel under
             # $XDG_RUNTIME_DIR, and it runs as the unit's own bash. Forward the
             # value explicitly rather than betting on the user manager carrying
             # it: the follower resolves the same path from the marker below, and
             # the two must not be able to disagree.
-            '--setenv=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"',
+            "--setenv=XDG_RUNTIME_DIR",
             '"${setenv[@]}"',
+            *[f"--setenv={name}" for name in env],
             "--",
             "bash",
             "-c",
@@ -247,8 +280,11 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
         [
             f"cd {shlex.quote(str(cwd))} || exit 1",
             f'echo "BAKAR_DISPATCH_START=$(date -u +{RUN_ID_TS_FORMAT})"',
+            # Ahead of the probe, so the unit and the coupled fallback share them.
+            *_export_lines(env),
             'if command -v systemd-run >/dev/null 2>&1 && [ -n "${XDG_RUNTIME_DIR:-}" ] &&'
-            " systemd-run --user --scope --quiet -- true >/dev/null 2>&1; then",
+            # A service, like the launch: old systemd does not check the form in scope mode.
+            " systemd-run --user --collect --quiet --setenv=PATH -- true >/dev/null 2>&1; then",
             # printf with a literal format, not `echo "...={unit}"`: inside double
             # quotes an interpolated unit carrying `$(...)` would be COMMAND
             # SUBSTITUTED on the remote. Only tests pass `unit` today, but it is

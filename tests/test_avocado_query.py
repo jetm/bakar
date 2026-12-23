@@ -108,8 +108,8 @@ def test_query_script_runs_the_rewritten_argv_in_the_worktree_without_a_unit(
     lines = host.script.splitlines()
     assert lines[0].startswith("cd ")
     assert "feature-x/meta-avocado" in lines[0]
-    assert " bakar getvar " in lines[1]
-    assert "--on" not in lines[1]
+    assert " bakar getvar " in lines[-1]
+    assert "--on" not in lines[-1]
     assert "systemd-run" not in host.script
     assert "BAKAR_DISPATCH_START" not in host.script
 

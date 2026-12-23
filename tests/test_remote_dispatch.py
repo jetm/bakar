@@ -202,7 +202,8 @@ def test_remote_script_sccache_off_default() -> None:
     )
     lines = script.splitlines()
     assert lines[0] == f"cd {shlex.quote('/home/tiamarin/ws')} || exit 1"
-    assert lines[-1] == "exec env BAKAR_SCCACHE_DIST=0 bakar build my.yml"
+    assert "export BAKAR_SCCACHE_DIST=0 || exit 1" in lines
+    assert lines[-1] == "exec bakar build my.yml"
 
 
 def test_remote_script_sccache_on_omits_token() -> None:
@@ -210,7 +211,7 @@ def test_remote_script_sccache_on_omits_token() -> None:
         RemoteScriptSpec(remote_argv=["build", "my.yml"], cwd=Path("/home/tiamarin/ws"), env_vars={}, sccache_off=False)
     )
     assert "BAKAR_SCCACHE_DIST=0" not in script
-    assert script.splitlines()[-1] == "exec env bakar build my.yml"
+    assert script.splitlines()[-1] == "exec bakar build my.yml"
 
 
 def test_remote_script_never_uses_bash_lc() -> None:
@@ -221,13 +222,12 @@ def test_remote_script_never_uses_bash_lc() -> None:
 
 
 def test_remote_script_no_bare_name_value_prefix() -> None:
-    # The env assignment must live behind env(1), never as a bare shell prefix.
+    # An assignment is exported by the script, never put on the command's own line.
     script = build_remote_script(
         RemoteScriptSpec(remote_argv=["build", "my.yml"], cwd=Path("/tmp/ws"), env_vars={}, sccache_off=True)
     )
     exec_line = script.splitlines()[-1]
-    assert exec_line.startswith("exec env ")
-    assert not exec_line.startswith("BAKAR_SCCACHE_DIST=0")
+    assert exec_line == "exec bakar build my.yml"
 
 
 def test_remote_script_quotes_cwd_with_spaces() -> None:
@@ -244,27 +244,26 @@ def test_remote_script_shlex_joins_argv() -> None:
     assert "'kas/my file.yml'" in script.splitlines()[-1]
 
 
-def test_remote_script_forwards_env_as_sorted_tokens() -> None:
-    # BAKAR_*/KAS_* env is forwarded as sorted, shlex-quoted NAME=value tokens
-    # after `env`, so the remote resolves the same build as the local one.
+def test_remote_script_exports_env_sorted_before_the_build() -> None:
+    # BAKAR_*/KAS_* env is exported in sorted order, so the remote resolves the
+    # same build as the local one.
     env = {"KAS_CONTAINER_IMAGE": "img", "BAKAR_MACHINE": "imx8mp"}
     script = build_remote_script(
         RemoteScriptSpec(remote_argv=["build"], cwd=Path("/tmp/ws"), env_vars=env, sccache_off=False)
     )
-    exec_line = script.splitlines()[-1]
-    assert exec_line == "exec env BAKAR_MACHINE=imx8mp KAS_CONTAINER_IMAGE=img bakar build"
+    lines = script.splitlines()
+    exports = [line for line in lines if line.startswith("export ")]
+    assert exports == ["export BAKAR_MACHINE=imx8mp || exit 1", "export KAS_CONTAINER_IMAGE=img || exit 1"]
+    assert lines[-1] == "exec bakar build"
 
 
-def test_remote_script_sccache_off_token_wins_over_forwarded() -> None:
-    # A forwarded BAKAR_SCCACHE_DIST=1 is overridden by the appended =0 (env(1)
-    # applies tokens left-to-right, last wins), so the token must come LAST.
-    env = {"BAKAR_SCCACHE_DIST": "1"}
+def test_remote_script_sccache_off_wins_over_forwarded() -> None:
+    env = {"BAKAR_SCCACHE_DIST": "1", "KAS_Z": "z"}
     script = build_remote_script(
         RemoteScriptSpec(remote_argv=["build"], cwd=Path("/tmp/ws"), env_vars=env, sccache_off=True)
     )
-    exec_line = script.splitlines()[-1]
-    assert exec_line == "exec env BAKAR_SCCACHE_DIST=1 BAKAR_SCCACHE_DIST=0 bakar build"
-    assert exec_line.index("BAKAR_SCCACHE_DIST=1") < exec_line.index("BAKAR_SCCACHE_DIST=0")
+    exports = [line for line in script.splitlines() if line.startswith("export ")]
+    assert exports == ["export KAS_Z=z || exit 1", "export BAKAR_SCCACHE_DIST=0 || exit 1"]
 
 
 def test_remote_script_emits_dispatch_start_marker() -> None:
@@ -396,7 +395,7 @@ def test_dispatch_log_lives_under_the_per_user_runtime_dir_not_tmp() -> None:
     assert "/tmp/bakar-dispatch-u7.log" not in script
     # The unit's own bash writes the log, so it must resolve the same value the
     # follower does rather than betting on the user manager carrying it.
-    assert '--setenv=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"' in script
+    assert "--setenv=XDG_RUNTIME_DIR " in script
 
 
 def test_remote_script_forwards_session_env_the_transient_unit_would_lose() -> None:
@@ -414,7 +413,7 @@ def test_remote_script_forwards_session_env_the_transient_unit_would_lose() -> N
     # Guarded on non-empty: an unset var must be left alone, not turned into an
     # empty-string OVERRIDE (an empty https_proxy disables a proxy rather than
     # deferring to whatever the manager environment holds).
-    assert 'if [ -n "${!v:-}" ]; then setenv+=("--setenv=$v=${!v}"); fi' in script
+    assert 'if [ -n "${!v:-}" ]; then export "$v"; setenv+=("--setenv=$v"); fi' in script
     assert '"${setenv[@]}"' in script
 
 
@@ -428,7 +427,8 @@ def test_remote_script_falls_back_to_exec_when_systemd_run_unavailable() -> None
         unit="bakar-dispatch-u4",
     )
     lines = script.splitlines()
-    assert lines[-1] == "exec env BAKAR_SCCACHE_DIST=0 bakar build my.yml"
+    assert "export BAKAR_SCCACHE_DIST=0 || exit 1" in lines
+    assert lines[-1] == "exec bakar build my.yml"
     assert lines[-2] == "fi"
 
 
@@ -450,7 +450,108 @@ def test_remote_script_probe_mirrors_the_local_availability_check() -> None:
     for token in ("systemd-run", "XDG_RUNTIME_DIR"):
         assert token in probe_src
         assert token in script
-    assert "--user --scope --quiet" in script
+    assert "--user --collect --quiet --setenv=PATH -- true" in script
+
+
+# A stand-in for systemd-run: it logs its argv, and starts a unit the way the user
+# manager does, with nothing but the variables it was given.
+_FAKE_SYSTEMD_RUN = """#!/bin/bash
+printf '%s\\n' "$@" >>"$ARGV_LOG"
+scope=0; vars=()
+while [ "$1" != -- ]; do
+  case "$1" in
+    --scope) scope=1 ;;
+    --setenv=*=*) vars+=("${1#--setenv=}") ;;
+    --setenv=*)
+      [ -z "$OLD_SYSTEMD" ] || [ "$scope" = 1 ] || exit 1
+      name=${1#--setenv=}; printenv "$name" >/dev/null || exit 1
+      vars+=("$name=$(printenv "$name")") ;;
+  esac
+  shift
+done
+shift
+[ "$scope" = 0 ] || exec "$@"
+[ "$1" != true ] || exit 0
+[ "$1 $2" = "bash -c" ] || exit 1
+exec env -i "${vars[@]}" bash -c "${3//'$$'/'$'}"
+"""
+
+_SECRET = "p w'$HOME%h$$"
+
+
+def _run_with_fake_host(
+    tmp_path: Path, script: str, **session: str
+) -> tuple[subprocess.CompletedProcess[str], str, dict[str, str]]:
+    """Run ``script`` as the remote bash would; return the result, all argv seen and the build's environment."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    argv_log, env_log = tmp_path / "argv", tmp_path / "env"
+    argv_log.touch()
+    tools = {
+        "systemd-run": _FAKE_SYSTEMD_RUN,
+        "loginctl": "#!/bin/bash\necho yes\n",
+        "bakar": f"#!/bin/bash\nprintf '%s\\n' \"$@\" >>{argv_log}\nenv -0 >{env_log}\n",
+    }
+    for name, body in tools.items():
+        (bindir / name).write_text(body)
+        (bindir / name).chmod(0o755)
+    env = {
+        "PATH": f"{bindir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "XDG_RUNTIME_DIR": str(tmp_path),
+        "ARGV_LOG": str(argv_log),
+        **session,
+    }
+    proc = subprocess.run(
+        ["bash", "-s"], input=script, capture_output=True, text=True, check=False, env=env, timeout=60
+    )
+    seen = env_log.read_text().split("\0") if env_log.exists() else []
+    return proc, argv_log.read_text(), dict(item.split("=", 1) for item in seen if item)
+
+
+def _secret_spec(tmp_path: Path, **env_vars: str) -> RemoteScriptSpec:
+    return RemoteScriptSpec(
+        remote_argv=["build"],
+        cwd=tmp_path,
+        env_vars={"BAKAR_TOKEN": _SECRET, "KAS_EMPTY": "", "BAKAR_SCCACHE_DIST": "1", **env_vars},
+        sccache_off=True,
+    )
+
+
+@pytest.mark.parametrize("old_systemd", ["", "1"], ids=["unit", "fallback"])
+def test_forwarded_values_reach_the_build_and_no_command_line(tmp_path: Path, old_systemd: str) -> None:
+    script = build_remote_script(_secret_spec(tmp_path, BAKAR_DETACH_UNIT="foreign"), unit=_DETACH_UNIT)
+    proc, argv, seen = _run_with_fake_host(tmp_path, script, OLD_SYSTEMD=old_systemd, https_proxy="http://u:hunter2@p")
+    assert proc.returncode == 0, proc.stderr
+    assert ("BAKAR_DISPATCH_UNIT=" in proc.stdout) is not bool(old_systemd)
+    assert seen["BAKAR_TOKEN"] == _SECRET
+    assert seen["KAS_EMPTY"] == ""
+    assert seen["BAKAR_SCCACHE_DIST"] == "0"
+    assert seen["https_proxy"] == "http://u:hunter2@p"
+    assert seen.get("BAKAR_DETACH_UNIT") == (None if old_systemd else _DETACH_UNIT)
+    assert "--setenv=PATH\n" in argv
+    for value in (_SECRET, "hunter2", "foreign", "BAKAR_SCCACHE_DIST=0"):
+        assert value not in argv
+
+
+def test_query_script_exports_forwarded_values(tmp_path: Path) -> None:
+    script = dispatch_script.build_query_script(dataclasses.replace(_secret_spec(tmp_path), guard="nice"))
+    proc, argv, seen = _run_with_fake_host(tmp_path, script)
+    assert proc.returncode == 0, proc.stderr
+    assert (seen["BAKAR_TOKEN"], seen["BAKAR_SCCACHE_DIST"]) == (_SECRET, "0")
+    assert _SECRET not in argv
+    assert "BAKAR_" not in script.splitlines()[-1]
+
+
+@pytest.mark.parametrize("query", [False, True])
+def test_a_name_bash_cannot_export_stops_the_script_without_its_value(tmp_path: Path, query: bool) -> None:
+    spec = dataclasses.replace(_secret_spec(tmp_path, **{"KAS_A-B": "hunter2"}), guard="nice")
+    script = dispatch_script.build_query_script(spec) if query else build_remote_script(spec, unit=_DETACH_UNIT)
+    proc, argv, seen = _run_with_fake_host(tmp_path, script)
+    assert proc.returncode == 1
+    assert "KAS_A-B" in proc.stderr
+    assert "hunter2" not in proc.stdout + proc.stderr + script
+    assert (argv, seen) == ("", {})
 
 
 # ---------------------------------------------------------------------------
@@ -786,7 +887,8 @@ def test_dispatch_script_strips_on_and_sets_sccache_off(fake_sp: FakeSubprocess)
     assert "bash -lc" not in script
     # --on stripped, sccache forced off.
     assert "--on" not in script
-    assert "exec env BAKAR_SCCACHE_DIST=0 bakar build my.yml" in script
+    assert "export BAKAR_SCCACHE_DIST=0 || exit 1" in script
+    assert "exec bakar build my.yml" in script
 
 
 def test_dispatch_sccache_dist_opt_in_omits_env_token(fake_sp: FakeSubprocess) -> None:
@@ -799,7 +901,7 @@ def test_dispatch_sccache_dist_opt_in_omits_env_token(fake_sp: FakeSubprocess) -
     assert fake_sp.last_proc is not None
     script = fake_sp.last_proc.stdin.buffer
     assert "BAKAR_SCCACHE_DIST=0" not in script
-    assert "exec env bakar build my.yml" in script
+    assert "exec bakar build my.yml" in script
 
 
 # --- dispatch_remote_build: run-id surfacing --------------------------------
@@ -934,12 +1036,11 @@ def test_dispatch_forwards_bakar_kas_env(fake_sp: FakeSubprocess, monkeypatch: p
         rd.DispatchFlags(sccache_dist=False, assume_yes=True),
     )
     assert fake_sp.last_proc is not None
-    exec_line = fake_sp.last_proc.stdin.buffer.splitlines()[-1]
-    assert "BAKAR_MACHINE=imx8mp" in exec_line
-    assert "KAS_CONTAINER_IMAGE=img" in exec_line
-    assert "UNRELATED_VAR" not in exec_line
-    # The forced sccache-off token is appended LAST so it wins over forwarded env.
-    assert exec_line.index("BAKAR_MACHINE=imx8mp") < exec_line.index("BAKAR_SCCACHE_DIST=0")
+    exports = [line for line in fake_sp.last_proc.stdin.buffer.splitlines() if line.startswith("export ")]
+    assert "export BAKAR_MACHINE=imx8mp || exit 1" in exports
+    assert "export KAS_CONTAINER_IMAGE=img || exit 1" in exports
+    assert "UNRELATED_VAR" not in fake_sp.last_proc.stdin.buffer
+    assert exports[-1] == "export BAKAR_SCCACHE_DIST=0 || exit 1"
 
 
 # --- C7: decode robustness --------------------------------------------------
@@ -2694,9 +2795,9 @@ def test_detach_script_refuses_instead_of_running_the_build_in_the_foreground() 
     spec = RemoteScriptSpec(remote_argv=["build", "k.yml"], cwd=Path("/tmp/ws"), env_vars={}, sccache_off=True)
     detached = build_remote_script(dataclasses.replace(spec, detach=True), unit=_DETACH_UNIT)
     assert detached.splitlines()[-2:] == ["echo BAKAR_DISPATCH_NO_UNIT=1", "exit 97"]
-    assert not any(line.startswith("exec env ") for line in detached.splitlines())
+    assert not any(line.startswith("exec bakar ") for line in detached.splitlines())
     # The non-detached script keeps its coupled fallback.
-    assert build_remote_script(spec, unit=_DETACH_UNIT).splitlines()[-1].startswith("exec env ")
+    assert build_remote_script(spec, unit=_DETACH_UNIT).splitlines()[-1].startswith("exec bakar ")
 
 
 def test_remote_script_asks_systemd_run_for_type_exec() -> None:
