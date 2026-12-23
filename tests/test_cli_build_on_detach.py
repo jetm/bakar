@@ -116,8 +116,7 @@ def test_detach_is_not_forwarded_to_the_remote_from_meta_avocado(
     assert len(specs) == 1
     assert "--detach" not in specs[0].remote_argv
     assert len(runs) == 1
-    assert runs[0][1]["detach"] is True
-    assert runs[0][1]["hint_lines"] is hints
+    assert runs[0][1]["options"] == dispatch_follow.FollowOptions(detach=True, hint_lines=hints)
 
 
 def test_meta_avocado_dispatch_carries_detach_and_hints(

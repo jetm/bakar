@@ -761,8 +761,7 @@ def _dispatch(
         host,
         remote_script,
         request.workspace / delivered.target.build_dir,
-        detach=flags.detach,
-        hint_lines=flags.hint_lines,
+        options=dispatch_follow.FollowOptions(detach=flags.detach, hint_lines=flags.hint_lines),
     )
 
 

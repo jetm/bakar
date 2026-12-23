@@ -559,4 +559,5 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
             detach=flags.detach,
         )
     )
-    return dispatch_follow.run_remote_build(host, script, ws_root, detach=flags.detach, hint_lines=flags.hint_lines)
+    options = dispatch_follow.FollowOptions(detach=flags.detach, hint_lines=flags.hint_lines)
+    return dispatch_follow.run_remote_build(host, script, ws_root, options=options)

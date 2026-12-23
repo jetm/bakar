@@ -585,27 +585,37 @@ def _report_detached(
     return 0
 
 
+@dataclass(frozen=True, kw_only=True, slots=True)
+class FollowOptions:
+    """How :func:`run_remote_build` follows the launch and what it prints for a detached unit."""
+
+    detach: bool = False
+    hint_lines: Callable[[str, str | None, str], Iterable[str]] | None = None
+
+
+_FOLLOW_DEFAULTS = FollowOptions()
+
+
 def run_remote_build(
     host: str,
     script: str,
     run_root: Path,
     *,
-    detach: bool = False,
-    hint_lines: Callable[[str, str | None, str], Iterable[str]] | None = None,
+    options: FollowOptions = _FOLLOW_DEFAULTS,
 ) -> int:
     """Stream ``script`` on ``host`` and report the run id found under ``run_root``.
 
     Returns the remote exit code, 130 on Ctrl-C, or ``_DISPATCH_LOST_EXIT`` when
-    the log stream is lost while the build keeps running. With ``detach`` the log
-    is never followed: once the unit is launched this prints one JSON handle line
-    on stdout and returns 0, or the remote front-end's non-zero status when it
-    failed before returning. A host that cannot create a unit is refused with exit
-    2 before any build output (the script, built with ``RemoteScriptSpec.detach``,
-    never runs the coupled fallback then).
+    the log stream is lost while the build keeps running. With ``options.detach``
+    the log is never followed: once the unit is launched this prints one JSON
+    handle line on stdout and returns 0, or the remote front-end's non-zero status
+    when it failed before returning. A host that cannot create a unit is refused
+    with exit 2 before any build output (the script, built with
+    ``RemoteScriptSpec.detach``, never runs the coupled fallback then).
     """
     _stream_state.unit_seen = False
     try:
-        if detach:
+        if options.detach:
             rc, captured, finished = _stream_remote_build(host, script, follow=False)
         else:
             rc, captured, finished = _stream_remote_build(host, script)
@@ -629,7 +639,7 @@ def run_remote_build(
                 f"`bakar ps` / `bakar stop` on {escape(host)}."
             )
         return 130
-    if detach:
+    if options.detach:
         if any(_DISPATCH_NO_UNIT_RE.search(line) for line in captured):
             dispatch_ssh.console.print(
                 f"[red]{escape(host)} cannot create a user unit[/]; "
@@ -646,7 +656,7 @@ def run_remote_build(
         if rc != 0:
             # The launch failure was already reported by _stream_remote_build.
             return rc
-        return _report_detached(host, captured, hint_lines)
+        return _report_detached(host, captured, options.hint_lines)
     if not finished:
         # A lost log stream is a transport failure, not a build result: the build
         # is still running under its unit and its exit status is unknown.
