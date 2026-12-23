@@ -31,7 +31,6 @@ covers the user-facing axis.
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import xml.dom.minidom
 import xml.parsers.expat
@@ -307,17 +306,3 @@ def _cache_dirs_ok() -> bool:
         if not p.is_dir() or not os.access(p, os.W_OK):
             return False
     return True
-
-
-def ensure_tools(cfg: BuildConfig) -> list[str]:
-    """Return a list of missing host tools.
-
-    An empty list means every required binary is on PATH. Branches on
-    ``cfg.bsp_family``: NXP requires ``repo``, TI requires ``git``
-    (oe-layertool-setup.sh shells out to it).
-    """
-    if cfg.bsp_family == "ti":
-        required = ["git", "python3"]
-    else:
-        required = ["repo", "python3"]
-    return [tool for tool in required if shutil.which(tool) is None]

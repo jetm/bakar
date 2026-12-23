@@ -8,8 +8,7 @@ race on a global stdlib patch.
 Covers: ``parse_manifest_pins`` (happy path, empty manifest, non-SHA
 revision filtering), ``read_repo_manifest_include`` (present and absent),
 ``find_sha_drift`` (drift and no-drift), ``_cache_dirs_ok``,
-``ensure_tools`` (all-present and partially-missing), and ``_detect_nxp``
-on a ``fake_workspace``.
+and ``_detect_nxp`` on a ``fake_workspace``.
 """
 
 from __future__ import annotations
@@ -25,7 +24,6 @@ from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.workspace import (
     _cache_dirs_ok,
     _detect_nxp,
-    ensure_tools,
     find_sha_drift,
     parse_manifest_pins,
     read_repo_manifest_include,
@@ -214,46 +212,6 @@ def test_cache_dirs_ok_false_when_missing(monkeypatch: pytest.MonkeyPatch, tmp_p
     monkeypatch.setenv("SSTATE_DIR", str(tmp_path / "does-not-exist"))
     monkeypatch.delenv("DL_DIR", raising=False)
     assert _cache_dirs_ok() is False
-
-
-# ---------------------------------------------------------------------------
-# ensure_tools
-# ---------------------------------------------------------------------------
-
-
-def test_ensure_tools_returns_empty_when_all_present(fake_workspace: Path) -> None:
-    """When ``shutil.which`` finds every binary, the missing list is empty."""
-    cfg = resolve(ResolveRequest(workspace=fake_workspace, bsp_family="nxp"))
-
-    with patch.object(workspace.shutil, "which", return_value="/usr/bin/dummy"):
-        assert ensure_tools(cfg) == []
-
-
-def test_ensure_tools_reports_missing_binaries(fake_workspace: Path) -> None:
-    """When ``shutil.which`` returns None for a tool, that tool is reported."""
-    cfg = resolve(ResolveRequest(workspace=fake_workspace, bsp_family="nxp"))
-
-    # Map of "tool present?" -- repo missing, the rest present.
-    def fake_which(name: str) -> str | None:
-        return None if name == "repo" else f"/usr/bin/{name}"
-
-    with patch.object(workspace.shutil, "which", side_effect=fake_which):
-        missing = ensure_tools(cfg)
-
-    assert missing == ["repo"]
-
-
-def test_ensure_tools_ti_branch_requires_git(fake_workspace: Path) -> None:
-    """TI branch picks ``git`` over ``repo`` in the required-tool list."""
-    cfg = resolve(ResolveRequest(workspace=fake_workspace, bsp_family="ti"))
-
-    def fake_which(name: str) -> str | None:
-        return None if name == "git" else f"/usr/bin/{name}"
-
-    with patch.object(workspace.shutil, "which", side_effect=fake_which):
-        missing = ensure_tools(cfg)
-
-    assert missing == ["git"]
 
 
 # ---------------------------------------------------------------------------
