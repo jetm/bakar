@@ -158,21 +158,21 @@ def find_sha_drift(workspace: Path, pins: list[tuple[str, str]]) -> list[tuple[s
 
 
 def find_missing_projects(root: Path, pins: list[tuple[str, str]]) -> list[str]:
-    """Return the pinned project paths with no ``.git``, limited to the ones ``repo`` selected.
+    """Return the selected project paths with no ``.git``.
 
-    ``repo sync`` writes the selected projects to ``.repo/project.list``. Without
-    that file every pinned project counts as selected.
+    ``repo sync`` writes the selected projects to ``.repo/project.list``, whatever
+    revision the manifest gives them. Without that file every SHA-pinned project
+    counts as selected.
     """
-    missing = [path for path, _ in pins if not (root / path / ".git").exists()]
     project_list = root / ".repo" / "project.list"
-    if not missing or not project_list.is_file():
-        return missing
-    try:
-        selected = set(project_list.read_text(encoding="utf-8").splitlines())
-    except OSError, UnicodeDecodeError:
-        return []
-    # repo strips a trailing slash from the manifest's path.
-    return [path for path in missing if path.rstrip("/") in selected]
+    if project_list.is_file():
+        try:
+            paths = [line for line in project_list.read_text(encoding="utf-8").splitlines() if line]
+        except OSError, UnicodeDecodeError:
+            return []
+    else:
+        paths = [path for path, _ in pins]
+    return [path for path in paths if not (root / path / ".git").exists()]
 
 
 def _read_ti_recorded_config(ti_root: Path) -> str | None:
@@ -328,6 +328,11 @@ class WorkspaceState:
         if self.needs_full_reinit or self.config_mismatch:
             return True
         return not self.bblayers_present
+
+    @property
+    def only_unfinished_sync(self) -> bool:
+        """Nothing but the unfinished sync asks for this sync (NXP and Qualcomm)."""
+        return self.sync_incomplete and len(self.drift_reasons) == 1
 
     @property
     def drift_reasons(self) -> list[str]:

@@ -414,7 +414,7 @@ def _preview_sync_and_setup(cfg, log, ctx: _BuildCtx) -> None:
             reason="already synced" if not ctx.skip_sync else "user skipped",
         )
 
-    if state.needs_setup_env or (syncs and ctx.family in ("nxp", "ti")):
+    if state.needs_setup_env or (syncs and ctx.family in ("nxp", "ti") and not state.only_unfinished_sync):
         # An NXP sync removes the build configuration, a TI sync replaces it.
         reason = f"dry run, would configure {cfg.bblayers_conf.parent}"
     else:

@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from bakar import diagnostics
+from bakar.commands import _tree_removal
 from bakar.config import _configured_repo_url
 from bakar.steps import repo
 from bakar.vendor_config import VendorEntry
-from bakar.workspace import SYNC_INCOMPLETE_MARKER, WorkspaceState
+from bakar.workspace import SYNC_INCOMPLETE_MARKER, WorkspaceState, find_missing_projects
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -100,3 +101,63 @@ def test_failed_sync_after_init_stays_marked_until_one_succeeds(
     failing[0] = False
     repo.init_and_sync(cast("Any", _Cfg()), cast("Any", _Log()))
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(("only_marker", "kept"), [(True, True), (False, False)])
+def test_sync_that_only_finishes_an_earlier_one_keeps_the_configuration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, only_marker: bool, kept: bool
+) -> None:
+    class _Cfg:
+        bsp_family = "nxp"
+        workspace = tmp_path
+        workspace_subdir = "nxp"
+
+    class _State:
+        only_unfinished_sync = only_marker
+
+    class _Log:
+        def step_start(self, *_args: object, **_kwargs: object) -> None: ...
+        def step_ok(self, *_args: object, **_kwargs: object) -> None: ...
+
+    local_conf = tmp_path / "nxp" / "build" / "conf" / "local.conf"
+    local_conf.parent.mkdir(parents=True)
+    local_conf.write_text("edited")
+    (tmp_path / "nxp" / ".repo").mkdir()
+    marker = tmp_path / "nxp" / SYNC_INCOMPLETE_MARKER
+    marker.touch()
+    monkeypatch.setattr(repo, "detect", lambda _cfg: _State())
+    monkeypatch.setattr(repo, "_run_repo", lambda *_a, **_k: None)
+    cfg = cast("Any", _Cfg())
+    cfg.manifest, cfg.repo_branch = "m.xml", "b"
+
+    repo.init_and_sync(cfg, cast("Any", _Log()))
+
+    assert local_conf.exists() is kept
+    assert not marker.exists()
+
+
+def test_missing_selected_project_counts_whatever_its_revision(tmp_path: Path) -> None:
+    (tmp_path / ".repo").mkdir()
+    (tmp_path / ".repo" / "project.list").write_text("sources/poky\nsources/meta-imx\n")
+    (tmp_path / "sources" / "poky" / ".git").mkdir(parents=True)
+
+    assert find_missing_projects(tmp_path, []) == ["sources/meta-imx"]
+
+
+@pytest.mark.parametrize(("download", "refused"), [("elsewhere", False), ("root-only/dist/build/dl", True)])
+def test_unresolvable_system_directory_is_compared_as_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, download: str, refused: bool
+) -> None:
+    tree = tmp_path / "root-only" / "dist" / "build"
+    real = _tree_removal.bounded_probe._resolve_bounded
+    monkeypatch.setattr(
+        _tree_removal.bounded_probe,
+        "_resolve_bounded",
+        lambda paths: {p: None if p == tree.parent else v for p, v in real(paths).items()},
+    )
+    monkeypatch.delenv("DL_DIR", raising=False)
+    configured: dict[str, str | None] = {"DL_DIR": str(tmp_path / download)}
+
+    reason = _tree_removal._cache_inside_reason([], configured, system=[tree])
+
+    assert (reason is not None) is refused
