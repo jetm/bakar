@@ -50,6 +50,7 @@ Checks cover:
 - BSP-specific checks, among them `manifest` for NXP and Qualcomm: the requested manifest, branch and [repo URL](sync.md#repo-url-changes) and the on-disk checkouts against `.repo/` (for Qualcomm, included manifests are not read)
 - PSI pressure support (kernel feature check, threshold calibration)
 - Persistent hashserv daemon (when `[build] hashserv = true` - PID + TCP probe; see [hashserv.md](hashserv.md))
+- Distributed compile (`sccache-dist`, `BLOCK`, when `[build] sccache_dist = true`): the `sccache` binary is on `PATH`, the scheduler accepts a connection, and `sccache --dist-status` exits 0 without reporting `Disabled`. When sccache cannot load its config file or start its server, the message leaves the error out, since it can quote a password or token, and names the command that shows it
 - Per-workspace daemon state (`daemon-state` - see [Per-workspace daemon state](#per-workspace-daemon-state) below)
 - sstate hash leak (host-specific variables that corrupt sstate task signatures)
 - Native rebuild forecast (`native-rebuild-forecast` - see [Native rebuild forecast](#native-rebuild-forecast) below)

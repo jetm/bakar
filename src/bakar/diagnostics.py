@@ -83,7 +83,7 @@ from bakar.mounts import (
     is_path_on_nfs,  # noqa: F401
 )
 
-# Only ``_parse_cluster_capacity`` has a reader left in this module. No
+# Only the two underscore names have a reader left in this module. No
 # production module reaches the rest through ``bakar.diagnostics``:
 # ``cache_render``, ``commands/monitor``, ``commands/cluster_info``,
 # ``steps/kas_pty`` and ``steps/kas_overlay`` import
@@ -103,6 +103,7 @@ from bakar.probes import (
     CcacheReport,  # noqa: F401
     ClusterReport,  # noqa: F401
     _parse_cluster_capacity,
+    _withhold_config_error,
     probe_build_daemon,  # noqa: F401
     probe_ccache,  # noqa: F401
     probe_cluster,  # noqa: F401
@@ -3351,7 +3352,7 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
        ``create_connection`` to it succeeds (mirroring :func:`check_hashserv`).
        An unset URL fails too - there is nothing to distribute to.
     3. The running client has distributed compile enabled: ``sccache
-       --dist-status`` does not report ``Disabled``. A reachable scheduler with
+       --dist-status`` exits 0 and does not report ``Disabled``. A reachable scheduler with
        a client whose ``~/.config/sccache/config`` lacks the auth token still
        compiles local-only, which the TCP probe alone cannot catch.
     """
@@ -3409,7 +3410,8 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
     # lacks the auth token) it reports "Disabled" and every compile silently
     # runs local-only. `sccache --dist-status` is the only signal that reflects
     # the client's real runtime state, so probe it rather than trust the TCP
-    # connect alone. A CLI hiccup must not block - the scheduler is reachable.
+    # connect alone. A client that does not run or answer in time must not
+    # block - the scheduler is reachable.
     try:
         status = subprocess.run(
             ["sccache", "--dist-status"],
@@ -3431,6 +3433,19 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
                 "then restart the client: sccache --stop-server && "
                 "SCCACHE_CONF=~/.config/sccache/config sccache --start-server."
             ),
+        )
+
+    if status.returncode != 0:
+        # Deferred: cache_render loads rich.
+        from bakar.cache_render import mask_cluster_error
+
+        detail = mask_cluster_error(_withhold_config_error(status.stderr.strip() or status.stdout.strip()), url)
+        msg = f"sccache --dist-status exited {status.returncode}"
+        return _fail(
+            name,
+            Severity.BLOCK,
+            f"{msg}: {detail}" if detail else msg,
+            fix_hint="Fix the sccache client until `sccache --dist-status` exits 0, then re-run `bakar doctor`.",
         )
 
     base = f"sccache present; scheduler reachable at {shown}; client dist enabled"
