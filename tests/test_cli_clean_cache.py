@@ -720,6 +720,50 @@ def test_dot_sstate_dir_option_means_the_current_directory(tmp_path: Path, monke
 
 
 # ---------------------------------------------------------------------------
+# Empty --ccache-dir
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [["--yes"], ["--dry-run"], ["--no-ccache", "--yes"], ["--no-ccache", "--dry-run"]],
+    ids=["prune", "dry-run", "no-ccache", "no-ccache-dry-run"],
+)
+def test_empty_ccache_dir_option_is_refused_before_anything_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str]
+) -> None:
+    """An empty value would become ``Path(".")`` and evict from the current directory."""
+    cache = tmp_path / "sstate-cache"
+    old, new = _make_sstate(cache)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SSTATE_DIR", str(cache))
+    monkeypatch.setattr("bakar.commands._cache_prune._atime_tracked", lambda _p: True)
+    _cc, calls = _stub_ccache(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(app, ["clean-cache", "--ccache-dir", "", *flags])
+
+    assert result.exit_code == 2, result.output
+    expected = "refusing to prune: --ccache-dir is empty; name the directory; nothing was removed"
+    assert _flat(expected) in _flat(result.output)
+    assert "SSTATE_DIR :" not in result.output
+    assert calls == []
+    assert all(p.exists() for p in [*old, *new])
+
+
+def test_dot_ccache_dir_option_means_the_current_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A typed ``.`` is a real request and is not mistaken for an empty value."""
+    cc, calls = _stub_ccache(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(cc)
+
+    result = runner.invoke(app, ["clean-cache", "--no-sstate", "--ccache-dir", ".", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert _evicted(calls), calls
+
+
+# ---------------------------------------------------------------------------
 # Format helper
 # ---------------------------------------------------------------------------
 

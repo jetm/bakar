@@ -89,8 +89,8 @@ def clean_cache(
         typer.Option("--sstate-dir", help="Override SSTATE_DIR path", metavar="PATH"),
     ] = None,
     ccache_dir: Annotated[
-        Path | None,
-        typer.Option("--ccache-dir", help="Override the ccache directory"),
+        str | None,
+        typer.Option("--ccache-dir", help="Override the ccache directory", metavar="PATH"),
     ] = None,
     build_dir: Annotated[
         Path | None,
@@ -148,18 +148,19 @@ def clean_cache(
     again before returning.
     """
     # Checked as typed: ``Path("")`` is ``Path(".")``. --full has its own refusal.
-    if sstate_dir == "" and not full:
-        console.print(
-            "[red]refusing to prune:[/] --sstate-dir is empty; name the directory; nothing was removed",
-            highlight=False,
-            soft_wrap=True,
-        )
-        raise typer.Exit(code=2)
+    for option, value in (("--sstate-dir", sstate_dir), ("--ccache-dir", ccache_dir)):
+        if value == "" and not full:
+            console.print(
+                f"[red]refusing to prune:[/] {option} is empty; name the directory; nothing was removed",
+                highlight=False,
+                soft_wrap=True,
+            )
+            raise typer.Exit(code=2)
     _clean_cache_impl(
         _CleanCacheCtx(
             older_than=older_than,
             sstate_dir=None if sstate_dir is None else Path(sstate_dir),
-            ccache_dir=ccache_dir,
+            ccache_dir=None if ccache_dir is None else Path(ccache_dir),
             build_dir=build_dir,
             full=full,
             sstate=sstate,
