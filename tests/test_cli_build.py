@@ -1068,10 +1068,12 @@ def test_run_build_invokes_check_unclean_stop(
     is stubbed to skip the /proc lock scan. The assertion pins the first
     positional argument to cfg.bsp_root so a wrong-path regression fails loudly.
     """
-    recorded: list[Path] = []
+    recorded: list[tuple[Path, str]] = []
 
     monkeypatch.setattr(
-        step_kas.build_stop, "check_unclean_stop", lambda bsp_root, console, **_: recorded.append(bsp_root)
+        step_kas.build_stop,
+        "check_unclean_stop",
+        lambda bsp_root, console, **kw: recorded.append((bsp_root, kw["build_dir_name"])),
     )
     monkeypatch.setattr(step_kas, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
     monkeypatch.setattr(step_kas, "_run_pty_with_ui", lambda *a, **kw: _PtyOutcome(rc=0))
@@ -1081,7 +1083,7 @@ def test_run_build_invokes_check_unclean_stop(
         rc = step_kas.run_build(ctx)
 
     assert rc == 0
-    assert recorded == [ctx.cfg.bsp_root], f"expected check_unclean_stop called with cfg.bsp_root, got {recorded!r}"
+    assert recorded == [(ctx.cfg.bsp_root, ctx.cfg.build_dir_name)], f"unexpected call: {recorded!r}"
 
 
 def test_run_build_writes_then_removes_build_pid(

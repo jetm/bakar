@@ -160,8 +160,23 @@ def read_marker(cfg: BuildConfig) -> tuple[Literal["absent", "unreadable", "empt
       than one line of content; a partial write from this node's own crash
       must not read as a peer lock.
     """
+    return _classify_marker(lock_marker_path(cfg))
+
+
+def marker_names_another_host(build_dir: Path) -> bool:
+    """Whether ``build_dir``'s ownership marker names a host other than this one.
+
+    Takes a directory because a build start also looks at build directories
+    other than its own, for which it has no ``BuildConfig``.
+    """
+    owner = _classify_marker(build_dir / _LOCK_MARKER_FILENAME)[1]
+    return owner is not None and owner != socket.gethostname()
+
+
+def _classify_marker(path: Path) -> tuple[Literal["absent", "unreadable", "empty", "garbled", "owner"], str | None]:
+    """:func:`read_marker` for the marker file at ``path``."""
     try:
-        raw_bytes = lock_marker_path(cfg).read_bytes()
+        raw_bytes = path.read_bytes()
     except FileNotFoundError:
         return "absent", None
     except OSError:

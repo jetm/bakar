@@ -754,3 +754,24 @@ def test_qcom_build_unexpected_oserror_text_is_escaped_once(tmp_path: Path, monk
         qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
     reason = next(ev for ev in log.events if ev[0] == "step_fail")[2]["reason"]
     assert Text.from_markup(reason).plain == "unexpected OSError: bad [/x]"
+
+
+def test_qcom_build_warns_about_a_live_run_in_its_own_build_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The caller names ``build-<distro>``; without that the live run is passed over."""
+    _no_buildtools(monkeypatch)
+    cfg = _qcom_cfg(tmp_path)
+    live = cfg.runs_dir / "20260618-120000"
+    live.mkdir(parents=True)
+    launch_record.write_pid(live, _FakePopen.pid)
+    own = cfg.runs_dir / "20260618-130000"
+    own.mkdir()
+    log = _FakeLogger(own)
+    log.render_console = Console(record=True, width=300)
+    monkeypatch.setattr(launch_record, "is_build_running", lambda rd: (rd == live, 4242, rd == live))
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", _PopenRecorder(returncode=0))
+
+    assert qcom_build_step.run(cfg, log, target="qcom-multimedia-image") == 0
+
+    assert "already running" in log.render_console.export_text()

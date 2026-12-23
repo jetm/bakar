@@ -619,7 +619,7 @@ def _interrupted_step(run_dir: Path) -> str | None:
     return None
 
 
-def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str = "build") -> None:
+def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str) -> None:
     """Warn at build start about a build already running or interrupted uncleanly.
 
     Scans every run dir under ``bsp_root/build/runs`` and
@@ -628,7 +628,9 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str 
     live build is found (PGID alive and cmdline verified) in ``build_dir_name``,
     the directory the new build will use, prints a warning that
     a build is already running and returns; a live build in another directory
-    does not conflict and is passed over. Otherwise, for each stale pidfile
+    does not conflict and is passed over. A build directory whose ownership
+    marker names another host is left alone, because its process groups cannot
+    be checked from here. Otherwise, for each stale pidfile
     (dead PGID) not reported before, prints a warning naming the interrupted step
     (from ``events.jsonl``) and pointing at ``kas.log`` for the in-flight recipe,
     then marks the run dir so later builds skip it. The pidfile stays:
@@ -645,6 +647,8 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str 
 
         for run_dir in run_dirs:
             if not (run_dir / launch_record._PID_FILENAME).exists():
+                continue
+            if lock_gate.marker_names_another_host(run_dir.parent.parent):
                 continue
 
             live, pgid, cmdline_ok = launch_record.is_build_running(run_dir)

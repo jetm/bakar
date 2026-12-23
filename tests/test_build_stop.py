@@ -769,7 +769,7 @@ def test_check_unclean_stop_stale_names_interrupted_step(
     monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
     console = Console(record=True, width=100)
 
-    build_stop.check_unclean_stop(tmp_path, console)
+    build_stop.check_unclean_stop(tmp_path, console, build_dir_name="build")
 
     output = console.export_text()
     assert "interrupted uncleanly" in output
@@ -931,7 +931,7 @@ def test_check_unclean_stop_no_pidfile_silent(tmp_path: Path) -> None:
     _make_run_dir(tmp_path)  # run dir exists but holds no build.pid
     console = Console(record=True, width=100)
 
-    build_stop.check_unclean_stop(tmp_path, console)
+    build_stop.check_unclean_stop(tmp_path, console, build_dir_name="build")
 
     assert console.export_text().strip() == ""
 
@@ -939,7 +939,7 @@ def test_check_unclean_stop_no_pidfile_silent(tmp_path: Path) -> None:
 def _unclean_stop_output(bsp_root: Path) -> str:
     """What one ``check_unclean_stop`` call prints."""
     console = Console(record=True, width=300)
-    build_stop.check_unclean_stop(bsp_root, console)
+    build_stop.check_unclean_stop(bsp_root, console, build_dir_name="build")
     return console.export_text()
 
 
@@ -1037,6 +1037,20 @@ def test_check_unclean_stop_ignores_a_live_build_of_another_directory(
     output = console.export_text()
     assert "already running" not in output
     assert "build-b/runs" in output.replace("\n", "")
+
+
+def test_check_unclean_stop_leaves_a_peer_hosts_build_directory_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A peer's live build looks dead from here, so it is neither reported nor marked."""
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
+    run_dir = tmp_path / "build-b" / "runs" / "20260618-120000"
+    run_dir.mkdir(parents=True)
+    launch_record.write_pid(run_dir, 9999999)
+    (tmp_path / "build-b" / ".bakar-lock-host").write_text("another-node\n", encoding="utf-8")
+
+    assert _unclean_stop_output(tmp_path).strip() == ""
+    assert not (run_dir / "unclean-stop-reported").exists()
 
 
 def test_check_unclean_stop_reports_runs_of_two_build_directories(
