@@ -69,7 +69,7 @@ from bakar.elfscan import (
     _unchecked_note,
     _version_tuple,
 )
-from bakar.fmt import mask_url_userinfo, neutralize
+from bakar.fmt import mask_endpoint, mask_url_userinfo, neutralize
 from bakar.kas import parse_bblayers
 from bakar.kas_wrapper import meta_avocado_wrapper_text
 from bakar.log_text import join_bounded, one_line
@@ -3247,10 +3247,7 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
     host = parsed.hostname
     port = parsed.port
     if host is None or port is None:
-        shown = mask_url_userinfo(url)
-        # ``user:pw@host`` without a scheme is no URL to the masking rule.
-        if "://" not in url and "@" in url:
-            shown = "***@" + url.rsplit("@", 1)[1]
+        shown = mask_endpoint(url)
         return _fail(
             name,
             Severity.BLOCK,
@@ -3503,6 +3500,19 @@ def _is_loopback(host: str) -> bool:
     return h in {"localhost", "127.0.0.1", "::1"} or h.startswith("127.")
 
 
+def _probe_endpoint(endpoint: str, default_port: int, probe: Callable[[str, int], bool]) -> tuple[bool, str]:
+    """Return whether ``endpoint`` answers, and its ``host:port`` with any credential masked."""
+    # Masked before the split, which can cut the ``@`` off the credential.
+    shown_host, shown_port = split_host_port(mask_endpoint(endpoint), default_port)
+    host, port = split_host_port(endpoint, default_port)
+    try:
+        answers = probe(host, port)
+    except UnicodeError:
+        # The resolver refuses a label over 63 characters, and its error quotes the unmasked host.
+        answers = False
+    return answers, f"{shown_host}:{shown_port}"
+
+
 def _check_central_endpoint(
     *,
     name: str,
@@ -3527,20 +3537,21 @@ def _check_central_endpoint(
             f"cluster mode is on but no central {service} is configured - intentional?",
             fix_hint=f"set [build] {config_key} to the shared {service} endpoint, or disable cluster mode",
         )
-    host, port = split_host_port(endpoint, default_port)
+    host, _port = split_host_port(endpoint, default_port)
     if _is_loopback(host):
         return _fail(
             name,
             Severity.WARN,
-            f"central {service} endpoint {endpoint} is loopback - valid only on the hub node, "
+            f"central {service} endpoint {mask_endpoint(endpoint)} is loopback - valid only on the hub node, "
             "but breaks when this config is reused on another cluster node",
         )
-    if probe(host, port):
-        return _ok(name, Severity.BLOCK, f"central {service} reachable at {host}:{port}")
+    answers, shown = _probe_endpoint(endpoint, default_port, probe)
+    if answers:
+        return _ok(name, Severity.BLOCK, f"central {service} reachable at {shown}")
     return _fail(
         name,
         Severity.BLOCK,
-        f"central {service} unreachable at {host}:{port}",
+        f"central {service} unreachable at {shown}",
         fix_hint=f"start the central {service} service, or fix [build] {config_key}",
     )
 
@@ -3591,8 +3602,8 @@ def check_central_endpoints(cfg: BuildConfig) -> CheckResult:
     ):
         if not endpoint:
             continue
-        host, port = split_host_port(endpoint, default_port)
-        (reachable if probe(host, port) else unreachable).append(f"{service} at {host}:{port}")
+        answers, shown = _probe_endpoint(endpoint, default_port, probe)
+        (reachable if answers else unreachable).append(f"{service} at {shown}")
     if not reachable and not unreachable:
         return _skip(name, Severity.INFO, "no central hashserv or prserv endpoint configured")
     if not unreachable:

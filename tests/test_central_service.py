@@ -20,7 +20,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import central_service
+from bakar import central_service, diagnostics, fmt
+from bakar.config import BuildConfig
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -541,3 +542,92 @@ def test_wait_listening_true_for_late_listener() -> None:
     finally:
         timer.join()
         srv.close()
+
+
+# --- doctor messages about an endpoint that holds a credential ---------------
+
+_SECRET = "hunter2"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("user:hunter2@hub:8686", "***@hub:8686"),
+        ("user:hunter2@hub", "***@hub"),
+        ("hunter2@hub:8686", "***@hub:8686"),
+        ("user:hunt@er2@hub:8686", "***@hub:8686"),
+        ("user:hunt/er2@hub:8686", "***@hub:8686"),
+        ("u:p://hunter2@hub:8686", "***@hub:8686"),
+        ("[hunter2]@hub:8686", "***@hub:8686"),
+        ("user:hunter2@[fd00::1]:8686", "***@[fd00::1]:8686"),
+        ("ws://user:hunter2@hub:8686/ws", "ws://***@hub:8686/ws"),
+        ("ws://user:hunt/er2@hub:8686", "ws://***@hub:8686"),
+    ],
+)
+def test_mask_endpoint_hides_credentials(value: str, shown: str) -> None:
+    assert fmt.mask_endpoint(value) == shown
+    assert fmt.mask_endpoint(shown) == shown
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["", "hub", "hub:8686", "::1", "[::1]:8686", "ws://hub:8686/ws"])
+def test_mask_endpoint_keeps_a_plain_endpoint(value: str) -> None:
+    assert fmt.mask_endpoint(value) == value
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("up", [True, False])
+@pytest.mark.parametrize("cluster", [True, False])
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        f"user:{_SECRET}@hub:8686",
+        f"user:{_SECRET}@hub",
+        f"{_SECRET}@hub:8686",
+        f"[{_SECRET}]@hub:8686",
+        f"127.0.0.1:{_SECRET}@hub:8686",
+        f"[::1]{_SECRET}@hub:8686",
+        f"ws://user:{_SECRET}@hub:8686",
+    ],
+)
+def test_endpoint_checks_never_show_the_password(
+    monkeypatch: pytest.MonkeyPatch, endpoint: str, *, cluster: bool, up: bool
+) -> None:
+    monkeypatch.setattr(central_service, "is_listening", lambda *_a, **_k: up)
+    results = _endpoint_results(endpoint, cluster=cluster)
+    assert len(results) == (3 if cluster else 1)
+    text = repr(results)
+    assert _SECRET not in text
+    assert "hub" in text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("cluster", [True, False])
+def test_endpoint_check_with_an_unencodable_host_hides_the_password(*, cluster: bool) -> None:
+    """The resolver refuses a host label over 63 characters with an error that quotes the host."""
+    results = _endpoint_results(f"user:{_SECRET * 10}@hub:8686", cluster=cluster)
+    text = repr(results)
+    assert _SECRET not in text
+    assert "at ***@hub:8686" in text
+    assert "unreachable" in text
+    failed = [r.severity for r in results if r.status is diagnostics.Status.FAIL]
+    severity = diagnostics.Severity.BLOCK if cluster else diagnostics.Severity.WARN
+    assert failed == [severity] * (2 if cluster else 1)
+
+
+def _endpoint_results(endpoint: str, *, cluster: bool) -> list[diagnostics.CheckResult]:
+    cfg = BuildConfig(
+        workspace=pathlib.Path("/tmp"),
+        bsp_family="nxp",
+        machine="m",
+        distro="d",
+        image="i",
+        manifest="x.xml",
+        repo_url="https://example.com",
+        repo_branch="main",
+        cluster=cluster,
+        bb_hashserve=endpoint,
+        prserv_host=endpoint,
+    )
+    return diagnostics.run_all(cfg, only={"central-hashserv", "central-prserv", "central-endpoints"})

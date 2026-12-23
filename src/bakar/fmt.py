@@ -28,6 +28,7 @@ _CONTROL_RE = re.compile(
 _NEUTRALIZE_LIMIT = 1024
 _ELISION = "..."
 _URL_USERINFO = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
+_ENDPOINT_USERINFO = re.compile(r"\A([A-Za-z][A-Za-z0-9+.-]*://)?.*@", re.DOTALL)
 _URL_PASSWORD_PARAM = re.compile(r"(;pswd=)[^;\s]+", re.IGNORECASE)
 # To the end of the line: the scheme word is optional and a Digest credential
 # holds spaces, so no shorter match is sure to cover the credential.
@@ -76,6 +77,17 @@ def mask_url_userinfo(value: str) -> str:
     value = _URL_PASSWORD_PARAM.sub(r"\1***", value)
     value = _URL_USERINFO.sub(r"\1***@", value)
     return _AUTH_HEADER.sub(r"\1***", value)
+
+
+def mask_endpoint(value: str) -> str:
+    """Replace the credential of one ``host:port`` endpoint with ``***``.
+
+    :func:`mask_url_userinfo` needs a scheme, because in free text an ``@`` is
+    not always a credential. ``value`` here is a single endpoint, with or
+    without a scheme, so everything up to the last ``@`` is one:
+    ``u:p@host:1`` becomes ``***@host:1``.
+    """
+    return mask_url_userinfo(_ENDPOINT_USERINFO.sub(lambda m: f"{m[1] or ''}***@", value))
 
 
 def shown_value(name: str, value: str) -> str:
