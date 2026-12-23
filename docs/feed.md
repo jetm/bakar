@@ -1022,12 +1022,24 @@ bakar feed check --project . --target qemux86-64 --release 2026 --channel edge
 **Load the project's environment first.** The command runs `avocado config show`
 in the project directory, so `avocado` has to be on `PATH`, and the variables that
 `avocado.yaml` uses have to be set as they are for an install. The query has a
-limit of 60 seconds. Release, channel and machine are the ones an install would
-use: `AVOCADO_RELEASEVER` or `distro.repo.releasever` first for release and
-channel, then `AVOCADO_DISTRO_RELEASE`, `AVOCADO_DISTRO_CHANNEL` and
-`AVOCADO_TARGET`, then the project file. `--release`, `--channel` and `--target`
-override all of them. The feed root comes from `--workspace`/`-w` or the usual
-walk up from the current directory.
+limit of 60 seconds. The feed root comes from `--workspace`/`-w` or the usual walk
+up from the current directory.
+
+**Machine, release and channel** are the ones an install would use, unless
+`--target`, `--release` or `--channel` says otherwise. The machine is
+`AVOCADO_TARGET`, else `default_target`. For release and channel the first of
+these counts:
+
+1. `AVOCADO_RELEASEVER`, `AVOCADO_SDK_REPO_RELEASE` or `distro.repo.releasever`,
+   written `<release>/<channel>`, with or without `/snapshots/<id>`
+2. the feed that `distro.repo` names, or `repos.avocado`
+3. `sdk.repo_release`
+4. `AVOCADO_DISTRO_RELEASE` and `AVOCADO_DISTRO_CHANNEL`, else
+   `distro.target-<machine>` over `distro`
+
+The command stops and asks for both options when the project uses an
+organization's channel, or when the distro feed and `distro` name different
+channels.
 
 **What it compares.** The package lists of runtimes, extensions and the SDK come
 from avocado, which composes them. The packages of the root file systems, the SDK
@@ -1035,7 +1047,10 @@ compile sections, an extension's own SDK part and a runtime's kernel are not in
 avocado's report, so the check reads them from `avocado.yaml`. It asks for what an
 install would ask for:
 
-- runtimes scoped to another machine, and extensions only they use, are left out
+- runtimes scoped to another machine are left out, and so are extensions that no
+  runtime for this machine uses or depends on
+- the `<machine>` and `target-<machine>` blocks of a runtime count, including its
+  extension list and its kernel
 - of several `rootfs` or `initramfs` images, the one named `default` or the only one
 - a compile section only when a package, a runtime or its kernel names it
 

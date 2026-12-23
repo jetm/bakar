@@ -121,6 +121,8 @@ SCRUBBED_ENV_NAMES: frozenset[str] = frozenset(
         "AVOCADO_DISTRO_RELEASE",
         "AVOCADO_DISTRO_CHANNEL",
         "AVOCADO_RELEASEVER",
+        "AVOCADO_SDK_REPO_RELEASE",
+        "AVOCADO_DISTRO_ORG",
     }
 )
 SCRUBBED_ENV_PREFIXES: tuple[str, ...] = ("BAKAR_",)

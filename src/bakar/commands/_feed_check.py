@@ -61,28 +61,89 @@ def _default(option: str, given: str | None, answer: object, what: str) -> str:
     return _require_name(option, str(answer))
 
 
+def _mapping(value: object) -> Mapping[object, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _distro(document: Mapping[str, object], target: str) -> Mapping[object, object]:
+    """Return the project file's ``distro`` as it holds for ``target``."""
+    written = _mapping(document.get("distro"))
+    distro = {key: value for key, value in written.items() if not str(key).startswith("target-")}
+    block = _mapping(written.get(f"target-{target}"))
+    # ``version`` is the older spelling of ``release``, so a block with either replaces both.
+    if {"release", "version"} & block.keys():
+        distro.pop("release", None)
+        distro.pop("version", None)
+    return {**distro, **block}
+
+
+def _split_releasever(value: object) -> tuple[str, str]:
+    """Split ``<release>/<channel>``, which may go on to pin ``/snapshots/<id>``."""
+    parts = str(value).split("/")
+    if len(parts) == 4 and parts[2] == "snapshots":
+        parts = parts[:2]
+    if len(parts) != 2 or "{" in str(value) or not all(map(feed_mod.is_directory_name, parts)):
+        raise _fail(f"cannot tell the channel from the release version {value!r}; pass --release and --channel")
+    return parts[0], parts[1]
+
+
+def _install_pair(document: Mapping[str, object], config: Mapping[str, object], target: str) -> tuple[object, object]:
+    """Return the release and channel avocado would install from, in the order it looks for them."""
+    distro = _distro(document, target)
+    composed = _mapping(config.get("distro"))
+
+    def written(env: str, *keys: str) -> object:
+        if value := os.environ.get(env):
+            return value
+        value = next((distro[key] for key in keys if key in distro), None)
+        if value is None:
+            return composed.get(keys[0])
+        if "{{" not in str(value):
+            return value
+        # avocado filled the template in for the default machine only.
+        return composed.get(keys[0]) if config.get("default_target") in (None, target) else None
+
+    release = written("AVOCADO_DISTRO_RELEASE", "release", "version")
+    channel = written("AVOCADO_DISTRO_CHANNEL", "channel")
+    repo = distro.get("repo")
+    for given in (
+        os.environ.get("AVOCADO_RELEASEVER"),
+        os.environ.get("AVOCADO_SDK_REPO_RELEASE"),
+        _mapping(repo).get("releasever"),
+    ):
+        if given is not None:
+            return _split_releasever(given)
+    if repo is None or isinstance(repo, str):
+        feed = _mapping(_mapping(document.get("repos")).get(repo or "avocado"))
+        if feed.get("releasever") is not None:
+            return _split_releasever(feed["releasever"])
+        pair = feed.get("release"), feed.get("channel")
+        if all(pair):
+            # Whether the feed's pair or the distro's wins then depends on what is pinned and published.
+            if release and channel and (str(release), str(channel)) != (str(pair[0]), str(pair[1])):
+                raise _fail("the distro feed and the distro name different channels; pass --release and --channel")
+            return pair
+    if (given := _mapping(document.get("sdk")).get("repo_release")) is not None:
+        return _split_releasever(given)
+    if os.environ.get("AVOCADO_DISTRO_ORG") or distro.get("org"):
+        raise _fail("the project uses an organization's channel; pass --release and --channel")
+    return release, channel
+
+
 def _release_channel(
-    document: Mapping[str, object], config: Mapping[str, object], release: str | None, channel: str | None
+    document: Mapping[str, object],
+    config: Mapping[str, object],
+    target: str,
+    release: str | None,
+    channel: str | None,
 ) -> tuple[str, str]:
-    """Return what was given, else what an install would use: the environment wins over the project file."""
+    """Return what was given, else what an install would use."""
     if release is not None and channel is not None:
         return release, channel
-    repo = document.get("distro")
-    repo = repo.get("repo") if isinstance(repo, Mapping) else None
-    # A release version, ``<release>/<channel>``, replaces both.
-    releasever = os.environ.get("AVOCADO_RELEASEVER") or (repo.get("releasever") if isinstance(repo, Mapping) else None)
-    if releasever is not None:
-        parts = str(releasever).split("/")
-        if len(parts) != 2 or "{" in str(releasever) or not all(map(feed_mod.is_directory_name, parts)):
-            raise _fail(
-                f"cannot tell the channel from the release version {releasever!r}; pass --release and --channel"
-            )
-        return release or parts[0], channel or parts[1]
-    distro = config.get("distro")
-    distro = distro if isinstance(distro, Mapping) else {}
+    found_release, found_channel = _install_pair(document, config, target)
     return (
-        _default("--release", release, os.environ.get("AVOCADO_DISTRO_RELEASE") or distro.get("release"), "release"),
-        _default("--channel", channel, os.environ.get("AVOCADO_DISTRO_CHANNEL") or distro.get("channel"), "channel"),
+        _default("--release", release, found_release, "release"),
+        _default("--channel", channel, found_channel, "channel"),
     )
 
 
@@ -106,13 +167,15 @@ def run_check(project: Path, feed_root: Path, *, release: str | None, channel: s
         if value is not None:
             _require_name(option, value)
     document = _read_document(project / _PROJECT_FILE)
+    # Asked first: avocado composes for this machine when the project names no default.
+    requested = target or os.environ.get("AVOCADO_TARGET")
     try:
-        config = avocado_cli.project_config(project)
+        config = avocado_cli.project_config(project, target=requested)
     except avocado_cli.AvocadoConfigError as exc:
         raise _fail(str(exc)) from None
 
-    release, channel = _release_channel(document, config, release, channel)
-    target = _default("--target", target, os.environ.get("AVOCADO_TARGET") or config.get("default_target"), "machine")
+    target = _default("--target", target, requested or config.get("default_target"), "machine")
+    release, channel = _release_channel(document, config, target, release, channel)
 
     channel_dir = feed_mod.channel_root(feed_root, release=release, channel=channel)
     if not channel_dir.is_dir():

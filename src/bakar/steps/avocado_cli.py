@@ -165,8 +165,15 @@ class AvocadoConfigError(RuntimeError):
     """avocado did not return the project's configuration; the message is one line."""
 
 
-def project_config(project_dir: Path, *, timeout: float = _CONFIG_TIMEOUT_S) -> dict[str, object]:
-    """Return the configuration avocado composes for the project in ``project_dir``."""
+def project_config(
+    project_dir: Path, *, target: str | None = None, timeout: float = _CONFIG_TIMEOUT_S
+) -> dict[str, object]:
+    """Return the configuration avocado composes for the project in ``project_dir``.
+
+    ``target`` is the machine to compose for; avocado still prefers the project's
+    own ``default_target`` when it names one.
+    """
+    env = {**os.environ, "AVOCADO_TARGET": target} if target else None
     # Files, not pipes: a grandchild that inherits a pipe would hold the read
     # open after avocado itself is gone.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -174,6 +181,7 @@ def project_config(project_dir: Path, *, timeout: float = _CONFIG_TIMEOUT_S) -> 
             proc = subprocess.Popen(
                 ["avocado", "config", "show", "--detail", "--output", "json"],
                 cwd=project_dir,
+                env=env,
                 stdout=out,
                 stderr=err,
                 start_new_session=True,
