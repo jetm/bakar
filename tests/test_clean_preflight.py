@@ -8,12 +8,14 @@ import pytest
 import typer
 
 import bakar.commands._app as _state
-from bakar import diagnostics
+from bakar import diagnostics, mounts
 from bakar.cli import app
+from bakar.commands import _build_flavors as _flavors
 from bakar.commands import _helpers
 from bakar.commands import build as build_cmd
 from bakar.config import BuildConfig
 from bakar.diagnostics import CheckResult, Severity, Status
+from bakar.preset_config import PresetEntry
 from bakar.steps import kas_lock
 from bakar.user_config import UserConfig
 
@@ -234,3 +236,141 @@ def test_tmpdir_only_keeps_the_layer_list_check(tmp_path: Path, monkeypatch: pyt
         _helpers._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
 
     assert exc.value.exit_code == 2
+
+
+@pytest.fixture
+def bbsetup_ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A bitbake-setup workspace with a file in its TMPDIR and every build step stubbed."""
+    setup_dir = tmp_path / "bbsetup"
+    (setup_dir / "build" / "tmp").mkdir(parents=True)
+    (setup_dir / "build" / "tmp" / "keep.txt").write_text("keep")
+    monkeypatch.chdir(setup_dir)
+    monkeypatch.setattr(_state, "_load_user_config_safe", lambda: UserConfig(hashserv=False))
+    monkeypatch.setattr(build_cmd, "_bbsetup_workspace", lambda _ws: setup_dir)
+    monkeypatch.setattr(_flavors, "translate_bbsetup_config", lambda *_a, **_kw: {"machine": "qemux86-64"})
+    monkeypatch.setattr(_flavors, "write_bbsetup_yaml", lambda *_a, **_kw: None)
+    monkeypatch.setattr(_flavors, "_run_doctor_gate", lambda *_a, **_kw: None)
+    monkeypatch.setattr(_flavors.step_kas, "run_build", lambda *_a, **_kw: 0)
+    monkeypatch.setattr(_flavors, "_finish_build", lambda *_a, **_kw: None)
+
+    # ``run_all`` appends these to a bbsetup list; this workspace holds no bitbake-setup config.
+    def passing(_cfg: BuildConfig) -> CheckResult:
+        return CheckResult(name="bbsetup", severity=Severity.BLOCK, status=Status.PASS, message="ok")
+
+    monkeypatch.setattr(diagnostics, "check_bbsetup_initialized", passing)
+    monkeypatch.setattr(diagnostics, "check_bbsetup_config_sources", passing)
+    return setup_dir
+
+
+def test_bbsetup_clean_removes_the_tmpdir_when_nothing_blocks(
+    runner: CliRunner, bbsetup_ws: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also proves the sentinel sits where the clean removes."""
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", ())
+
+    result = runner.invoke(app, ["build", "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert not (bbsetup_ws / "build" / "tmp").exists()
+
+
+def test_bbsetup_blocking_layer_list_keeps_the_tmpdir(
+    runner: CliRunner, bbsetup_ws: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The TMPDIR removal keeps ``bblayers.conf``, so the layer-list check judges it up front."""
+    _synced_workspace(bbsetup_ws)
+    _write_bblayers(bbsetup_ws / "build", bbsetup_ws)
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (diagnostics.check_override_syntax,))
+
+    result = runner.invoke(app, ["build", "--clean"])
+
+    assert result.exit_code == 2, result.output
+    assert _NOTHING_REMOVED in " ".join(result.output.split())
+    assert (bbsetup_ws / "build" / "tmp" / "keep.txt").read_text() == "keep"
+
+
+def test_bbsetup_unattributable_lock_keeps_the_tmpdir(
+    runner: CliRunner, bbsetup_ws: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = bbsetup_ws / "build" / "bitbake.lock"
+    lock.write_text("999999\n")
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", ())
+    monkeypatch.setattr(mounts, "is_path_on_nfs", lambda _path: True)
+
+    result = runner.invoke(app, ["build", "--clean"])
+
+    assert result.exit_code == 2, result.output
+    assert "no reliable owner" in result.output
+    assert "nothing was removed" in result.output
+    assert (bbsetup_ws / "build" / "tmp" / "keep.txt").read_text() == "keep"
+    assert lock.exists()
+
+
+def test_bbsetup_build_that_starts_during_the_early_pass_keeps_its_tmpdir(
+    runner: CliRunner, bbsetup_ws: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live: list[int] = []
+
+    def slow_checks(*_a: object, **_kw: object) -> list[CheckResult]:
+        live.append(4242)
+        return []
+
+    monkeypatch.setattr(_helpers, "run_all", slow_checks)
+    monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: live[0] if live else None)
+
+    result = runner.invoke(app, ["build", "--clean"])
+
+    assert live == [4242], "the early pass must have run"
+    assert result.exit_code == 1, result.output
+    assert (bbsetup_ws / "build" / "tmp" / "keep.txt").read_text() == "keep"
+
+
+@pytest.mark.parametrize("fault", ["blocked", "residue"])
+def test_failed_clean_of_one_release_still_builds_the_next(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """A refused or incomplete clean is that release's exit status, not the end of the command."""
+    (tmp_path / ".bakar.toml").write_text("")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_state, "_load_user_config_safe", lambda: UserConfig(hashserv=False))
+    yamls: list[str] = []
+    sentinels: list[Path] = []
+    for name, machine in (("first", "qemux86-64"), ("second", "qemuarm64")):
+        path = tmp_path / name / f"{name}.yml"
+        path.parent.mkdir()
+        path.write_text(f"header:\n  version: 14\nmachine: {machine}\n")
+        yamls.append(str(path))
+        sentinel = path.parent / "build" / "keep.txt"
+        sentinel.parent.mkdir()
+        sentinel.write_text("keep")
+        sentinels.append(sentinel)
+    preset = PresetEntry(name="two", family="generic", kas_yamls=yamls)
+    # The app callback reloads the presets on every invocation.
+    monkeypatch.setattr(_state, "_load_presets_safe", lambda: None)
+    monkeypatch.setattr(_state, "_PRESETS", [preset])
+    built: list[str] = []
+    monkeypatch.setattr(_flavors, "_run_byo_build", lambda cfg, _log, _ctx: built.append(cfg.kas_yaml.name))
+
+    def check(cfg: BuildConfig) -> CheckResult:
+        status = Status.FAIL if fault == "blocked" and cfg.kas_yaml.name == "first.yml" else Status.PASS
+        return CheckResult(name="host-preflight", severity=Severity.BLOCK, status=status, message="planted")
+
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (check,))
+    monkeypatch.setitem(diagnostics._CHECK_NAME, check, "host-preflight")
+    if fault == "residue":
+        real_clean = _flavors._clean_build_dir
+
+        def clean(cfg: BuildConfig) -> None:
+            if cfg.kas_yaml.name == "first.yml":
+                raise typer.Exit(1)
+            real_clean(cfg)
+
+        monkeypatch.setattr(_flavors, "_clean_build_dir", clean)
+
+    result = runner.invoke(app, ["build", "--preset", "two", "--clean"])
+
+    assert result.exit_code == 1, result.output
+    assert "1 of 2 release(s) failed." in result.output
+    assert sentinels[0].read_text() == "keep"
+    assert not sentinels[1].exists()
+    assert built == ["second.yml"]

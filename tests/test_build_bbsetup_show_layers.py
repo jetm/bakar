@@ -101,6 +101,7 @@ def _invoke_bbsetup_build(  # noqa: PLR0913
         ),
         patch("bakar.commands._build_flavors.write_bbsetup_yaml"),
         patch("bakar.commands._build_flavors._run_doctor_gate"),
+        patch("bakar.commands._build_flavors._refuse_clean_if_blocked"),
         patch("bakar.commands._build_flavors._print_layer_hashes", print_layer_hashes),
         patch("bakar.commands._build_common.RunLogger", _runlogger_cm()),
         patch("bakar.commands.build.step_kas.run_build", run_build),

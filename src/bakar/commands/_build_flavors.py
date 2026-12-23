@@ -20,6 +20,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
+from bakar import lock_gate
 from bakar.bsp_detect import machine_from_yaml
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
@@ -30,6 +31,7 @@ from bakar.commands._helpers import (
     _dispatch_from_yaml,
     _overlay_for,
     _print_layer_hashes,
+    _refuse_clean_if_blocked,
     _run_doctor_gate,
     _tuning_extra_overlays,
     resolve_global_config,
@@ -49,6 +51,7 @@ from bakar.commands._tree_removal import (
 )
 from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
 from bakar.feed_ready import FeedSelection
+from bakar.fmt import neutralize
 from bakar.kas import translate_bbsetup_config, write_bbsetup_yaml
 from bakar.preset_config import load_presets
 from bakar.steps import bitbake_override as step_override
@@ -141,6 +144,21 @@ def _run_bbsetup_build(
     if ctx.clean and not (ctx.dry_run or ctx.dry_run_script is not None):
         # This branch removes the TMPDIR itself and never reaches
         # _clean_build_dir, so it takes the same live-build gate here.
+        _refuse_if_build_live(cfg)
+        _refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
+        # The live-build gate only warns here, and the full pre-flight, which blocks on it,
+        # runs after the removal.
+        refusal = lock_gate.lock_mutation_guard(cfg)
+        if refusal is not None and refusal.reason == "unattributable":
+            hint = lock_gate.manual_clear_hint(refusal.marker or lock_gate.lock_marker_path(cfg))
+            console.print(
+                "[red]refusing --clean: the bitbake lock has no reliable owner on a shared or unverifiable "
+                f"filesystem; nothing was removed.[/] {neutralize(hint)}",
+                highlight=False,
+                soft_wrap=True,
+            )
+            raise typer.Exit(code=2)
+        # Again: the checks can take minutes and a build may have started meanwhile.
         _refuse_if_build_live(cfg)
         # resolved_tmpdir is the single source of truth for the build TMPDIR,
         # so this clean deletes the tree the build writes.
@@ -470,11 +488,15 @@ def _run_single_preset_release(
         target=ctx.target,
     )
 
-    if ctx.clean and not ctx.dry_run:
-        _clean_build_dir(cfg)
-
-    cfg.runs_dir.mkdir(parents=True, exist_ok=True)
     try:
+        # Inside the try: a refused or incomplete clean fails this release only.
+        if ctx.clean and not ctx.dry_run:
+            _refuse_if_build_live(cfg)
+            _refuse_clean_if_blocked(cfg, bsp)
+            # Not ``gated``: the checks can take minutes and a build may have started meanwhile.
+            _clean_build_dir(cfg)
+
+        cfg.runs_dir.mkdir(parents=True, exist_ok=True)
         with _open_run_logger(cfg) as log:
             log.info(
                 f"build mode={'byo' if byo_form else 'manifest'} bsp={escape(family)}"
