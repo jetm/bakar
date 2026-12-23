@@ -293,11 +293,6 @@ def layer_delivery_name(layer: LayerRepo) -> str:
     return sanitize_delivered_name(layer.branch)
 
 
-def layer_push_argv(layer: LayerRepo, host: str, bare_repo: str, commit: str) -> list[str]:
-    """Build the non-forced push of ``commit`` to the host's bare repository for ``layer``."""
-    return push_argv(layer.checkout, host, bare_repo, commit, layer_delivery_name(layer))
-
-
 def is_shallow(checkout: Path) -> bool:
     """Whether ``checkout`` is a shallow clone."""
     result = subprocess.run(

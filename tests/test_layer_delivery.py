@@ -17,7 +17,6 @@ from bakar.steps.layer_delivery import (
     held_back_kas_files,
     is_kas_config,
     layer_delivery_name,
-    layer_push_argv,
     push_argv,
     snapshot_commit,
     snapshot_preview,
@@ -416,11 +415,12 @@ def test_layer_snapshot_refuses_key_file_in_non_meta_avocado_repo(tmp_path: Path
         snapshot_commit(repo, cap_mb=1)
 
 
-def test_layer_push_argv_targets_bare_repo_without_force(tmp_path: Path) -> None:
+def test_push_argv_targets_bare_repo_without_force(tmp_path: Path) -> None:
     repo = tmp_path / "meta-other"
     _make_repo(repo)
     commit = "b" * 40
-    argv = layer_push_argv(_layer(repo, branch="feat"), "pc2", "/ws/layers/meta-other.git", commit)
+    layer = _layer(repo, branch="feat")
+    argv = push_argv(layer.checkout, "pc2", "/ws/layers/meta-other.git", commit, layer_delivery_name(layer))
     assert argv[:3] == ["git", "-C", str(repo)]
     assert "ssh://pc2/ws/layers/meta-other.git" in argv
     assert argv[-1] == f"{commit}:refs/bakar/feat/{commit[:12]}"
