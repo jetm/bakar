@@ -250,10 +250,11 @@ bakar layers status meta-avocado/kas/machine/qemux86-64.yml --on pc2
   untracked-size cap, a failed workspace check, blocked pins) exits 1 and names
   its reason. Otherwise the exit status is the host command's own, passed through
   unchanged. This is a breaking change: a failed container capture on the host
-  now ends the command with the capture's status instead of 0. A missing bakar
-  on the host, or one with a different base version,
-  is a failed preflight (exit 2); a build of the same version with a different
-  content hash prints a warning and continues.
+  now ends the command with the capture's status instead of 0. The host answers
+  with a copy of your own bakar, installed on first use (see
+  [dispatch.md](dispatch.md)). When no copy can be used, the host's own bakar
+  answers: a different version, or none, exits 2, and a different content hash
+  prints a warning and continues.
 - **Kas stack.** `KAS_YAML` may be a colon-joined stack of kas files (the
   machine file first, then overlays); the sub-verbs report on the whole stack.
   The kas file may be typed positionally or as `-f FILE.yml`; typing both exits
@@ -265,7 +266,7 @@ bakar layers status meta-avocado/kas/machine/qemux86-64.yml --on pc2
   machine file are refused.
 - **Side effects on the host.** Each snapshot leaves a ref
   `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
-  dispatch, and nothing else. A refusal that happens after the push still leaves
+  dispatch, and nothing else besides the bakar copy. A refusal that happens after the push still leaves
   the pushed ref.
 - **Limit.** The report resolves against the snapshot you deliver, so it reflects
   your local kas files, not whatever the host last built.

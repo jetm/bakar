@@ -141,10 +141,11 @@ bakar inspect busybox my-project.yml --on pc2 --json | jq .identity
   host (ssh error or timeout, which names the host) exits 2. A refusal while
   delivering the snapshot (for example untracked key material, the untracked-size cap, a
   failed workspace check, blocked pins) exits 1 and names its reason. Otherwise
-  the exit status is the host command's own, passed through unchanged. A
-  missing bakar on the host, or one with a different base version, is a
-  failed preflight (exit 2); a build of the same version with a different
-  content hash prints a warning and continues.
+  the exit status is the host command's own, passed through unchanged. The
+  host answers with a copy of your own bakar, installed on first use (see
+  [dispatch.md](dispatch.md)). When no copy can be used, the host's own bakar
+  answers: a different version, or none, exits 2, and a different content hash
+  prints a warning and continues.
 - **Typing the stack.** The stack is typed as for `bakar getvar --on`. An untracked
   overlay named in it is delivered. The kas file may be typed positionally or as
   `-f FILE.yml`. `--manifest=FILE.yml` and `-fFILE.yml` are refused (exit 2) with one
@@ -153,7 +154,7 @@ bakar inspect busybox my-project.yml --on pc2 --json | jq .identity
   is not a meta-avocado machine file.
 - **Side effects on the host.** Each snapshot leaves a ref
   `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
-  dispatch, and nothing else. A refusal that happens after the push still leaves
+  dispatch, and nothing else besides the bakar copy. A refusal that happens after the push still leaves
   the pushed ref.
 - **Untracked kas files.** The snapshot holds back untracked kas files the named
   stack does not include; see
