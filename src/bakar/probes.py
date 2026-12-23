@@ -330,16 +330,6 @@ def http_reachable(url: str, timeout: float = 3.0) -> bool:
     return head_status(url, timeout) is not None
 
 
-def http_exists(url: str, timeout: float = 2.0) -> bool:
-    """Return True when a HEAD request to ``url`` answers 2xx.
-
-    Same deadline, no-redirect and no-proxy behavior as :func:`http_reachable`;
-    404, 5xx, 3xx and every connection failure return False. Never raises.
-    """
-    status = head_status(url, timeout)
-    return status is not None and 200 <= status < 300
-
-
 class HeadInfo(NamedTuple):
     """Answer to a HEAD request: the status and the parsed ``Content-Length``.
 
