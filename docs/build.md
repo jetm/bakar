@@ -407,7 +407,8 @@ command line minus `--detach` and does that itself. `bakar bitbake` and
 every name that starts with `BAKAR_`, `KAS_`, `BB_`, `SSTATE_`, `DL_`, `NPROC`
 or `SDKMACHINE`, plus `PATH`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
 `SSH_AUTH_SOCK`, `http_proxy`, `https_proxy`, `no_proxy`, `HTTP_PROXY`,
-`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `LANG` and `LC_ALL`.
+`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `LANG`, `LC_ALL` and
+`HASHSERVER_ANON_PERMS`.
 `BAKAR_CONTAINER` and `BAKAR_HOST_MODE` are never passed, and bakar sets
 `BAKAR_DETACH_UNIT` itself to the unit's name. Any other variable set only in
 your shell does not reach the unit.

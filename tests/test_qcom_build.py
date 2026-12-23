@@ -12,6 +12,7 @@ and skips the kas path, while the nxp branch still runs the kas path.
 
 from __future__ import annotations
 
+import signal
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
@@ -66,10 +67,7 @@ class _FakePopen:
         self._returncode = returncode
         self.stdout = iter(output_lines)
 
-    def poll(self) -> int | None:
-        return self._returncode
-
-    def wait(self) -> int:
+    def wait(self, timeout: float | None = None) -> int:
         return self._returncode
 
 
@@ -447,19 +445,23 @@ def test_qcom_build_ends_the_group_when_the_stream_is_abandoned(
     _no_buildtools(monkeypatch)
     items = stream()
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", _PopenRecorder(output_lines=_ScriptedLines(*items)))
-    monkeypatch.setattr(_FakePopen, "poll", lambda _self: None)
     monkeypatch.setattr(build_stop, "stop_running_proc", lambda _proc: None)
-    ended: list[tuple[int, bool]] = []
+    ended: list[tuple[int, Path, bool, bool]] = []
 
-    def fake_terminate(proc: _FakePopen, *, grace: float) -> None:
-        ended.append((proc.pid, (tmp_path / "build.pid").exists()))
+    def fake_escalate(leader_pid: int, run_dir: Path) -> list:
+        # A further Ctrl-C must not be able to cancel the kill.
+        ignored = signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+        ended.append((leader_pid, run_dir, (tmp_path / "build.pid").exists(), ignored))
+        return []
 
-    monkeypatch.setattr(qcom_build_step.proc_tree, "terminate_group", fake_terminate)
+    monkeypatch.setattr(build_stop, "escalate_process_tree", fake_escalate)
+    handler = signal.getsignal(signal.SIGINT)
 
     with pytest.raises(type(items[-1])):
         qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
 
-    assert ended == [(_FakePopen.pid, True)]
+    assert ended == [(_FakePopen.pid, tmp_path, True, True)]
+    assert signal.getsignal(signal.SIGINT) is handler
     assert not (tmp_path / "build.pid").exists()
 
 

@@ -908,6 +908,9 @@ A refresh killed in the middle of that swap can leave a previous delta or stage 
 `.bakar-aside-<channel>` with its own place empty. The next refresh puts it back before it builds or
 publishes anything. It touches no other name, so a copy you made yourself stays where it is.
 
+An older bakar set the tree aside as `<channel>.old`. When such a delta is there and `<channel>` is
+missing, the refresh prints the `mv` command that restores it and leaves both names alone.
+
 `mirror --metadata-only` writes the feed root and takes the lock like `mirror`.
 `import` takes the feed root's lock too. `compose` writes only the overlay
 root, `<feed root>-overlay`, and takes that root's `.bakar-feed.lock` instead.

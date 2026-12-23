@@ -338,6 +338,18 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
             # than respawning onto the port the daemon still holds.
             port = _workspace_port(state_key)
             atomic_write_text(port_file, f"{port}\n")
+        # A wildcard bind does not prove that the requested address exists on this host.
+        if recorded_host not in (None, bind_host) and not central_service.wait_listening(
+            bind_host, port, _STARTUP_PROBE_DEADLINE_SECONDS
+        ):
+            daemon_log.record_refusal(
+                state_dir / _STDERR_FILENAME,
+                state_dir,
+                f"bitbake-hashserv pid {_read_pid(state_key)} is bound to {recorded_host} but does not answer "
+                f"on ws://{bind_host}:{port}; run 'bakar hashserv stop'",
+                append=True,
+            )
+            return None
         return f"ws://{bind_host}:{port}"
 
     # A live daemon of this state key whose PID file is gone is adopted when it

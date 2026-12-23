@@ -18,6 +18,7 @@ import errno
 import fcntl
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -39,6 +40,7 @@ from bakar import (
     run_discovery,
 )
 from bakar.commands import bitbake as bitbake_cmd
+from bakar.fmt import neutralize
 from bakar.gitutil import run_git
 from bakar.kas import _bblayers_bodies
 
@@ -805,6 +807,27 @@ def _set_aside_trees(root: Path) -> list[tuple[Path, Path]]:
     return [(aside, final) for aside, final in pairs if aside.is_dir() and not final.exists(follow_symlinks=False)]
 
 
+def _warn_of_old_named_delta(delta_root: Path) -> None:
+    """Point at a ``<channel>.old`` delta whose channel is missing, and leave it where it is.
+
+    A released bakar used that name for the tree it set aside, but so can a
+    person, so only they can tell whether it should come back.
+    """
+    from bakar.commands import console
+
+    pattern = feed.channel_root(Path(), release="*", channel="*.old")
+    for old in sorted(delta_root.glob(str(pattern))):
+        final = old.with_name(old.name.removesuffix(".old"))
+        if (old / "delta.json").is_file() and not final.exists(follow_symlinks=False):
+            console.print(
+                f"[yellow]{neutralize(final)} is missing and {neutralize(old.name)} holds a delta; "
+                f"if an interrupted refresh left it, restore it with: "
+                f"mv {neutralize(shlex.quote(str(old)))} {neutralize(shlex.quote(str(final)))}[/]",
+                highlight=False,
+                soft_wrap=True,
+            )
+
+
 def _restore_interrupted_swap(req: RefreshRequest) -> None:
     """Put back every tree that a refresh killed inside :func:`_swap_in` left set aside.
 
@@ -815,6 +838,7 @@ def _restore_interrupted_swap(req: RefreshRequest) -> None:
     """
     roots = (req.delta_root, req.work_root)
     try:
+        _warn_of_old_named_delta(req.delta_root)
         if not any(_set_aside_trees(root) for root in roots):
             return
         with feed_lock.feed_lock(req.delta_root), feed_lock.feed_lock(req.work_root):

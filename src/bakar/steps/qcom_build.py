@@ -12,12 +12,15 @@ v1 streams ``bitbake`` output line-by-line to the operator and the run log.
 
 from __future__ import annotations
 
+import contextlib
 import shlex
+import signal
 import subprocess
 import sys
+import threading
 from typing import TYPE_CHECKING, Any
 
-from bakar import build_scope, build_stop, proc_tree
+from bakar import build_scope, build_stop
 from bakar.fmt import neutralize
 from bakar.steps.kas_lock import (
     LockHeldByPeerError,
@@ -36,7 +39,26 @@ if TYPE_CHECKING:
 
 
 _FORWARDED_INTERRUPTS = 2
-_TERMINATE_GRACE_SECONDS = 10.0
+_REAP_SECONDS = 10.0
+
+
+def _end_abandoned_build(proc: subprocess.Popen[Any], run_dir: Path) -> None:
+    """Kill everything the build started, the detached bitbake server included, and reap ``proc``.
+
+    SIGINT is ignored meanwhile: one more Ctrl-C would cancel the kill and leave
+    the build running.
+    """
+    previous = None
+    if threading.current_thread() is threading.main_thread():
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        print("ending the build; this takes a few seconds", file=sys.stderr)
+        build_stop.escalate_process_tree(proc.pid, run_dir)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=_REAP_SECONDS)
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGINT, previous)
 
 
 def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> int:
@@ -51,11 +73,12 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
     runs so ``bakar stop`` can target it. The terminal's Ctrl-C therefore no
     longer reaches it: the first two are forwarded and the stream is read on,
     because bitbake finishes its running tasks after the first and drops them
-    after the second. A third one gives up: it ends the group and propagates.
-    No exit from here leaves the group running without its record.
+    after the second. A third one gives up: it ends the build and propagates.
+    No exit from here leaves the build running without its record.
     """
     run_dir = log_path.parent
     interrupts = 0
+    finished = False
     proc: subprocess.Popen[Any] = subprocess.Popen(
         argv,
         cwd=cwd,
@@ -81,7 +104,7 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
                         # depending on which BSP the workspace holds.
                         print(line, end="", file=sys.stderr)
                         fh.write(line)
-                    return proc.wait()
+                    rc = proc.wait()
                 except KeyboardInterrupt:
                     interrupts += 1
                     if interrupts > _FORWARDED_INTERRUPTS:
@@ -90,9 +113,13 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
                         build_stop.stop_running_proc(proc)
                     except ProcessLookupError:
                         pass  # the build ended before the signal
+                else:
+                    finished = True
+                    return rc
     finally:
-        if proc.poll() is None:
-            proc_tree.terminate_group(proc, grace=_TERMINATE_GRACE_SECONDS)
+        if not finished:
+            _end_abandoned_build(proc, run_dir)
+        # Only reached when the build is over: a failed kill keeps the record for `bakar stop`.
         build_stop.remove_pid(run_dir)
 
 

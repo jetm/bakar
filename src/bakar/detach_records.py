@@ -51,6 +51,8 @@ SESSION_FORWARD_VARS: tuple[str, ...] = (
     "SSL_CERT_DIR",
     "LANG",
     "LC_ALL",
+    # Dropping it would start a hash server with broader anonymous rights than asked for.
+    "HASHSERVER_ANON_PERMS",
 )
 
 # Prefixes of the build variables a build keeps from the shell. The build

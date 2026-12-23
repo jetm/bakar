@@ -1648,6 +1648,34 @@ def test_ensure_running_reuses_a_daemon_whose_cmdline_is_unreadable(
     assert url == "ws://10.0.0.1:51209"
 
 
+@pytest.mark.parametrize("answers", [True, False])
+def test_ensure_running_probes_a_wildcard_daemon_on_the_requested_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: bool
+) -> None:
+    from bakar import central_service
+    from bakar import hashserv as hashserv_mod
+
+    monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
+    monkeypatch.setattr(hashserv_mod, "is_running", lambda _root: True)
+    monkeypatch.setattr(hashserv_mod, "_recorded_bind_host", lambda _root: "0.0.0.0")
+    probed: list[tuple[str, int]] = []
+
+    def fake_wait(host: str, port: int, _deadline: float) -> bool:
+        probed.append((host, port))
+        return answers
+
+    monkeypatch.setattr(central_service, "wait_listening", fake_wait)
+    _forbid_popen(hashserv_mod, monkeypatch)
+    _write_state(tmp_path, "999999999\n", "51212\n")
+
+    url = hashserv_mod.ensure_running(tmp_path, binary_root=tmp_path, bind_host="10.0.0.1")
+
+    assert probed == [("10.0.0.1", 51212)]
+    assert url == ("ws://10.0.0.1:51212" if answers else None)
+    if not answers:
+        assert "does not answer on ws://10.0.0.1:51212" in (tmp_path / ".bakar" / "hashserv.stderr").read_text()
+
+
 def test_failed_port_file_replace_keeps_the_old_file_and_no_temporary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

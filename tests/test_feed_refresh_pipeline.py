@@ -1537,6 +1537,29 @@ def test_a_directory_merely_named_old_is_left_alone(world: World) -> None:
     assert not (world.req.delta_root / "2025" / "stable").exists()
 
 
+def test_an_old_named_delta_with_no_channel_is_reported_not_moved(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A released bakar set a delta aside as ``<channel>.old``; only a person can tell it from a copy."""
+    world.recipe("htop")
+    world.run()
+    final = feed.channel_root(world.req.delta_root, release="2026", channel="edge")
+    old = final.with_name("edge.old")
+    final.rename(old)
+    files = _tree(old)
+    world.build_exit = 2
+    capsys.readouterr()
+
+    with pytest.raises(refresh.RefreshFailedError, match="build failed"):
+        world.run()
+
+    captured = capsys.readouterr()
+    said = "".join((captured.out + captured.err).split())
+    assert f"mv{old}{final}".replace(" ", "") in said
+    assert _tree(old) == files
+    assert not final.exists()
+
+
 def test_set_aside_copy_never_replaces_a_delta_in_place(world: World) -> None:
     world.recipe("htop")
     world.run()
