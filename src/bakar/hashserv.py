@@ -373,6 +373,11 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
             state_dir / _STDERR_FILENAME, state_dir, f"{conflict}; bitbake-hashserv was not started"
         )
         return None
+    # BitBake's default anonymous rights let any client delete the database, so a
+    # daemon other hosts can reach is limited to read and report; a value the user
+    # exported wins. The variable, not --anon-perms: a BitBake older than 2.8
+    # ignores the variable but would reject the option.
+    env = None if bind_host == "localhost" else {"HASHSERVER_ANON_PERMS": "@read,@report", **os.environ}
 
     # Redirect daemon stderr directly to a log file rather than PIPE so the
     # daemon never blocks when the kernel pipe buffer fills (default 64 KiB)
@@ -390,6 +395,7 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
             stdout=subprocess.DEVNULL,
             stderr=stderr_fh if stderr_fh is not None else subprocess.DEVNULL,
             start_new_session=True,
+            env=env,
         )
 
     deadline = time.monotonic() + _STARTUP_PROBE_DEADLINE_SECONDS

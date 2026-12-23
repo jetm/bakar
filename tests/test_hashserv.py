@@ -423,6 +423,50 @@ def test_ensure_running_binds_to_cluster_host(
     assert captured["probe_addr"] == ("10.42.0.1", expected_port)
 
 
+@pytest.mark.parametrize(
+    ("bind_host", "exported", "expected"),
+    [
+        ("localhost", None, None),
+        ("localhost", "@all", None),
+        ("10.0.0.1", None, "@read,@report"),
+        ("10.0.0.1", "@read", "@read"),
+    ],
+)
+def test_ensure_running_limits_anonymous_rights_on_a_reachable_bind(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bind_host: str,
+    exported: str | None,
+    expected: str | None,
+) -> None:
+    """A reachable daemon gets read and report only; localhost inherits the environment as it is."""
+    from bakar import hashserv as hashserv_mod
+
+    _create_workspace_binary(tmp_path)
+    monkeypatch.setattr(hashserv_mod, "is_running", lambda _root: False)
+    monkeypatch.setattr(mounts_module, "is_path_on_nfs", lambda _p: False)
+    if exported is None:
+        monkeypatch.delenv("HASHSERVER_ANON_PERMS", raising=False)
+    else:
+        monkeypatch.setenv("HASHSERVER_ANON_PERMS", exported)
+
+    captured: dict[str, Any] = {}
+
+    def _fake_popen(_args: list[str], **kwargs: Any) -> _FakeProc:
+        captured.update(kwargs)
+        return _FakeProc(pid=222, poll_returns=[None])
+
+    monkeypatch.setattr(hashserv_mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(central_service.socket, "create_connection", lambda *_a, **_k: _FakeSocket())
+
+    assert hashserv_mod.ensure_running(tmp_path, binary_root=tmp_path, bind_host=bind_host) is not None
+
+    if expected is None:
+        assert captured["env"] is None
+    else:
+        assert captured["env"] == {**os.environ, "HASHSERVER_ANON_PERMS": expected}
+
+
 def test_ensure_running_wildcard_bind_probes_loopback(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

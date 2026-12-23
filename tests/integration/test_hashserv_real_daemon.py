@@ -14,6 +14,7 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
 import time
 from pathlib import Path
 
@@ -239,6 +240,47 @@ def test_hashserv_real_daemon_adopted_after_state_files_lost(tmp_path: Path) -> 
         hashserv.stop(state_key)
         if pid:
             _wait_gone(state_dir, pid, derived_port, "teardown")
+
+
+@pytest.mark.real_home
+@pytest.mark.integration
+def test_hashserv_real_daemon_limits_anonymous_rights(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A daemon on a non-default bind address answers ``stats`` but not ``get-db-usage`` anonymously."""
+    monkeypatch.delenv("HASHSERVER_ANON_PERMS", raising=False)
+    state_key, state_dir, derived_port = _real_daemon_setup(tmp_path)
+    pid_file = state_dir / "hashserv.pid"
+    pid = 0
+    try:
+        url = hashserv.ensure_running(state_key, binary_root=tmp_path, bind_host="127.0.0.1")
+        assert url is not None, _start_failure(state_dir, derived_port, "ensure_running returned None on 127.0.0.1")
+        pid = int(pid_file.read_text().strip())
+
+        stats = _hashclient(url, "stats", tmp_path)
+        assert stats.returncode == 0, f"stats refused: {stats.stdout}{stats.stderr}"
+        usage = _hashclient(url, "get-db-usage", tmp_path)
+        assert usage.returncode == 1, f"get-db-usage exit {usage.returncode}: {usage.stdout}{usage.stderr}"
+    finally:
+        hashserv.stop(state_key)
+        if pid:
+            _wait_gone(state_dir, pid, derived_port, "teardown")
+
+
+def _hashclient(url: str, command: str, home: Path) -> subprocess.CompletedProcess[str]:
+    """Run the checkout's ``bitbake-hashclient`` anonymously under the system Python.
+
+    The environment is built from nothing so no credential reaches the client.
+    """
+    real_binary = _find_real_hashserv()
+    assert real_binary is not None
+    return subprocess.run(
+        [str(real_binary.with_name("bitbake-hashclient")), "--no-netrc", "--address", url, command],
+        env={"PATH": "/usr/bin:/bin", "HOME": str(home)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        start_new_session=True,
+        check=False,
+    )
 
 
 @pytest.mark.real_home
