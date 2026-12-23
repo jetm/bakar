@@ -77,10 +77,14 @@ def _has_passwordless_sudo() -> bool:
 
 
 @contextmanager
-def _step(what: str, console: Console, *, also: tuple[type[Exception], ...] = ()) -> Generator[None]:
+def _step(
+    what: str, console: Console, *, also: tuple[type[Exception], ...] = (), partial: str | None = None
+) -> Generator[None]:
     """Report a failure of the enclosed step as one line and raise :class:`SetupApplyError`.
 
     ``also`` names further exception types this particular step fails with.
+    ``partial`` names a step that can stop half way; a nonzero exit then adds
+    that part of it may already be applied.
     """
     try:
         yield
@@ -92,6 +96,9 @@ def _step(what: str, console: Console, *, also: tuple[type[Exception], ...] = ()
         else:
             reason = str(exc).removesuffix(".")
         message = f"Setup failed at {what}: {reason}. The steps before it stay applied."
+        # An OSError means the process never started, so nothing of it ran.
+        if partial and isinstance(exc, subprocess.CalledProcessError):
+            message += f" Part of {partial} may already be applied."
         console.print(neutralize(message), highlight=False, soft_wrap=True)
         raise SetupApplyError(message) from exc
 
@@ -156,7 +163,7 @@ def apply_plan(
     and no ``confirm`` was given; nothing has been applied in either case. It is
     also raised when a step fails (the privileged script, a command, a file
     write or a config write): no later step runs, and the steps before it stay
-    applied.
+    applied. A privileged script that exits nonzero may itself be partly applied.
     """
     _con = console or Console(stderr=True)  # stdout is reserved for payloads
     privileged_ops: list[RunCommand | WriteFile] = []
@@ -187,7 +194,7 @@ def apply_plan(
             for op in action.operations():
                 if not op.needs_root and getattr(op, "before_privileged", False):
                     _run_step(op, _con)
-        with _step("the privileged script", _con):
+        with _step("the privileged script", _con, partial="the script"):
             _run_privileged_script(privileged_ops)
 
     for action in plan.actions:

@@ -457,7 +457,11 @@ def test_failed_step_is_one_line_and_ends_the_plan(monkeypatch, step, error) -> 
     with pytest.raises(runner.SetupApplyError) as excinfo:
         runner.apply_plan(plan, confirmed=True, console=Console(file=buffer, width=40))
 
-    assert buffer.getvalue() == f"Setup failed at {named}: {reason}. The steps before it stay applied.\n"
+    message = f"Setup failed at {named}: {reason}. The steps before it stay applied."
+    # Only a script that ran and exited nonzero can be half applied.
+    if named == "the privileged script" and isinstance(failure, subprocess.CalledProcessError):
+        message += " Part of the script may already be applied."
+    assert buffer.getvalue() == f"{message}\n"
     assert excinfo.value.__cause__ is failure
     assert calls == ran
     assert cfg.applied == 0
