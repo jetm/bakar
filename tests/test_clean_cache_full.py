@@ -154,12 +154,19 @@ def _patch_no_secondaries(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _patch_full_reset_gates(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Neutralize the running-build guard and the post-reset distribution check.
+    """Neutralize the running-build guards and the post-reset distribution check.
 
     The destructive-path tests exercise the reset actions only; the guard's real
-    /proc scan and the verify poll are environment-dependent, so stub both.
+    /proc scan and the verify poll are environment-dependent, so stub both. Every
+    secondary node answers that no build runs there.
     """
     monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", lambda: (False, None))
+    monkeypatch.setattr(
+        "bakar.steps.dispatch_ssh._ssh_bash_capture",
+        lambda host, _script, **_k: subprocess.CompletedProcess(
+            ["ssh", host], 0, stdout="bakar-build: idle\n", stderr=""
+        ),
+    )
     monkeypatch.setattr("bakar.commands._cache_reset._verify_distribution", lambda: None)
 
 
@@ -1417,3 +1424,298 @@ def test_full_prompt_follows_the_plan_and_declining_changes_nothing(
     assert calls == []
     for d in [sstate, *builds, ccache]:
         assert (d / "sentinel").exists()
+
+
+# ---------------------------------------------------------------------------
+# A running build on this host or on a secondary node
+# ---------------------------------------------------------------------------
+
+_IDLE = "bakar-build: idle\n"
+_BUSY = "bakar-build: running python3 /ws/bitbake/bin/bitbake-server decafbad\n"
+
+
+def _nodes_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answers: dict[str, tuple[int, str, str] | OSError],
+    rcs: dict[str, int] | None = None,
+) -> tuple[Path, list[list[str]], list[str]]:
+    """``--full`` setup where each node answers the probe as told; returns (build, calls, asked).
+
+    An answer is ``(ssh status, stdout, stderr)`` or the error that starting ssh raises.
+    """
+    from bakar.sccache_cluster import build_probe_script
+
+    sstate, calls = _full_env(tmp_path, monkeypatch, rcs=rcs)
+    (sstate / "sentinel").write_text("keep")
+    build = tmp_path / "build-one"
+    build.mkdir()
+    (build / "sentinel").write_text("keep")
+    monkeypatch.setenv("SECONDARY_NODES", " ".join(answers))
+    monkeypatch.setenv("BUILD_DIR", "")
+    monkeypatch.setattr("bakar.hashserv.stop", lambda _key: calls.append(["hashserv.stop"]))
+    monkeypatch.setattr("bakar.prserv.stop", lambda _key, **_k: calls.append(["prserv.stop"]))
+    asked: list[str] = []
+
+    def _capture(host: str, script: str, *, batch_mode: bool = True) -> subprocess.CompletedProcess[str]:
+        assert script == build_probe_script()
+        assert batch_mode is False, "the reset itself may ask for a password, so the question may too"
+        asked.append(host)
+        answer = answers[host]
+        if isinstance(answer, OSError):
+            raise answer
+        return subprocess.CompletedProcess(["ssh", host], answer[0], stdout=answer[1], stderr=answer[2])
+
+    monkeypatch.setattr("bakar.steps.dispatch_ssh._ssh_bash_capture", _capture)
+    return build, calls, asked
+
+
+def _reset_nodes(calls: list[list[str]]) -> list[str]:
+    """The nodes a reset command was sent to, in order."""
+    return [c[c.index("--") + 1] for c in calls if c[0] == "ssh"]
+
+
+def _invoke_full(build: Path, *options: str, answer: str | None = None):
+    return runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), *options], input=answer)
+
+
+def _assert_nothing_done(tmp_path: Path, build: Path, calls: list[list[str]]) -> None:
+    assert calls == [], "no daemon stop and no reset command may run on any host"
+    assert (tmp_path / "sstate" / "sentinel").exists()
+    assert (build / "sentinel").exists()
+
+
+def test_full_refuses_while_secondary_nodes_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every building node is named with its command line, and no host is touched."""
+    evil = "bakar-build: running bitbake [bold]x[/]\x1b]0;t\n"
+    build, calls, asked = _nodes_env(
+        tmp_path, monkeypatch, {"node-a": (0, _BUSY, ""), "node-b": (0, _IDLE, ""), "node-c": (0, evil, "")}
+    )
+
+    result = _invoke_full(build, "-y")
+
+    assert result.exit_code == 1, result.output
+    _assert_nothing_done(tmp_path, build, calls)
+    assert asked == ["node-a", "node-b", "node-c"]
+    flat = _flat(result.output)
+    assert "runningonnode-a" in flat, result.output
+    assert "runningonnode-c" in flat, result.output
+    assert "runningonnode-b" not in flat, result.output
+    assert "python3/ws/bitbake/bin/bitbake-serverdecafbad" in flat, result.output
+    assert "bitbake[bold]x[/]" in flat, result.output
+    assert "\x1b" not in result.output
+    assert "bakarstop" in flat and "--force" in flat, result.output
+
+
+def test_full_refuses_when_ssh_fails_after_the_node_said_it_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A connection that drops after a ``running`` answer does not take the answer back."""
+    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (255, _BUSY, "Connection reset")})
+
+    result = _invoke_full(build, "-y")
+
+    assert result.exit_code == 1, result.output
+    _assert_nothing_done(tmp_path, build, calls)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ((255, "", "banner\nssh: connect to host node-a port 22: No route to host\n"), "No route to host"),
+        ((255, _IDLE, ""), "ssh exit 255"),
+        ((0, "bakar-build: unknown\n", ""), "no clear answer"),
+        ((0, "", ""), "no clear answer"),
+        ((0, "Welcome\n", ""), "no clear answer"),
+        (FileNotFoundError(2, "No such file or directory", "ssh"), "No such file or directory"),
+    ],
+    ids=["unreachable", "idle-but-failed", "unknown", "empty", "garbled", "no-ssh"],
+)
+def test_full_leaves_out_a_node_without_a_clear_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: tuple[int, str, str] | OSError, reason: str
+) -> None:
+    """The node is named before the question, everything else is reset, and the exit status is 1."""
+    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": answer, "node-b": (0, _IDLE, "")})
+
+    result = _invoke_full(build, answer="y\n")
+
+    assert result.exit_code == 1, result.output
+    before = _flat(result.output.partition("Proceed with")[0])
+    assert "node-awillnotbereset" in before, result.output
+    assert _flat(reason) in before, result.output
+    assert _reset_nodes(calls) == ["node-b"], calls
+    assert not build.exists()
+    assert not (tmp_path / "sstate" / "sentinel").exists()
+    assert "finishedwith1leftover(s)" in _flat(result.output)
+
+
+def test_full_says_so_when_every_node_was_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cluster whose only node is off is not reported as having no secondary at all."""
+    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (255, "", "")})
+
+    result = _invoke_full(build, "-y")
+
+    assert result.exit_code == 1, result.output
+    assert _reset_nodes(calls) == []
+    assert "no secondary build servers detected" not in result.output
+
+
+@pytest.mark.parametrize("options", [("-y",), ("-y", "--force")], ids=["asked", "forced"])
+def test_full_bad_node_name_does_not_stop_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...]
+) -> None:
+    """An option-shaped name is one failure; the valid node after it is still reset."""
+    build, calls, asked = _nodes_env(
+        tmp_path, monkeypatch, {"-oProxyCommand=x": (0, _IDLE, ""), "node-b": (0, _IDLE, "")}
+    )
+
+    result = _invoke_full(build, *options)
+
+    assert result.exit_code == 1, result.output
+    assert "-oProxyCommand=x" not in asked
+    assert _reset_nodes(calls) == ["node-b"], calls
+    assert "finishedwith1leftover(s)" in _flat(result.output)
+
+
+def test_full_bad_node_name_is_named_before_the_question(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The user sees which node is left out before answering."""
+    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"-oProxyCommand=x": (0, _IDLE, "")})
+
+    result = _invoke_full(build, answer="n\n")
+
+    assert result.exit_code == 0, result.output
+    assert "mustnotbeginwith" in _flat(result.output.partition("Proceed with")[0]), result.output
+    _assert_nothing_done(tmp_path, build, calls)
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"), [(75, "a bitbake build started there"), (76, "could not tell")], ids=["busy", "unknown"]
+)
+def test_full_node_that_refuses_its_own_reset_is_not_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, reason: str
+) -> None:
+    """The second look on the node ends with its own exit status, which is named as such."""
+    build, _calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")}, rcs={"ssh": status})
+
+    result = _invoke_full(build, "-y")
+
+    assert result.exit_code == 1, result.output
+    flat = _flat(result.output)
+    assert "node-awasnotreset" in flat, result.output
+    assert _flat(reason) in flat, result.output
+    assert "node-aresetcomplete" not in flat, result.output
+
+
+def test_full_guards_the_node_reset_and_force_does_not_ask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A checked reset sends the guarded command; ``--force`` asks nobody and sends the plain one."""
+    from bakar.sccache_cluster import _remote_reset_cmd, _reset_dist_server_cmd
+
+    build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, ""), "node-b": (0, _BUSY, "")})
+    reset_cmd = _reset_dist_server_cmd()
+
+    forced = _invoke_full(build, "-y", "--force")
+
+    assert forced.exit_code == 0, forced.output
+    assert asked == []
+    assert _reset_nodes(calls) == ["node-a", "node-b"]
+    assert {c[-1] for c in calls if c[0] == "ssh"} == {_remote_reset_cmd([build], reset_cmd)}
+
+    calls.clear()
+    monkeypatch.setenv("SECONDARY_NODES", "node-a")
+    checked = _invoke_full(build, "-y")
+
+    assert checked.exit_code == 0, checked.output
+    assert asked == ["node-a"]
+    assert [c[-1] for c in calls if c[0] == "ssh"] == [_remote_reset_cmd([build], reset_cmd, guarded=True)]
+
+
+def test_full_resolves_the_nodes_once_and_never_in_a_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The nodes that are reset are the ones that were asked, not a second listing."""
+    build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, ""), "node-b": (0, _IDLE, "")})
+    listings = [["node-a"], ["node-b"]]
+    monkeypatch.setattr("bakar.commands._cache_reset._resolve_secondaries", lambda: listings.pop(0))
+
+    dry = _invoke_full(build, "--dry-run")
+
+    assert dry.exit_code == 0, dry.output
+    assert len(listings) == 2, "a dry run must not resolve the nodes"
+    assert asked == []
+
+    result = _invoke_full(build, "-y")
+
+    assert result.exit_code == 0, result.output
+    assert asked == ["node-a"]
+    assert _reset_nodes(calls) == ["node-a"]
+
+
+def _fake_proc(root: Path, *cmdlines: bytes | None) -> Path:
+    """A process directory with one entry per command line; None leaves it without one."""
+    root.mkdir()
+    (root / "meminfo").write_text("")
+    for pid, cmdline in enumerate(cmdlines, start=100):
+        (root / str(pid)).mkdir()
+        if cmdline is not None:
+            (root / str(pid) / "cmdline").write_bytes(cmdline)
+    return root
+
+
+@pytest.mark.parametrize("case", ["missing", "no-command-line"])
+def test_full_refuses_when_local_processes_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """A scan that saw no process is not an idle host; ``--force`` still resets."""
+    real_check = cache_reset._bitbake_build_running
+    build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
+    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", real_check)
+    proc = tmp_path / "proc"
+    if case == "no-command-line":
+        _fake_proc(proc, None, None)
+    monkeypatch.setattr("bakar.commands._cache_reset._PROC", proc)
+
+    result = _invoke_full(build, "-y")
+
+    assert result.exit_code == 1, result.output
+    _assert_nothing_done(tmp_path, build, calls)
+    assert asked == []
+    flat = _flat(result.output)
+    assert "couldnotcheck" in flat and "--force" in flat, result.output
+
+    assert _invoke_full(build, "-y", "--force").exit_code == 0
+    assert not build.exists()
+
+
+@pytest.mark.parametrize(
+    ("cmdline", "running"),
+    [
+        (b"python3\0/ws/bitbake/bin/bitbake\0core-image-minimal\0", True),
+        (b"vim\0/ws/bitbake/bin/bitbake\0", False),
+        (b"git\0log\0bitbake\0", False),
+        (b"", False),
+    ],
+    ids=["build", "editor", "git", "kernel-thread"],
+)
+def test_local_check_counts_only_a_program_that_is_bitbake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cmdline: bytes, running: bool
+) -> None:
+    """A BitBake path in an argument is not a build."""
+    monkeypatch.setattr("bakar.commands._cache_reset._PROC", _fake_proc(tmp_path / "proc", None, cmdline))
+
+    found, evidence = cache_reset._bitbake_build_running()
+
+    assert found is running
+    assert evidence == ("python3 /ws/bitbake/bin/bitbake core-image-minimal" if running else None)
+
+
+def test_full_local_refusal_neutralizes_the_command_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Markup and escape bytes in the local build's command line print as plain text."""
+    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {})
+    monkeypatch.setattr(
+        "bakar.commands._cache_reset._bitbake_build_running", lambda: (True, "bitbake [bold]x[/]\x1b]0;t")
+    )
+
+    result = _invoke_full(build, "-y")
+
+    assert result.exit_code == 1, result.output
+    _assert_nothing_done(tmp_path, build, calls)
+    assert "bitbake[bold]x[/]" in _flat(result.output), result.output
+    assert "\x1b" not in result.output

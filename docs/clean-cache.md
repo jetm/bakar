@@ -90,7 +90,8 @@ starting point. It:
 - empties the shared `SSTATE_DIR` in place (the export root is preserved so NFS
   clients do not see an ESTALE),
 - wipes each per-node build dir (`--build-dir`, the `BUILD_DIR` env var, or every
-  `build-*` under the workspace), renaming each build directory to `.bakar-trash-*` first and restoring the name if the delete leaves residue,
+  `build-*` under the workspace). The directory is deleted in place, not renamed
+  first as `bakar clean` does, so an interrupted delete leaves a partial tree,
 - wipes the sccache client disk cache under `~/.cache`,
 - wipes the local ccache dir **whole** (the same directory `--ccache-dir` /
   `ccache_shared` / `<workspace>/ccache` resolves to) - not an age-based evict,
@@ -98,15 +99,36 @@ starting point. It:
   server on the local node and every secondary reached over ssh.
 
 Because that server restart aborts any in-flight compile, `--full` first checks
-for a running bitbake build (a host-wide process scan) and **refuses** if one is
-found - stop the build with `bakar stop` first, or pass `--force` to override.
-After the reset it polls `sccache --dist-status` and confirms a server is serving
-again before returning, warning if distribution did not come back.
+for a running bitbake build and **refuses** with exit 1 if one is found, before
+anything is removed or stopped on any host:
+
+- On this host it scans every process. Only a program or Python script that is
+  `bitbake`, `bitbake-worker` or `bitbake-server` counts, not an editor that has
+  such a file open. When the processes cannot be read, it refuses as well.
+- It then asks every secondary node the same question over ssh, before the
+  confirmation. The refusal names each node that is building, with the command
+  line of the build.
+
+Stop the build with `bakar stop` on the host it runs on, or pass `--force`, which
+skips the checks for a running build: no node is asked and all of them are reset.
+
+A secondary node that gives no clear answer (ssh fails, the node cannot read its
+own processes, or its name is not a valid ssh destination) is named before the
+confirmation and is not reset. The other nodes and this host are, and the command
+exits 1 at the end.
+
+Emptying a large sstate directory takes a while, so each node looks again right
+before it deletes. When a build has started there meanwhile, or the node cannot
+tell, nothing is deleted on it, the output says that it was not reset, and the
+command exits 1.
+
+After the reset the command polls `sccache --dist-status` and confirms a server
+is serving again before returning, warning if distribution did not come back.
 
 Every step runs even when an earlier one leaves something behind. Each leftover
 (cache, ccache and sstate wipes included) is printed as it happens, and the
-command exits 1 after the last step when any leftover remains. It exits 0 only
-when nothing was left.
+command exits 1 after the last step when any leftover remains, or when a
+secondary node was left out or not reset. It exits 0 only when nothing was left.
 
 A ccache or sccache root that is a symlink is shown as `<link> -> <target>` in the plan. `--full` refuses it at its own step, after the earlier steps have run, naming the target and exiting 1, when the target is `/`, the home directory or an ancestor of it, a workspace root, or equal to or an ancestor of the current workspace or a build directory. A target nested inside the workspace, or elsewhere, is emptied in place and the link is kept.
 

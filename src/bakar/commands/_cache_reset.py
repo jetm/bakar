@@ -26,10 +26,15 @@ from bakar.diagnostics import markup_safe
 from bakar.fmt import neutralize
 from bakar.fsremove import _with_residue, parallel_apply
 from bakar.sccache_cluster import (
+    RESET_BUSY,
+    RESET_UNKNOWN,
     _remote_reset_cmd,
     _reset_dist_server_cmd,
     _resolve_secondaries,
     _sccache_client_cache_dirs,
+    build_probe_script,
+    is_build_process,
+    parse_build_probe,
 )
 from bakar.ssh_host import require_ssh_host
 
@@ -74,8 +79,7 @@ def _resolve_ccache_dir(override: Path | None) -> Path | None:
 _DIST_VERIFY_RETRIES = 15
 _DIST_VERIFY_INTERVAL = 2.0  # seconds between dist-status polls
 
-# argv basenames that identify a live bitbake build process.
-_BITBAKE_PROC_TOKENS = (b"bitbake", b"bitbake-worker", b"bitbake-server")
+_PROC = Path("/proc")
 
 
 def _log(msg: str) -> None:
@@ -93,21 +97,23 @@ def _bitbake_build_running() -> tuple[bool, str | None]:
     may run from any workspace), so the guard is a host-wide procfs scan for a
     live bitbake cooker/worker rather than a per-run-dir check. ``evidence`` is
     the matching cmdline, for the refusal message.
+
+    Raises ``OSError`` when the scan read no process at all, because that says
+    nothing about a build.
     """
-    try:
-        entries = list(Path("/proc").iterdir())
-    except OSError:
-        return (False, None)
-    for proc in entries:
+    scanned = 0
+    for proc in _PROC.iterdir():
         if not proc.name.isdigit():
             continue
         try:
             cmdline = (proc / "cmdline").read_bytes()
         except OSError:
             continue
-        for field in cmdline.split(b"\x00"):
-            if field.rsplit(b"/", 1)[-1] in _BITBAKE_PROC_TOKENS:
-                return (True, cmdline.replace(b"\x00", b" ").decode("utf-8", "replace").strip())
+        scanned += 1
+        if is_build_process(cmdline.split(b"\x00")):
+            return (True, cmdline.replace(b"\x00", b" ").decode("utf-8", "replace").strip())
+    if not scanned:
+        raise OSError(f"no process's command line could be read in {_PROC}")
     return (False, None)
 
 
@@ -374,6 +380,94 @@ def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
     return len(leftover)
 
 
+def _refuse_if_build_running_here() -> None:
+    """Exit 1 when a bitbake build runs on this host, or when the scan cannot tell."""
+    try:
+        running, evidence = _bitbake_build_running()
+    except OSError as exc:
+        console.print(
+            f"[red]Refusing --full: could not check this host for a running bitbake build[/] ({neutralize(exc)}); "
+            "nothing was removed. Pass --force to reset without the check.",
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1) from exc
+    if running:
+        console.print(
+            "[red]Refusing --full: a bitbake build is running.[/] The cold-reset "
+            "restarts the sccache-dist server and would abort it.\n"
+            f"[dim]{neutralize(evidence)}[/]\n"
+            "Stop the build (`bakar stop`) and retry, or pass --force to override.",
+            highlight=False,
+        )
+        raise typer.Exit(code=1)
+
+
+def _valid_nodes(nodes: list[str]) -> list[str]:
+    """The *nodes* ssh can take as a destination; every other one is named and dropped."""
+    valid: list[str] = []
+    for node in nodes:
+        try:
+            valid.append(require_ssh_host(node, what="secondary node"))
+        except ValueError as exc:
+            _log(f"{neutralize(exc)}; it will not be reset")
+    return valid
+
+
+def _ask_nodes(nodes: list[str]) -> list[str]:
+    """Ask each node for a running bitbake build; return the ones that answered there is none.
+
+    Exits 1, after asking all of them, when a build runs on any node: the reset
+    of the shared sstate and of this host's server hurts that build too. A node
+    without a clear answer is named and left out.
+    """
+    from bakar.steps import dispatch_ssh
+
+    idle: list[str] = []
+    building: list[tuple[str, str]] = []
+    script = build_probe_script()
+    for node in nodes:
+        _log(f"asking {neutralize(node)} for a running bitbake build ...")
+        try:
+            # The reset's own ssh may ask for a password, so this one may too.
+            proc = dispatch_ssh._ssh_bash_capture(node, script, batch_mode=False)
+        except OSError as exc:
+            why = str(exc)
+        else:
+            state, evidence = parse_build_probe(proc.stdout)
+            # Counts even when ssh failed afterwards: the node did say that it builds.
+            if state == "running":
+                building.append((node, evidence))
+                continue
+            if proc.returncode == 0 and state == "idle":
+                idle.append(node)
+                continue
+            if proc.returncode == 0:
+                why = "it gave no clear answer"
+            else:
+                detail = proc.stderr.strip().splitlines()
+                why = f"ssh exit {proc.returncode}" + (f": {detail[-1]}" if detail else "")
+        console.print(
+            f"[yellow]{neutralize(node)} will not be reset:[/] "
+            f"could not tell whether a build runs there ({neutralize(why)})",
+            highlight=False,
+            soft_wrap=True,
+        )
+    if building:
+        for node, evidence in building:
+            console.print(
+                f"[red]Refusing --full: a bitbake build is running on {neutralize(node)}.[/]\n"
+                f"[dim]{neutralize(evidence)}[/]",
+                highlight=False,
+            )
+        console.print(
+            "Nothing was removed. Stop the build there (`bakar stop`) and retry, or pass --force to override.",
+            highlight=False,
+        )
+        raise typer.Exit(code=1)
+    return idle
+
+
 def _run_full_reset(
     sstate_override: Path | None,
     build_dir_override: Path | None,
@@ -391,9 +485,10 @@ def _run_full_reset(
     thunk) actions covering every step. ``dry_run`` prints each action's
     description without calling any thunk; a real run calls each thunk in order.
     Sharing one list between the two modes keeps the printed plan and the actual
-    execution from drifting apart. Resolving the secondary build servers requires
-    a live ``sccache --dist-status`` call, so that resolution is itself deferred
-    into its own thunk - a ``--dry-run`` must never trigger it.
+    execution from drifting apart. A real run without ``force`` first looks for a
+    running build on this host and asks every secondary node; only the nodes that
+    answered that none runs are reset. Resolving the nodes requires a live
+    ``sccache --dist-status`` call, so a ``--dry-run`` returns before it.
     """
     # An empty value, usually an unset shell variable, parses as "." and would
     # make the current directory the one to delete, here and on every secondary.
@@ -487,29 +582,46 @@ def _run_full_reset(
         _log("PC1 sccache-dist server reset + restarted")
         return 0
 
+    # Set by the checks before the question; None with --force, which asks no node.
+    idle_nodes: list[str] | None = None
+    left_out = 0
+
     def _reset_secondaries() -> int:
-        secondaries = _resolve_secondaries()
-        if not secondaries:
-            _log("no secondary build servers detected; reset PC1 only.")
-            return 0
-        failed = 0
-        for node in secondaries:
-            try:
-                require_ssh_host(node, what="secondary node")
-            except ValueError as exc:
-                _log(neutralize(str(exc)))
-                failed += 1
-                continue
+        guarded = idle_nodes is not None
+        if idle_nodes is not None:
+            targets, failed = idle_nodes, 0
+        else:
+            nodes = _resolve_secondaries()
+            targets = _valid_nodes(nodes)
+            failed = len(nodes) - len(targets)
+        if not targets:
+            if failed or left_out:
+                _log("no secondary build server left to reset; see above.")
+            else:
+                _log("no secondary build servers detected; reset PC1 only.")
+            return failed
+        remote_cmd = _remote_reset_cmd(build_dirs, reset_cmd, guarded=guarded)
+        for node in targets:
             _log(f"resetting {neutralize(node)}: local build dir + sccache-dist server ...")
             rc = subprocess.run(
-                ["ssh", "-t", "-o", "ConnectTimeout=15", "--", node, _remote_reset_cmd(build_dirs, reset_cmd)],
+                ["ssh", "-t", "-o", "ConnectTimeout=15", "--", node, remote_cmd],
                 check=False,
             ).returncode
-            if rc != 0:
-                console.print(f"[red]reset of {neutralize(node)} failed[/] (ssh exit {rc})", highlight=False)
-                failed += 1
+            if rc == 0:
+                _log(f"{neutralize(node)} reset complete")
                 continue
-            _log(f"{neutralize(node)} reset complete")
+            failed += 1
+            if guarded and rc in (RESET_BUSY, RESET_UNKNOWN):
+                why = (
+                    "a bitbake build started there meanwhile"
+                    if rc == RESET_BUSY
+                    else "it could not tell whether a bitbake build runs there"
+                )
+                console.print(
+                    f"[red]{neutralize(node)} was not reset:[/] {neutralize(why)}", highlight=False, soft_wrap=True
+                )
+            else:
+                console.print(f"[red]reset of {neutralize(node)} failed[/] (ssh exit {rc})", highlight=False)
         return failed
 
     actions: list[tuple[str, Callable[[], int]]] = [
@@ -553,15 +665,10 @@ def _run_full_reset(
         return
 
     if not force:
-        running, evidence = _bitbake_build_running()
-        if running:
-            console.print(
-                "[red]Refusing --full: a bitbake build is running.[/] The cold-reset "
-                "restarts the sccache-dist server and would abort it.\n"
-                f"[dim]{evidence}[/]\n"
-                "Stop the build (`bakar stop`) and retry, or pass --force to override."
-            )
-            raise typer.Exit(code=1)
+        _refuse_if_build_running_here()
+        nodes = _resolve_secondaries()
+        idle_nodes = _ask_nodes(_valid_nodes(nodes))
+        left_out = len(nodes) - len(idle_nodes)
 
     if not yes:
         console.print()
@@ -572,7 +679,8 @@ def _run_full_reset(
             console.print("Aborted.")
             raise typer.Exit
 
-    leftovers = 0
+    # A node that was left out is a failure of the reset, like a step that failed.
+    leftovers = left_out
     for desc, thunk in actions:
         # One failing step must not skip the rest of the reset.
         try:

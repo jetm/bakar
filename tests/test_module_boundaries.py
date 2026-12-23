@@ -546,7 +546,6 @@ RELOCATED_CLEAN_CACHE_SYMBOLS: list[tuple[str, str]] = [
         # _cache_reset
         "_DIST_VERIFY_RETRIES",
         "_DIST_VERIFY_INTERVAL",
-        "_BITBAKE_PROC_TOKENS",
         "_log",
         "_bitbake_build_running",
         "_verify_distribution",
