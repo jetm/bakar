@@ -960,11 +960,13 @@ def _resolve_branch(
 def _configured_repo_url(
     bsp_family: Literal["nxp", "ti", "generic", "bbsetup", "qcom"],
     user_config: UserConfig | None,
+    manifest: str,
 ) -> str | None:
     """Return the repo URL the user set, or ``None`` when nothing sets one.
 
     ``BAKAR_REPO_URL`` wins; then a :class:`VendorEntry` of the family with
-    ``repo_url`` set; then the NXP user-config value, which Qualcomm ignores.
+    ``repo_url`` set whose ``manifest_regex`` matches ``manifest``; then the
+    NXP user-config value, which Qualcomm ignores.
     """
     if env_url := os.environ.get("BAKAR_REPO_URL"):
         return env_url
@@ -972,7 +974,7 @@ def _configured_repo_url(
         from bakar.vendor_config import load_vendors
 
         for entry in load_vendors():
-            if entry.family == bsp_family and entry.repo_url:
+            if entry.family == bsp_family and entry.repo_url and re.match(entry.manifest_regex, manifest):
                 return entry.repo_url
     except ValueError:
         pass
@@ -1333,7 +1335,12 @@ def resolve(request: ResolveRequest) -> BuildConfig:
         ws_val=workspace_config.ccache if workspace_config is not None else None,
         user_val=user_config.ccache if user_config is not None else None,
     )
-    configured_repo_url = _configured_repo_url(bsp_family, user_config)
+    configured_repo_url = _configured_repo_url(bsp_family, user_config, resolved_manifest)
+    # BAKAR_REPO_URL is documented as the NXP URL. It still serves a Qualcomm
+    # ``repo init``, but it does not re-point an existing Qualcomm checkout.
+    repo_url_explicit = configured_repo_url is not None and not (
+        bsp_family == "qcom" and os.environ.get("BAKAR_REPO_URL")
+    )
 
     return BuildConfig(
         workspace=workspace.resolve(),
@@ -1370,7 +1377,7 @@ def resolve(request: ResolveRequest) -> BuildConfig:
         ),
         manifest=resolved_manifest,
         repo_url=configured_repo_url or (DEFAULT_QCOM_REPO_URL if bsp_family == "qcom" else DEFAULT_REPO_URL),
-        repo_url_explicit=configured_repo_url is not None,
+        repo_url_explicit=repo_url_explicit,
         repo_branch=resolved_branch,
         kas_yaml_override=kas_yaml.resolve() if kas_yaml is not None else None,
         dl_dir=user_config.dl_dir if user_config else None,

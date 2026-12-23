@@ -227,7 +227,7 @@ def resolve_query_target(
     from bakar.config import BSPSpec, ResolveRequest
 
     stack = normalize_stack_dispatch(kas_yaml, manifest)
-    if stack.kas_yaml is not None and machine is not None:
+    if stack.kas_yaml is not None and machine:
         _apply_machine_flag(machine)
     ws = _resolve_workspace(workspace, kas_yaml=stack.kas_yaml, family=stack.family, strict_routing=strict_routing)
     cfg = resolve_global_config(

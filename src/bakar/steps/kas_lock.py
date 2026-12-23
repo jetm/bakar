@@ -290,7 +290,7 @@ def _live_launch_refusal(cfg: BuildConfig) -> lock_gate.LockRefusal | None:
     return lock_gate.LockRefusal(reason="held-locally", pid=state.report_pid, detail="")
 
 
-def clear_stale_bitbake_locks(cfg: BuildConfig) -> lock_gate.LockClearOutcome:
+def clear_stale_bitbake_locks(cfg: BuildConfig, *, remove: bool = True) -> lock_gate.LockClearOutcome:
     """Ownership-aware removal of stale bitbake lock and socket files.
 
     BitBake writes its PID into ``<build>/bitbake.lock`` at startup and
@@ -327,6 +327,9 @@ def clear_stale_bitbake_locks(cfg: BuildConfig) -> lock_gate.LockClearOutcome:
        shared/unverifiable -> nothing is removed (absence never justifies
        deletion on a shared filesystem); any leftover sockets are reported
        informationally via ``note``.
+
+    ``remove=False`` judges the same rows and removes nothing, for a run that
+    must change nothing.
     """
     build_dir = cfg.bsp_root / cfg.build_dir_name
     lock = build_dir / "bitbake.lock"
@@ -334,7 +337,7 @@ def clear_stale_bitbake_locks(cfg: BuildConfig) -> lock_gate.LockClearOutcome:
 
     def _remove_all() -> list[Path]:
         removed = []
-        for p in [lock, *sockets]:
+        for p in [lock, *sockets] if remove else []:
             try:
                 if p.exists() or p.is_socket():
                     p.unlink(missing_ok=True)
@@ -345,6 +348,8 @@ def clear_stale_bitbake_locks(cfg: BuildConfig) -> lock_gate.LockClearOutcome:
         return removed
 
     def _remove_own_marker() -> None:
+        if not remove:
+            return
         marker = lock_gate.lock_marker_path(cfg)
         try:
             marker.unlink(missing_ok=True)

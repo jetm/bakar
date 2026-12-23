@@ -199,8 +199,8 @@ The reset is refused as well when it would take the download directory along:
 `DL_DIR` from the environment, else `dl_dir` from the bakar configuration, when
 it is or lies inside a build directory, the sstate directory, the ccache
 directory, an sccache client cache directory or the sccache-dist `toolchains`
-and `build` directories under `/var/cache/sccache-dist`.
-also followed through a symlink, so downloads in the link's target count. A
+and `build` directories under `/var/cache/sccache-dist`. A directory the reset
+empties is also followed through a symlink, so downloads in the link's target count. A
 download directory whose path cannot be resolved, is relative or holds a
 `${...}` variable always refuses `--full`. Move the downloads out of the cache
 directory before a full reset. A `DL_DIR` set only in a kas file or in

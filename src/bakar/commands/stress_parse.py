@@ -198,7 +198,7 @@ def _stress_parse_impl(ctx: _StressParseCtx) -> None:
     else:
         family, bsp = _dispatch_bsp(manifest)
 
-    if main_yaml is not None and machine is not None:
+    if main_yaml is not None and machine:
         _apply_machine_flag(machine)
 
     ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family)

@@ -1351,7 +1351,11 @@ def test_sync_explicit_new_repo_url_runs_repo_init(
     runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch, repo_calls: list[list[str]], family: str
 ) -> None:
     monkeypatch.chdir(fake_workspace)
-    monkeypatch.setenv("BAKAR_REPO_URL", _NEW)
+    if family == "nxp":
+        monkeypatch.setenv("BAKAR_REPO_URL", _NEW)
+    else:
+        entry = VendorEntry(name="v", family=family, manifest_regex=".*", repo_url=_NEW)
+        monkeypatch.setattr("bakar.vendor_config.load_vendors", lambda: [entry])
     _repo_checkout(fake_workspace, family, _FORK)
 
     preview = runner.invoke(app, ["sync", "--manifest", _MANIFESTS[family], "--dry-run"])
@@ -1596,7 +1600,8 @@ def test_repo_url_explicit_follows_the_source_not_the_value(
 
     assert cfg.repo_url == default
     # The configuration key belongs to NXP; Qualcomm ignores it.
-    assert cfg.repo_url_explicit is (source in ("env", "vendor") or (source == "config" and family == "nxp"))
+    # BAKAR_REPO_URL and the configuration key are the NXP URL; neither re-points Qualcomm.
+    assert cfg.repo_url_explicit is (source == "vendor" or (source in ("env", "config") and family == "nxp"))
 
 
 def test_doctor_manifest_check_reports_missing_projects(tmp_path: Path) -> None:

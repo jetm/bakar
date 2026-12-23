@@ -112,7 +112,6 @@ from bakar.worktree import meta_avocado_checkout, meta_avocado_worktree
 
 if TYPE_CHECKING:
     from bakar.bsp_model import BspModel
-    from bakar.lock_gate import LockClearOutcome
 
 
 class Severity(StrEnum):
@@ -564,9 +563,11 @@ def check_disk_free(cfg: BuildConfig, *, removed_tree: Path | None = None) -> Ch
     low: list[str] = []
     freed_dev = _device_freed_by_removing(removed_tree)
     seen_devs: set[int] = set() if freed_dev is None else {freed_dev}
-    for label, path in candidates:
-        if not path.exists():
+    for label, named in candidates:
+        # A dry run of a new preset has not created the workspace; its disk still counts.
+        if label != "workspace" and not named.exists():
             continue
+        path = next((p for p in (named, *named.parents) if p.exists()), named)
         try:
             dev = os.stat(path).st_dev
         except OSError:
@@ -709,6 +710,8 @@ def check_manifest_consistency(cfg: BuildConfig) -> CheckResult:
     if state.sha_drift:
         sample = ", ".join(p for p, _, _ in state.sha_drift[:3])
         issues.append(f"{len(state.sha_drift)} pinned SHA drift (e.g. {sample})")
+    if state.sync_incomplete:
+        issues.append("the last repo sync did not finish")
     if state.missing_projects:
         sample = ", ".join(state.missing_projects[:3])
         issues.append(f"{len(state.missing_projects)} manifest project(s) not checked out (e.g. {sample})")
@@ -931,25 +934,6 @@ def _with_manual_clear(hint: str, marker: Path | None) -> str:
     return f"{hint}. {manual_clear_hint(marker)}"
 
 
-def _judge_bitbake_locks(cfg: BuildConfig) -> LockClearOutcome:
-    """The verdict on the bitbake lock without removing anything.
-
-    ``shared-inaction`` is no refusal here either: the clearing path reports it
-    as a pass that removed nothing.
-    """
-    from bakar import lock_gate
-    from bakar.steps.kas_lock import local_build_holder
-
-    refusal = lock_gate.lock_mutation_guard(cfg)
-    if refusal is not None and refusal.reason == "shared-inaction":
-        refusal = None
-    if refusal is None:
-        pid = local_build_holder(cfg)
-        if pid is not None:
-            refusal = lock_gate.LockRefusal(reason="held-locally", pid=pid)
-    return lock_gate.LockClearOutcome(removed=[], refusal=refusal)
-
-
 def check_bitbake_locks(cfg: BuildConfig, *, read_only: bool = False) -> CheckResult:
     """Remove stale bitbake lock and socket files and report the result.
 
@@ -964,7 +948,7 @@ def check_bitbake_locks(cfg: BuildConfig, *, read_only: bool = False) -> CheckRe
     """
     from bakar.steps.kas_build import clear_stale_bitbake_locks
 
-    outcome = _judge_bitbake_locks(cfg) if read_only else clear_stale_bitbake_locks(cfg)
+    outcome = clear_stale_bitbake_locks(cfg, remove=False) if read_only else clear_stale_bitbake_locks(cfg)
     refusal = outcome.refusal
 
     if refusal is not None:
@@ -2592,6 +2576,11 @@ def check_kas_yaml_syntax(cfg: BuildConfig, *, read_only: bool = False) -> Check
     except OSError:
         routed = checkout is not None
 
+    if read_only and routed:
+        # The wrapper reaches the file through a repository include, which the
+        # skipped steps would leave unread: nothing of the file would be checked.
+        return _skip(name, Severity.BLOCK, f"{kas_yaml} not read: a dry run does not set up its meta-avocado include")
+
     def _dump(target: Path) -> subprocess.CompletedProcess[str]:
         # Pin KAS_WORK_DIR (and cwd) to the workspace so kas validates the
         # workspace's repo checkouts, not whatever repos happen to sit under the
@@ -2603,15 +2592,20 @@ def check_kas_yaml_syntax(cfg: BuildConfig, *, read_only: bool = False) -> Check
         # those steps kas still validates the file, and leaves an include from
         # another repository unread.
         skips = ("repo_setup_loop", "finish_setup_repos", "repos_checkout") if read_only else ()
-        return subprocess.run(
-            ["kas", "dump", *(arg for step in skips for arg in ("--skip", step)), str(target)],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-            cwd=cfg.workspace,
-            env={**os.environ, "KAS_WORK_DIR": str(cfg.workspace)},
-        )
+        with contextlib.ExitStack() as scratch:
+            work = cfg.workspace
+            if read_only and not work.is_dir():
+                # A dry run of a new preset has not created the workspace.
+                work = Path(scratch.enter_context(tempfile.TemporaryDirectory()))
+            return subprocess.run(
+                ["kas", "dump", *(arg for step in skips for arg in ("--skip", step)), str(target)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+                cwd=work,
+                env={**os.environ, "KAS_WORK_DIR": str(work)},
+            )
 
     try:
         if not routed or checkout is None:
@@ -2661,7 +2655,8 @@ def check_kas_yaml_syntax(cfg: BuildConfig, *, read_only: bool = False) -> Check
         else:
             hint = f"Edit {kas_yaml} and re-run; see `kas dump {kas_yaml}` for the full parser error."
         return _fail(name, Severity.BLOCK, f"{kas_yaml}: {first_line.strip()}", fix_hint=hint)
-    return _ok(name, Severity.BLOCK, f"{kas_yaml} parses cleanly")
+    unread = " (includes from other repositories not read in a dry run)" if read_only else ""
+    return _ok(name, Severity.BLOCK, f"{kas_yaml} parses cleanly{unread}")
 
 
 # Recognized local-disk filesystems where Yocto/BitBake builds run cleanly.

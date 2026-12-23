@@ -183,6 +183,10 @@ def _read_ti_recorded_config(ti_root: Path) -> str | None:
         return None
 
 
+# Present under ``<ws>/<family>/`` from a ``repo init`` until a sync succeeds.
+SYNC_INCOMPLETE_MARKER = ".bakar-sync-incomplete"
+
+
 # -- repo URL ----------------------------------------------------------------
 
 
@@ -267,6 +271,8 @@ class WorkspaceState:
     missing_projects: tuple[str, ...] = ()
     # Set when an explicitly set repo URL is not the checkout's origin (NXP and Qualcomm)
     new_repo_url: RepoUrlDifference | None = None
+    # A ``repo init`` whose sync never succeeded (NXP and Qualcomm)
+    sync_incomplete: bool = False
 
     @property
     def repo_broken(self) -> bool:
@@ -307,7 +313,8 @@ class WorkspaceState:
         # check does not read, so a half-synced tree would pass for a synced one.
         if self.bsp_family == "qcom" or not (self.repo_initialized and self.sources_populated):
             return True
-        return self.needs_full_reinit or self.config_mismatch or bool(self.sha_drift) or bool(self.missing_projects)
+        stale = self.needs_full_reinit or self.config_mismatch or self.sync_incomplete
+        return stale or bool(self.sha_drift) or bool(self.missing_projects)
 
     @property
     def needs_setup_env(self) -> bool:
@@ -331,6 +338,8 @@ class WorkspaceState:
             reasons.append(f"branch {self.repo_manifests_branch!r} -> {self.requested_branch!r}")
         if self.new_repo_url is not None:
             reasons.append(f"repo URL {self.new_repo_url.masked()}")
+        if self.sync_incomplete:
+            reasons.append("the last repo sync did not finish")
         if self.config_mismatch:
             reasons.append(f"config {self.recorded_config!r} -> {self.requested_manifest!r}")
         if self.sha_drift:
@@ -393,6 +402,7 @@ def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir
         sha_drift=drift,
         missing_projects=missing,
         new_repo_url=url if url is not None and url.explicit else None,
+        sync_incomplete=(root / SYNC_INCOMPLETE_MARKER).is_file(),
     )
 
 

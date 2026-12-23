@@ -68,7 +68,7 @@ bakar sync -f imx-6.12.49-2.2.0.xml -m imx8mp-var-dart --dry-run-script sync.sh
 
 For NXP and Qualcomm, bakar compares the configured repo URL with the origin of `.repo/manifests.git`, ignoring the user name and password, a trailing `.git` and a trailing slash.
 
-- A URL you set (`BAKAR_REPO_URL`, a vendor entry, or for NXP `defaults.nxp.repo_url`) that differs from the origin runs `repo init` again, followed by a sync; the re-init removes `build/conf`. A value equal to the built-in default counts as set, so it re-points a checkout made from a fork.
+- A URL you set (`BAKAR_REPO_URL`, except for Qualcomm; a vendor entry whose `manifest_regex` matches the manifest; or for NXP `defaults.nxp.repo_url`) that differs from the origin runs `repo init` again, followed by a sync; the re-init removes `build/conf`. A value equal to the built-in default counts as set, so it re-points a checkout made from a fork. A `repo init` whose sync does not succeed leaves `.bakar-sync-incomplete` beside `.repo/`, and the next sync or build syncs again.
 - With no URL set, a checkout off the default keeps its origin, also when a manifest or branch change runs `repo init`, and a warning is printed.
 
 `--dry-run-script` does not look at the checkout: its NXP `repo init -u` line carries the configured URL, the default one when none is set, so running it re-points a fork checkout.

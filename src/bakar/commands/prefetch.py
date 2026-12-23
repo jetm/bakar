@@ -80,7 +80,7 @@ def prefetch(
         overlay_source = _overlay_for(None)
     else:
         family, bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
-        if kas_yaml is not None and machine is not None:
+        if kas_yaml is not None and machine:
             _apply_machine_flag(machine)
         ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)
         cfg = resolve_global_config(

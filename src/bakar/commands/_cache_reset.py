@@ -369,6 +369,8 @@ def _full_reset_refusal(
             *client_caches,
             *SCCACHE_DIST_DIRS,
         ],
+        # The reset removes these with sudo, so a root-only parent must not block it.
+        lexical_if_denied=SCCACHE_DIST_DIRS,
     )
 
 

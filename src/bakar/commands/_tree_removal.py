@@ -190,8 +190,23 @@ def _unplaceable_reason(setting: str, path: Path) -> str | None:
     return f"cannot tell where {setting} {path} points; set it to an absolute path without variables"
 
 
+def _traversal_denied(path: Path) -> bool:
+    """True when this user may not look ``path`` up, as under a root-only directory."""
+    try:
+        os.lstat(path)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def _cache_inside_reason(
-    trees: list[Path], configured: dict[str, str | None], *, emptied: Sequence[Path] = ()
+    trees: list[Path],
+    configured: dict[str, str | None],
+    *,
+    emptied: Sequence[Path] = (),
+    lexical_if_denied: Sequence[Path] = (),
 ) -> str | None:
     """Why removing ``trees`` would take a configured cache directory along, or None.
 
@@ -204,6 +219,8 @@ def _cache_inside_reason(
     the parent is resolved: a tree that is a link loses the link, not its target.
     ``emptied`` names directories whose contents go instead, through a link too,
     so those are resolved in full.
+    ``lexical_if_denied`` names emptied directories that only root may traverse;
+    when this user cannot resolve one, only its written path is compared.
     A path that cannot be resolved (a dead mount) is a reason too, because
     nothing then says where the files are.
     """
@@ -245,6 +262,8 @@ def _cache_inside_reason(
     for tree in emptied:
         real_tree = resolved[tree]
         linked = real_tree is not None and real_tree != bounded_probe._lexical_normalize(tree)
+        if real_tree is None and tree in lexical_if_denied and _traversal_denied(tree):
+            continue
         roots.append((tree, real_tree, f"{tree} -> {real_tree}" if linked else str(tree)))
     for setting, cache in caches:
         real_cache = resolved[cache]

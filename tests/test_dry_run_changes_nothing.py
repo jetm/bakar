@@ -346,7 +346,9 @@ def test_read_only_lock_check_still_blocks_on_a_held_lock(
     build = ws / "nxp" / "build"
     _plant_stale_locks(build)
     if held_by == "local":
-        monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: 4242)
+        (build / "bitbake.lock").write_text("4242\n")
+        monkeypatch.setattr(kas_lock, "_lock_pid_is_live_bitbake", lambda _pid: True)
+        monkeypatch.setattr(kas_lock, "_lock_holder_has_activity", lambda _build: True)
     elif held_by == "peer":
         (build / ".bakar-lock-host").write_text(f"not-{socket.gethostname()}\n")
     else:

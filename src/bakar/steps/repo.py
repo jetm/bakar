@@ -13,6 +13,7 @@ from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is t
 
 from bakar.fmt import mask_url_userinfo, neutralize
 from bakar.gitutil import git_stdout
+from bakar.workspace import SYNC_INCOMPLETE_MARKER
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -152,7 +153,12 @@ def init_and_sync(
     if cfg.bsp_family == "qcom":
         _warn_local_commits(root, log)
     need_init = force_init or not repo_dir.is_dir()
+    # ``repo init`` rewrites the origin and manifest that describe the checkout, so
+    # a failed sync afterwards would read as synced without this marker.
+    marker = root / SYNC_INCOMPLETE_MARKER
     if need_init:
+        root.mkdir(parents=True, exist_ok=True)
+        marker.touch()
         init_argv = [
             "repo",
             "init",
@@ -176,6 +182,7 @@ def init_and_sync(
         shutil.rmtree(build_conf)
     nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
     _run_repo(["repo", "sync", "-j", nproc, "--force-sync", "--no-clone-bundle"], log, cwd=root)
+    marker.unlink(missing_ok=True)
     if cfg.bsp_family == "qcom":
         count = sum((root / name).is_dir() for name in _layer_names(root))
     else:
