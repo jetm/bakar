@@ -15,6 +15,7 @@ import pytest
 
 from bakar import feed_ready
 from bakar.cli import app
+from bakar.commands import _build_dispatch
 from bakar.commands import build as build_cmd
 from bakar.steps import avocado_dispatch
 from bakar.steps import remote_dispatch as rd
@@ -81,8 +82,8 @@ class _Calls:
 def tripwires(monkeypatch: pytest.MonkeyPatch) -> _Calls:
     calls = _Calls()
     monkeypatch.setattr(build_cmd, "_resolve_workspace", calls.hook("_resolve_workspace"))
-    monkeypatch.setattr(build_cmd, "_dispatch_meta_avocado", calls.hook("_dispatch_meta_avocado"))
-    monkeypatch.setattr(build_cmd, "_dispatch_layer", calls.hook("_dispatch_layer"))
+    monkeypatch.setattr(_build_dispatch, "_dispatch_meta_avocado", calls.hook("_dispatch_meta_avocado"))
+    monkeypatch.setattr(_build_dispatch, "_dispatch_layer", calls.hook("_dispatch_layer"))
     monkeypatch.setattr(avocado_dispatch, "dispatch_avocado_build", calls.hook("dispatch_avocado_build"))
     monkeypatch.setattr(rd, "dispatch_remote_build", calls.hook("dispatch_remote_build"))
     return calls
@@ -184,7 +185,7 @@ def test_on_forwards_the_option_to_the_avocado_dispatch(
         seen.append((host, kwargs))
         return 0
 
-    monkeypatch.setattr(build_cmd, "_dispatch_meta_avocado", fake_meta)
+    monkeypatch.setattr(_build_dispatch, "_dispatch_meta_avocado", fake_meta)
     argv = ["build", str(avocado_yaml), "--feed-recipe", MC_RECIPE, "--on", HOST, "--yes"]
     monkeypatch.setattr(sys, "argv", ["bakar", *argv])
 

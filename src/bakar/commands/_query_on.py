@@ -2,7 +2,7 @@
 
 ``getvar`` and the other delivered queries all refuse the same inputs, route the
 release the same way and map the outcome kinds to an exit status the same way.
-Built as ``build._dispatch_meta_avocado`` builds its request, minus the local
+Built as ``_build_dispatch._dispatch_meta_avocado`` builds its request, minus the local
 workspace: the routed directory need not exist on this machine.
 """
 
@@ -60,9 +60,9 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], 
     """
     from bakar import config as config_mod
     from bakar.bsp_detect import is_meta_avocado_yaml, meta_avocado_checkout, meta_avocado_worktree
+    from bakar.commands._build_dispatch import _NO_ROUTING_MSG, _dispatch_user_config
     from bakar.commands._helpers import invoking_cwd, logical_path
     from bakar.commands._workspace import split_kas_yaml_arg
-    from bakar.commands.build import _NO_ROUTING_MSG, _dispatch_user_config
     from bakar.release_workspace import ReleaseRoutingError, map_release
     from bakar.steps import avocado_dispatch, kas_pins
 

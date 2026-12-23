@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.cli import app
+from bakar.commands import _build_dispatch
 from bakar.commands import build as build_cmd
 from bakar.steps import dispatch_ssh
 from bakar.steps import remote_dispatch as rd
@@ -1013,7 +1014,7 @@ def layer_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         branch="main",
         entry=kas_yaml,
     )
-    monkeypatch.setattr(build_cmd, "layer_repo_of", lambda _p: repo)
+    monkeypatch.setattr(_build_dispatch, "layer_repo_of", lambda _p: repo)
     monkeypatch.chdir(tmp_path)
     return kas_yaml, repo
 
@@ -1144,7 +1145,7 @@ def test_dry_run_with_on_still_refused_for_a_non_layer_file(
     fake_sp: FakeSubprocess,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(build_cmd, "layer_repo_of", lambda _p: None)
+    monkeypatch.setattr(_build_dispatch, "layer_repo_of", lambda _p: None)
     _user_config(monkeypatch)
     argv = ["build", str(generic_yaml), "--dry-run", "--on", HOST]
     monkeypatch.setattr(sys, "argv", ["bakar", *argv])

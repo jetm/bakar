@@ -135,6 +135,24 @@ RELOCATED_BUILD_SYMBOLS: list[tuple[str, str]] = [
     # Retained so build_mod.subprocess resolved for three sbom patch sites. They
     # patch _post_build.subprocess now - the module that actually calls it.
     ("bakar.commands.build", "subprocess"),
+    # Moved to ``_build_dispatch``, or read only by what moved. ``build()`` reads
+    # them through that module object, so a patch left here must raise.
+    *(
+        ("bakar.commands.build", name)
+        for name in (
+            "_NO_ROUTING_MSG",
+            "_dispatch_user_config",
+            "_refuse_release_workspace_mirror",
+            "_same_path",
+            "_detach_hint_lines",
+            "_dispatch_meta_avocado",
+            "_layer_of_on_entry",
+            "_dispatch_layer",
+            "layer_repo_of",
+            "meta_avocado_checkout",
+            "meta_avocado_worktree",
+        )
+    ),
 ]
 
 # The INVERSE contract: names that moved off ``bakar.commands.build`` but must
@@ -518,6 +536,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/kas_artifacts.py",
     "src/bakar/steps/kas_yaml.py",
     "src/bakar/steps/kas_dryrun.py",
+    "src/bakar/commands/_build_dispatch.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at

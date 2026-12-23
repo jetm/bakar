@@ -155,7 +155,7 @@ def _resolve_host(host: str, main_yaml: Path, checkout: Path, *, inspect: bool =
     workspace check (unreachable, no such workspace, not a git checkout) is a
     usage error (2) there, since exit 1 already means a clone is off its pin.
     """
-    from bakar.commands.build import _NO_ROUTING_MSG, _dispatch_user_config
+    from bakar.commands._build_dispatch import _NO_ROUTING_MSG, _dispatch_user_config
     from bakar.release_workspace import ReleaseRoutingError, map_release
     from bakar.steps import kas_pins, remote_dispatch
     from bakar.steps.repo_reuse import pinned_entries
