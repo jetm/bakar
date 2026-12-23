@@ -473,6 +473,7 @@ def test_qcom_build_keeps_the_record_of_a_build_that_survives_the_kill(
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
     monkeypatch.setattr(build_stop, "escalate_process_tree", lambda _pid, _run_dir: [])
     monkeypatch.setattr(qcom_build_step.proc_tree, "_host_build_alive", lambda _pid, _run_dir: True)
+    monkeypatch.setattr(qcom_build_step, "_SURVIVOR_SECONDS", 0.0)
 
     with pytest.raises(OSError, match="disk full"):
         qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
@@ -480,24 +481,45 @@ def test_qcom_build_keeps_the_record_of_a_build_that_survives_the_kill(
     assert (tmp_path / "build.pid").exists()
 
 
-def test_qcom_build_ends_the_build_when_stderr_is_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A dead ``tee`` breaks the echo, and then every later write to stderr."""
+class _Gone:
+    """A stderr whose reader has exited, as with a ``tee`` killed by Ctrl-C."""
+
+    def write(self, _text: str) -> int:
+        raise BrokenPipeError
+
+    def flush(self) -> None:
+        raise BrokenPipeError
+
+
+def test_qcom_build_drains_the_build_when_stderr_is_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Losing the echo must not end the build: kas.log keeps it and BitBake finishes."""
     _no_buildtools(monkeypatch)
-    recorder = _PopenRecorder(output_lines=["NOTE: Executing Tasks\n"])
+    recorder = _PopenRecorder(output_lines=["NOTE: one\n", "NOTE: two\n"])
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
     ended: list[int] = []
     monkeypatch.setattr(build_stop, "escalate_process_tree", lambda pid, _run_dir: ended.append(pid))
 
-    class _Gone:
-        def write(self, _text: str) -> int:
-            raise BrokenPipeError
+    with monkeypatch.context() as patched:
+        patched.setattr(qcom_build_step.sys, "stderr", _Gone())
+        rc = qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
 
-        def flush(self) -> None:
-            raise BrokenPipeError
+    assert rc == 0
+    assert ended == []
+    assert (tmp_path / "kas.log").read_text(encoding="utf-8") == "NOTE: one\nNOTE: two\n"
+
+
+def test_qcom_build_ends_an_abandoned_build_when_stderr_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_buildtools(monkeypatch)
+    recorder = _PopenRecorder(output_lines=_ScriptedLines(OSError("disk full")))
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
+    ended: list[int] = []
+    monkeypatch.setattr(build_stop, "escalate_process_tree", lambda pid, _run_dir: ended.append(pid))
 
     with monkeypatch.context() as patched:
         patched.setattr(qcom_build_step.sys, "stderr", _Gone())
-        with pytest.raises(BrokenPipeError):
+        with pytest.raises(OSError, match="disk full"):
             qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
 
     assert ended == [_FakePopen.pid]

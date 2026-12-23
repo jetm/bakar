@@ -1549,6 +1549,8 @@ def test_an_old_named_delta_with_no_channel_is_reported_not_moved(
     files = _tree(old)
     # An entry with no name before the suffix must not fail the refresh.
     (old.parent / ".old").mkdir()
+    (old.parent / "..old").mkdir()
+    (old.parent / ".bakar-aside-.").mkdir()
     world.build_exit = 2
     capsys.readouterr()
 

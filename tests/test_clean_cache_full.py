@@ -805,7 +805,9 @@ def test_full_reset_dry_run_plan_is_unchanged(tmp_path: Path, monkeypatch: pytes
         found = plan.find(_flat(item), pos)
         assert found >= 0, f"{item!r} missing or out of order in plan: {plan}"
         pos = found + len(_flat(item))
-    assert "resetsecondarybuildservers" in plan
+    # The secondaries delete the build directories too, and the plan must say so.
+    assert "oneachsecondarybuildserver:rm-rf/" in plan
+    assert "build-one,thenresetsccache-dist" in plan
     assert calls == []
     assert (sstate / "keep.zst").exists()
     assert build.is_dir()
@@ -1292,6 +1294,31 @@ def test_full_refuses_build_dir_env_without_bitbake_conf(
     assert (foreign / "sentinel").exists()
 
 
+@pytest.mark.parametrize(
+    ("name", "files"),
+    [
+        ("poky", ["build/conf/bblayers.conf", "README"]),
+        ("nxp-tree", ["build/conf/bblayers.conf", "sources/poky/x"]),
+        ("project", ["conf/bblayers.conf", ".git/HEAD"]),
+    ],
+)
+def test_full_refuses_build_dir_env_naming_a_source_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, files: list[str]
+) -> None:
+    """A checkout or BSP root also has a bblayers.conf; it must not pass for a build directory."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    tree = tmp_path / "trees" / name
+    for rel in files:
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text("keep")
+    monkeypatch.setenv("BUILD_DIR", str(tree))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    _assert_refused(result, calls, f"BUILD_DIR {tree} is", "--build-dir")
+    assert all((tree / rel).exists() for rel in files)
+
+
 def test_full_build_dir_flag_skips_the_content_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The same directory named with --build-dir is removed, even while BUILD_DIR names it too."""
     _guard_env(tmp_path, monkeypatch)
@@ -1310,7 +1337,7 @@ def test_full_build_dir_flag_skips_the_content_check(tmp_path: Path, monkeypatch
 def test_full_accepts_build_dir_env_that_is_safe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str) -> None:
     """A BitBake build dir in either layout, an empty dir and an absent one all pass."""
     _guard_env(tmp_path, monkeypatch)
-    build = tmp_path / "bb"
+    build = tmp_path / ("build-x" if layout == "build/conf/bblayers.conf" else "bb")
     if layout != "missing":
         build.mkdir()
     if layout.endswith(".conf"):

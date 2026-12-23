@@ -55,6 +55,8 @@ if TYPE_CHECKING:
 LOCK_SUFFIX = "-delta.lock"
 # Where :func:`_swap_in` puts the served tree while the new one takes its place.
 _ASIDE_PREFIX = ".bakar-aside-"
+# What is left of a name such as ".old" or "..old": `with_name` refuses these.
+_NOT_A_CHANNEL = ("", ".", "..")
 
 # Lock files this process holds, resolved; see :func:`refresh_lock`.
 _held_locks: set[Path] = set()
@@ -804,7 +806,7 @@ def _set_aside_trees(root: Path) -> list[tuple[Path, Path]]:
     pairs = [
         (aside, aside.with_name(aside.name.removeprefix(_ASIDE_PREFIX)))
         for aside in sorted(root.glob(str(pattern)))
-        if aside.name != _ASIDE_PREFIX  # nothing was set aside under an empty name
+        if aside.name.removeprefix(_ASIDE_PREFIX) not in _NOT_A_CHANNEL
     ]
     return [(aside, final) for aside, final in pairs if aside.is_dir() and not final.exists(follow_symlinks=False)]
 
@@ -819,9 +821,11 @@ def _warn_of_old_named_delta(delta_root: Path) -> None:
 
     pattern = feed.channel_root(Path(), release="*", channel="*.old")
     for old in sorted(delta_root.glob(str(pattern))):
-        # An entry named just ".old" leaves no name, and `with_name` refuses that.
-        final = old.with_name(old.name.removesuffix(".old") or old.name)
-        if old.name != ".old" and (old / "delta.json").is_file() and not final.exists(follow_symlinks=False):
+        channel = old.name.removesuffix(".old")
+        if channel in _NOT_A_CHANNEL:
+            continue
+        final = old.with_name(channel)
+        if (old / "delta.json").is_file() and not final.exists(follow_symlinks=False):
             console.print(
                 f"[yellow]{neutralize(final)} is missing and {neutralize(old.name)} holds a delta; "
                 f"if an interrupted refresh left it, restore it with: "
@@ -842,7 +846,6 @@ def _restore_interrupted_swap(req: RefreshRequest) -> None:
     """
     roots = (req.delta_root, req.work_root)
     try:
-        _warn_of_old_named_delta(req.delta_root)
         if not any(_set_aside_trees(root) for root in roots):
             return
         with feed_lock.feed_lock(req.delta_root), feed_lock.feed_lock(req.work_root):
@@ -1126,6 +1129,7 @@ def run_refresh(
                 user_config=req.user_config,
             )
         # Before the build, so that a build that fails still leaves a delta to serve.
+        _warn_of_old_named_delta(req.delta_root)
         _restore_interrupted_swap(req)
         scripts = feed_ops.scripts_dir(req.kas_yaml)
         if scripts is None:

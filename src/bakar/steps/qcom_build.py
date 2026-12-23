@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 from bakar import build_scope, build_stop, proc_tree
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
 
 _FORWARDED_INTERRUPTS = 2
 _REAP_SECONDS = 10.0
+_SURVIVOR_SECONDS = 2.0
 
 
 def _end_abandoned_build(proc: subprocess.Popen[Any], run_dir: Path) -> bool:
@@ -58,7 +60,13 @@ def _end_abandoned_build(proc: subprocess.Popen[Any], run_dir: Path) -> bool:
         build_stop.escalate_process_tree(proc.pid, run_dir)
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=_REAP_SECONDS)
-        return not proc_tree._host_build_alive(proc.pid, run_dir)
+        # A killed server takes a moment to go away, so one look right after SIGKILL lies.
+        deadline = time.monotonic() + _SURVIVOR_SECONDS
+        while proc_tree._host_build_alive(proc.pid, run_dir):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+        return True
     finally:
         if previous is not None:
             signal.signal(signal.SIGINT, previous)
@@ -97,6 +105,7 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
     try:
         build_stop.write_launch_record(run_dir, pgid=proc.pid, mode="host", leader="bitbake")
         with log_path.open("w", encoding="utf-8") as fh:
+            echoing = True
             while True:
                 try:
                     for line in proc.stdout:
@@ -105,7 +114,13 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
                         # families never write build output to stdout, and a family that
                         # did would make `bakar build > payload` mean two different things
                         # depending on which BSP the workspace holds.
-                        print(line, end="", file=sys.stderr)
+                        # Best effort: a `tee` that the same Ctrl-C killed must not end
+                        # a build that is draining. kas.log still gets every line.
+                        if echoing:
+                            try:
+                                print(line, end="", file=sys.stderr)
+                            except OSError:
+                                echoing = False
                         fh.write(line)
                     rc = proc.wait()
                 except KeyboardInterrupt:

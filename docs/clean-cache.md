@@ -113,9 +113,11 @@ refuses one that is:
   directory.
 
 A build directory taken from the `BUILD_DIR` env var is refused as well when it
-exists, is not empty and holds neither `conf/bblayers.conf` nor
-`build/conf/bblayers.conf`. To remove it anyway, name it with `--build-dir`,
-which skips this one check.
+exists, is not empty and is not recognisably a build directory: a `build-*`
+directory with `conf/bblayers.conf` or `build/conf/bblayers.conf`, or another
+directory with `conf/bblayers.conf` and no `.git`, `.repo` or `sources`. A poky
+checkout or a BSP root is refused this way. To remove it anyway, name it with
+`--build-dir`, which skips this one check.
 
 An empty or `.` value for `--sstate-dir`, `--build-dir` or `--ccache-dir`, usually
 an unset shell variable, is refused before anything else.

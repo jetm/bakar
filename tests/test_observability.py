@@ -880,6 +880,13 @@ def test_empty_assertion_error_writes_its_traceback(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_traceback_with_a_non_utf8_path_is_still_written(tmp_path: Path) -> None:
+    section = _run_error_section(tmp_path, OSError("no such file: /srv/\udcff"))
+    assert section[0].startswith("Traceback")
+    assert section[-1] == "OSError: no such file: /srv/\\udcff"
+
+
+@pytest.mark.unit
 def test_bakar_error_type_keeps_its_one_line(tmp_path: Path) -> None:
     assert _run_error_section(tmp_path, KasYamlError("bad overlay")) == ["KasYamlError: bad overlay"]
 

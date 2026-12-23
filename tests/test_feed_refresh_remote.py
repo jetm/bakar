@@ -681,6 +681,21 @@ def test_preflight_refusal_stops_before_describe(world: World, host: Host) -> No
     assert not _delta_files(world)
 
 
+def test_a_refused_host_still_leaves_an_interrupted_delta_served(world: World, host: Host) -> None:
+    _go(world, host)
+    delta = feed.channel_root(world.req.delta_root, release="2026", channel="edge")
+    files = _delta_files(world)
+    assert files
+    delta.rename(delta.with_name(".bakar-aside-edge"))
+    host.preflight_ok = False
+
+    with pytest.raises(RefreshFailedError, match="was refused"):
+        _go(world, host)
+
+    assert delta.is_dir()
+    assert _delta_files(world) == files
+
+
 def test_local_live_build_does_not_block_and_no_build_starts(
     world: World, host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:

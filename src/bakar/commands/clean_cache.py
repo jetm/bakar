@@ -516,13 +516,20 @@ def _refused_wipe_target(target: Path, protected: list[Path]) -> str | None:
 
 
 def _lacks_bitbake_conf(path: Path) -> bool:
-    """True for an existing, non-empty directory with no BitBake layer configuration.
+    """True for an existing, non-empty directory that is not recognisably a build directory.
 
+    A ``build-*`` name may hold its configuration directly or under ``build/``.
+    Any other directory must hold it directly and no source tree: a poky
+    checkout or a BSP root also has ``build/conf/bblayers.conf``.
     A directory that cannot be listed counts as non-empty, so it is refused.
     """
     if not path.is_dir():
         return False
-    if any((path / conf).is_file() for conf in ("conf/bblayers.conf", "build/conf/bblayers.conf")):
+    direct = (path / "conf" / "bblayers.conf").is_file()
+    if path.resolve().name.startswith("build-"):
+        if direct or (path / "build" / "conf" / "bblayers.conf").is_file():
+            return False
+    elif direct and not any((path / marker).exists() for marker in (".git", ".repo", "sources")):
         return False
     try:
         return any(path.iterdir())
@@ -570,7 +577,7 @@ def _full_reset_refusal(
         for b in build_dirs:
             if _lacks_bitbake_conf(b):
                 return (
-                    f"{build_setting} {_link_desc(b)} is not empty and holds no conf/bblayers.conf "
+                    f"{build_setting} {_link_desc(b)} is not empty and is not a BitBake build directory "
                     "(name it with --build-dir to remove it anyway)"
                 )
     return None
@@ -764,8 +771,13 @@ def _run_full_reset(
         actions.append((f"rm -rf (local ccache): {_link_desc(ccache)}", lambda c=ccache: _wipe_ccache_dir(c)))
     actions.append(("pkill -f '^/usr/bin/sccache$'", _stop_client_daemon))
     actions.append((f"PC1 (local): {reset_cmd}", _reset_pc1))
+    removed_there = " ".join(str(b) for b in build_dirs)
     actions.append(
-        ("reset secondary build servers (resolved via sccache --dist-status at run time)", _reset_secondaries)
+        (
+            f"on each secondary build server: rm -rf {removed_there}, then reset sccache-dist "
+            "(servers resolved via sccache --dist-status at run time)",
+            _reset_secondaries,
+        )
     )
 
     _log("cold-reset starting")

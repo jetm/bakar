@@ -308,11 +308,10 @@ class RunLogger:
         """
         self._console_header("run_error")
         try:
-            with self.console_path.open("a") as fh:
+            # backslashreplace: a surrogate-escaped (non-UTF-8) path must not cost the whole traceback.
+            with self.console_path.open("a", errors="backslashreplace") as fh:
                 fh.write(text)
         except (OSError, ValueError) as exc:
-            # ValueError covers UnicodeEncodeError: a message carrying a
-            # surrogate-escaped (non-UTF-8) path must not replace the real exception.
             self._logger.warning(f"failed to write console error for {error_type!r}: {exc}")
 
     def step_start(self, step: str, **fields: Any) -> None:

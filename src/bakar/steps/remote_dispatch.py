@@ -1421,13 +1421,14 @@ def _poll_detached_status(
     seconds or what is left of the deadline. A failed ssh or an unparsable
     answer counts as "no record yet". ``record`` is the last parsed status
     record, or an empty dict when the host never answered with JSON.
-    ``failure`` says why the latest poll gave no record, and is None when it
-    gave one.
+    ``failure`` is the last reason a poll gave no record, and None when every
+    poll gave one or the start was seen.
     """
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
     script = f"bakar status {shlex.quote(unit)} --json\n"
     record: dict = {}
+    failure: str | None = None
     deadline = clock() + _DETACH_POLL_BUDGET_SECONDS
     while True:
         remaining = deadline - clock()
@@ -1445,7 +1446,8 @@ def _poll_detached_status(
                     parsed = json.loads(proc.stdout)
                 except ValueError:
                     parsed = None
-                failure = None if isinstance(parsed, dict) else "the answer could not be read"
+                if not isinstance(parsed, dict):
+                    failure = "the answer could not be read"
         if isinstance(parsed, dict):
             record = parsed
             if record.get("run_id") or record.get("state") in ("succeeded", "failed"):
@@ -1491,7 +1493,7 @@ def _report_detached(
         for line in hint_lines(unit, run_id, host):
             console.print(line, markup=False, highlight=False, soft_wrap=True)
     if unconfirmed:
-        reason = f"; last failure: {failure}" if failure else ""
+        reason = f"; last failure: {failure}" if failure else "; the build had not reported a start"
         print(
             f"could not confirm the remote build started; check with bakar status {unit} --on {host}{reason}",
             file=sys.stderr,

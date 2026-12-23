@@ -2634,19 +2634,18 @@ def test_unconfirmed_detached_start_names_the_last_failure(
 
 
 @pytest.mark.parametrize(
-    "answers",
+    ("answers", "reason"),
     [
-        [(0, '{"state": "unknown"}', "")],
-        [(255, "", "down"), (0, '{"state": "unknown"}', "")],
+        ([(0, '{"state": "unknown"}', "")], "the build had not reported a start"),
+        ([(255, "", "down"), (0, '{"state": "unknown"}', "")], "last failure: ssh exit 255: down"),
     ],
 )
-def test_unconfirmed_detached_start_with_readable_records_names_no_failure(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answers: list
+def test_unconfirmed_detached_start_keeps_the_last_failure_across_readable_records(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answers: list, reason: str
 ) -> None:
     assert _report_polled(monkeypatch, answers) == 3
     err = capsys.readouterr().err
-    assert "could not confirm the remote build started" in err
-    assert "last failure" not in err
+    assert f"--on {HOST}; {reason}\n" in err
 
 
 def test_report_detached_ctrl_c_during_the_poll_exits_130(

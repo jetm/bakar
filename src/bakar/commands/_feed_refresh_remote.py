@@ -29,6 +29,8 @@ from bakar.commands._feed_refresh import (
     RefreshFailedError,
     RefreshRequest,
     RefreshResult,
+    _restore_interrupted_swap,
+    _warn_of_old_named_delta,
     check_no_mirror_markers,
     check_stage_root,
     check_typed_pair,
@@ -298,6 +300,9 @@ def run_refresh_remote(
         # No live-build check: a remote refresh reads no local build output.
         for root in (req.delta_root, req.work_root):
             check_stage_root(root, feed_root=req.feed_root, sync_stage_root=req.sync_stage_root)
+        # Before any host contact, so that a refusal or a failed pull still leaves a delta to serve.
+        _warn_of_old_named_delta(req.delta_root)
+        _restore_interrupted_swap(req)
         scripts = feed_ops.scripts_dir(req.kas_yaml)
         if scripts is None:
             raise RefreshFailedError(f"meta-avocado scripts not found for {req.kas_yaml}; nothing was pulled")
