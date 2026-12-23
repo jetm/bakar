@@ -17,7 +17,6 @@ import yaml
 
 import bakar.bsp_detect
 from bakar.bsp_detect import (
-    LinkedWorktree,
     _origin_repo_name,
     detect_bsp_from_yaml,
     detect_kas_workspace,
@@ -30,7 +29,6 @@ from bakar.bsp_detect import (
     meta_avocado_pin_text,
     meta_avocado_worktree,
     meta_avocado_wrapper_text,
-    worktree_wrapper_text,
 )
 
 pytestmark = pytest.mark.unit
@@ -500,34 +498,33 @@ def test_worktree_of_other_repo_not_meta_avocado(tmp_path: Path) -> None:
     assert meta_avocado_worktree(yml) is None
 
 
-def test_worktree_wrapper_text_pins_meta_avocado_to_worktree(meta_avocado_worktree_layout) -> None:
+def test_meta_avocado_wrapper_text_pins_meta_avocado_to_worktree(meta_avocado_worktree_layout) -> None:
     lay = meta_avocado_worktree_layout
     found = linked_worktree_at(lay.worktree)
     assert found is not None
-    data = yaml.safe_load(worktree_wrapper_text(found, lay.kas_yaml))
+    data = yaml.safe_load(meta_avocado_wrapper_text(found.checkout, lay.kas_yaml))
     assert data["repos"]["meta-avocado"]["path"] == str(lay.worktree)
     assert data["header"]["includes"][0] == {"repo": "meta-avocado", "file": "kas/machine/m.yml"}
 
 
-def test_worktree_wrapper_text_quotes_a_kas_path_that_is_not_plain_yaml(meta_avocado_worktree_layout) -> None:
+def test_meta_avocado_wrapper_text_quotes_a_kas_path_that_is_not_plain_yaml(meta_avocado_worktree_layout) -> None:
     """A kas file name with ``: `` or `` #`` must reach kas as one string, not as YAML structure."""
     lay = meta_avocado_worktree_layout
     found = linked_worktree_at(lay.worktree)
     assert found is not None
     odd = lay.worktree / "kas" / "machine" / "a: b #c.yml"
     odd.write_text("machine: x\n")
-    data = yaml.safe_load(worktree_wrapper_text(found, odd))
+    data = yaml.safe_load(meta_avocado_wrapper_text(found.checkout, odd))
     assert data["header"]["includes"][0] == {"repo": "meta-avocado", "file": "kas/machine/a: b #c.yml"}
 
 
-def test_worktree_wrapper_text_keeps_characters_outside_the_bmp(tmp_path: Path) -> None:
+def test_meta_avocado_wrapper_text_keeps_characters_outside_the_bmp(tmp_path: Path) -> None:
     """``json.dumps`` escapes U+1F600 as a surrogate pair that YAML does not recombine."""
     checkout = tmp_path / "wt-\U0001f600"
     kas_yaml = checkout / "kas" / "m-\U0001f600.yml"
     kas_yaml.parent.mkdir(parents=True)
     kas_yaml.write_text("machine: x\n")
-    found = LinkedWorktree(checkout=checkout.resolve(), main_checkout=tmp_path / "meta-avocado")
-    data = yaml.safe_load(worktree_wrapper_text(found, kas_yaml))
+    data = yaml.safe_load(meta_avocado_wrapper_text(checkout.resolve(), kas_yaml))
     assert data["repos"]["meta-avocado"]["path"] == str(checkout.resolve())
     assert data["header"]["includes"][0]["file"] == "kas/m-\U0001f600.yml"
 
@@ -563,8 +560,7 @@ def test_meta_avocado_wrapper_text_main_checkout_uses_absolute_path(meta_avocado
     }
 
 
-def test_worktree_wrapper_text_unchanged_by_delegation(meta_avocado_worktree_layout) -> None:
-    """Byte-for-byte the text worktree_wrapper_text rendered before meta_avocado_wrapper_text existed."""
+def test_meta_avocado_wrapper_text_renders_exact_text_for_a_worktree(meta_avocado_worktree_layout) -> None:
     lay = meta_avocado_worktree_layout
     found = linked_worktree_at(lay.worktree)
     assert found is not None
@@ -578,7 +574,6 @@ def test_worktree_wrapper_text_unchanged_by_delegation(meta_avocado_worktree_lay
         "  meta-avocado:\n"
         f"    path: {json.dumps(str(lay.worktree.resolve()), ensure_ascii=False)}\n"
     )
-    assert worktree_wrapper_text(found, lay.kas_yaml) == expected
     assert meta_avocado_wrapper_text(found.checkout, lay.kas_yaml) == expected
 
 

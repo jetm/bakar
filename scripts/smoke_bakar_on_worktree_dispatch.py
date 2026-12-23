@@ -200,7 +200,7 @@ def main() -> int:
     _ensure_project_python()
     import yaml
 
-    from bakar.bsp_detect import detect_kas_workspace, linked_worktree_at, worktree_wrapper_text
+    from bakar.bsp_detect import detect_kas_workspace, linked_worktree_at, meta_avocado_wrapper_text
     from bakar.feed import meta_avocado_scripts
     from bakar.steps.kas_pins import probe_release
     from bakar.steps.repo_reuse import classify
@@ -237,11 +237,11 @@ def main() -> int:
         # (d) the wrapper pins meta-avocado to the absolute worktree path.
         def wrapper_path() -> str:
             assert lw is not None, "no LinkedWorktree from scenario (a)"
-            return yaml.safe_load(worktree_wrapper_text(lw, kas_yaml))["repos"]["meta-avocado"]["path"]
+            return yaml.safe_load(meta_avocado_wrapper_text(lw.checkout, kas_yaml))["repos"]["meta-avocado"]["path"]
 
         pinned_path, err = attempt(wrapper_path)
         run.check(
-            "worktree_wrapper_text pins repos.meta-avocado.path to the worktree",
+            "meta_avocado_wrapper_text pins repos.meta-avocado.path to the worktree",
             pinned_path == str(worktree),
             err or f"got {pinned_path!r}",
         )
@@ -254,7 +254,7 @@ def main() -> int:
             bsp_root = ws / "build-m"
             bsp_root.mkdir(exist_ok=True)
             wrapper = bsp_root / "avocado-wrapper.yml"
-            wrapper.write_text(worktree_wrapper_text(lw, kas_yaml), encoding="utf-8")
+            wrapper.write_text(meta_avocado_wrapper_text(lw.checkout, kas_yaml), encoding="utf-8")
             proc = subprocess.run(
                 [kas, "dump", str(wrapper)],
                 capture_output=True,

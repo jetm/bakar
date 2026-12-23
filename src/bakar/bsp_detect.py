@@ -508,11 +508,6 @@ def meta_avocado_pin_text(checkout: Path) -> str:
     return "header:\n  version: 16\n" + _own_repo_pin_block(checkout)
 
 
-def worktree_wrapper_text(worktree: LinkedWorktree, kas_yaml: Path) -> str:
-    """Render a kas wrapper YAML that pins ``meta-avocado`` to the worktree."""
-    return meta_avocado_wrapper_text(worktree.checkout, kas_yaml)
-
-
 @dataclass(frozen=True)
 class LayerRepo:
     """A kas entry that lives in a layer repository and depends on a pinned meta-avocado."""
