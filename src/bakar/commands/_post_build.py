@@ -7,6 +7,7 @@ drives once the build has succeeded.
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 from dataclasses import dataclass, replace
@@ -16,7 +17,7 @@ from typing import cast
 import typer
 
 from bakar import cve_report, feed_ops, feed_preflight, sbom_publish
-from bakar.bsp_detect import machine_from_yaml
+from bakar.bsp_detect import machine_from_stack, machine_from_yaml
 from bakar.commands._app import console
 from bakar.diagnostics import Status, markup_safe
 from bakar.fmt import neutralize
@@ -52,10 +53,25 @@ class _CveRequest:
     arrives as exactly one of these overlays. Dropping them makes
     ``avocado-cve-report`` an unknown target on the one invocation the flag is
     for.
+
+    ``kas_stack`` is the kas files the user named, without the overlays bakar
+    adds, for the command a failed report tells the user to run.
     """
 
     kas_ctx: KasBuildContext
     extra_overlays: list[Path]
+    kas_stack: tuple[Path, ...] = ()
+
+
+def _cve_rerun_command(stack: tuple[Path, ...]) -> str:
+    """Return the command that repeats a failed report, quoted for the shell."""
+    command = f"bakar build {shlex.quote(':'.join(map(str, stack)))} -t {_CVE_REPORT_TARGET}"
+    # Only an exported machine has to be repeated: the files and the configuration
+    # give the same one again.
+    machine = os.environ.get("KAS_MACHINE")
+    if machine and machine != machine_from_stack(list(stack)):
+        command = f"KAS_MACHINE={shlex.quote(machine)} {command}"
+    return command
 
 
 def _resolve_cve_request(*, cve: bool, dry_run: bool) -> bool:
@@ -117,10 +133,13 @@ def _generate_cve_report(cfg, log, request: _CveRequest, machine: str) -> None:
     )
     if rc != 0:
         log.step_fail(_STEP_CVE_REPORT, reason=f"{_CVE_REPORT_TARGET} exited {rc}")
+        command = _cve_rerun_command(request.kas_stack or (cfg.kas_yaml,))
         console.print(
             f"[yellow]build succeeded but the CVE report was not produced[/] "
             f"({_CVE_REPORT_TARGET} exited {rc}). "
-            f"Re-run `bakar build {cfg.kas_yaml} -t {_CVE_REPORT_TARGET}` to see why."
+            f"Re-run `{neutralize(command)}` to see why.",
+            highlight=False,
+            soft_wrap=True,
         )
         return
 

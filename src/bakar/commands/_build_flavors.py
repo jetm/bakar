@@ -264,6 +264,8 @@ class _BuildCtx:
     # unlike ``feed`` above: what the report run needs is the kas context, and
     # that does not exist until the build path has built one.
     cve: bool = False
+    # The kas files the user named, without the overlays bakar adds to them.
+    kas_stack: tuple[Path, ...] = ()
     # The resolved --sbom request, or None. An object rather than a bool because
     # its prerequisite is checked before the build, so the check has already run
     # by the time this is assembled.
@@ -350,7 +352,9 @@ def _run_byo_build(
         feed=ctx.feed,
         # The same overlays this build ran with, not the context's own field -
         # see _CveRequest.
-        cve=_CveRequest(kas_ctx=kas_ctx, extra_overlays=ctx.extra_overlays) if ctx.cve else None,
+        cve=_CveRequest(kas_ctx=kas_ctx, extra_overlays=ctx.extra_overlays, kas_stack=ctx.kas_stack)
+        if ctx.cve
+        else None,
         sbom=ctx.sbom,
     )
 

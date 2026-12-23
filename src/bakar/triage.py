@@ -390,12 +390,14 @@ def _match_suggestions(text: str) -> list[str]:
     return hits
 
 
-def write_error_report(run_dir: Path, cfg, exit_code: int | None) -> None:
+def write_error_report(run_dir: Path, cfg, exit_code: int | None, *, machine: str | None = None) -> None:
     """Write a structured failure artifact to ``run_dir/error-report.json``.
 
     Captures the kas.log tail, recipe-level errors, and matched suggestions
     at build-failure time so :func:`analyse` can reconstruct a triage report
-    without re-parsing logs on every invocation.
+    without re-parsing logs on every invocation. ``machine`` is the machine
+    the build ran for; it replaces the configured one, which ``KAS_MACHINE``
+    can override.
 
     The write is best-effort: an :exc:`OSError` is silently swallowed so
     the original build failure exit code is never masked.
@@ -408,7 +410,7 @@ def write_error_report(run_dir: Path, cfg, exit_code: int | None) -> None:
 
     report: dict = {
         "step": "kas_build",
-        "machine": cfg.machine,
+        "machine": machine or cfg.machine,
         "distro": cfg.distro,
         "bsp_family": cfg.bsp_family,
         "exit_code": exit_code,

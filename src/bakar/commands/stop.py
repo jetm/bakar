@@ -22,6 +22,7 @@ from bakar.commands._helpers import (
     split_kas_yaml_arg,
 )
 from bakar.commands._run_roots import _run_started_epoch
+from bakar.commands.ps import _recorded_identity
 from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.fmt import fmt_duration, neutralize
 from bakar.steps import dispatch_stop
@@ -41,6 +42,11 @@ def _is_tty() -> bool:
     return sys.stdin.isatty()
 
 
+def _run_machine(candidate: run_discovery.RunCandidate) -> str:
+    """Return the machine recorded with the run, as ``bakar ps`` shows it."""
+    return _recorded_identity(candidate.run_dir, candidate.root.family, candidate.cfg.machine)[1]
+
+
 def _confirm_host_wide(candidate: run_discovery.RunCandidate) -> bool:
     """Ask before stopping a run outside the caller's own workspace.
 
@@ -57,7 +63,7 @@ def _confirm_host_wide(candidate: run_discovery.RunCandidate) -> bool:
     elapsed = fmt_duration(max(0.0, time.time() - start)) if start is not None else "unknown"
     console.print(
         f"  {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-        f"machine={escape(candidate.cfg.machine)}  elapsed={elapsed}"
+        f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
     )
     if not _is_tty():
         return False
@@ -362,7 +368,7 @@ def stop(
             for i, (candidate, elapsed) in enumerate(rows, start=1):
                 console.print(
                     f"  [{i}] {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-                    f"machine={escape(candidate.cfg.machine)}  elapsed={elapsed}"
+                    f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
                 )
             choice = typer.prompt("Stop which build", type=int)
             if choice < 1 or choice > len(candidates):
@@ -380,7 +386,7 @@ def stop(
         for candidate, elapsed in rows:
             console.print(
                 f"  {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-                f"machine={escape(candidate.cfg.machine)}  elapsed={elapsed}"
+                f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
             )
         console.print("refusing to stop more than one - pick one:  bakar stop --run <id>")
         raise typer.Exit(code=1)
@@ -443,7 +449,7 @@ def stop(
             for i, (candidate, elapsed) in enumerate(rows, start=1):
                 console.print(
                     f"  [{i}] {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-                    f"machine={escape(candidate.cfg.machine)}  elapsed={elapsed}"
+                    f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
                 )
             choice = typer.prompt("Stop which build", type=int)
             if choice < 1 or choice > len(live):
@@ -467,7 +473,7 @@ def stop(
         for candidate, elapsed in rows:
             console.print(
                 f"  {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-                f"machine={escape(candidate.cfg.machine)}  elapsed={elapsed}"
+                f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
             )
         console.print("refusing to stop more than one - pick one:  bakar stop --run <id>")
         raise typer.Exit(code=1)

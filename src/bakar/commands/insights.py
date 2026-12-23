@@ -81,7 +81,7 @@ from bakar.insights_natives import NativesInputs, NativesReport, natives_report
 from bakar.insights_pressure import pressure_report
 from bakar.insights_sstate import sstate_report
 from bakar.insights_timing import correlation_window, timing_report
-from bakar.observability import RunLogger
+from bakar.observability import RunLogger, last_build_config
 from bakar.steps import kas_build
 
 if TYPE_CHECKING:
@@ -543,7 +543,12 @@ def insights(
     # fire without this. Resolve the config from the run's own root (as
     # ``bakar report`` does) to recover the same scoped path.
     cfg = resolve_run_config(run_dir, family, manifest)
-    baselines_path = task_timings.timings_path_for(cfg.bsp_root, cfg.machine)
+    # The machine comes from the run's own record: the config does not know which
+    # one an earlier build got from KAS_MACHINE or its kas files.
+    recorded_machine = (last_build_config(run_dir) or {}).get("machine")
+    baselines_path = task_timings.timings_path_for(
+        cfg.bsp_root, recorded_machine if isinstance(recorded_machine, str) and recorded_machine else cfg.machine
+    )
 
     threshold_bytes = _parse_size_bytes(growth_threshold) if growth_threshold is not None else None
 

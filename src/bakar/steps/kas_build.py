@@ -22,7 +22,6 @@ recipe-log paths.
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys
@@ -37,7 +36,6 @@ from typing import TYPE_CHECKING, Any
 from rich.markup import escape
 
 from bakar import (
-    bsp_detect,
     build_scope,
     build_stop,
     cache_mounts,
@@ -81,6 +79,7 @@ from bakar.steps.kas_overlay import (
 from bakar.steps.kas_pty import (
     _build_fail_error,
     _build_fail_reason,
+    _built_machine,
     _PlainFrameController,  # noqa: F401 - re-exported for external/test imports
     _print_cache_summary,
     _PtyCtx,
@@ -187,20 +186,6 @@ def _record_build_paths(cfg: BuildConfig, log: RunLogger) -> None:
         log.build_paths(cfg.resolved_tmpdir, native_ledger.effective_sstate_dir(cfg.sstate_dir))
     except Exception as exc:  # noqa: BLE001 - a diagnostic event must never stop the build
         log.warn(f"could not record build paths: {neutralize(str(exc))}")
-
-
-def _built_machine(cfg: BuildConfig) -> str:
-    """Return the machine this launch builds: ``KAS_MACHINE`` wins over the kas files.
-
-    Qualcomm runs bitbake with its own ``MACHINE``, so it keeps the configured one.
-    """
-    if cfg.bsp_family == "qcom":
-        return cfg.machine
-    machine = os.environ.get("KAS_MACHINE")
-    if not machine and cfg.bsp_family == "bbsetup":
-        # cfg.machine is a placeholder here; the generated kas file names the machine.
-        machine = bsp_detect.machine_from_yaml(getattr(cfg, "kas_yaml", Path()))
-    return machine or cfg.machine
 
 
 def _record_build_config(cfg: BuildConfig, log: RunLogger) -> None:
@@ -366,7 +351,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
     log.info(f"exec: {escape(' '.join(cmd))}")
     # Baselines are scoped per (workspace, machine): a different
     # project's builds must not train the stuck-task thresholds this one reads.
-    timings_path = task_timings.timings_path_for(cfg.bsp_root, cfg.machine)
+    timings_path = task_timings.timings_path_for(cfg.bsp_root, _built_machine(cfg))
     # ``ui`` is created before the try so the finally block can always read
     # its warn/error counts even if _run_pty_with_ui raises before returning.
     ui = BuildUIState(
@@ -424,7 +409,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
                 **({"error": build_error} if build_error else {}),
             )
             if main_build:
-                write_error_report(log.run_dir, cfg, rc)
+                write_error_report(log.run_dir, cfg, rc, machine=_built_machine(cfg))
         # step_ok/step_fail above is the true terminal event for kas_build.
         # Mark terminated before the persistence tail so an exception escaping
         # copy_oe_eventlog_to_run_dir/persist_* cannot make the finally block
@@ -487,7 +472,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
                     **({"error": crash_error} if crash_error else {}),
                 )
                 if main_build:
-                    write_error_report(log.run_dir, cfg, rc if rc is not None else -1)
+                    write_error_report(log.run_dir, cfg, rc if rc is not None else -1, machine=_built_machine(cfg))
         stop_event.set()
         if psi_sampler is not None:
             psi_sampler.join(timeout=5)
@@ -577,7 +562,7 @@ def run_shell_live(ctx: KasBuildContext, command: str) -> int:
 
     ui = BuildUIState(
         start_monotonic=log.start_monotonic,
-        timings_path=task_timings.timings_path_for(cfg.bsp_root, cfg.machine),
+        timings_path=task_timings.timings_path_for(cfg.bsp_root, _built_machine(cfg)),
         show_baseline_drift=cfg.show_baseline_drift,
     )
     stop_event = threading.Event()

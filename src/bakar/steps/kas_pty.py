@@ -24,11 +24,12 @@ import subprocess
 import threading
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from rich.live import Live
 
-from bakar import build_scope, build_stop, journal, launch_record
+from bakar import bsp_detect, build_scope, build_stop, journal, launch_record
 from bakar.cache_render import (
     build_end_summary_plain,
     build_end_summary_rich,
@@ -205,6 +206,20 @@ def _print_cache_summary(log: RunLogger, backend: str | None, doc: dict | None, 
             log.console.print(build_end_summary_rich(doc, backend))
     except Exception:  # noqa: BLE001 - best-effort; never crash a completed build
         return
+
+
+def _built_machine(cfg: BuildConfig) -> str:
+    """Return the machine this launch builds: ``KAS_MACHINE`` wins over the kas files.
+
+    Qualcomm runs bitbake with its own ``MACHINE``, so it keeps the configured one.
+    """
+    if cfg.bsp_family == "qcom":
+        return cfg.machine
+    machine = os.environ.get("KAS_MACHINE")
+    if not machine and cfg.bsp_family == "bbsetup":
+        # cfg.machine is a placeholder here; the generated kas file names the machine.
+        machine = bsp_detect.machine_from_yaml(getattr(cfg, "kas_yaml", Path()))
+    return machine or cfg.machine
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -505,10 +520,11 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
             # lines for the same unit, which is the correlation a log file cannot
             # provide. Created after the cache-doc holders above so the build_end
             # record in the finally can always read them.
+            machine = _built_machine(cfg)
             emitter = journal.JournalEmitter(
                 {
                     "run_id": log.run_id,
-                    "machine": cfg.machine or "",
+                    "machine": machine or "",
                     "workspace": str(cfg.bsp_root),
                     **({"scope_unit": scope_unit} if scope_unit else {}),
                 },
@@ -516,7 +532,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
             )
             emitter.send(
                 "build_start",
-                f"build started: machine={cfg.machine} workspace={cfg.bsp_root}",
+                f"build started: machine={machine} workspace={cfg.bsp_root}",
                 **journal.health_fields(cfg.resolved_tmpdir),
             )
 

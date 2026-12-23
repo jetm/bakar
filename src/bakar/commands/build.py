@@ -698,6 +698,7 @@ def build(
         target=target,
         feed=feed_request,
         cve=cve_request,
+        kas_stack=(main_yaml, *user_extras) if main_yaml is not None else (),
         sbom=sbom_request,
         feed_selection=feed_selection,
     )
