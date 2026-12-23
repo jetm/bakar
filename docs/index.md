@@ -46,6 +46,7 @@
 | `mirror` | [mirror.md](mirror.md) | Seed a premirror `git2_*.tar.gz` tarball from a git URL (host-side) |
 | `sstate-seed` | [sstate-seed.md](sstate-seed.md) | Populate and inspect the native/cross sstate seed |
 | `feed` | [feed.md](feed.md) | Manage the local package feed: stage, refresh a recipe delta, mirror, import, index, serve, and prune a build's RPMs |
+| `dispatch` | [dispatch.md](dispatch.md) | Which bakar a host runs for `--on`, what the host needs, and `bakar dispatch prune HOST` to list and remove the copies left there |
 | `dump` | [dump.md](dump.md) | Inspect the resolved kas YAML |
 | `hashserv` | [hashserv.md](hashserv.md) | Manage the persistent bitbake-hashserv daemon |
 | `cache` | [cache.md](cache.md) | Push finished downloads to the central store, report the push queue, capture hang diagnostics |
@@ -135,6 +136,7 @@
 - Copy a published feed for offline use: [feed.md](feed.md) (`bakar feed mirror`, or `--metadata-only` for metadata alone)
 - Run a build on an idle remote node (deliver the layer or mirror the tree additively, build over ssh): [build.md](build.md) (`--on <host>`)
 - Query a build host instead of the local machine (which commands take `--on`, what each delivers or reads): [remote-queries.md](remote-queries.md)
+- Know which bakar a host runs, what the host needs for it, and remove old copies: [dispatch.md](dispatch.md) (`bakar dispatch prune`)
 
 ---
 
@@ -238,6 +240,7 @@ bakar hashserv          - manage the persistent bitbake-hashserv daemon
 bakar cache             - push downloads to the central store, show the queue, capture hangs
 bakar prserv            - manage the workspace-scoped bitbake-prserv daemon
 bakar feed              - stage, refresh, mirror, import, index, serve and prune the local package feed
+bakar dispatch prune    - list the copies of bakar that --on commands left on a host; --yes removes the unused ones
 bakar bitbake-override  - swap BSP-bundled bitbake for upstream
 bakar run               - boot avocado-os QEMU image (meta-avocado only)
 bakar stress-parse      - stress-test bitbake parser fork race
