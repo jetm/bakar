@@ -20,11 +20,58 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # ``sccache --dist-status`` routes through the local client daemon, which the
 # first call auto-starts, so it is retried until the scheduler reports its
 # ``servers``.
 _DIST_STATUS_RETRIES = 3
+
+# Exit statuses of a guarded ``_remote_reset_cmd`` that deleted nothing.
+RESET_BUSY = 75
+RESET_UNKNOWN = 76
+
+_BUILD_PROGRAMS = ("bitbake", "bitbake-worker", "bitbake-server")
+_MARKER = "bakar-build:"
+
+# The rule of ``is_build_process`` in bash, for a node that need not have bakar.
+# No backslash and no single quote: fish reads both differently inside single quotes.
+_SCAN = """n=0
+running=
+for d in "{proc}"/[0-9]*; do
+  mapfile -d "" -t a 2>/dev/null <"$d/cmdline" || continue
+  n=$((n + 1))
+  p=${{a[0]##*/}}
+  case $p in
+    python*)
+      p=
+      for s in "${{a[@]:1}}"; do
+        case $s in -*) continue ;; esac
+        p=${{s##*/}}
+        break
+      done
+      ;;
+  esac
+  case $p in
+    {programs})
+      running="${{a[*]}}"
+      break
+      ;;
+  esac
+done
+"""
+
+_ANSWER = f"""if [ "$n" = 0 ]; then
+  echo "{_MARKER} unknown"
+elif [ -n "$running" ]; then
+  echo "{_MARKER} running $running"
+else
+  echo "{_MARKER} idle"
+fi
+"""
 
 
 def _local_ips() -> set[str]:
@@ -139,7 +186,60 @@ def _reset_dist_server_cmd() -> str:
     )
 
 
-def _remote_reset_cmd(build_dirs: list[Path], reset_cmd: str) -> str:
+def is_build_process(argv: Sequence[bytes]) -> bool:
+    """Return whether *argv* runs the BitBake command, server or worker.
+
+    The program decides, or the script when a Python interpreter runs one. A
+    BitBake path in any other argument (an editor, git) does not count.
+    ``_SCAN`` holds the same rule for a secondary node.
+    """
+    if not argv:
+        return False
+    program = argv[0].rsplit(b"/", 1)[-1]
+    if program.startswith(b"python"):
+        program = next((arg for arg in argv[1:] if not arg.startswith(b"-")), b"").rsplit(b"/", 1)[-1]
+    return program.decode(errors="replace") in _BUILD_PROGRAMS
+
+
+def _scan_script(proc: str) -> str:
+    return _SCAN.format(proc=proc, programs=" | ".join(_BUILD_PROGRAMS))
+
+
+def build_probe_script(proc: str = "/proc") -> str:
+    """Return the bash script that answers whether a BitBake build runs on its host.
+
+    It prints one marker line for :func:`parse_build_probe`. A scan that read no
+    process (no *proc*, or a bash without ``mapfile -d``) answers ``unknown``.
+    """
+    return _scan_script(proc) + _ANSWER
+
+
+def parse_build_probe(stdout: str) -> tuple[str, str]:
+    """Return ``("running", command line)``, ``("idle", "")`` or ``("unknown", "")``.
+
+    A command line can hold a newline followed by a marker, so any ``running``
+    line wins and a second marker line of any kind rules out ``idle``.
+    """
+    markers = [line for line in stdout.split("\n") if line.startswith(_MARKER)]
+    running = f"{_MARKER} running "
+    for line in markers:
+        if line.startswith(running):
+            return "running", line.removeprefix(running)
+    if markers == [f"{_MARKER} idle"]:
+        return "idle", ""
+    return "unknown", ""
+
+
+def _quote_for_login_shell(text: str) -> str:
+    """Quote *text* as one word that fish reads like a POSIX shell.
+
+    Inside single quotes fish turns two backslashes into one, so a directory name
+    holding them would name another directory. Between double quotes both agree.
+    """
+    return shlex.quote(text).replace("\\", "'\"\\\\\"'")
+
+
+def _remote_reset_cmd(build_dirs: list[Path], reset_cmd: str, *, guarded: bool = False) -> str:
     """Build the ssh command run on a secondary: wipe its build dir(s), then reset.
 
     The secondary runs its own bitbake into a per-node (not shared) build dir, so a
@@ -147,6 +247,19 @@ def _remote_reset_cmd(build_dirs: list[Path], reset_cmd: str) -> str:
     remotely - the local in-place empty already cooled the single NFS copy. Each
     build dir path is shell-quoted: an unquoted path containing spaces or shell
     metacharacters would otherwise break or reinterpret the remote command.
+
+    With *guarded* the node first looks for a running build and deletes nothing
+    when it finds one (exit ``RESET_BUSY``) or cannot tell (``RESET_UNKNOWN``).
+    A failed wipe or server reset exits 1; the server reset runs in either case,
+    in a subshell so that its own exit status cannot pass for the guard's.
     """
-    prefix = "".join(f"rm -rf {shlex.quote(str(b))}; " for b in build_dirs)
-    return prefix + reset_cmd
+    guard = ""
+    if guarded:
+        guard = (
+            _scan_script("/proc")
+            + f'if [ "$n" = 0 ]; then exit {RESET_UNKNOWN}; fi\n'
+            + f'if [ -n "$running" ]; then exit {RESET_BUSY}; fi\n'
+        )
+    wipe = "".join(f"rm -rf -- {shlex.quote(str(b))} || failed=1\n" for b in build_dirs)
+    script = f"{guard}failed=0\n{wipe}(\n{reset_cmd}\n) || failed=1\nexit $failed\n"
+    return f"bash -c {_quote_for_login_shell(script)}"

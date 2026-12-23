@@ -341,8 +341,10 @@ def test_remote_reset_cmd_shell_quotes_build_dirs() -> None:
     dangerous = Path("/tmp/build dir; rm -rf other")
     cmd = _remote_reset_cmd([dangerous], "echo reset")
 
-    assert f"rm -rf {shlex.quote(str(dangerous))}; " in cmd, cmd
-    assert cmd.endswith("echo reset")
+    shell, option, script = shlex.split(cmd)
+    assert (shell, option) == ("bash", "-c")
+    assert f"rm -rf -- {shlex.quote(str(dangerous))} || failed=1\n" in script, script
+    assert script.index("rm -rf") < script.index("echo reset")
 
 
 def test_full_wipes_local_ccache_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1383,7 +1385,8 @@ def test_full_relative_build_dir_is_absolute_in_plan_and_ssh(tmp_path: Path, mon
     assert _flat(f"rm -rf (local): {build}") in _flat(dry.output)
     assert result.exit_code == 0, result.output
     ssh = next(c for c in calls if c[0] == "ssh")
-    assert ssh[-1].startswith(f"rm -rf {build}; "), ssh
+    assert ssh[-1].startswith("bash -c "), ssh
+    assert f"rm -rf -- {build} || failed=1" in ssh[-1], ssh
 
 
 def test_full_prompt_follows_the_plan_and_declining_changes_nothing(
