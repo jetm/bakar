@@ -964,6 +964,43 @@ def test_broken_cache_entry_the_gate_cannot_remove_refuses_the_clean(
     assert broken_entry.is_dir()
 
 
+@pytest.fixture
+def ceilings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The shared directory of the cluster ceiling check, not created yet; only that check runs."""
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (diagnostics.check_uninative_cluster_consistency,))
+    monkeypatch.setattr(diagnostics, "_uninative_gate", lambda _cfg: None)
+    fragment = SimpleNamespace(present=True, error=None, max_glibc="2.44", path=tmp_path / "uninative.inc")
+    monkeypatch.setattr(diagnostics, "parse_uninative_fragment", lambda: fragment)
+    monkeypatch.delenv("DL_DIR", raising=False)
+    monkeypatch.setenv("SSTATE_DIR", str(tmp_path / "shared"))
+    (tmp_path / "shared").mkdir()
+    return tmp_path / "shared" / diagnostics._UNINATIVE_CEILING_DIRNAME
+
+
+@pytest.mark.parametrize("tmpdir_only", [False, True])
+def test_early_pass_writes_no_ceiling_record(tmp_path: Path, ceilings: Path, tmpdir_only: bool) -> None:
+    cfg = replace(_cfg(tmp_path), cluster=True)
+
+    _helpers._refuse_clean_if_blocked(cfg, None, tmpdir_only=tmpdir_only)
+
+    assert not ceilings.exists()
+    # The full gate after the clean writes it.
+    diagnostics.run_all(cfg, None)
+    assert len(list(ceilings.iterdir())) == 1
+
+
+def test_ceiling_mismatch_refuses_the_clean_and_writes_no_record(tmp_path: Path, ceilings: Path) -> None:
+    ceilings.mkdir()
+    peer = ceilings / "peer-node.json"
+    peer.write_text('{"node": "peer-node", "ceiling": "2.41"}')
+
+    with pytest.raises(typer.Exit) as exc:
+        _helpers._refuse_clean_if_blocked(replace(_cfg(tmp_path), cluster=True), None)
+
+    assert exc.value.exit_code == 2
+    assert list(ceilings.iterdir()) == [peer]
+
+
 @pytest.mark.parametrize("value", ["downloads", "${TOPDIR}/downloads", "~/downloads", "/srv/${DISTRO}/downloads"])
 def test_a_cache_setting_that_cannot_be_placed_is_refused(tmp_path: Path, value: str) -> None:
     """BitBake expands variables and resolves from the build directory, so the guard cannot judge these."""

@@ -20,6 +20,7 @@ to point SSTATE_DIR anywhere.
 from __future__ import annotations
 
 import json
+import os
 import socket
 from pathlib import Path
 
@@ -210,6 +211,61 @@ def test_no_shared_location_warns(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     assert result.status == Status.FAIL
     assert result.severity == Severity.WARN
     assert not (tmp_path / "absent-sstate").exists()
+
+
+def _tree(root: Path) -> dict[str, bytes | None]:
+    """Every path below ``root`` with its content, so any write shows up as a difference."""
+    return {str(p.relative_to(root)): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("peer", ["none", "agrees", "disagrees", "malformed"])
+def test_read_only_gives_the_same_verdict_and_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, peer: str
+) -> None:
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    if peer == "malformed":
+        _peer_record(ceilings, "peer-node", _CEILING).write_text("{not json", encoding="utf-8")
+    elif peer != "none":
+        _peer_record(ceilings, "peer-node", _CEILING if peer == "agrees" else "2.41")
+    before = _tree(ceilings.parent)
+
+    early = check_uninative_cluster_consistency(_cfg(), read_only=True)
+
+    assert _tree(ceilings.parent) == before
+    assert "published" not in early.message
+    full = check_uninative_cluster_consistency(_cfg())
+    assert (early.status, early.severity) == (full.status, full.severity)
+    assert (ceilings / f"{socket.gethostname()}.json").is_file()
+
+
+@pytest.mark.unit
+def test_read_only_ignores_this_nodes_own_older_record(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The full check overwrites that record before it compares, so it is no disagreement."""
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    own = _peer_record(ceilings, socket.gethostname(), "2.41")
+
+    result = check_uninative_cluster_consistency(_cfg(), read_only=True)
+
+    assert result.status == Status.PASS
+    assert json.loads(own.read_text(encoding="utf-8"))["ceiling"] == "2.41"
+
+
+@pytest.mark.unit
+def test_read_only_compares_even_when_the_directory_belongs_to_another_uid(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """On a uid-mapping export the write succeeds although the uids differ, so the early pass must compare."""
+    _patch_host(monkeypatch, tmp_path)
+    ceilings = _set_sstate_dir(monkeypatch, tmp_path)
+    _peer_record(ceilings, "peer-node", "2.41")
+    monkeypatch.setattr(os, "geteuid", lambda: ceilings.stat().st_uid + 1)
+
+    early = check_uninative_cluster_consistency(_cfg(), read_only=True)
+
+    assert (early.status, early.severity) == (Status.FAIL, Severity.BLOCK)
 
 
 def _workspace(tmp_path: Path) -> Path:

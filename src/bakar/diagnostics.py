@@ -2008,7 +2008,45 @@ def _uninative_ceiling_root(cfg: BuildConfig) -> Path | None:
     return None
 
 
-def check_uninative_cluster_consistency(cfg: BuildConfig) -> CheckResult:
+def _publish_ceiling(record: Path, node: str, ceiling: str) -> None:
+    """Write this node's ceiling to ``record``, creating its directory. Raises OSError."""
+    root = record.parent
+    # Overwrite this node's own record rather than appending a new one, so the
+    # directory holds exactly one current ceiling per node however many times the
+    # check runs. Written via a temp file plus os.replace so an interrupted write
+    # cannot leave a truncated record for a peer to read as a disagreement.
+    payload = json.dumps(
+        {"node": node, "ceiling": ceiling, "written": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+        indent=2,
+    )
+    root.mkdir(parents=True, exist_ok=True)
+    # Widened past the umask default for the same reason the record is: a
+    # peer running under a different uid has to create its own record here.
+    # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
+    os.chmod(root, 0o755)
+    # The peer scan globs "*.json", and pathlib's glob does NOT skip
+    # dotfiles - so a ".json" suffix here would make an orphaned temp file
+    # (left by a kill between the write and the replace) read back as a peer
+    # carrying this node's own hostname and a stale ceiling, which is a
+    # permanent self-disagreement BLOCK no package install can clear.
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{node}.", suffix=".json.tmp", dir=root)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload + "\n")
+        # mkstemp creates 0600 and os.replace preserves it, but this
+        # directory exists to be read by peers that may run under a
+        # different uid on a non-squashed export. Left at 0600 the peers'
+        # reads raise PermissionError, land in `unreadable`, and the check
+        # degrades to WARN - failing OPEN on the one condition it exists to
+        # block. Same reason the directory is widened above.
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, record)
+    except OSError:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def check_uninative_cluster_consistency(cfg: BuildConfig, *, read_only: bool = False) -> CheckResult:
     """Cluster-mode: BLOCK when a peer node resolved a different uninative ceiling.
 
     Every node sharing the sstate export must agree on
@@ -2039,6 +2077,11 @@ def check_uninative_cluster_consistency(cfg: BuildConfig) -> CheckResult:
     cluster or a first run is not a disagreement. An unreadable or malformed peer
     record is a WARN naming it, never silent agreement - an unparsed record is
     indistinguishable from one that disagrees.
+
+    ``read_only`` publishes nothing and compares the peers against the value this
+    node would publish: the pass before a ``--clean`` must refuse on a mismatch,
+    and the full run after the removal publishes. It refuses also where the full
+    run could not publish, which errs toward removing nothing.
     """
     name = "uninative-cluster-ceiling"
     skip_reason = _uninative_gate(cfg)
@@ -2064,40 +2107,11 @@ def check_uninative_cluster_consistency(cfg: BuildConfig) -> CheckResult:
 
     node = socket.gethostname()
     record = root / f"{node}.json"
-    # Overwrite this node's own record rather than appending a new one, so the
-    # directory holds exactly one current ceiling per node however many times the
-    # check runs. Written via a temp file plus os.replace so an interrupted write
-    # cannot leave a truncated record for a peer to read as a disagreement.
-    payload = json.dumps(
-        {"node": node, "ceiling": ceiling, "written": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
-        indent=2,
-    )
     try:
-        root.mkdir(parents=True, exist_ok=True)
-        # Widened past the umask default for the same reason the record is: a
-        # peer running under a different uid has to create its own record here.
-        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
-        os.chmod(root, 0o755)
-        # The peer scan globs "*.json", and pathlib's glob does NOT skip
-        # dotfiles - so a ".json" suffix here would make an orphaned temp file
-        # (left by a kill between the write and the replace) read back as a peer
-        # carrying this node's own hostname and a stale ceiling, which is a
-        # permanent self-disagreement BLOCK no package install can clear.
-        fd, tmp_name = tempfile.mkstemp(prefix=f".{node}.", suffix=".json.tmp", dir=root)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(payload + "\n")
-            # mkstemp creates 0600 and os.replace preserves it, but this
-            # directory exists to be read by peers that may run under a
-            # different uid on a non-squashed export. Left at 0600 the peers'
-            # reads raise PermissionError, land in `unreadable`, and the check
-            # degrades to WARN - failing OPEN on the one condition it exists to
-            # block. Same reason the directory is widened below.
-            os.chmod(tmp_name, 0o644)
-            os.replace(tmp_name, record)
-        except OSError:
-            Path(tmp_name).unlink(missing_ok=True)
-            raise
+        # Read-only compares without guessing whether a write would work: on a
+        # uid-mapping export only the server knows, and a wrong guess skips the comparison.
+        if not read_only:
+            _publish_ceiling(record, node, ceiling)
     except OSError as exc:
         return _fail(
             name,
@@ -2140,20 +2154,18 @@ def check_uninative_cluster_consistency(cfg: BuildConfig) -> CheckResult:
             ),
         )
     if unreadable:
+        own = f"resolved ceiling {ceiling}" if read_only else f"published ceiling {ceiling} to {record}"
         return _fail(
             name,
             Severity.WARN,
-            f"this node published ceiling {ceiling} to {record}, but a peer record could not be read: "
+            f"this node {own}, but a peer record could not be read: "
             + "; ".join(unreadable)
             + "; an unparsed record cannot be counted as agreement",
             fix_hint=f"Inspect or delete the unreadable record(s) under {root}.",
         )
     if not peers:
-        return _ok(
-            name,
-            Severity.BLOCK,
-            f"published ceiling {ceiling} to {record}; no peer has reported yet",
-        )
+        own = f"this node resolved ceiling {ceiling}" if read_only else f"published ceiling {ceiling} to {record}"
+        return _ok(name, Severity.BLOCK, f"{own}; no peer has reported yet")
     return _ok(
         name,
         Severity.BLOCK,
@@ -4129,8 +4141,8 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
 
     ``removed_tree`` names the directory a ``--clean`` removes after this run,
     so ``workspace-filesystem`` judges the layout that removal leaves,
-    ``disk-free`` skips the device it frees and ``uninative-dldir-links``
-    deletes nothing.
+    ``disk-free`` skips the device it frees, ``uninative-dldir-links`` deletes
+    nothing and ``uninative-cluster-ceiling`` publishes nothing.
 
     When ``bsp`` is provided, the assembled list is
     ``SHARED_CHECKS + bsp.doctor_extras``. ``bsp=None`` runs only
@@ -4312,6 +4324,8 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
                     slot["result"] = check_disk_free(cfg, removed_tree=removed_tree)
                 elif check is check_uninative_dldir_links:
                     slot["result"] = check_uninative_dldir_links(cfg, read_only=removed_tree is not None)
+                elif check is check_uninative_cluster_consistency:
+                    slot["result"] = check_uninative_cluster_consistency(cfg, read_only=removed_tree is not None)
                 else:
                     slot["result"] = check(cfg)
             except Exception as exc:  # noqa: BLE001 - one check's bug must not abort the doctor run
