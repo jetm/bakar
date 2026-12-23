@@ -641,3 +641,17 @@ def test_dead_pid_trash_is_swept_and_live_pid_trash_is_kept(tmp_path: Path, monk
 
     assert not dead.exists()
     assert live.exists()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("pid", ["0", "99999999999999999999"])
+def test_trash_named_with_an_impossible_pid_is_swept(tmp_path: Path, pid: str) -> None:
+    """No process can have these numbers; pid 0 would otherwise signal our own group and look alive."""
+    from bakar.commands._helpers import _sweep_dead_trash
+
+    trash = tmp_path / f".bakar-trash-{pid}-build"
+    (trash / "x").mkdir(parents=True)
+
+    _sweep_dead_trash(tmp_path)
+
+    assert not trash.exists()

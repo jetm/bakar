@@ -428,7 +428,7 @@ def _sweep_dead_trash(*parents: Path) -> None:
     may still be deleting it). Leftovers are reported, not fatal.
     """
     from bakar.commands import console
-    from bakar.proc_tree import _pid_alive
+    from bakar.proc_tree import pid_alive
 
     for parent in dict.fromkeys(parents):
         try:
@@ -437,7 +437,7 @@ def _sweep_dead_trash(*parents: Path) -> None:
             continue
         for entry in entries:
             m = _TRASH_RE.match(entry.name)
-            if m is None or _pid_alive(int(m.group(1))):
+            if m is None or pid_alive(int(m.group(1))):
                 continue
             if not _remove_tree_report(entry, f"Sweeping {entry.name}/"):
                 console.print(f"[yellow]stale trash remains at {neutralize(entry)}[/]", highlight=False)
