@@ -51,6 +51,10 @@ paths = [
   "src/bakar/user_config.py",
   "src/bakar/vendor_config.py",
   "src/bakar/bsp_detect.py",
+  # Split out of bsp_detect.py. worktree imports only gitutil and bsp_detect
+  # builds on it; kas_wrapper names bsp_detect.LayerRepo for type checking only.
+  "src/bakar/worktree.py",
+  "src/bakar/kas_wrapper.py",
   "src/bakar/kas.py",
   "src/bakar/workspace.py",
   "src/bakar/workspace_config.py",
@@ -246,7 +250,7 @@ paths = ["src/bakar/feed.py", "src/bakar/feed_*.py"]
 # feed_retention, feed_sbom, feed_serve, feed_consolidate, feed_mirror,
 # feed_mirror_meta, feed_mirror_paths). Cross-imports
 # inside the family are intentional and
-# ungoverned; outward it reaches only foundation (config, bsp_detect) and
+# ungoverned; outward it reaches only foundation (config, bsp_detect, worktree) and
 # diagnostics (core, outside the order). Nothing below commands imports it.
 
 [[modules]]

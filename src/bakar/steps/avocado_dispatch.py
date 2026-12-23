@@ -50,7 +50,8 @@ from bakar.steps import remote_dispatch as rd
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from bakar.bsp_detect import LayerRepo, LinkedWorktree
+    from bakar.bsp_detect import LayerRepo
+    from bakar.worktree import LinkedWorktree
 
 console = dispatch_ssh.console
 

@@ -15,20 +15,21 @@ from pathlib import Path
 import pytest
 import yaml
 
-import bakar.bsp_detect
+import bakar.worktree
 from bakar.bsp_detect import (
-    _origin_repo_name,
     detect_bsp_from_yaml,
     detect_kas_workspace,
     is_bbsetup_workspace,
     is_meta_avocado_yaml,
+    machine_from_yaml,
+)
+from bakar.kas_wrapper import meta_avocado_pin_text, meta_avocado_wrapper_text
+from bakar.worktree import (
+    _origin_repo_name,
     linked_worktree_at,
     linked_worktree_of,
-    machine_from_yaml,
     meta_avocado_checkout,
-    meta_avocado_pin_text,
     meta_avocado_worktree,
-    meta_avocado_wrapper_text,
 )
 
 pytestmark = pytest.mark.unit
@@ -828,7 +829,7 @@ def test_origin_identity_absent_origin_gives_none(tmp_path: Path) -> None:
 def test_origin_identity_git_unavailable_falls_back_to_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     public = _clone(tmp_path / "a" / "meta-avocado", _PUBLIC_URL)
     nonpublic = _clone(tmp_path / "b" / "meta-avocado", _NONPUBLIC_URL)
-    monkeypatch.setattr(bakar.bsp_detect, "git_stdout", lambda *_a, **_k: None)
+    monkeypatch.setattr(bakar.worktree, "git_stdout", lambda *_a, **_k: None)
     assert is_meta_avocado_yaml(public) is True
     assert is_meta_avocado_yaml(nonpublic) is True
     assert meta_avocado_checkout(nonpublic) == (tmp_path / "b" / "meta-avocado").resolve()

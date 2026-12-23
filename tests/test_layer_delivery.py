@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar.bsp_detect import LayerRepo, LinkedWorktree
+from bakar.bsp_detect import LayerRepo
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps.layer_delivery import (
     DeliveryError,
@@ -22,6 +22,7 @@ from bakar.steps.layer_delivery import (
     snapshot_preview,
     snapshot_untracked_paths,
 )
+from bakar.worktree import LinkedWorktree
 
 if TYPE_CHECKING:
     from pathlib import Path

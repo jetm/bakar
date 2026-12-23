@@ -30,6 +30,7 @@ from bakar.preset_config import PresetEntry  # noqa: TC001
 from bakar.sstate_seed import MARKER_NAME, resolve_seed_for_workspace, seed_mirror_line
 from bakar.user_config import UserConfig  # noqa: TC001
 from bakar.workspace_config import WorkspaceConfig  # noqa: TC001
+from bakar.worktree import meta_avocado_worktree
 
 
 def _overlay_dir() -> Path:
@@ -1098,7 +1099,7 @@ def meta_avocado_build_dir_name(kas_yaml: Path, template: str | None, *, strict:
     layer = bsp_detect.layer_repo_of(kas_yaml, strict=strict)
     if layer is not None:
         return layer_build_dir_name(layer, kas_yaml, template)
-    wt = bsp_detect.meta_avocado_worktree(kas_yaml)
+    wt = meta_avocado_worktree(kas_yaml)
     return release_workspace.worktree_build_dir_name(
         kas_yaml.stem,
         wt.checkout.name if wt is not None else None,

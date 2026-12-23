@@ -7,7 +7,7 @@ import sys
 import termios
 from typing import TYPE_CHECKING
 
-from bakar.bsp_detect import meta_avocado_worktree
+from bakar.worktree import meta_avocado_worktree
 
 if TYPE_CHECKING:
     from pathlib import Path

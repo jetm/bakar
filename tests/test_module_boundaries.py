@@ -708,6 +708,43 @@ RELOCATED_MOUNTS_SYMBOLS: list[tuple[str, str]] = [
     ),
 ]
 
+# Names that moved off ``bakar.bsp_detect``. It reads what it still needs as
+# ``worktree.name``, so a stale patch raises. ``git_stdout`` matters most: a spy
+# left here would see no call, and the no-network test would pass without looking.
+RELOCATED_BSP_DETECT_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.bsp_detect", name)
+    for name in (
+        # worktree
+        "_META_AVOCADO",
+        "_origin_repo_name",
+        "_origin_vetoes",
+        "LinkedWorktree",
+        "_BARE_MAIN_CHECKOUT_NAMES",
+        "linked_worktree_common_dir",
+        "linked_worktree_at",
+        "linked_worktree_of",
+        "meta_avocado_worktree",
+        "meta_avocado_checkout",
+        # kas_wrapper
+        "_own_repo_pin_block",
+        "meta_avocado_wrapper_text",
+        "meta_avocado_pin_text",
+        "_layer_entry_rel",
+        "LAYER_CHECKOUT_REPO",
+        "_PLAIN_YAML_KEY_RE",
+        "_YAML_RESERVED_WORDS",
+        "_yaml_key",
+        "_layer_pin_block",
+        "_layer_include_repo",
+        "layer_wrapper_text",
+        "layer_probe_wrapper_text",
+        "layer_pin_text",
+        # imports that left with them
+        "git_stdout",
+        "re",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -737,6 +774,8 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/mounts.py",
     "src/bakar/bounded_probe.py",
     "src/bakar/cache_mounts.py",
+    "src/bakar/worktree.py",
+    "src/bakar/kas_wrapper.py",
     "src/bakar/proc_tree.py",
     "src/bakar/run_discovery.py",
     "src/bakar/launch_record.py",
@@ -948,6 +987,15 @@ def test_relocated_mounts_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_MOUNTS_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_bsp_detect_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_BSP_DETECT_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1278,6 +1326,22 @@ def test_mounts_and_bounded_probe_do_not_import_cache_mounts() -> None:
             "assert 'bakar.mounts' not in sys.modules\n"
             "import bakar.mounts\n"
             "assert 'bakar.cache_mounts' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_worktree_and_kas_wrapper_do_not_import_bsp_detect() -> None:
+    """``bsp_detect`` builds on ``worktree``, and ``kas_wrapper`` needs its type only for checking."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, bakar.worktree, bakar.kas_wrapper\nassert 'bakar.bsp_detect' not in sys.modules",
         ],
         capture_output=True,
         text=True,

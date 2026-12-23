@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 
-from bakar import bsp_detect
+from bakar import bsp_detect, kas_wrapper
 from bakar.steps import kas_pins
 
 if TYPE_CHECKING:
@@ -95,23 +95,23 @@ def test_checkout_root_layer_repo_path_is_the_checkout(tmp_path: Path, layer_pat
 def test_root_layer_wrapper_is_unchanged(tmp_path: Path) -> None:
     layer, _clone = _fixture(tmp_path, ".")
     export = tmp_path / "export"
-    probe = yaml.safe_load(bsp_detect.layer_probe_wrapper_text(layer, export))
+    probe = yaml.safe_load(kas_wrapper.layer_probe_wrapper_text(layer, export))
     assert probe["header"]["includes"] == [{"repo": "meta-board", "file": "kas/machine/m.yml"}]
     assert probe["repos"]["meta-board"] == {"path": str(layer.checkout)}
-    assert bsp_detect.LAYER_CHECKOUT_REPO not in probe["repos"]
+    assert kas_wrapper.LAYER_CHECKOUT_REPO not in probe["repos"]
 
 
 def test_subdirectory_wrapper_includes_via_helper_and_pins_the_layer(tmp_path: Path) -> None:
     layer, _clone = _fixture(tmp_path, "meta-board")
     export = tmp_path / "export"
-    helper = bsp_detect.LAYER_CHECKOUT_REPO
-    for text in (bsp_detect.layer_probe_wrapper_text(layer, export), bsp_detect.layer_wrapper_text(layer, export)):
+    helper = kas_wrapper.LAYER_CHECKOUT_REPO
+    for text in (kas_wrapper.layer_probe_wrapper_text(layer, export), kas_wrapper.layer_wrapper_text(layer, export)):
         doc = yaml.safe_load(text)
         assert doc["header"]["includes"] == [{"repo": helper, "file": "kas/machine/m.yml"}]
         assert doc["repos"]["meta-board"] == {"path": str(layer.checkout / "meta-board")}
         assert doc["repos"][helper]["path"] == str(layer.checkout)
         assert "layers" in doc["repos"][helper]
-    pin = yaml.safe_load(bsp_detect.layer_pin_text(layer))
+    pin = yaml.safe_load(kas_wrapper.layer_pin_text(layer))
     assert pin["repos"] == {"meta-board": {"path": str(layer.checkout / "meta-board")}}
 
 
@@ -123,7 +123,7 @@ def test_real_kas_subdirectory_layer_is_the_layer_not_the_checkout(tmp_path: Pat
     assert repos["meta-board"]["path"] == str(layer.checkout / "meta-board")
     assert merged["distro"] == "pinned"
     # The checkout root is not a layer, so it must contribute no bblayers entry.
-    helper = repos[bsp_detect.LAYER_CHECKOUT_REPO]
+    helper = repos[kas_wrapper.LAYER_CHECKOUT_REPO]
     assert helper["path"] == str(layer.checkout)
     assert helper["layers"] and all(v in ("excluded", "disabled", False) for v in helper["layers"].values())
     # The layer itself keeps kas's default layer (its repo root): no layers key.
@@ -135,4 +135,4 @@ def test_real_kas_root_layer_unchanged(tmp_path: Path) -> None:
     layer, clone = _fixture(tmp_path, ".")
     merged = kas_pins.read_merged_config_layer(layer, clone)
     assert merged["repos"]["meta-board"]["path"] == str(layer.checkout)
-    assert bsp_detect.LAYER_CHECKOUT_REPO not in merged["repos"]
+    assert kas_wrapper.LAYER_CHECKOUT_REPO not in merged["repos"]

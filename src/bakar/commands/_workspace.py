@@ -23,7 +23,6 @@ from bakar.bsp_detect import (
     is_bbsetup_workspace,
     is_meta_avocado_yaml,
     layer_repo_of,
-    meta_avocado_checkout,
 )
 from bakar.bsp_model import BspModel, detect_bsp_family, get_model
 from bakar.release_workspace import (
@@ -35,6 +34,7 @@ from bakar.release_workspace import (
     release_key_from_dependency,
 )
 from bakar.user_config import UserConfig, load_user_config
+from bakar.worktree import meta_avocado_checkout
 
 if TYPE_CHECKING:
     from bakar.config import BuildConfig

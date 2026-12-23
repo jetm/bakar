@@ -59,12 +59,13 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], 
     own status is returned otherwise. Never raises ``typer.Exit``.
     """
     from bakar import config as config_mod
-    from bakar.bsp_detect import is_meta_avocado_yaml, meta_avocado_checkout, meta_avocado_worktree
+    from bakar.bsp_detect import is_meta_avocado_yaml
     from bakar.commands._build_dispatch import _NO_ROUTING_MSG, _dispatch_user_config
     from bakar.commands._helpers import invoking_cwd, logical_path
     from bakar.commands._workspace import split_kas_yaml_arg
     from bakar.release_workspace import ReleaseRoutingError, map_release
     from bakar.steps import avocado_dispatch, kas_pins
+    from bakar.worktree import meta_avocado_checkout, meta_avocado_worktree
 
     def refuse(message: str) -> int:
         console.print(Text.from_markup(message, style="red"), soft_wrap=True)

@@ -200,10 +200,12 @@ def main() -> int:
     _ensure_project_python()
     import yaml
 
-    from bakar.bsp_detect import detect_kas_workspace, linked_worktree_at, meta_avocado_wrapper_text
+    from bakar.bsp_detect import detect_kas_workspace
     from bakar.feed import meta_avocado_scripts
+    from bakar.kas_wrapper import meta_avocado_wrapper_text
     from bakar.steps.kas_pins import probe_release
     from bakar.steps.repo_reuse import classify
+    from bakar.worktree import linked_worktree_at
 
     smoke_lib = _load_smoke_lib()
     manual = [smoke_lib.ManualStep(reason="human", text=text) for text in MANUAL_STEPS_TEXT]

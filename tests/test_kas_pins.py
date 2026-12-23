@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from bakar import bsp_detect, gitutil
+from bakar import bsp_detect, gitutil, kas_wrapper
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_pins
 
@@ -298,7 +298,7 @@ def test_extra_files_follow_the_wrapper_in_order(tmp_path: Path) -> None:
     assert "repo: meta-avocado" in wrapper
     assert one == first.read_text()
     assert two == second.read_text()
-    assert pin == bsp_detect.meta_avocado_pin_text(checkout)
+    assert pin == kas_wrapper.meta_avocado_pin_text(checkout)
 
 
 # ---------------------------------------------------------------------------
@@ -530,7 +530,7 @@ def test_real_kas_pinfile_leaves_an_unrelated_overlay_unchanged(tmp_path: Path) 
     work = tmp_path / "manual-work"
     work.mkdir()
     wrapper = manual / "avocado-wrapper.yml"
-    wrapper.write_text(bsp_detect.meta_avocado_wrapper_text(checkout, entry))
+    wrapper.write_text(kas_wrapper.meta_avocado_wrapper_text(checkout, entry))
     copy = manual / "overlay.yml"
     shutil.copyfile(overlay, copy)
     out_path = tmp_path / "manual.out"
@@ -753,16 +753,16 @@ def test_layer_renderers_pin_by_path_only(tmp_path: Path) -> None:
     layer, _clone, _pin, _later = _layer_fixture(tmp_path)
     export = tmp_path / "export"
 
-    probe = yaml.safe_load(bsp_detect.layer_probe_wrapper_text(layer, export))
+    probe = yaml.safe_load(kas_wrapper.layer_probe_wrapper_text(layer, export))
     assert probe["header"]["includes"] == [{"repo": "meta-board", "file": "kas/m.yml"}]
     assert probe["repos"] == {
         "meta-board": {"path": str(layer.checkout)},
         "meta-avocado": {"path": str(export.resolve()), "url": None},
     }
-    build = yaml.safe_load(bsp_detect.layer_wrapper_text(layer, export))
+    build = yaml.safe_load(kas_wrapper.layer_wrapper_text(layer, export))
     assert build["repos"]["meta-avocado"] == {"path": str(export.resolve())}
-    assert "layers" not in bsp_detect.layer_wrapper_text(layer, export)
-    pin = yaml.safe_load(bsp_detect.layer_pin_text(layer))
+    assert "layers" not in kas_wrapper.layer_wrapper_text(layer, export)
+    pin = yaml.safe_load(kas_wrapper.layer_pin_text(layer))
     assert pin["repos"] == {"meta-board": {"path": str(layer.checkout)}}
 
 

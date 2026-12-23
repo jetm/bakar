@@ -24,7 +24,7 @@ from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar import pin_state
-from bakar.bsp_detect import is_meta_avocado_yaml, meta_avocado_checkout
+from bakar.bsp_detect import is_meta_avocado_yaml
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
@@ -36,6 +36,7 @@ from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.layers import discover_source_repos
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_pins, repo_reuse
+from bakar.worktree import meta_avocado_checkout
 
 if TYPE_CHECKING:
     from collections.abc import Callable

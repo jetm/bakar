@@ -118,8 +118,9 @@ def refuse_request(req: SyncPinsRequest) -> str | None:
 
 def _meta_avocado_target(kas_arg: str) -> tuple[Path, Path] | str:
     """Return ``(kas file, meta-avocado checkout)``, or the refusal message."""
-    from bakar.bsp_detect import is_meta_avocado_yaml, meta_avocado_checkout
+    from bakar.bsp_detect import is_meta_avocado_yaml
     from bakar.commands._workspace import split_kas_yaml_arg
+    from bakar.worktree import meta_avocado_checkout
 
     if ":" in kas_arg:
         return "the pin sync takes one kas file, not main.yml:overlay.yml"

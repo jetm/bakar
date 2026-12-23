@@ -16,9 +16,10 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar.bsp_detect import layer_repo_of, meta_avocado_checkout, meta_avocado_worktree
+from bakar.bsp_detect import layer_repo_of
 from bakar.commands import _hints
 from bakar.commands._app import console
+from bakar.worktree import meta_avocado_checkout, meta_avocado_worktree
 
 if TYPE_CHECKING:
     from bakar.user_config import UserConfig

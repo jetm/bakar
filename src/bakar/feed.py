@@ -44,9 +44,10 @@ from typing import TYPE_CHECKING
 
 from bakar import feed_sbom
 from bakar.atomic_write import atomic_write_text
-from bakar.bsp_detect import detect_kas_workspace, meta_avocado_worktree
+from bakar.bsp_detect import detect_kas_workspace
 from bakar.config import FEED_STAGE_SUFFIX
 from bakar.feed_filter import map_writers_hint
+from bakar.worktree import meta_avocado_worktree
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

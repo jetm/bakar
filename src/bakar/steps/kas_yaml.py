@@ -19,18 +19,16 @@ from typing import TYPE_CHECKING
 
 import yaml
 
-from bakar.bsp_detect import (
-    LayerRepo,
-    layer_pin_text,
-    layer_repo_of,
-    layer_wrapper_text,
-    meta_avocado_checkout,
-    meta_avocado_pin_text,
-    meta_avocado_wrapper_text,
-)
+from bakar.bsp_detect import LayerRepo, layer_repo_of
 from bakar.config import GENERATED_BUILD_YAML, _overlay_dir, layer_reuse_applies
 from bakar.kas import KasGenOptions, write_yaml
 from bakar.kas_read import KasYamlError, read_kas_yaml
+from bakar.kas_wrapper import (
+    layer_pin_text,
+    layer_wrapper_text,
+    meta_avocado_pin_text,
+    meta_avocado_wrapper_text,
+)
 from bakar.release_workspace import (
     REPO_POLICY_ENV,
     REPO_POLICY_KAS,
@@ -47,6 +45,7 @@ from bakar.steps.kas_overlay import (
     materialize_overlay,
     materialize_sccache_layer,
 )
+from bakar.worktree import meta_avocado_checkout
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

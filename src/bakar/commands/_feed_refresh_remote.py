@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bakar import feed, feed_describe, feed_lock, feed_ops
-from bakar.bsp_detect import meta_avocado_checkout
 from bakar.commands._feed_refresh import _warn_of_old_named_delta
 from bakar.feed_consolidate import publish_pair_refusal
 from bakar.feed_describe import LayerCommit
@@ -55,6 +54,7 @@ from bakar.steps import dispatch_ssh, kas_pins
 from bakar.steps.dispatch_ssh import CaptureTimedOut
 from bakar.steps.remote_dispatch import preflight_or_report
 from bakar.steps.remote_pull import PullRefused, make_staging, pull_files, validate_description
+from bakar.worktree import meta_avocado_checkout
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

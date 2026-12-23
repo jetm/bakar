@@ -36,12 +36,11 @@ markers; if either set of markers changes, update the other.
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from bakar.gitutil import git_stdout
+from bakar import worktree
 from bakar.kas_read import KasYamlError, read_kas_yaml
 from bakar.release_workspace import ReleaseRoutingError
 
@@ -223,7 +222,7 @@ def _include_target(inc: object, yaml_path: Path, data: dict) -> Path | None:
     repo_rel = entry.get("path") if isinstance(entry, dict) else None
     if not isinstance(repo_rel, str):
         return None
-    wt = meta_avocado_worktree(yaml_path)
+    wt = worktree.meta_avocado_worktree(yaml_path)
     if wt is not None and isinstance(entry, dict) and "url" not in entry and repo_name == wt.main_checkout.name:
         return wt.checkout / file_rel
     return detect_kas_workspace(yaml_path) / repo_rel / file_rel
@@ -256,45 +255,6 @@ def is_bbsetup_workspace(path: Path) -> bool:
     return isinstance(data, dict) and "data" in data and "bitbake-config" in data
 
 
-_META_AVOCADO = "meta-avocado"
-
-
-def _origin_repo_name(path: Path) -> str | None:
-    """Return the repository name the ``origin`` remote of the repo enclosing ``path`` points at.
-
-    The enclosing repository is the nearest ancestor (or ``path`` itself when it
-    is a directory) holding a ``.git`` entry of any kind. The URL is read through
-    git, so includes and worktree config resolve as git defines them, and reduced
-    to its last ``/``- or ``:``-separated component without a trailing ``/`` or
-    ``.git``: scp, https and local-path forms of meta-avocado all give
-    ``meta-avocado``. None when there is no enclosing repository, no origin, or
-    git cannot answer.
-    """
-    try:
-        resolved = path.resolve()
-        start = resolved if resolved.is_dir() else resolved.parent
-        root = next((c for c in (start, *start.parents) if (c / ".git").exists()), None)
-    except OSError:
-        return None
-    if root is None:
-        return None
-    url = git_stdout(root, "config", "--get", "remote.origin.url")
-    if url is None:
-        return None
-    name = re.split(r"[/:]", url.strip().rstrip("/"))[-1].removesuffix(".git")
-    return name or None
-
-
-def _origin_vetoes(path: Path) -> bool:
-    """Return True when ``path``'s repository has an origin naming a repository other than meta-avocado.
-
-    A repository with no origin is not vetoed, so a clone without a remote keeps
-    the directory-name answer.
-    """
-    name = _origin_repo_name(path)
-    return name is not None and name != _META_AVOCADO
-
-
 def is_meta_avocado_yaml(yaml_path: Path) -> bool:
     """Return True if the YAML lives inside a meta-avocado repository.
 
@@ -309,12 +269,12 @@ def is_meta_avocado_yaml(yaml_path: Path) -> bool:
     ``meta-avocado``), the answer is False whatever the directories are named.
     """
     try:
-        named = _META_AVOCADO in yaml_path.resolve().parts
+        named = worktree._META_AVOCADO in yaml_path.resolve().parts
     except OSError:
         return False
     if named:
-        return not _origin_vetoes(yaml_path)
-    return meta_avocado_worktree(yaml_path) is not None
+        return not worktree._origin_vetoes(yaml_path)
+    return worktree.meta_avocado_worktree(yaml_path) is not None
 
 
 def detect_kas_workspace(yaml_path: Path) -> Path:
@@ -343,169 +303,20 @@ def detect_kas_workspace(yaml_path: Path) -> Path:
     For every other generic kas YAML the workspace is simply the YAML's
     parent directory (preserving the existing behavior).
     """
-    wt = meta_avocado_worktree(yaml_path)
+    wt = worktree.meta_avocado_worktree(yaml_path)
     if wt is not None:
         return wt.main_checkout.parent
     resolved = yaml_path.resolve()
     for parent in resolved.parents:
-        if parent.name == _META_AVOCADO and not _origin_vetoes(parent):
+        if parent.name == worktree._META_AVOCADO and not worktree._origin_vetoes(parent):
             return parent.parent
     for parent in resolved.parents:
         if (parent / ".bakar.toml").is_file():
             return parent
-        candidate = parent / _META_AVOCADO
-        if candidate.is_dir() and not _origin_vetoes(candidate):
+        candidate = parent / worktree._META_AVOCADO
+        if candidate.is_dir() and not worktree._origin_vetoes(candidate):
             return parent
     return resolved.parent
-
-
-@dataclass(frozen=True)
-class LinkedWorktree:
-    """A linked git worktree and the main checkout it belongs to."""
-
-    checkout: Path
-    main_checkout: Path
-
-
-# Bare common-directory name -> the main checkout name a worktree of it stands for.
-_BARE_MAIN_CHECKOUT_NAMES: dict[str, str] = {"meta-avocado.git": _META_AVOCADO}
-
-
-def linked_worktree_common_dir(directory: Path) -> Path | None:
-    """Return the resolved common git directory when ``directory`` is a linked worktree.
-
-    Inspects only ``directory/.git`` and never starts git. A linked worktree
-    has a ``.git`` *file* reading ``gitdir: <admin dir>``; the admin dir holds
-    a ``commondir`` file naming the repository's common git directory, whatever
-    that directory is called. A main checkout (``.git`` directory) and a
-    submodule (admin dir without ``commondir``) yield None. Never raises.
-
-    The mirror guard uses this directly so a worktree of a BARE repository (common
-    directory not named ``.git``) is still seen as a worktree and cannot slip past it.
-    """
-    try:
-        dot_git = directory / ".git"
-        if not dot_git.is_file():
-            return None
-        lines = dot_git.read_text(encoding="utf-8").splitlines()
-        if not lines or not lines[0].startswith("gitdir:"):
-            return None
-        admin = Path(lines[0][len("gitdir:") :].strip())
-        if not admin.is_absolute():
-            admin = directory / admin
-        commondir_file = admin / "commondir"
-        if not commondir_file.is_file():
-            return None
-        common = Path(commondir_file.read_text(encoding="utf-8").strip())
-        if not common.is_absolute():
-            common = admin / common
-        return common.resolve()
-    except OSError, UnicodeDecodeError:
-        return None
-
-
-def linked_worktree_at(directory: Path) -> LinkedWorktree | None:
-    """Return the linked worktree rooted at ``directory`` whose main checkout is known, else None.
-
-    Built on :func:`linked_worktree_common_dir`. The main checkout is the parent of
-    a common directory named ``.git``. A worktree of a bare repository named in
-    :data:`_BARE_MAIN_CHECKOUT_NAMES` (``meta-avocado.git``) gets a main checkout
-    beside the bare directory under the mapped name (``meta-avocado``): that
-    location does not exist on disk, and consumers read only its name and its
-    parent. A worktree of any other bare repository has no main checkout and
-    yields None here.
-    """
-    common = linked_worktree_common_dir(directory)
-    if common is None:
-        return None
-    if common.name == ".git":
-        main_checkout = common.parent
-    elif common.name in _BARE_MAIN_CHECKOUT_NAMES:
-        main_checkout = common.with_name(_BARE_MAIN_CHECKOUT_NAMES[common.name])
-    else:
-        return None
-    try:
-        return LinkedWorktree(checkout=directory.resolve(), main_checkout=main_checkout)
-    except OSError:
-        return None
-
-
-def linked_worktree_of(path: Path) -> LinkedWorktree | None:
-    """Return the linked worktree containing ``path``, else None.
-
-    Walks up from ``path`` (or its parent when it is a file) to the first
-    ancestor holding a ``.git`` entry of any kind and classifies that one.
-    """
-    try:
-        resolved = path.resolve()
-        start = resolved if resolved.is_dir() else resolved.parent
-        for candidate in (start, *start.parents):
-            if (candidate / ".git").exists():
-                return linked_worktree_at(candidate)
-    except OSError:
-        return None
-    return None
-
-
-def meta_avocado_worktree(kas_yaml: Path) -> LinkedWorktree | None:
-    """Return the linked worktree of a meta-avocado checkout holding ``kas_yaml``.
-
-    None when the repository's ``origin`` names a repository other than
-    meta-avocado, even if its main checkout directory is named ``meta-avocado``.
-    """
-    wt = linked_worktree_of(kas_yaml)
-    if wt is not None and wt.main_checkout.name == _META_AVOCADO and not _origin_vetoes(kas_yaml):
-        return wt
-    return None
-
-
-def meta_avocado_checkout(kas_yaml: Path) -> Path | None:
-    """Return the meta-avocado checkout holding ``kas_yaml``, worktree or main, else None.
-
-    A linked worktree is checked first: its container under
-    ``.worktrees/meta-avocado`` is itself named ``meta-avocado`` and would
-    otherwise win the ancestor-name walk. None when the enclosing repository's
-    ``origin`` names a repository other than meta-avocado.
-    """
-    wt = meta_avocado_worktree(kas_yaml)
-    if wt is not None:
-        return wt.checkout
-    try:
-        resolved = kas_yaml.resolve()
-    except OSError:
-        return None
-    for parent in resolved.parents:
-        if parent.name == _META_AVOCADO:
-            return None if _origin_vetoes(kas_yaml) else parent
-    return None
-
-
-def _own_repo_pin_block(checkout: Path) -> str:
-    """Render the kas ``repos`` block pinning ``meta-avocado`` to an already resolved ``checkout``."""
-    return f"repos:\n  meta-avocado:\n    path: {json.dumps(str(checkout), ensure_ascii=False)}\n"
-
-
-def meta_avocado_wrapper_text(checkout: Path, kas_yaml: Path) -> str:
-    """Render a kas wrapper YAML that pins ``meta-avocado`` to ``checkout`` by absolute path."""
-    checkout = checkout.resolve()
-    rel = kas_yaml.resolve().relative_to(checkout).as_posix()
-    return (
-        "header:\n"
-        "  version: 16\n"
-        "  includes:\n"
-        "    - repo: meta-avocado\n"
-        f"      file: {json.dumps(rel, ensure_ascii=False)}\n"
-    ) + _own_repo_pin_block(checkout)
-
-
-def meta_avocado_pin_text(checkout: Path) -> str:
-    """Render the kas file bakar merges after every overlay to keep ``meta-avocado`` on ``checkout``.
-
-    kas lets the last file win, so an overlay naming its own ``meta-avocado``
-    repo would otherwise move it away from the checkout the wrapper pins.
-    """
-    checkout = checkout.resolve()
-    return "header:\n  version: 16\n" + _own_repo_pin_block(checkout)
 
 
 @dataclass(frozen=True)
@@ -674,13 +485,13 @@ def layer_repo_of(kas_yaml: Path, *, strict: bool = True) -> LayerRepo | None:
 def _layer_repo_of(kas_yaml: Path) -> LayerRepo | None:
     if not kas_yaml.is_file():
         return None
-    if is_meta_avocado_yaml(kas_yaml) or _origin_repo_name(kas_yaml) == _META_AVOCADO:
+    if is_meta_avocado_yaml(kas_yaml) or worktree._origin_repo_name(kas_yaml) == worktree._META_AVOCADO:
         return None
     checkout = _git_root_of(kas_yaml)
     if checkout is None:
         return None
     repos = _read_kas_repos(kas_yaml, checkout)
-    dependency = repos.get(_META_AVOCADO)
+    dependency = repos.get(worktree._META_AVOCADO)
     if dependency is None or not dependency.get("url"):
         return None
     url_less = [name for name, entry in repos.items() if _is_checkout_root_entry(entry, kas_yaml, checkout)]
@@ -695,91 +506,9 @@ def _layer_repo_of(kas_yaml: Path) -> LayerRepo | None:
         checkout=checkout,
         name=url_less[0],
         dependency={k: dependency[k] for k in ("url", "branch", "commit") if k in dependency},
-        is_linked_worktree=linked_worktree_common_dir(checkout) is not None,
+        is_linked_worktree=worktree.linked_worktree_common_dir(checkout) is not None,
         checkout_name=checkout.name,
         branch=_head_branch(checkout),
         entry=kas_yaml.resolve(),
         repo_path=_checkout_entry_path(repos[url_less[0]], kas_yaml, checkout),
     )
-
-
-def _layer_entry_rel(layer: LayerRepo) -> str:
-    if layer.entry is None:
-        raise ValueError("the layer repository carries no entry file")
-    return layer.entry.resolve().relative_to(layer.checkout.resolve()).as_posix()
-
-
-# Declares the checkout root in the wrappers when the layer repository is a
-# subdirectory of it, so the entry file can be included from the root without
-# the root (not a bitbake layer) joining bblayers.
-LAYER_CHECKOUT_REPO = "bakar-layer-checkout"
-
-
-_PLAIN_YAML_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9._-]*")
-_YAML_RESERVED_WORDS = frozenset({"y", "n", "yes", "no", "on", "off", "true", "false", "null"})
-
-
-def _yaml_key(name: str) -> str:
-    """Render ``name`` as a YAML key; ordinary names stay bare, anything YAML would read as another type is quoted.
-
-    A repository name comes from a file in the user's checkout. Bare, ``on``
-    would load as a boolean and ``a:b`` or ``a #b`` would change the mapping, so
-    anything outside plain identifier characters, or one of the YAML 1.1 words,
-    goes out as a JSON string, which is a valid YAML flow scalar.
-    """
-    if _PLAIN_YAML_KEY_RE.fullmatch(name) and name.lower() not in _YAML_RESERVED_WORDS:
-        return name
-    return json.dumps(name, ensure_ascii=False)
-
-
-def _layer_pin_block(layer: LayerRepo) -> str:
-    """Render the ``repos`` block declaring the layer repository by absolute path only.
-
-    No ``layers`` key: kas then applies the entry's own layers, or its default
-    (the repository root) when the entry declares none.
-    """
-    path = json.dumps(str(layer.layer_root), ensure_ascii=False)
-    return f"repos:\n  {_yaml_key(layer.name)}:\n    path: {path}\n"
-
-
-def _layer_include_repo(layer: LayerRepo) -> tuple[str, str]:
-    """Return ``(repo key to include the entry through, extra repos block declaring it)``."""
-    if layer.layer_root == layer.checkout.resolve():
-        return _yaml_key(layer.name), ""
-    path = json.dumps(str(layer.checkout.resolve()), ensure_ascii=False)
-    block = f'  {LAYER_CHECKOUT_REPO}:\n    path: {path}\n    layers:\n      "": excluded\n'
-    return LAYER_CHECKOUT_REPO, block
-
-
-def layer_wrapper_text(layer: LayerRepo, dependency_path: Path, *, drop_url: bool = False) -> str:
-    """Render a kas wrapper that includes the layer entry with both repositories pinned by path.
-
-    ``dependency_path`` is where ``meta-avocado`` is declared, so the entry's
-    ``repo: meta-avocado`` includes resolve against that content. The entry's
-    own ``url`` for it survives the merge, and kas runs ``git remote set-url``
-    in the declared directory for a repository that has one even with the
-    checkout skipped; ``drop_url`` blanks it for a directory that is not a
-    repository (the read-only export).
-    """
-    include_repo, checkout_block = _layer_include_repo(layer)
-    text = (
-        "header:\n"
-        "  version: 16\n"
-        "  includes:\n"
-        f"    - repo: {include_repo}\n"
-        f"      file: {json.dumps(_layer_entry_rel(layer), ensure_ascii=False)}\n"
-        + _layer_pin_block(layer)
-        + checkout_block
-        + f"  meta-avocado:\n    path: {json.dumps(str(Path(dependency_path).resolve()), ensure_ascii=False)}\n"
-    )
-    return text + "    url: null\n" if drop_url else text
-
-
-def layer_probe_wrapper_text(layer: LayerRepo, export_dir: Path) -> str:
-    """Render the read-only probe wrapper: the dependency is the exported tree, declared without a url."""
-    return layer_wrapper_text(layer, export_dir, drop_url=True)
-
-
-def layer_pin_text(layer: LayerRepo) -> str:
-    """Render the kas file merged after every overlay to keep the layer repository on its checkout."""
-    return "header:\n  version: 16\n" + _layer_pin_block(layer)

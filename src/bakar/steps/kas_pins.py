@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import bsp_detect, kas_read
+from bakar import bsp_detect, kas_read, kas_wrapper
 from bakar.gitutil import git_stdout
 from bakar.release_workspace import ReleaseRoutingError, release_key_from_merged
 
@@ -212,8 +212,8 @@ def read_merged_config(
             f"{kas_yaml} includes files from repositories other than its own checkout ({', '.join(foreign)}); "
             "the release cannot be read without fetching them"
         )
-    text = bsp_detect.meta_avocado_wrapper_text(checkout, kas_yaml)
-    pin_text = bsp_detect.meta_avocado_pin_text(checkout) if extra_files else None
+    text = kas_wrapper.meta_avocado_wrapper_text(checkout, kas_yaml)
+    pin_text = kas_wrapper.meta_avocado_pin_text(checkout) if extra_files else None
     out, wrapper, work_dir_names = _dump_wrapped(kas_yaml, text, pin_text, extra_files, wrap_parent)
     return _parse_dump(
         out, kas_yaml, wrapper, work_dir_names, _failure_context(checkout, extra_files) if out.returncode != 0 else ""
@@ -430,8 +430,8 @@ def read_merged_config_layer(
                 f"{layer.entry} includes files from repositories other than {layer.name} and {_OWN_REPO} "
                 f"({', '.join(foreign)}); the release cannot be read without fetching them"
             )
-        text = bsp_detect.layer_probe_wrapper_text(layer, export_dir)
-        pin_text = bsp_detect.layer_pin_text(layer) if extra_files else None
+        text = kas_wrapper.layer_probe_wrapper_text(layer, export_dir)
+        pin_text = kas_wrapper.layer_pin_text(layer) if extra_files else None
         out, wrapper, work_dir_names = _dump_wrapped(layer.entry, text, pin_text, extra_files, wrap_parent)
     context = ""
     if out.returncode != 0:

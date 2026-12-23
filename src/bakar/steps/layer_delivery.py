@@ -30,7 +30,8 @@ from bakar.release_workspace import is_valid_delivered_name, sanitize_delivered_
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
 
-    from bakar.bsp_detect import LayerRepo, LinkedWorktree
+    from bakar.bsp_detect import LayerRepo
+    from bakar.worktree import LinkedWorktree
 
 _RECEIVE_PACK = "git -c receive.autogc=false receive-pack"
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")

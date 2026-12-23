@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-import bakar.bsp_detect
+import bakar.worktree
+from bakar import kas_wrapper
 from bakar.bsp_detect import LayerRepo, layer_repo_of
 from bakar.release_workspace import ReleaseRoutingError
 
@@ -250,15 +251,15 @@ def test_include_escaping_the_checkout_is_not_read(tmp_path: Path) -> None:
 def test_runs_no_kas_and_no_network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     kas = _entry(_repo(tmp_path / "meta-board"))
     seen: list[str] = []
-    real = bakar.bsp_detect.git_stdout
+    real = bakar.worktree.git_stdout
 
     def spy(repo: Path, *args: str, **kw: Any) -> str | None:
         seen.append(args[0])
         return real(repo, *args, **kw)
 
-    monkeypatch.setattr(bakar.bsp_detect, "git_stdout", spy)
+    monkeypatch.setattr(bakar.worktree, "git_stdout", spy)
     assert layer_repo_of(kas) is not None
-    assert set(seen) <= {"config"}
+    assert set(seen) == {"config"}
 
 
 def _generic_cfg(workspace: Path, kas_yaml: Path):
@@ -314,14 +315,14 @@ def test_layer_repository_name_is_quoted_when_yaml_would_misread_it(tmp_path: Pa
     export = tmp_path / "export"
 
     for text in (
-        bakar.bsp_detect.layer_pin_text(layer),
-        bakar.bsp_detect.layer_wrapper_text(layer, export),
-        bakar.bsp_detect.layer_probe_wrapper_text(layer, export),
+        kas_wrapper.layer_pin_text(layer),
+        kas_wrapper.layer_wrapper_text(layer, export),
+        kas_wrapper.layer_probe_wrapper_text(layer, export),
     ):
         doc = yaml.safe_load(text)
         assert name in doc["repos"], text
         assert set(doc["repos"]) <= {name, "meta-avocado"}
-    wrapper = yaml.safe_load(bakar.bsp_detect.layer_wrapper_text(layer, export))
+    wrapper = yaml.safe_load(kas_wrapper.layer_wrapper_text(layer, export))
     assert wrapper["header"]["includes"][0]["repo"] == name
 
 
@@ -329,4 +330,4 @@ def test_ordinary_layer_repository_name_stays_unquoted(tmp_path: Path) -> None:
     checkout = tmp_path / "co"
     layer = LayerRepo(checkout, "meta-board", {}, False, "co", "main", checkout / "kas" / "e.yml")
 
-    assert "\n  meta-board:\n" in bakar.bsp_detect.layer_pin_text(layer)
+    assert "\n  meta-board:\n" in kas_wrapper.layer_pin_text(layer)

@@ -41,12 +41,7 @@ from typing import TYPE_CHECKING, Any, cast
 # callers that still look it up on ``bakar.diagnostics``.
 from bakar import build_scope, cache_mounts, mounts, native_ledger, native_provenance, pin_state, probes
 from bakar.bounded_probe import _resolve_bounded
-from bakar.bsp_detect import (
-    is_meta_avocado_yaml,
-    meta_avocado_checkout,
-    meta_avocado_worktree,
-    meta_avocado_wrapper_text,
-)
+from bakar.bsp_detect import is_meta_avocado_yaml
 
 # ``resolve_buildtools_dir`` has no reader in this module and no production
 # importer: setup/actions/tools.py imports it from ``bakar.buildtools``. The name
@@ -76,6 +71,7 @@ from bakar.elfscan import (
 )
 from bakar.fmt import neutralize
 from bakar.kas import parse_bblayers
+from bakar.kas_wrapper import meta_avocado_wrapper_text
 from bakar.log_text import join_bounded, one_line
 from bakar.mounts import (
     _FS_NFS,
@@ -111,6 +107,7 @@ from bakar.probes import (
     probe_cluster,  # noqa: F401
 )
 from bakar.setup.profile import _read_sysctl
+from bakar.worktree import meta_avocado_checkout, meta_avocado_worktree
 
 if TYPE_CHECKING:
     from bakar.bsp_model import BspModel
