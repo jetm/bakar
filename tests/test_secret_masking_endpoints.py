@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from click.testing import Result
 
 pytestmark = pytest.mark.unit
-pytestmark = pytest.mark.unit
 
 _ENDPOINT_NAMES = ("BB_HASHSERVE", "BB_HASHSERVE_UPSTREAM", "PRSERV_HOST", "BAKAR_SCCACHE_SCHEDULER_URL")
 
@@ -241,8 +240,12 @@ _SCHEDULER = "build.sccache_scheduler_url"
 _HASH_PROMPT = "Central hashserv endpoint"
 _PR_PROMPT = "Central PR server host:port"
 _BIND_PROMPT = "Address the central services bind to"
-_SECRET_HASH = "user:hunter2@cache.example:8686"
-_SECRET_PR = "user:hunter2@cache.example:8585"
+_SCHEDULER_PROMPT = "sccache scheduler URL"
+_PLAIN_PR = "cache.example:8585"
+_SECRET_HASH = "ws://user:hunter2@cache.example:8686"
+# BitBake splits these on ``:`` and fails; only a hashserv websocket URL can hold a credential.
+_BARE_SECRET = "user:hunter2@cache.example:8686"
+_UNUSABLE = [(_HASH, _BARE_SECRET), (_PR, _BARE_SECRET), (_PR, _SECRET_HASH)]
 
 
 class _Q:
@@ -261,7 +264,7 @@ def init_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace
     state = SimpleNamespace(
         ws=tmp_path / "ws", probed=[], up=True, features=[], texts={}, prompts=[], selects=[], checks=0
     )
-    real_checks = {"central-hashserv", "central-prserv", "sccache-dist"}
+    real_checks = state.real_checks = {"central-hashserv", "central-prserv", "sccache-dist"}
     real_run_all = diagnostics.run_all
 
     def listening(host: str, _port: int, **_kw: object) -> bool:
@@ -326,7 +329,7 @@ def _init(state: SimpleNamespace, *args: str, scaffold: bool = True) -> Result:
     return runner.invoke(app, ["init", "-w", str(state.ws), *args])
 
 
-def _client_args(hashserve: str = _SECRET_HASH, pr: str = _SECRET_PR) -> list[str]:
+def _client_args(hashserve: str = _SECRET_HASH, pr: str = _PLAIN_PR) -> list[str]:
     return ["--feature", "central-client", "--set", f"{_HASH}={hashserve}", "--set", f"{_PR}={pr}"]
 
 
@@ -346,10 +349,63 @@ def test_init_flags_hide_the_password_and_store_it_raw(init_env: SimpleNamespace
     if up:
         assert result.exit_code == 0, result.output
         assert user_config.get_setting(_HASH) == _SECRET_HASH
-        assert user_config.get_setting(_PR) == _SECRET_PR
     else:
         assert result.exit_code == 1
         assert not _user_config().exists()
+
+
+@pytest.mark.parametrize(("key", "value"), _UNUSABLE)
+def test_init_refuses_an_endpoint_bitbake_cannot_parse(init_env: SimpleNamespace, key: str, value: str) -> None:
+    args = _client_args(**{"hashserve" if key == _HASH else "pr": value})
+    result = _init(init_env, "--family", "generic", *args, scaffold=False)
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert key in result.output
+    assert "hunter2" not in result.output
+    assert "cache.example" not in result.output
+    assert init_env.probed == []
+    assert init_env.checks == 0
+    assert not init_env.ws.exists()
+    assert not _user_config().exists()
+
+
+def test_checklist_asks_again_for_an_endpoint_bitbake_cannot_parse(init_env: SimpleNamespace) -> None:
+    user_config.set_setting(_HASH, _BARE_SECRET)
+    init_env.features = ["central-client"]
+    init_env.texts = {
+        _HASH_PROMPT: ["", _BARE_SECRET, "cache.example:8686"],
+        _PR_PROMPT: [_BARE_SECRET, _PLAIN_PR],
+    }
+    result = _init(init_env)
+
+    assert result.exit_code == 0, result.output
+    message, default = next(p for p in init_env.prompts if p[0].startswith(_HASH_PROMPT))
+    assert "***@cache.example:8686 cannot be used" in message
+    assert default == ""
+    assert "hunter2" not in repr(init_env.prompts)
+    assert "hunter2" not in result.output
+    assert user_config.get_setting(_HASH) == "cache.example:8686"
+    assert user_config.get_setting(_PR) == _PLAIN_PR
+
+
+@pytest.mark.parametrize("cluster", [True, False])
+@pytest.mark.parametrize(("key", "value"), _UNUSABLE)
+def test_doctor_fails_an_endpoint_bitbake_cannot_parse_without_a_probe(
+    cfg: BuildConfig, monkeypatch: pytest.MonkeyPatch, key: str, value: str, *, cluster: bool
+) -> None:
+    probed: list[str] = []
+    monkeypatch.setattr(central_service, "is_listening", lambda host, *_a, **_k: probed.append(host) or True)
+    cfg = replace(cfg, cluster=cluster, **{key.removeprefix("build."): value})
+    service = "hashserv" if key == _HASH else "prserv"
+    check = f"central-{service}" if cluster else "central-endpoints"
+    result = next(r for r in diagnostics.run_all(cfg, only={check}) if r.name == check)
+
+    assert result.status is diagnostics.Status.FAIL
+    assert result.severity is (diagnostics.Severity.BLOCK if cluster else diagnostics.Severity.WARN)
+    assert f"{service} endpoint {fmt.mask_endpoint(value)}" in result.message
+    assert "hunter2" not in repr(result)
+    assert probed == []
 
 
 @pytest.mark.parametrize("up", [True, False])
@@ -382,19 +438,19 @@ def test_init_masks_both_values_of_an_override_warning(
 @pytest.mark.parametrize("key", [_HASH, _PR, _SCHEDULER])
 def test_feature_config_action_describes_a_masked_value_and_writes_the_raw_one(tmp_path: Path, key: str) -> None:
     path = tmp_path / "config.toml"
-    action = FeatureConfigAction({key: _SECRET_HASH}, [], path)
+    action = FeatureConfigAction({key: _BARE_SECRET}, [], path)
 
     assert f"set {key} = ***@cache.example:8686" in action.describe()
     assert "hunter2" not in action.describe()
     action.apply()
-    assert user_config.get_setting(key, path) == _SECRET_HASH
+    assert user_config.get_setting(key, path) == _BARE_SECRET
 
 
 @pytest.mark.parametrize(
     ("item", "named"),
     [
         ("build.bb_hashserve:user:hunter2@cache.example:8686", "cache.example"),
-        (_SECRET_HASH, "cache.example"),
+        (_BARE_SECRET, "cache.example"),
         ("user:hunter2", "***"),
         ("user:hunter2=@cache.example:8686", "***"),
         ("hunter2=@cache.example:8686", "***"),
@@ -439,6 +495,7 @@ def test_init_refuses_a_replayed_masked_url(init_env: SimpleNamespace) -> None:
 
 @pytest.mark.parametrize("value", ["u:***@cache.example:8686", "***x@cache.example:8686", "***@x@cache.example:8686"])
 def test_init_accepts_a_real_credential_holding_asterisks(init_env: SimpleNamespace, value: str) -> None:
+    value = f"ws://{value}"
     result = _init(init_env, *_client_args(hashserve=value))
     assert result.exit_code == 0, result.output
     assert user_config.get_setting(_HASH) == value
@@ -458,17 +515,20 @@ def test_init_refuses_a_bind_host_with_a_credential(init_env: SimpleNamespace) -
 
 
 def test_checklist_hides_the_password_and_prints_a_masked_replay_line(init_env: SimpleNamespace) -> None:
-    init_env.features = ["central-client"]
-    init_env.texts = {_HASH_PROMPT: [_SECRET_HASH], _PR_PROMPT: [_SECRET_PR]}
+    init_env.features = ["central-client", "sccache-dist"]
+    init_env.texts = {_HASH_PROMPT: [_SECRET_HASH], _PR_PROMPT: [_PLAIN_PR], _SCHEDULER_PROMPT: [_BARE_SECRET]}
+    # The doctor check needs a scheme on the scheduler URL; this test is about the output.
+    init_env.real_checks.discard("sccache-dist")
     result = _init(init_env)
 
     assert result.exit_code == 0, result.output
     assert "hunter2" not in result.output
     replay = next(line for line in result.output.splitlines() if line.startswith("bakar init -w"))
-    assert f"{_HASH}=***@cache.example:8686" in replay
-    assert f"{_PR}=***@cache.example:8585" in replay
+    assert f"{_HASH}=ws://***@cache.example:8686" in replay
+    assert f"{_SCHEDULER}=***@cache.example:8686" in replay
     assert "Replace ***" in result.output
     assert user_config.get_setting(_HASH) == _SECRET_HASH
+    assert user_config.get_setting(_SCHEDULER) == _BARE_SECRET
     assert set(init_env.probed) == {"cache.example"}
 
 
@@ -500,7 +560,7 @@ def test_checklist_replaces_a_stored_password_with_a_typed_value(init_env: Simpl
 def test_checklist_masks_an_earlier_entry_when_values_are_reentered(init_env: SimpleNamespace) -> None:
     init_env.up = False
     init_env.features = ["central-client"]
-    init_env.texts = {_HASH_PROMPT: [_SECRET_HASH], _PR_PROMPT: [_SECRET_PR]}
+    init_env.texts = {_HASH_PROMPT: [_SECRET_HASH], _PR_PROMPT: [_PLAIN_PR]}
     init_env.selects = [_init_checklist.REENTER, _init_checklist.DROP]
     result = _init(init_env)
 
@@ -515,7 +575,7 @@ def test_checklist_masks_an_earlier_entry_when_values_are_reentered(init_env: Si
 
 def test_checklist_asks_again_for_a_masked_endpoint(init_env: SimpleNamespace) -> None:
     init_env.features = ["central-client"]
-    init_env.texts = {_HASH_PROMPT: ["***@cache.example:8686", _SECRET_HASH], _PR_PROMPT: [_SECRET_PR]}
+    init_env.texts = {_HASH_PROMPT: ["ws://***@cache.example:8686", _SECRET_HASH], _PR_PROMPT: [_PLAIN_PR]}
     result = _init(init_env)
 
     assert result.exit_code == 0, result.output

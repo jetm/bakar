@@ -325,7 +325,10 @@ Outcomes:
 is off, where an unreachable endpoint is advisory rather than blocking.
 
 All three checks treat everything before the last `@` of an endpoint as a
-credential, with or without a scheme, and print it as `***`.
+credential, with or without a scheme, and print it as `***`. BitBake cannot
+parse a credential in either endpoint, except in a hashserv `ws://` or `wss://`
+URL, so any other endpoint holding one fails without a probe: BLOCK in cluster
+mode, WARN in `central-endpoints`.
 
 ## Uninative wiring checks
 

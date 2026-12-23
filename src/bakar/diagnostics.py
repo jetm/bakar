@@ -3638,6 +3638,27 @@ def _is_loopback(host: str) -> bool:
     return h in {"localhost", "127.0.0.1", "::1"} or h.startswith("127.")
 
 
+def endpoint_unusable(service: str, endpoint: str) -> bool:
+    """Whether BitBake cannot use ``endpoint`` for ``service`` because it holds a credential.
+
+    BitBake splits both endpoints on ``:`` and takes exactly a host and a port,
+    so ``user:secret@host:port`` stops the build. Only a hashserv ``ws://`` or
+    ``wss://`` URL is passed on whole.
+    """
+    return "@" in endpoint and not (service == "hashserv" and endpoint.startswith(("ws://", "wss://")))
+
+
+def _unusable_endpoint(name: str, severity: Severity, unusable: dict[str, str]) -> CheckResult:
+    """The failure for ``unusable``, a map of service name to endpoint."""
+    listed = ", ".join(f"{service} endpoint {mask_endpoint(endpoint)}" for service, endpoint in unusable.items())
+    return _fail(
+        name,
+        severity,
+        f"BitBake cannot parse the credential in the central {listed}",
+        fix_hint="set it to a plain host:port; only a hashserv ws:// or wss:// URL can hold a credential",
+    )
+
+
 def _probe_endpoint(endpoint: str, default_port: int, probe: Callable[[str, int], bool]) -> tuple[bool, str]:
     """Return whether ``endpoint`` answers, and its ``host:port`` with any credential masked."""
     host, port = split_host_port(endpoint, default_port)
@@ -3663,7 +3684,8 @@ def _check_central_endpoint(
     ``cfg.cluster`` is False. An unset endpoint is WARN (a cluster build with no
     central service is almost always a misconfiguration, but must not block); a
     loopback endpoint is WARN (valid on the hub, poisonous when the config is
-    reused on another node); unreachable is BLOCK; reachable is PASS.
+    reused on another node); one BitBake cannot parse is BLOCK, without a probe;
+    unreachable is BLOCK; reachable is PASS.
     """
     config_key = {"hashserv": "bb_hashserve", "prserv": "prserv_host"}[service]
     if not endpoint:
@@ -3673,6 +3695,8 @@ def _check_central_endpoint(
             f"cluster mode is on but no central {service} is configured - intentional?",
             fix_hint=f"set [build] {config_key} to the shared {service} endpoint, or disable cluster mode",
         )
+    if endpoint_unusable(service, endpoint):
+        return _unusable_endpoint(name, Severity.BLOCK, {service: endpoint})
     host, _port = split_host_port(endpoint, default_port)
     if _is_loopback(host):
         return _fail(
@@ -3730,6 +3754,10 @@ def check_central_endpoints(cfg: BuildConfig) -> CheckResult:
     name = "central-endpoints"
     if cfg.cluster:
         return _skip(name, Severity.INFO, "cluster mode is on; central-hashserv and central-prserv cover this")
+    configured = {"hashserv": cfg.bb_hashserve or "", "prserv": cfg.prserv_host or ""}
+    unusable = {service: endpoint for service, endpoint in configured.items() if endpoint_unusable(service, endpoint)}
+    if unusable:
+        return _unusable_endpoint(name, Severity.WARN, unusable)
     reachable: list[str] = []
     unreachable: list[str] = []
     for service, endpoint, default_port, probe in (

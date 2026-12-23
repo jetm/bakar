@@ -75,8 +75,8 @@ the JSON document on stdout.
 ```
 
 The password of an endpoint or scheduler URL is shown as `***`, also in the
-`user:secret@host` form with no scheme. The probes still use the configured
-value.
+`user:secret@host` form with no scheme. The hash server and PR service probes
+connect to the host and port only; the scheduler probe uses the configured URL.
 
 `cluster` and `build_daemon` mirror `bakar cluster-info --json`; `build_daemon`
 is `null` when no build container is running. When no run exists the document is

@@ -62,7 +62,8 @@ def _prompt_one(spec: FeatureSetting, key: str, preset: object) -> str:
     """Prompt one setting or input; ``preset`` (config or earlier entry) beats the default.
 
     A preset holding a password is shown masked in the prompt text and never
-    offered as the editable default; an empty answer keeps it.
+    offered as the editable default; an empty answer keeps it, unless init
+    refuses the value.
     """
     default = preset if preset is not None else spec.default
     if spec.kind == "bool":
@@ -71,7 +72,9 @@ def _prompt_one(spec: FeatureSetting, key: str, preset: object) -> str:
     current = "" if default is None else str(default)
     shown = shown_setting(key, current)
     prompt, offered, kept = spec.prompt, current, ""
-    if shown != current:
+    if refused_value(key, current) is not None:
+        prompt, offered = f"{spec.prompt} (the current {shown} cannot be used)", ""
+    elif shown != current:
         prompt, offered, kept = f"{spec.prompt} (Enter keeps {shown})", "", current
     while True:
         text = str(_ask(questionary.text(prompt, default=offered))).strip() or kept

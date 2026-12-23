@@ -97,7 +97,13 @@ Once the workspace exists, the interactive wizard offers the [feature catalog](f
 4. **One confirmation.** `Apply this plan?` defaults to no. Nothing is written to `~/.config/bakar/config.toml` before you confirm. Declining prints `Nothing was changed.` A plan with nothing to change prints `Nothing to apply.`
 5. **Replay line.** After applying, `init` prints `To repeat this without prompts:` followed by a `bakar init -w <workspace> --feature ... --disable ... --set ...` command that reproduces your choices.
 
-URL passwords never appear in output. Everything printed (the plan, the privileged script, warnings, the replay line) shows `http://***@host/path` in place of `http://user:password@host/path`.
+URL passwords never appear in output. Everything printed (the plan, the privileged script, warnings, the replay line) shows `http://***@host/path` in place of `http://user:password@host/path`. The hash server, PR service and scheduler endpoints are masked without a scheme too: `user:password@host:port` shows as `***@host:port`. A prompt for a setting whose current value holds a password shows it masked, and Enter keeps the stored value.
+
+These values are refused. A `--set` exits 1 before anything is written, and a prompt asks again:
+
+- A credential in `build.prserv_host`, or in `build.bb_hashserve` unless the value starts with `ws://` or `wss://`, because BitBake cannot parse it. Enter does not keep such a stored value.
+- A value whose credential is the `***` of masked output, for example from a copied replay line. Put the real one back first.
+- A `central-node.bind_host` that contains `@`.
 
 ## Non-interactive feature step
 

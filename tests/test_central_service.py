@@ -607,7 +607,7 @@ def test_endpoint_checks_never_show_the_password(
 def test_endpoint_check_with_an_unencodable_host_hides_the_password(*, cluster: bool) -> None:
     """The resolver refuses a host label over 63 characters with an error, before any lookup."""
     host = f"{'a' * 70}.example"
-    results = _endpoint_results(f"user:{_SECRET}@{host}:8686", cluster=cluster)
+    results = _endpoint_results(f"ws://user:{_SECRET}@{host}:8686", cluster=cluster, prserv_host=f"{host}:8585")
     text = repr(results)
     assert _SECRET not in text
     assert f"at ***@{host}:8686" in text
@@ -617,7 +617,7 @@ def test_endpoint_check_with_an_unencodable_host_hides_the_password(*, cluster: 
     assert failed == [severity] * (2 if cluster else 1)
 
 
-def _endpoint_results(endpoint: str, *, cluster: bool) -> list[diagnostics.CheckResult]:
+def _endpoint_results(endpoint: str, *, cluster: bool, prserv_host: str | None = None) -> list[diagnostics.CheckResult]:
     cfg = BuildConfig(
         workspace=pathlib.Path("/tmp"),
         bsp_family="nxp",
@@ -629,6 +629,6 @@ def _endpoint_results(endpoint: str, *, cluster: bool) -> list[diagnostics.Check
         repo_branch="main",
         cluster=cluster,
         bb_hashserve=endpoint,
-        prserv_host=endpoint,
+        prserv_host=prserv_host or endpoint,
     )
     return diagnostics.run_all(cfg, only={"central-hashserv", "central-prserv", "central-endpoints"})

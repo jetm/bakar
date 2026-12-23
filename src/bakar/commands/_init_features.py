@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import typer
 
-from bakar import hashserv, prserv, user_config
+from bakar import diagnostics, hashserv, prserv, user_config
 from bakar.commands import _init_probes, _init_requirements
 from bakar.commands._app import console
 from bakar.fmt import mask_endpoint, mask_url_userinfo
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 _CENTRAL_NODE = "central-node"
 _NODE_UNIT = "avocado-hashserv.service"
 _UNIT_TIMEOUT = 10.0
+_ENDPOINT_SERVICES = {"build.bb_hashserve": "hashserv", "build.prserv_host": "prserv"}
 _PLAIN_KEY = re.compile(r"[\w.-]+")
 # What mask_endpoint and mask_url_userinfo leave of a credential, so a value
 # copied from masked output and not a password that merely contains ``***``.
@@ -173,6 +174,10 @@ def refused_value(key: str, value: str) -> str | None:
     """
     if key == f"{_CENTRAL_NODE}.bind_host" and "@" in value:
         return f"{key} must be a plain address without '@'"
+    service = _ENDPOINT_SERVICES.get(key)
+    if service is not None and diagnostics.endpoint_unusable(service, value):
+        allowed = "; only a ws:// or wss:// URL can hold one" if service == "hashserv" else ""
+        return f"{key} must be host:port without a credential, which BitBake cannot parse{allowed}"
     if _MASKED_CREDENTIAL.search(value):
         return f"{key} holds the placeholder *** where a user:password belongs; give the real one"
     return None

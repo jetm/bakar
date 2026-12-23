@@ -102,6 +102,35 @@ def test_failed_sync_after_init_stays_marked_until_one_succeeds(
     assert not marker.exists()
 
 
+@pytest.mark.parametrize("family", ["nxp", "qcom"])
+def test_failed_sync_without_init_is_marked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, family: str) -> None:
+    ran: list[str] = []
+
+    def _run_repo(argv: list[str], log: object, **_kwargs: object) -> None:
+        ran.append(argv[1])
+        raise repo.RepoSyncError(argv, 1)
+
+    class _Cfg:
+        bsp_family = family
+        workspace = tmp_path
+        workspace_subdir = family
+        repo_url = "https://example.org/m.git"
+        repo_branch = "b"
+        manifest = "m.xml"
+
+    class _Log:
+        def step_start(self, *_args: object, **_kwargs: object) -> None: ...
+
+    monkeypatch.setattr(repo, "_run_repo", _run_repo)
+    (tmp_path / family / ".repo").mkdir(parents=True)
+
+    with pytest.raises(repo.RepoSyncError):
+        repo.init_and_sync(cast("Any", _Cfg()), cast("Any", _Log()))
+
+    assert ran == ["sync"]
+    assert (tmp_path / family / SYNC_INCOMPLETE_MARKER).is_file()
+
+
 def test_failed_init_leaves_the_checkout_marked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A failed ``repo init`` can have moved the manifest checkout, so the next run must sync."""
 

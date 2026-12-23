@@ -153,13 +153,14 @@ def init_and_sync(
     if cfg.bsp_family == "qcom":
         _warn_local_commits(root, log)
     need_init = force_init or not repo_dir.is_dir()
-    # ``repo init`` rewrites the origin and manifest that describe the checkout, so
-    # a failed sync afterwards would read as synced without this marker. It stays
-    # after a failed init too: nothing here can tell what that init had changed.
+    # ``repo init`` rewrites the origin and manifest that describe the checkout, and
+    # a sync that stops half way leaves some layers behind, so either would read as
+    # synced without this marker. It stays after a failed init too: nothing here can
+    # tell what that init had changed.
     marker = root / SYNC_INCOMPLETE_MARKER
+    root.mkdir(parents=True, exist_ok=True)
+    marker.touch()
     if need_init:
-        root.mkdir(parents=True, exist_ok=True)
-        marker.touch()
         init_argv = [
             "repo",
             "init",

@@ -202,7 +202,7 @@ def _read_ti_recorded_config(ti_root: Path) -> str | None:
         return None
 
 
-# Present under ``<ws>/<family>/`` from a ``repo init`` until a sync succeeds.
+# Present under ``<ws>/<family>/`` from the start of a sync until one succeeds.
 SYNC_INCOMPLETE_MARKER = ".bakar-sync-incomplete"
 
 
@@ -293,7 +293,7 @@ class WorkspaceState:
     missing_projects: tuple[str, ...] = ()
     # Set when an explicitly set repo URL is not the checkout's origin (NXP and Qualcomm)
     new_repo_url: RepoUrlDifference | None = None
-    # A ``repo init`` whose sync never succeeded (NXP and Qualcomm)
+    # A ``repo init`` or ``repo sync`` that never finished (NXP and Qualcomm)
     sync_incomplete: bool = False
 
     @property
