@@ -240,7 +240,10 @@ Record `do_compile` CPU-time as a fraction of total build CPU-time. If compile i
 | Enabled, no scheduler URL set | FAIL (BLOCK) → set `[build] sccache_scheduler_url` or pass `--sccache-scheduler` |
 | Enabled, scheduler URL has no host:port | FAIL (BLOCK) → use a URL like `http://localhost:10600` |
 | Enabled, scheduler host:port unreachable | FAIL (BLOCK) → start the scheduler, confirm URL/port |
-| Enabled, binary present and scheduler reachable | PASS (BLOCK severity) |
+| Enabled, client reports distributed compile disabled | FAIL (BLOCK) → set `[dist] scheduler_url` and `[dist.auth] token` |
+| Enabled, client cannot load its config or start its server | FAIL (BLOCK) → fix the sccache config |
+| Enabled, `sccache --dist-status` exits non-zero for another reason | FAIL (WARN) → check the client |
+| Enabled, binary present, scheduler reachable, none of the above | PASS (BLOCK severity) |
 
 The reachability probe is a 1-second TCP `create_connection` to the host:port parsed from `sccache_scheduler_url`, mirroring the hashserv probe. A missing prerequisite fails fast at BLOCK severity rather than silently degrading to a local-only compile.
 

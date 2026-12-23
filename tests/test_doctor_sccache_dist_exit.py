@@ -62,12 +62,15 @@ def test_any_other_error_is_shown_with_the_scheduler_credential_masked(monkeypat
     result = _check(monkeypatch, "cannot reach http://u:s3cret@host:10600", url="http://u:s3cret@host:10600")
 
     assert result.status is Status.FAIL
+    assert result.severity is Severity.WARN
     assert "cannot reach http://***@host:10600" in result.message
     assert "s3cret" not in result.message
 
 
-def test_a_silent_failure_blocks_too(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_silent_failure_only_warns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The client asked here may not be the daemon the build uses, so only a broken config blocks."""
     result = _check(monkeypatch, "")
 
     assert result.status is Status.FAIL
+    assert result.severity is Severity.WARN
     assert result.message == "sccache --dist-status exited 2"

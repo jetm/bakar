@@ -138,7 +138,7 @@ def ensure_running(scheduler_url: str | None = None, *, binary: str | None = Non
     # when the kernel pipe buffer fills. Matches the workspace hashserv/prserv logs.
     # The stderr_target contextmanager guarantees the fh is closed even if
     # Popen() itself raises (binary vanished, fork failure).
-    with daemon_log.stderr_target(sccache, _STATE_DIR) as stderr_fh:
+    with daemon_log.stderr_target(sccache, _STATE_DIR, private=True) as stderr_fh:
         subprocess.Popen(
             [sccache, "--start-server"],
             stdout=subprocess.DEVNULL,

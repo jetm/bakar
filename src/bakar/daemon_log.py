@@ -27,22 +27,10 @@ def stderr_log_path(binary: str, state_dir: Path) -> Path:
     return state_dir / f"{Path(binary).name}-central.stderr"
 
 
-def _make_owner_only(log_path: Path) -> None:
-    """Create ``log_path`` if missing and let only its owner read it. Raises OSError.
-
-    A daemon's error can quote its config, with the passwords and tokens in it.
-    The mode given to ``os.open`` does not change a log an earlier bakar left
-    world-readable, so it is also set on the descriptor.
-    """
-    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-    finally:
-        os.close(fd)
-
-
 @contextmanager
-def stderr_target(binary: str, state_dir: Path, log_path: Path | None = None) -> Generator[IO[bytes] | None]:
+def stderr_target(
+    binary: str, state_dir: Path, log_path: Path | None = None, *, private: bool = False
+) -> Generator[IO[bytes] | None]:
     """Best-effort open a state-dir stderr log file for a spawned ``binary``.
 
     Yields the open file handle, or ``None`` when the state dir can't be
@@ -54,13 +42,21 @@ def stderr_target(binary: str, state_dir: Path, log_path: Path | None = None) ->
     ``log_path`` overrides the derived ``<binary>-central.stderr`` name so the
     per-workspace spawns keep their ``hashserv.stderr`` / ``prserv.stderr``
     files; its parent directory is created when missing.
+
+    ``private`` is for a daemon whose errors quote its config, passwords and
+    tokens included: the log is a new file only its owner can read. Not for a
+    log in a shared sstate directory, which another user must be able to use.
     """
     stderr_fh: IO[bytes] | None = None
     try:
         target = log_path if log_path is not None else stderr_log_path(binary, state_dir)
         target.parent.mkdir(parents=True, exist_ok=True)
-        _make_owner_only(target)
-        stderr_fh = target.open("wb")
+        if private:
+            # A new file, so that neither an old mode nor an old reader carries over.
+            target.unlink(missing_ok=True)
+            stderr_fh = os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
+        else:
+            stderr_fh = target.open("wb")
     except OSError:
         stderr_fh = None
     try:
@@ -84,7 +80,6 @@ def record_refusal(log_path: Path, state_dir: Path, text: str, *, append: bool =
     if append:
         with suppress(OSError):
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            _make_owner_only(log_path)
             with log_path.open("ab") as fh:
                 fh.write(line)
         return

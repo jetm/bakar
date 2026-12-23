@@ -8,6 +8,7 @@ idempotent "already running" short-circuit, without touching a real sccache.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -203,20 +204,19 @@ def test_ensure_running_closes_stderr_fh_when_popen_raises(
     call sat on the line after ``Popen()`` returned - an exception raised by
     ``Popen`` itself skipped it and leaked the fd.
     """
-    import pathlib
-
     monkeypatch.setattr(sccache_server, "_STATE_DIR", tmp_path)
     monkeypatch.setattr(sccache_server, "_server_responding", lambda port: False)
 
     opened_files: list = []
-    original_open = pathlib.Path.open
+    original_fdopen = os.fdopen
 
-    def tracking_open(self, mode="r", *args, **kwargs):
-        fh = original_open(self, mode, *args, **kwargs)
+    def tracking_fdopen(fd, *args, **kwargs):
+        fh = original_fdopen(fd, *args, **kwargs)
         opened_files.append(fh)
         return fh
 
-    monkeypatch.setattr(pathlib.Path, "open", tracking_open)
+    # The sccache log is private, so it is opened from a descriptor and not by path.
+    monkeypatch.setattr(os, "fdopen", tracking_fdopen)
 
     def fake_popen(*_a, **_k):
         raise OSError("fork failed")

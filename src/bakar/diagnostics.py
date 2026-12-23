@@ -3439,11 +3439,15 @@ def check_sccache_dist(cfg: BuildConfig) -> CheckResult:
         # Deferred: cache_render loads rich.
         from bakar.cache_render import mask_cluster_error
 
-        detail = mask_cluster_error(_withhold_config_error(status.stderr.strip() or status.stdout.strip()), url)
+        raw = status.stderr.strip() or status.stdout.strip()
+        withheld = _withhold_config_error(raw)
+        detail = mask_cluster_error(withheld, url)
         msg = f"sccache --dist-status exited {status.returncode}"
+        # Only a config or startup error is sure to break the build: this call
+        # asks the server on sccache's default port, not the build's socket.
         return _fail(
             name,
-            Severity.BLOCK,
+            Severity.BLOCK if withheld != raw else Severity.WARN,
             f"{msg}: {detail}" if detail else msg,
             fix_hint="Fix the sccache client until `sccache --dist-status` exits 0, then re-run `bakar doctor`.",
         )
