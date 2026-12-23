@@ -20,7 +20,7 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
-from bakar import build_scope, build_stop
+from bakar import build_scope, build_stop, proc_tree
 from bakar.fmt import neutralize
 from bakar.steps.kas_lock import (
     LockHeldByPeerError,
@@ -42,20 +42,23 @@ _FORWARDED_INTERRUPTS = 2
 _REAP_SECONDS = 10.0
 
 
-def _end_abandoned_build(proc: subprocess.Popen[Any], run_dir: Path) -> None:
+def _end_abandoned_build(proc: subprocess.Popen[Any], run_dir: Path) -> bool:
     """Kill everything the build started, the detached bitbake server included, and reap ``proc``.
 
     SIGINT is ignored meanwhile: one more Ctrl-C would cancel the kill and leave
-    the build running.
+    the build running. Returns False when something survived the kill.
     """
     previous = None
     if threading.current_thread() is threading.main_thread():
         previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
-        print("ending the build; this takes a few seconds", file=sys.stderr)
+        # stderr may be what broke the stream, and the kill must still run.
+        with contextlib.suppress(OSError):
+            print("ending the build; this takes a few seconds", file=sys.stderr)
         build_stop.escalate_process_tree(proc.pid, run_dir)
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=_REAP_SECONDS)
+        return not proc_tree._host_build_alive(proc.pid, run_dir)
     finally:
         if previous is not None:
             signal.signal(signal.SIGINT, previous)
@@ -117,10 +120,9 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
                     finished = True
                     return rc
     finally:
-        if not finished:
-            _end_abandoned_build(proc, run_dir)
-        # Only reached when the build is over: a failed kill keeps the record for `bakar stop`.
-        build_stop.remove_pid(run_dir)
+        # A build that survived the kill keeps its record, for `bakar stop`.
+        if finished or _end_abandoned_build(proc, run_dir):
+            build_stop.remove_pid(run_dir)
 
 
 def run(

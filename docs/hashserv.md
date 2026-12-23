@@ -76,8 +76,9 @@ client that can reach the daemon keeps full access.
 `--detach` forwards an exported `HASHSERVER_ANON_PERMS` to the detached build.
 `--on` does not send your local value. It forwards the one set in the remote
 host's ssh session into the unit there, so a `~/.bashrc` that returns early for
-non-interactive shells hides it. `bakar hashserv start` on that host, with the
-variable set, works in every case.
+non-interactive shells hides it. You can instead start the daemon on that host
+with the variable set: `bakar hashserv stop`, then `bakar hashserv start` in the
+synced workspace.
 
 ## Container build wiring
 

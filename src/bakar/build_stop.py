@@ -93,8 +93,12 @@ def _say(message: str) -> None:
     at thirty-odd call sites. Rich output keeps using ``console``; this is for
     the lines that must NOT be re-interpreted as markup - a signalled process's
     cmdline can contain ``[`` and would be eaten by ``console.print``.
+
+    Best effort: a reader that went away (a ``tee`` killed by the same Ctrl-C)
+    must not abort the kill that this narrates.
     """
-    print(message, file=sys.stderr)
+    with contextlib.suppress(OSError):
+        print(message, file=sys.stderr)
 
 
 def write_pid(run_dir: Path, pgid: int) -> None:

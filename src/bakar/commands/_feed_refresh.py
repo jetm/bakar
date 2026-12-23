@@ -802,7 +802,9 @@ def _set_aside_trees(root: Path) -> list[tuple[Path, Path]]:
     """
     pattern = feed.channel_root(Path(), release="*", channel=f"{_ASIDE_PREFIX}*")
     pairs = [
-        (aside, aside.with_name(aside.name.removeprefix(_ASIDE_PREFIX))) for aside in sorted(root.glob(str(pattern)))
+        (aside, aside.with_name(aside.name.removeprefix(_ASIDE_PREFIX)))
+        for aside in sorted(root.glob(str(pattern)))
+        if aside.name != _ASIDE_PREFIX  # nothing was set aside under an empty name
     ]
     return [(aside, final) for aside, final in pairs if aside.is_dir() and not final.exists(follow_symlinks=False)]
 
@@ -817,12 +819,14 @@ def _warn_of_old_named_delta(delta_root: Path) -> None:
 
     pattern = feed.channel_root(Path(), release="*", channel="*.old")
     for old in sorted(delta_root.glob(str(pattern))):
-        final = old.with_name(old.name.removesuffix(".old"))
-        if (old / "delta.json").is_file() and not final.exists(follow_symlinks=False):
+        # An entry named just ".old" leaves no name, and `with_name` refuses that.
+        final = old.with_name(old.name.removesuffix(".old") or old.name)
+        if old.name != ".old" and (old / "delta.json").is_file() and not final.exists(follow_symlinks=False):
             console.print(
                 f"[yellow]{neutralize(final)} is missing and {neutralize(old.name)} holds a delta; "
                 f"if an interrupted refresh left it, restore it with: "
-                f"mv {neutralize(shlex.quote(str(old)))} {neutralize(shlex.quote(str(final)))}[/]",
+                # -T: once a later publish has created the channel, do not move the old tree into it.
+                f"mv -T {neutralize(shlex.quote(str(old)))} {neutralize(shlex.quote(str(final)))}[/]",
                 highlight=False,
                 soft_wrap=True,
             )

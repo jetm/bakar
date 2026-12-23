@@ -1547,6 +1547,8 @@ def test_an_old_named_delta_with_no_channel_is_reported_not_moved(
     old = final.with_name("edge.old")
     final.rename(old)
     files = _tree(old)
+    # An entry with no name before the suffix must not fail the refresh.
+    (old.parent / ".old").mkdir()
     world.build_exit = 2
     capsys.readouterr()
 
@@ -1555,7 +1557,7 @@ def test_an_old_named_delta_with_no_channel_is_reported_not_moved(
 
     captured = capsys.readouterr()
     said = "".join((captured.out + captured.err).split())
-    assert f"mv{old}{final}".replace(" ", "") in said
+    assert f"mv-T{old}{final}".replace(" ", "") in said
     assert _tree(old) == files
     assert not final.exists()
 

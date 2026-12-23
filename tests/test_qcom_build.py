@@ -465,6 +465,44 @@ def test_qcom_build_ends_the_group_when_the_stream_is_abandoned(
     assert not (tmp_path / "build.pid").exists()
 
 
+def test_qcom_build_keeps_the_record_of_a_build_that_survives_the_kill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_buildtools(monkeypatch)
+    recorder = _PopenRecorder(output_lines=_ScriptedLines(OSError("disk full")))
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
+    monkeypatch.setattr(build_stop, "escalate_process_tree", lambda _pid, _run_dir: [])
+    monkeypatch.setattr(qcom_build_step.proc_tree, "_host_build_alive", lambda _pid, _run_dir: True)
+
+    with pytest.raises(OSError, match="disk full"):
+        qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
+
+    assert (tmp_path / "build.pid").exists()
+
+
+def test_qcom_build_ends_the_build_when_stderr_is_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dead ``tee`` breaks the echo, and then every later write to stderr."""
+    _no_buildtools(monkeypatch)
+    recorder = _PopenRecorder(output_lines=["NOTE: Executing Tasks\n"])
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
+    ended: list[int] = []
+    monkeypatch.setattr(build_stop, "escalate_process_tree", lambda pid, _run_dir: ended.append(pid))
+
+    class _Gone:
+        def write(self, _text: str) -> int:
+            raise BrokenPipeError
+
+        def flush(self) -> None:
+            raise BrokenPipeError
+
+    with monkeypatch.context() as patched:
+        patched.setattr(qcom_build_step.sys, "stderr", _Gone())
+        with pytest.raises(BrokenPipeError):
+            qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
+
+    assert ended == [_FakePopen.pid]
+
+
 @pytest.mark.parametrize("returncode", [0, 2])
 def test_qcom_build_records_the_launch_only_while_streaming(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncode: int
