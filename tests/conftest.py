@@ -878,6 +878,21 @@ class SlowestFirstDealing:
         items[:] = [items[i] for i in slowest_first_order(nodeids, slowest, workers)]
 
 
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
+    """Run each test in an empty directory of its own, outside the checkout.
+
+    Commands search for a workspace above the working directory, so a test run
+    from a checkout below a BSP workspace would clean that workspace's real data.
+    A hook and not a fixture: it also covers module fixtures and teardown, and a
+    fixture built on ``monkeypatch.chdir`` would be reverted by the tests that
+    call ``monkeypatch.undo()``. The directory is not the per-test home, because
+    the cleaner refuses a home.
+    """
+    with contextlib.chdir(tempfile.mkdtemp(dir=_HOMES_ROOT)):
+        return (yield)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     # Registered by name so ``-p no:bakar_click_cache`` disables it.
     config.pluginmanager.register(ClickTreeCache(), "bakar_click_cache")

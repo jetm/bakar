@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from bakar import daemon_log, task_timings
+from bakar.commands._cache_reset import _reset_workspace_from_cwd
 from bakar.user_config import _config_path
 from tests.conftest import (
     PASSTHROUGH_ENV_ALLOWLIST,
@@ -21,6 +22,47 @@ from tests.conftest import (
 )
 
 pytestmark = pytest.mark.unit
+
+_CHECKOUT = Path(__file__).resolve().parent.parent
+_SEEN_CWDS: set[Path] = set()
+
+
+def _assert_private_cwd() -> Path:
+    cwd = Path.cwd().resolve()
+    assert not cwd.is_relative_to(_CHECKOUT), cwd
+    assert cwd != Path.home().resolve()
+    return cwd
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_each_test_starts_in_an_empty_directory_of_its_own(run):
+    cwd = _assert_private_cwd()
+    assert list(cwd.iterdir()) == []
+    assert cwd not in _SEEN_CWDS
+    _SEEN_CWDS.add(cwd)
+    (cwd / f"left-behind-{run}").touch()
+
+
+def test_working_directory_stays_outside_the_checkout_after_undo(monkeypatch, tmp_path):
+    before = _assert_private_cwd()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.undo()
+    assert _assert_private_cwd() == before
+
+
+def test_no_workspace_is_found_from_the_working_directory():
+    _assert_private_cwd()
+    assert _reset_workspace_from_cwd() is None
+
+
+@pytest.fixture(scope="module")
+def module_fixture_cwd():
+    yield Path.cwd().resolve()
+    _assert_private_cwd()
+
+
+def test_module_fixtures_run_outside_the_checkout(module_fixture_cwd):
+    assert not module_fixture_cwd.is_relative_to(_CHECKOUT), module_fixture_cwd
 
 
 def test_session_home_is_set_before_package_import():
