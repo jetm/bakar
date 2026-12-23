@@ -40,16 +40,33 @@ def _remove_tree_report(target: Path, description: str, *, label: Path | None = 
 
     A partial removal must not read as success: the caller would go on to build
     on a half-deleted tree. Prints "removed" only when nothing was left behind.
+    A symlink is unlinked, never followed, and the line says that only the link
+    went.
     """
     from bakar.commands import console
     from bakar.fsremove import parallel_rmtree
 
+    # Read before the unlink, from the path that exists now: the trash sibling
+    # keeps the link's parent, so a relative target still resolves against it.
+    try:
+        kept = os.readlink(target)
+    except OSError:
+        kept = None  # not a link
     residue = parallel_rmtree(target, description=description)
     if residue is not None:
         path, err = residue
         _print_leftover(target, path, err)
         return False
-    console.print(f"[green]removed[/] {neutralize(label if label is not None else target)}")
+    shown = label if label is not None else target
+    if kept is None:
+        console.print(f"[green]removed[/] {neutralize(shown)}")
+    else:
+        console.print(
+            f"[green]removed the link[/] {neutralize(shown)}; "
+            f"its target {neutralize(shown.parent / kept)} was not touched",
+            highlight=False,
+            soft_wrap=True,
+        )
     return True
 
 
@@ -209,8 +226,9 @@ def _print_gate_refusal(verdict: GateVerdict, action: str) -> None:
 
 def _clean_build_dir(cfg: BuildConfig, *, gated: bool = False) -> None:
     """Remove the BSP-specific ``build/`` dir. Shared by ``bakar clean``
-    and ``bakar build --clean``. No-op if the dir is already absent; exits 1
-    when the removal leaves anything behind.
+    and ``bakar build --clean``. No-op if the dir is already absent; a link is
+    removed, dangling or not, and its target kept. Exits 1 when the removal
+    leaves anything behind.
 
     Uses :func:`bakar.fsremove.parallel_rmtree` - the same pooled-removal path
     ``clean-cache`` uses for sstate GC - so wiping a multi-hundred-GB ``tmp/``
@@ -227,7 +245,7 @@ def _clean_build_dir(cfg: BuildConfig, *, gated: bool = False) -> None:
     # tmpdir.parent is build_dir, where the bitbake-setup clean strands the trash of a killed tmp-only removal.
     _sweep_dead_trash(build_dir.parent, tmpdir.parent)
     items: list[tuple[Path, str]] = []
-    if build_dir.exists():
+    if os.path.lexists(build_dir):
         items.append((build_dir, f"Removing {build_dir.name}/"))
     # The build directory moves aside before it is deleted, so a build
     # published during the delete finds none of the old tree.

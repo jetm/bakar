@@ -11,6 +11,7 @@ helpers the dispatchers call live in ``_build_common`` so no import cycle exists
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -164,7 +165,7 @@ def _run_bbsetup_build(
         # so this clean deletes the tree the build writes.
         tmp_dir = cfg.resolved_tmpdir
         _sweep_dead_trash(tmp_dir.parent)
-        if tmp_dir.exists():
+        if os.path.lexists(tmp_dir):
             # Shared helper: a partial removal is reported and exits 1 instead
             # of leaking a PermissionError traceback from the first stuck entry.
             _remove_tree_or_exit(tmp_dir, f"Removing {tmp_dir.name}/")

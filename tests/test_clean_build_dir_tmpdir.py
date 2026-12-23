@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
     from pathlib import Path
 
+    from typer.testing import CliRunner
+
 
 def _cfg(workspace: Path) -> BuildConfig:
     return BuildConfig(
@@ -655,3 +657,160 @@ def test_trash_named_with_an_impossible_pid_is_swept(tmp_path: Path, pid: str) -
     _sweep_dead_trash(tmp_path)
 
     assert not trash.exists()
+
+
+# ---------------------------------------------------------------------------
+# A linked tree: the link goes, the target stays, and the output says so
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("relative", [False, True])
+def test_clean_of_a_linked_build_dir_keeps_the_target_and_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, relative: bool
+) -> None:
+    from bakar.commands import console
+
+    _no_gate(monkeypatch)
+    cfg = _cfg(tmp_path / "ws")
+    build_dir = cfg.bsp_root / cfg.build_dir_name
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("keep")
+    build_dir.parent.mkdir(parents=True)
+    build_dir.symlink_to(os.path.relpath(outside, build_dir.parent) if relative else outside)
+
+    with console.capture() as cap:
+        _clean_build_dir(cfg)
+
+    assert not os.path.lexists(build_dir)
+    assert (outside / "keep").read_text() == "keep"
+    out = "".join(cap.get().split())
+    assert f"removedthelink{build_dir}" in out
+    assert "outsidewasnottouched" in out
+    assert f"removed{build_dir}" not in out
+
+
+@pytest.mark.unit
+def test_clean_removes_a_dangling_build_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from bakar.commands import console
+
+    _no_gate(monkeypatch)
+    cfg = _cfg(tmp_path / "ws")
+    build_dir = cfg.bsp_root / cfg.build_dir_name
+    build_dir.parent.mkdir(parents=True)
+    missing = tmp_path / "gone"
+    build_dir.symlink_to(missing)
+
+    with console.capture() as cap:
+        _clean_build_dir(cfg)
+
+    assert not os.path.lexists(build_dir)
+    assert not list(build_dir.parent.glob(".bakar-trash-*"))
+    out = "".join(cap.get().split())
+    assert f"removedthelink{build_dir}" in out
+    assert f"{missing}wasnottouched" in out
+
+
+@pytest.mark.unit
+def test_link_removed_in_place_still_names_the_kept_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path as RealPath
+
+    from bakar.commands import console
+    from bakar.commands._tree_removal import _remove_tree_or_exit
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(outside)
+
+    def no_rename(self: Path, target: object) -> None:
+        raise OSError("EXDEV")
+
+    monkeypatch.setattr(RealPath, "rename", no_rename)
+
+    with console.capture() as cap:
+        _remove_tree_or_exit(link, "link")
+
+    assert outside.is_dir()
+    assert not os.path.lexists(link)
+    out = "".join(cap.get().split())
+    assert f"removedthelink{link}" in out
+    assert "outsidewasnottouched" in out
+
+
+def _bbsetup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A bitbake-setup workspace with every build step and check stubbed."""
+    import bakar.commands._app as state
+    from bakar import diagnostics
+    from bakar.commands import _build_flavors as flavors
+    from bakar.commands import build as build_cmd
+    from bakar.user_config import UserConfig
+
+    setup_dir = tmp_path / "bbsetup"
+    (setup_dir / "build").mkdir(parents=True)
+    monkeypatch.chdir(setup_dir)
+    monkeypatch.setattr(state, "_load_user_config_safe", lambda: UserConfig(hashserv=False))
+    monkeypatch.setattr(build_cmd, "_bbsetup_workspace", lambda _ws: setup_dir)
+    monkeypatch.setattr(flavors, "translate_bbsetup_config", lambda *_a, **_kw: {"machine": "qemux86-64"})
+    monkeypatch.setattr(flavors, "write_bbsetup_yaml", lambda *_a, **_kw: None)
+    monkeypatch.setattr(flavors, "_refuse_clean_if_blocked", lambda *_a, **_kw: None)
+    monkeypatch.setattr(flavors, "_run_doctor_gate", lambda *_a, **_kw: None)
+    monkeypatch.setattr(flavors.step_kas, "run_build", lambda *_a, **_kw: 0)
+    monkeypatch.setattr(flavors, "_finish_build", lambda *_a, **_kw: None)
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", ())
+    return setup_dir
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("dangling", [False, True])
+def test_bbsetup_clean_removes_a_linked_tmpdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: CliRunner, *, dangling: bool
+) -> None:
+    from bakar.cli import app
+
+    _no_gate(monkeypatch)
+    setup_dir = _bbsetup_workspace(tmp_path, monkeypatch)
+    outside = tmp_path / "outside"
+    if not dangling:
+        outside.mkdir()
+        (outside / "keep").write_text("keep")
+    link = setup_dir / "build" / "tmp"
+    link.symlink_to(outside)
+
+    result = runner.invoke(app, ["build", "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert not os.path.lexists(link)
+    assert dangling or (outside / "keep").read_text() == "keep"
+    out = "".join(result.output.split())
+    assert f"removedthelink{link}" in out
+    assert "outsidewasnottouched" in out
+
+
+@pytest.mark.unit
+def test_build_clean_with_a_dangling_build_link_removes_it_and_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> None:
+    import bakar.commands._app as state
+    from bakar import diagnostics
+    from bakar.cli import app
+    from bakar.commands import build as build_cmd
+    from bakar.user_config import UserConfig
+
+    (tmp_path / ".bakar.toml").write_text("")
+    (tmp_path / "my.yml").write_text("header:\n  version: 14\nmachine: qemux86-64\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(state, "_load_user_config_safe", lambda: UserConfig(hashserv=False))
+    monkeypatch.setattr(diagnostics, "SHARED_CHECKS", ())
+    built: list[object] = []
+    monkeypatch.setattr(build_cmd, "_run_byo_build", lambda *a: built.append(a))
+    link = tmp_path / "build"
+    link.symlink_to(tmp_path / "gone")
+
+    result = runner.invoke(app, ["build", "my.yml", "--clean"])
+
+    assert result.exit_code == 0, result.output
+    assert built
+    assert not link.is_symlink()
+    assert f"removedthelink{link}" in "".join(result.output.split())
