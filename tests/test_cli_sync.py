@@ -54,11 +54,7 @@ def _state_needing_sync(family: str) -> WorkspaceState:
         bsp_family=family,  # ty: ignore[invalid-argument-type]
         repo_initialized=False,
         sources_populated=False,
-        build_dir_exists=False,
         bblayers_present=True,
-        kas_yaml_present=False,
-        forks_linux_imx=False,
-        cache_dirs_ok=True,
         repo_manifest_include=None,
         repo_manifests_branch=None,
         requested_manifest="",
