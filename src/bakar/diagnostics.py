@@ -483,6 +483,30 @@ def check_sysctl(cfg: BuildConfig) -> CheckResult:
     return _ok("sysctl", Severity.WARN, "inotify/swappiness sane")
 
 
+def check_userns(cfg: BuildConfig) -> CheckResult:
+    """Warn when the host keeps BitBake from using unprivileged user namespaces.
+
+    BitBake cuts a task off the network inside one. A setting the kernel does
+    not have reads as None and counts as unrestricted.
+    """
+    fails = "BitBake tasks can fail unless an AppArmor profile allows user namespaces"
+    leaks = "a task can keep network access, and BitBake does not say so"
+    restrictions = (
+        ("kernel.apparmor_restrict_unprivileged_userns", 1, fails),
+        ("kernel.unprivileged_userns_clone", 0, leaks),
+        ("user.max_user_namespaces", 0, leaks),
+    )
+    found = [(key, value, outcome) for key, value, outcome in restrictions if _read_sysctl(key) == value]
+    if found:
+        return _fail(
+            "userns",
+            Severity.WARN,
+            "; ".join(f"{key}={value}: {outcome}" for key, value, outcome in found),
+            fix_hint="Change " + ", ".join(key for key, _, _ in found) + " with sysctl to allow user namespaces.",
+        )
+    return _ok("userns", Severity.WARN, "unprivileged user namespaces are not restricted")
+
+
 def check_disk_free(cfg: BuildConfig) -> CheckResult:
     """Each checked mount needs at least ``cfg.disk_free_threshold_gb`` free.
 
@@ -3702,6 +3726,7 @@ SHARED_CHECKS: tuple[CheckFunc, ...] = (
     # that one validates the shared mount. Do not merge them.
     check_cache_dirs,
     check_sysctl,
+    check_userns,
     check_disk_free,
     check_memory,
     check_nproc,
@@ -3857,6 +3882,7 @@ CHECK_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Host tuning",
         (
             "sysctl",
+            "userns",
             "workspace-filesystem",
             "psi_support",
             "systemd-scope",
@@ -3911,6 +3937,7 @@ _CHECK_METADATA: tuple[tuple[CheckFunc, str, Severity], ...] = (
     (check_cache_mounts, "cache-mounts", Severity.BLOCK),
     (check_cache_dirs, "cache-dirs", Severity.BLOCK),
     (check_sysctl, "sysctl", Severity.WARN),
+    (check_userns, "userns", Severity.WARN),
     (check_disk_free, "disk-free", Severity.BLOCK),
     (check_memory, "memory", Severity.WARN),
     (check_nproc, "nproc", Severity.INFO),

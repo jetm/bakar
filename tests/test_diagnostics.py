@@ -726,6 +726,66 @@ def test_check_sysctl_watches_unreadable(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 # ---------------------------------------------------------------------------
+# check_userns: unprivileged user namespaces must be available to BitBake.
+# ---------------------------------------------------------------------------
+
+_APPARMOR_USERNS = "kernel.apparmor_restrict_unprivileged_userns"
+_USERNS_CLONE = "kernel.unprivileged_userns_clone"
+_MAX_USERNS = "user.max_user_namespaces"
+
+
+def _run_userns(monkeypatch: pytest.MonkeyPatch, values: dict[str, int | None]) -> CheckResult:
+    monkeypatch.setattr("bakar.diagnostics._read_sysctl", _sysctl_stub(values))
+    return diagnostics.check_userns(_cfg())
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "outcome"),
+    [
+        (_APPARMOR_USERNS, 1, "tasks can fail unless"),
+        (_USERNS_CLONE, 0, "keep network access"),
+        (_MAX_USERNS, 0, "keep network access"),
+    ],
+)
+def test_check_userns_each_restriction_warns_without_blocking(
+    monkeypatch: pytest.MonkeyPatch, key: str, value: int, outcome: str
+) -> None:
+    result = _run_userns(monkeypatch, {key: value})
+
+    assert result.name == "userns"
+    assert result.status is Status.FAIL
+    assert result.severity is Severity.WARN
+    assert f"{key}={value}" in result.message
+    assert outcome in result.message
+    assert key in (result.fix_hint or "")
+    assert not any_blocking_failure([result])
+    assert [group for group, _ in group_results([result])] == ["Host tuning"]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {},
+        {_APPARMOR_USERNS: 0, _USERNS_CLONE: 1, _MAX_USERNS: 63000},
+    ],
+    ids=["settings-absent", "all-unrestricted"],
+)
+def test_check_userns_passes_when_unrestricted(monkeypatch: pytest.MonkeyPatch, values: dict[str, int | None]) -> None:
+    result = _run_userns(monkeypatch, values)
+
+    assert result.status is Status.PASS
+    assert result.severity is Severity.WARN
+
+
+def test_check_userns_is_registered_after_check_sysctl() -> None:
+    position = SHARED_CHECKS.index(check_sysctl)
+
+    assert SHARED_CHECKS[position + 1] is diagnostics.check_userns
+    assert diagnostics._CHECK_NAME[diagnostics.check_userns] == "userns"
+    assert diagnostics._CHECK_SEVERITY["userns"] is Severity.WARN
+
+
+# ---------------------------------------------------------------------------
 # Config-driven host threshold tests (check_sysctl / check_memory
 # now read cfg.host_* instead of hardcoded literals).
 # ---------------------------------------------------------------------------

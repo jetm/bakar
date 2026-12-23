@@ -352,6 +352,7 @@ DIAGNOSTICS_CHECK_NAMES: frozenset[str] = frozenset(
         "check_ti_layertool_config_consistency",
         "check_ti_layertool_present",
         "check_uninative_checksum",
+        "check_userns",
         "check_uninative_cluster_consistency",
         "check_uninative_dldir_links",
         "check_uninative_fragment",
