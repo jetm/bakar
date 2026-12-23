@@ -31,6 +31,7 @@ from bakar.commands._build_common import (  # noqa: F401
     _plain_render_console,
 )
 from bakar.commands._build_flavors import (
+    _apply_machine_flag,
     _BbsetupCtx,
     _BuildCtx,
     _is_multi_release,
@@ -602,8 +603,11 @@ def build(
     # BYO kas YAMLs carry the real MACHINE; without an explicit --machine the
     # family default ("generic") would otherwise land the artifacts path on a
     # nonexistent deploy/images/generic dir.
-    if main_yaml is not None and machine is None:
-        machine = machine_from_stack([main_yaml, *user_extras])
+    if main_yaml is not None:
+        if machine is None:
+            machine = machine_from_stack([main_yaml, *user_extras])
+        else:
+            _apply_machine_flag(machine)
 
     ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family, strict_routing=True)
 

@@ -17,6 +17,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **BREAKING** `bakar clean-cache --full` now exits 2 before removing anything, in a dry run too, when the download directory is or lies inside the sstate directory, the ccache directory or an sccache client cache directory, also through a symlink, and when the sstate setting (`--sstate-dir` included) is relative or holds a `${...}` variable. A relative or `${...}` download directory now always refuses `--full`
+- **BREAKING** `bakar build <kas file> --machine X` now builds X, passing it to kas as `KAS_MACHINE`. The flag was ignored by kas before, so a command that passes another machine than its files name now builds that machine
+- A Qualcomm sync that changes the manifest or branch now runs setup again afterwards
+- **BREAKING** The `disk-free` check now measures the cache directories the build uses: a non-empty `SSTATE_DIR` or `DL_DIR` wins over `sstate_dir` or `dl_dir` in the configuration, which used to win
+- `bakar build` and `bakar sync` now read a Qualcomm workspace's state from `qcom/`, so a changed manifest or branch runs `repo init`
+- `bakar sync --dry-run` now lists `repo init` for an NXP workspace that has no `.repo/`
+- The pre-flight checks that run before a `--clean` removal no longer publish this node's uninative ceiling record. They still refuse on a mismatch with a peer
+- Before a `--clean` removal, `disk-free` also skips a mount on the same btrfs pool as the removed directory, so a full pool no longer blocks the removal that would free room on it
+- With an exported `KAS_MACHINE`, and in a bitbake-setup workspace, a build now records and reports the machine it really built, so `bakar ps`, `bakar triage`, the artifacts path and the CVE report agree with BitBake. Qualcomm keeps the configured machine
+- `bakar feed refresh` names its target after the built machine and takes the release and channel from that machine's testdata, and the description a `refresh --from` reads uses the machine recorded with the run
+- The `bakar feed sync` command printed after a failed `build --feed` publish now starts with `KAS_MACHINE=<machine>` when the kas file it names does not name the built machine
+- The central hash server and PR service checks of `bakar doctor` mask an endpoint's credential, also when the endpoint has no scheme
+- `bakar sched-triage` now reads IPv6 server addresses, so an IPv6 cluster is no longer undercounted
 - **BREAKING** `bakar clean-cache --full` now exits 2 before doing anything, in a dry run too, when a directory it would empty or remove is the filesystem root, the home directory or an ancestor of it, a workspace root or an ancestor of the current workspace, when a directory flag is empty or `.`, or when `BUILD_DIR` names a non-empty directory that is not recognisably a build directory, such as a poky checkout or a BSP root (name such a directory with `--build-dir` to remove it anyway). A symlinked ccache directory is still checked at its own step. The confirmation prompt lists every step of the reset, and a relative build directory is made absolute, so a secondary node acts on the same path
 - **BREAKING** The age prune of `bakar clean-cache` now refuses an unsafe `SSTATE_DIR` (the filesystem root, the home directory or an ancestor of it, a workspace root or an ancestor of the current workspace) with exit 2, in a dry run too. It counts only files that are really gone from disk, names where leftovers remain, prints why a ccache eviction failed, and exits 1 when something could not be deleted or evicted. An sstate failure no longer stops the ccache eviction
 - **BREAKING** `bakar report` now takes the run's recorded exit code as its status, so it agrees with `bakar status`: a successful run without a build step reads success, and a run that failed after its build step reads failure. A run with no recorded exit code still reads success only when it has a successful build step

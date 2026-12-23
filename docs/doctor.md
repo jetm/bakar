@@ -40,7 +40,7 @@ Checks cover:
 - **NFS cache-mount readiness** (`cache-mounts`, runs in every mode - see [NFS cache-mount readiness](#nfs-cache-mount-readiness) below)
 - Container runtime (Docker daemon version >= 20.10, storage driver, kas-container image present)
 - Host tools (`repo`, `kas-container`, `git`, global git identity)
-- Disk space (build root partition, ccache fill ratio)
+- Disk space (free space on the workspace, sstate and downloads filesystems, where a non-empty `SSTATE_DIR` or `DL_DIR` wins over the configuration, as in the build; ccache fill ratio)
 - CPU threads (resolved `NPROC` and the bitbake settings it drives: task threads, parse threads, `make -j`; flags `local.conf` assignments that override the NPROC-derived values)
 - Workspace filesystem (a workspace on an NFS mount, nfs or nfs4, is a blocking failure whatever the `TMPDIR` is: building through NFS is not supported, and the fix is to move the workspace to a node-local ext4, btrfs or xfs path. Shared sstate, downloads and ccache directories on NFS remain supported. A resolved `TMPDIR` on NFS also blocks; vfat/exfat/ntfs/9p workspaces warn, since sstate hardlinks need a local fs; when the filesystem of the workspace, build directory or TMPDIR cannot be determined - no mount entry covers it, only an autofs entry does, or the lookup times out - the check reports a `WARN` saying so, never a pass)
 - NFS delegations on the build device (warns when this host exports the build tree and a peer holds delegations on it: every conflicting local open must recall one, blocking in the kernel's `__break_lease` for up to `/proc/sys/fs/lease-break-time` seconds each, which makes a local build look hung - ~0% CPU cooker, no parser children, no progress)
@@ -316,6 +316,9 @@ Outcomes:
 `central-hashserv` and `central-prserv` checks, but runs only when cluster mode
 is off, where an unreachable endpoint is advisory rather than blocking.
 
+All three checks treat everything before the last `@` of an endpoint as a
+credential, with or without a scheme, and print it as `***`.
+
 ## Uninative wiring checks
 
 Uninative is oe-core's prebuilt glibc plus dynamic loader that every `-native`
@@ -526,6 +529,10 @@ All seven need `[build] uninative = true` (default off), host mode, and an
 Arch-family host; otherwise every one of them reports INFO with the reason.
 `uninative-cluster-ceiling` additionally needs `[build] cluster = true`, and
 `uninative-leak` runs only under `--post-build` against a completed build.
+
+In the pre-flight pass before a `--clean` removal, `uninative-cluster-ceiling`
+compares the peers against the ceiling this node would publish and writes no
+record. The full run after the removal publishes it.
 
 ## PSI calibration
 

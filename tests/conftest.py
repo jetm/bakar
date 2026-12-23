@@ -377,6 +377,9 @@ def _isolated_home(request, monkeypatch):
         # under test would create state there (sstate, dl, ccache) if left set.
         for name in SCRUBBED_ENV_NAMES:
             monkeypatch.delenv(name, raising=False)
+        # ``build --machine`` sets this one; register it so the value is undone.
+        monkeypatch.setenv("KAS_MACHINE", "")
+        monkeypatch.delenv("KAS_MACHINE")
         for name in [n for n in os.environ if n.startswith(SCRUBBED_ENV_PREFIXES) and n != "BAKAR_TEST_REAL_HOME"]:
             monkeypatch.delenv(name)
         home = Path(tempfile.mkdtemp(dir=_HOMES_ROOT))

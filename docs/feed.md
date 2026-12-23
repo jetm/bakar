@@ -126,7 +126,9 @@ from `2024`/`edge` when it declares none, which is printed. When a typed value
 disagrees with the finished build, nothing is published: the command says that
 the build succeeded but the feed was not updated, prints the `bakar feed sync`
 command with the pair the build declares, and keeps the exit status of the
-successful build.
+successful build. When the kas file in a printed command does not name the built
+machine (an exported `KAS_MACHINE`, a stacked overlay), the command starts with
+`KAS_MACHINE=<machine>` so that running it publishes what was built.
 
 ## bakar feed refresh
 
@@ -256,7 +258,9 @@ the host's description.
 
 **Release and channel.** The pair the delta is published under comes from the
 build: the release codename the feed-ready build reports (its
-`DISTRO_CODENAME`), else the build's own testdata. A release you typed with
+`DISTRO_CODENAME`), else the testdata of the built machine. An exported
+`KAS_MACHINE` decides that machine, and the delta's target is named after it
+too. A release you typed with
 `--release` that differs from the declared one is refused, because repository
 metadata stays separate per release. A channel you typed that differs from the
 declared one is kept, with a warning that consumers must name this delta's path.
@@ -464,7 +468,9 @@ local meta-avocado checkout, and reports one of four verdicts:
 | unknown | The host's commit or the checkout's HEAD cannot be read, the checkout does not have the host's commit, or it has it but it is neither HEAD, a snapshot of it nor an ancestor of it (the host is ahead of the checkout, or history diverged) | Refused naming both commits; publishes only with `--allow-pin-mismatch`, with a warning and `pin_override: true` |
 
 **Release and channel.** The pair comes from the build: the codename of a
-feed-ready build, else the testdata in its deploy tree. A `--release` you typed
+feed-ready build, else the testdata in its deploy tree for the machine recorded
+with the run, which also names the delta's target (the configured machine when
+the run recorded none). A `--release` you typed
 that disagrees with it is refused naming both, because repository metadata
 stays separate per release. A `--channel` you typed that disagrees is kept, with
 a warning that consumers must name this delta's path. A release or channel you

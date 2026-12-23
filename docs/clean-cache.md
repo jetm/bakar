@@ -185,11 +185,19 @@ directory with `conf/bblayers.conf` and no `.git`, `.repo` or `sources`. A poky
 checkout or a BSP root is refused this way. To remove it anyway, name it with
 `--build-dir`, which skips this one check.
 
-A build directory that holds the download directory is refused too: `DL_DIR`
-from the environment, else `dl_dir` from the bakar configuration, when it is the
-build directory or lies inside it, or when its path cannot be resolved, is
-relative or holds a `${...}` variable. A
-`DL_DIR` set only in a kas file or in `local.conf` is not seen.
+The sstate setting is refused when it is relative or holds a `${...}` variable,
+`--sstate-dir` included: BitBake expands it from the build directory, so the
+reset cannot tell which directory the build uses.
+
+The reset is refused as well when it would take the download directory along:
+`DL_DIR` from the environment, else `dl_dir` from the bakar configuration, when
+it is or lies inside a build directory, the sstate directory, the ccache
+directory or an sccache client cache directory. A directory the reset empties is
+also followed through a symlink, so downloads in the link's target count. A
+download directory whose path cannot be resolved, is relative or holds a
+`${...}` variable always refuses `--full`. Move the downloads out of the cache
+directory before a full reset. A `DL_DIR` set only in a kas file or in
+`local.conf` is not seen.
 
 An empty or `.` value for `--sstate-dir`, `--build-dir` or `--ccache-dir`, usually
 an unset shell variable, is refused before anything else.
