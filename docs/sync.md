@@ -59,7 +59,7 @@ bakar sync -f imx-6.12.49-2.2.0.xml -m imx8mp-var-dart --dry-run-script sync.sh
 ## Notes
 
 - bitbake-setup workspaces are initialized externally via `bitbake-setup init`; `bakar sync` exits 2 for them.
-- `--clean` removes `build/` through the same check as `bakar clean`. It refuses with exit 1 when a peer node owns the build marker or a build is running on this node, naming the marker and the manual clear (delete the marker and the `bitbake.lock` beside it by hand once no build runs on any node). When the lock cannot be attributed, it warns and proceeds. There is no force flag.
+- `--clean` removes `build/` through the same check as `bakar clean`. It refuses with exit 1 when a peer node owns the build marker or a build is running on this node, naming the marker and the manual clear (delete the marker and the `bitbake.lock` beside it by hand once no build runs on any node). When the lock cannot be attributed, it warns and proceeds. There is no force flag. A blocking pre-flight check also stops the clean: its row is printed, nothing is removed, no sync starts and the exit status is 2. The checks `disk-free`, `bitbake-locks`, `override-syntax`, `dl-mirror-links` and `uninative-dldir-links` are left for the full gate, which runs after the removal.
 - bakar detects manifest drift (wrong manifest, wrong branch, SHA drift) and forces a full re-sync when it detects it. The drift check is independent of the doctor pre-flight; `--hide-doctor-report` hides the doctor report but never suppresses the drift check.
 
 ## Pin sync for a release workspace

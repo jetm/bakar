@@ -13,6 +13,7 @@ from bakar.cli import app
 from bakar.commands import _build_flavors as _flavors
 from bakar.commands import _helpers
 from bakar.commands import build as build_cmd
+from bakar.commands import sync as sync_cmd
 from bakar.config import BuildConfig
 from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.preset_config import PresetEntry
@@ -374,3 +375,88 @@ def test_failed_clean_of_one_release_still_builds_the_next(
     assert sentinels[0].read_text() == "keep"
     assert not sentinels[1].exists()
     assert built == ["second.yml"]
+
+
+@pytest.fixture
+def sync_ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An NXP workspace with a file below the build directory that ``sync --clean`` removes."""
+    (tmp_path / ".bakar.toml").write_text("")
+    sentinel = tmp_path / "nxp" / "build" / "keep.txt"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("keep")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_state, "_load_user_config_safe", lambda: UserConfig(hashserv=False))
+    return sentinel
+
+
+@pytest.fixture
+def synced(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Every sync that is started."""
+    calls: list[Any] = []
+    monkeypatch.setattr(sync_cmd, "_run_sync_body", lambda cfg, _log, **_kw: calls.append(cfg))
+    return calls
+
+
+_SYNC_CLEAN = ["sync", "--manifest", "imx-6.6.52-2.2.2.xml", "--clean"]
+
+
+def test_sync_blocking_check_refuses_the_clean(
+    runner: CliRunner, sync_ws: Path, synced: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _only_check(monkeypatch, "host-preflight")
+
+    result = runner.invoke(app, _SYNC_CLEAN)
+
+    assert result.exit_code == 2, result.output
+    assert "host-preflight" in result.output
+    assert _NOTHING_REMOVED in " ".join(result.output.split())
+    assert sync_ws.read_text() == "keep"
+    assert synced == []
+
+
+def test_sync_clean_removes_the_build_directory_when_nothing_blocks(
+    runner: CliRunner, sync_ws: Path, synced: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also proves the sentinel sits where the clean removes."""
+    _only_check(monkeypatch, "host-preflight", status=Status.PASS)
+
+    result = runner.invoke(app, _SYNC_CLEAN)
+
+    assert result.exit_code == 0, result.output
+    assert not sync_ws.exists()
+    assert len(synced) == 1
+
+
+def test_sync_running_build_wins_over_a_blocking_check(
+    runner: CliRunner, sync_ws: Path, synced: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _only_check(monkeypatch, "host-preflight")
+    monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: 4242)
+
+    result = runner.invoke(app, _SYNC_CLEAN)
+
+    assert result.exit_code == 1, result.output
+    assert "pid 4242" in result.output
+    assert "host-preflight" not in result.output
+    assert sync_ws.read_text() == "keep"
+    assert synced == []
+
+
+def test_sync_build_that_starts_during_the_early_pass_keeps_its_directory(
+    runner: CliRunner, sync_ws: Path, synced: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live: list[int] = []
+
+    def slow_checks(*_a: object, **_kw: object) -> list[CheckResult]:
+        live.append(4242)
+        return []
+
+    monkeypatch.setattr(_helpers, "run_all", slow_checks)
+    monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: live[0] if live else None)
+
+    result = runner.invoke(app, _SYNC_CLEAN)
+
+    assert live == [4242], "the early pass must have run"
+    assert result.exit_code == 1, result.output
+    assert sync_ws.read_text() == "keep"
+    assert synced == []

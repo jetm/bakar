@@ -19,12 +19,13 @@ from bakar.commands._helpers import (
     _dispatch_bsp,
     _overlay_for,
     _print_layer_hashes,
+    _refuse_clean_if_blocked,
     _run_doctor_gate,
     _tuning_extra_overlays,
     _workspace_from_cwd,
     resolve_global_config,
 )
-from bakar.commands._tree_removal import _clean_build_dir
+from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.observability import RunLogger
 from bakar.workspace import detect
@@ -315,6 +316,10 @@ def _sync_impl(ctx: _SyncCtx) -> None:
     console.print(f"[bold]::[/] bakar sync \\[{escape(family)}] manifest={escape(str(cfg.manifest))}")
 
     if ctx.clean:
+        # The full pre-flight runs after the removal, so judge what it can first.
+        _refuse_if_build_live(cfg)
+        _refuse_clean_if_blocked(cfg, bsp)
+        # Not ``gated``: the checks take long enough for a build to start.
         _clean_build_dir(cfg)
 
     cfg.runs_dir.mkdir(parents=True, exist_ok=True)
