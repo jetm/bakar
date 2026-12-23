@@ -109,6 +109,57 @@ def test_env_sstate_used_when_cfg_field_none(tmp_path: Path, monkeypatch: pytest
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("env_name", "field", "label"),
+    [("SSTATE_DIR", "sstate_dir", "sstate"), ("DL_DIR", "dl_dir", "downloads")],
+)
+def test_exported_cache_dir_wins_over_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env_name: str, field: str, label: str
+) -> None:
+    """A non-empty SSTATE_DIR / DL_DIR is measured instead of the configured directory, as the build uses it."""
+    monkeypatch.delenv("SSTATE_DIR", raising=False)
+    monkeypatch.delenv("DL_DIR", raising=False)
+    configured = tmp_path / "configured"
+    configured.mkdir()
+    exported = tmp_path / "exported"
+    exported.mkdir()
+    monkeypatch.setenv(env_name, str(exported))
+
+    cfg = _build_cfg(tmp_path, **{field: str(configured)})
+    _patch_stat_distinct(monkeypatch)
+    _patch_disk(monkeypatch, free_gb=5.0)
+
+    result = check_disk_free(cfg)
+
+    assert f"{label}@{exported}" in result.message
+    assert str(configured) not in result.message
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("env_name", "field", "label"),
+    [("SSTATE_DIR", "sstate_dir", "sstate"), ("DL_DIR", "dl_dir", "downloads")],
+)
+def test_empty_exported_cache_dir_falls_back_to_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env_name: str, field: str, label: str
+) -> None:
+    """An exported but empty SSTATE_DIR / DL_DIR leaves the configured directory measured."""
+    monkeypatch.delenv("SSTATE_DIR", raising=False)
+    monkeypatch.delenv("DL_DIR", raising=False)
+    monkeypatch.setenv(env_name, "")
+    configured = tmp_path / "configured"
+    configured.mkdir()
+
+    cfg = _build_cfg(tmp_path, **{field: str(configured)})
+    _patch_stat_distinct(monkeypatch)
+    _patch_disk(monkeypatch, free_gb=5.0)
+
+    result = check_disk_free(cfg)
+
+    assert f"{label}@{configured}" in result.message
+
+
+@pytest.mark.unit
 def test_same_device_paths_deduplicated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Workspace and sstate_dir on one device produce a single measurement, not two."""
     monkeypatch.delenv("SSTATE_DIR", raising=False)

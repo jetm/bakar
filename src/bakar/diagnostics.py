@@ -518,19 +518,18 @@ def _device_freed_by_removing(tree: Path | None) -> int | None:
 def check_disk_free(cfg: BuildConfig, *, removed_tree: Path | None = None) -> CheckResult:
     """Each checked mount needs at least ``cfg.disk_free_threshold_gb`` free.
 
-    sstate and downloads paths are sourced from ``cfg.sstate_dir`` /
-    ``cfg.dl_dir`` first; ``SSTATE_DIR`` / ``DL_DIR`` env vars are used
-    only as a fallback when the corresponding cfg field is ``None`` (config
-    intent is persistent, env is a transient override). Candidates that do
-    not exist are skipped, and candidates that resolve to a filesystem
-    device already checked (by ``os.stat().st_dev``) are deduplicated so a
-    workspace and sstate dir on the same partition are measured once.
+    sstate and downloads paths are the ones the build uses: a non-empty
+    ``SSTATE_DIR`` / ``DL_DIR`` env var wins, else ``cfg.sstate_dir`` /
+    ``cfg.dl_dir``. Candidates that do not exist are skipped, and candidates
+    that resolve to a filesystem device already checked (by
+    ``os.stat().st_dev``) are deduplicated so a workspace and sstate dir on
+    the same partition are measured once.
 
     ``removed_tree`` is a directory the caller is about to remove: the device
     that holds it is not judged, because the removal frees space there.
     """
-    sstate = cfg.sstate_dir if cfg.sstate_dir is not None else os.environ.get("SSTATE_DIR")
-    dl = cfg.dl_dir if cfg.dl_dir is not None else os.environ.get("DL_DIR")
+    sstate = os.environ.get("SSTATE_DIR") or cfg.sstate_dir
+    dl = os.environ.get("DL_DIR") or cfg.dl_dir
     candidates = [
         ("workspace", cfg.workspace),
         *([("sstate", Path(sstate))] if sstate else []),
