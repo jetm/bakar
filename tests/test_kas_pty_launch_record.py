@@ -1,0 +1,112 @@
+"""The PTY launcher keeps the launch record for as long as its build child runs."""
+
+from __future__ import annotations
+
+import threading
+from typing import TYPE_CHECKING
+
+import pytest
+
+from bakar.config import BuildConfig
+from bakar.observability import RunLogger
+from bakar.steps import kas_build, kas_pty
+from bakar.steps.build_ui import BuildUIState
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+class _FakeProc:
+    """A child whose ``wait`` plays back a script and whose ``poll`` tracks it."""
+
+    pid = 424242
+
+    def __init__(self, waits: list[int | type[BaseException]]) -> None:
+        self._waits = waits
+        self.returncode: int | None = None
+
+    def wait(self) -> int:
+        step = self._waits.pop(0)
+        if not isinstance(step, int):
+            raise step
+        self.returncode = step
+        return step
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+
+def _cfg(workspace: Path) -> BuildConfig:
+    cfg = BuildConfig(
+        workspace=workspace,
+        bsp_family="nxp",
+        machine="imx8mp-var-dart",
+        distro="fsl-imx-xwayland",
+        image="core-image-minimal",
+        manifest="imx-6.6.52-2.2.2.xml",
+        repo_url="https://example.invalid/repo.git",
+        repo_branch="scarthgap",
+        ccache=False,
+        sccache_dist=False,
+        journal=False,
+    )
+    cfg.bsp_root.mkdir(parents=True, exist_ok=True)
+    return cfg
+
+
+@pytest.fixture
+def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Run the real launcher against a fake child and return its run directory."""
+    stop_event = threading.Event()
+    run_dirs: list[Path] = []
+    monkeypatch.setattr(kas_build, "_build_env", lambda _cfg, **_kw: {})
+    # The fake pid is not a process group of ours; nothing may be signalled.
+    monkeypatch.setattr(kas_pty.build_stop, "stop_running_proc", lambda _proc: None)
+
+    def _launch(popen) -> None:
+        monkeypatch.setattr(kas_pty.subprocess, "Popen", popen)
+        cfg = _cfg(tmp_path)
+        with RunLogger(runs_dir=tmp_path / "runs") as log:
+            run_dirs.append(log.run_dir)
+            ui = BuildUIState(start_monotonic=1.0)
+            kas_pty._run_pty_with_ui(kas_pty._PtyCtx(cmd=["true"], cfg=cfg, log=log, ui=ui, stop_event=stop_event))
+
+    yield _launch, run_dirs
+    # An escaping interrupt skips the launcher's own set(); release its threads.
+    stop_event.set()
+
+
+def test_second_interrupt_with_live_child_keeps_the_record(launch) -> None:
+    run, run_dirs = launch
+    proc = _FakeProc([KeyboardInterrupt, KeyboardInterrupt])
+
+    with pytest.raises(KeyboardInterrupt):
+        run(lambda *_a, **_kw: proc)
+
+    assert (run_dirs[0] / "build.pid").read_text().strip() == "424242"
+    assert (run_dirs[0] / "build.meta.json").exists()
+
+
+@pytest.mark.parametrize("waits", [[0], [KeyboardInterrupt, 130]], ids=["normal", "one-interrupt"])
+def test_exited_child_leaves_no_record(launch, waits: list[int | type[BaseException]]) -> None:
+    run, run_dirs = launch
+    proc = _FakeProc(waits)
+
+    run(lambda *_a, **_kw: proc)
+
+    assert not (run_dirs[0] / "build.pid").exists()
+    assert not (run_dirs[0] / "build.meta.json").exists()
+
+
+def test_child_never_started_still_removes_the_record(launch, monkeypatch: pytest.MonkeyPatch) -> None:
+    run, run_dirs = launch
+    removed: list[Path] = []
+    monkeypatch.setattr(kas_pty.build_stop, "remove_pid", removed.append)
+
+    def _fail(*_a, **_kw):
+        raise OSError("no such binary")
+
+    with pytest.raises(OSError, match="no such binary"):
+        run(_fail)
+
+    assert removed == run_dirs

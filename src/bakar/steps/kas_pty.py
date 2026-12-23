@@ -279,6 +279,8 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
     # Declared up here so the finally can close the run's journal record even if
     # setup raised before the emitter was built.
     emitter: journal.JournalEmitter | None = None
+    # The build child, once started; the finally asks it whether it still runs.
+    child: subprocess.Popen | None = None
     master_fd, slave_fd = pty.openpty()  # pragma: no cover
     try:
         with log.kas_log_path.open("w", encoding="utf-8", buffering=1) as kas_log:
@@ -303,6 +305,7 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                 start_new_session=True,
                 close_fds=True,
             )
+            child = proc
             os.close(slave_fd)
             slave_fd = -1
             # A reuse build holds the workspace's whole-run lock; keep it for the build's own life.
@@ -693,7 +696,10 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                 **journal.cache_fields(last_daemon_doc[0], last_ccache_doc[0]),
             )
             emitter.close()
-        build_stop.remove_pid(log.run_dir)
+        # A second Ctrl-C leaves the wait while the build still runs, and
+        # `bakar stop` needs the record to find it.
+        if child is None or child.poll() is not None:
+            build_stop.remove_pid(log.run_dir)
         if slave_fd != -1:
             try:
                 os.close(slave_fd)
