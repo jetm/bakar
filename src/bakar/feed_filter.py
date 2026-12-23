@@ -33,8 +33,8 @@ def map_writers_hint(recipes: Iterable[str] = (), *, staging: bool = False, loca
     placeholder. The command ends in ``--on <host>`` unless ``local`` is set, for
     the local refusal whose build runs here.
     ``staging`` is for the callers that stage a whole deploy tree (``feed sync``):
-    a feed-ready build leaves only the named recipes there, so it must go out
-    through ``feed refresh``, never as the feed head.
+    a feed-ready build leaves only the named recipes there, and those belong in a
+    delta, so it goes out through ``feed refresh``, not into the shared channel.
     """
     flags = " ".join(f"--feed-recipe {r}" for r in dict.fromkeys(recipes)) or "--feed-recipe <recipe>"
     on = "" if local else " --on <host>"
@@ -45,8 +45,8 @@ def map_writers_hint(recipes: Iterable[str] = (), *, staging: bool = False, loca
     )
     if staging:
         hint += (
-            "; publish such a build with `bakar feed refresh`, because `bakar feed sync` "
-            "would stage its partial package set as the whole feed head"
+            "; publish such a build with `bakar feed refresh`, not `bakar feed sync`: "
+            "its packages belong in a delta, not in the shared channel"
         )
     return hint
 

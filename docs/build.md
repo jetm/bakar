@@ -1330,7 +1330,7 @@ second example.
 
 | With | Reason |
 |------|--------|
-| `--feed` | a narrowed deploy tree would replace the feed head with a partial package set |
+| `--feed` | a narrowed build holds only the named recipes; publish it as a delta with `bakar feed refresh`, not into the shared channel |
 | `--cve` or `--sbom` | a feed report needs the full feed |
 | `--target` or `--image` | the feed-ready build owns the target |
 | `--dry-run-script` | the script would not carry the narrowing check |

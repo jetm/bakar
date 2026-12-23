@@ -103,7 +103,7 @@ def check_stage_root(delta_stage_root: Path, *, feed_root: Path, sync_stage_root
     if resolved == sync_stage_root.resolve():
         raise RefreshRefusedError(
             f"the delta stage root {delta_stage_root} resolves to the synced stage root {sync_stage_root}; "
-            "a refresh would wipe the packages `feed sync` accumulated"
+            "a refresh would wipe the stage of a running `feed sync`"
         )
 
 

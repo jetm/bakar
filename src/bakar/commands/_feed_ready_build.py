@@ -54,8 +54,8 @@ def feed_recipe_refusal(
     """Return the first reason ``--feed-recipe`` cannot combine with the other options, else None."""
     if feed:
         return (
-            "--feed-recipe cannot be used with --feed: a narrowed deploy tree "
-            "would replace the feed head with a partial package set"
+            "--feed-recipe cannot be used with --feed: a narrowed build holds only the named recipes, "
+            "so publish it as a delta with `bakar feed refresh` rather than into the shared channel"
         )
     if cve:
         return "--feed-recipe cannot be used with --cve: a feed report needs the full feed"

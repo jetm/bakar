@@ -100,7 +100,7 @@ def test_feed_refusal_gives_reason() -> None:
     override: dict[str, Any] = {"feed": True}
     msg = mod.feed_recipe_refusal(**{**_OK, **override})
     assert msg is not None
-    assert "partial package set" in msg
+    assert "publish it as a delta with `bakar feed refresh`" in msg
 
 
 @pytest.mark.parametrize("task", [None, "", "build"])

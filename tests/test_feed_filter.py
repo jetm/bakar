@@ -100,7 +100,7 @@ def test_parse_repo_map_missing_names_the_writers_and_flag(tmp_path: Path) -> No
 
 
 def test_staging_hint_sends_a_feed_ready_build_through_refresh_not_sync() -> None:
-    # A feed-ready build leaves only the named recipes in the deploy tree; staging that as the feed head loses the rest.
+    # A feed-ready build leaves only the named recipes in the deploy tree; they belong in a delta, not the shared feed.
     staging = feed_filter.map_writers_hint(["htop"], staging=True)
 
     assert "bakar feed refresh" in staging
