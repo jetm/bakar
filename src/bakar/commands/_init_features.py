@@ -6,14 +6,13 @@ and runs no host change before the final apply step; the settings land through
 one :class:`~bakar.setup.actions.feature_config.FeatureConfigAction` that the
 runner applies after every host operation succeeded.
 
-Helpers here (:func:`mask_url_userinfo`, :func:`derive_central_values`,
+Helpers here (:func:`derive_central_values`,
 :func:`central_node_units_enabled`) are shared with the interactive step.
 """
 
 from __future__ import annotations
 
 import os
-import re
 import signal
 import subprocess
 from typing import TYPE_CHECKING
@@ -23,6 +22,7 @@ import typer
 from bakar import hashserv, prserv, user_config
 from bakar.commands import _init_probes, _init_requirements
 from bakar.commands._app import console
+from bakar.fmt import mask_url_userinfo
 from bakar.setup import plan as setup_plan
 from bakar.setup import runner
 from bakar.setup.actions.base import RunCommand
@@ -42,16 +42,6 @@ if TYPE_CHECKING:
 _CENTRAL_NODE = "central-node"
 _NODE_UNIT = "avocado-hashserv.service"
 _UNIT_TIMEOUT = 10.0
-_URL_USERINFO = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
-
-
-def mask_url_userinfo(value: str) -> str:
-    """Replace the userinfo of every URL in ``value`` with ``***``.
-
-    ``http://u:p@host/x`` becomes ``http://***@host/x``; a value with no URL
-    is returned unchanged.
-    """
-    return _URL_USERINFO.sub(r"\1***@", value)
 
 
 def _say(message: str, *, style: str | None = None) -> None:

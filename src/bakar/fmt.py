@@ -27,6 +27,7 @@ _CONTROL_RE = re.compile(
 # and its file name.
 _NEUTRALIZE_LIMIT = 1024
 _ELISION = "..."
+_URL_USERINFO = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
 
 
 def neutralize(value: object) -> str:
@@ -47,6 +48,15 @@ def neutralize(value: object) -> str:
         head = keep // 2
         text = text[:head] + _ELISION + text[len(text) - (keep - head) :]
     return escape(text)
+
+
+def mask_url_userinfo(value: str) -> str:
+    """Replace the userinfo of every URL in ``value`` with ``***``.
+
+    ``http://u:p@host/x`` becomes ``http://***@host/x``; a value with no URL
+    is returned unchanged.
+    """
+    return _URL_USERINFO.sub(r"\1***@", value)
 
 
 def fmt_duration(seconds: float) -> str:

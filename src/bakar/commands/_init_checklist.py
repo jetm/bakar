@@ -32,9 +32,9 @@ from bakar.commands._init_features import (
     _say,
     central_node_units_enabled,
     derive_central_values,
-    mask_url_userinfo,
 )
 from bakar.commands._prompts import _ask
+from bakar.fmt import mask_url_userinfo
 from bakar.setup import plan as setup_plan
 from bakar.setup import runner
 from bakar.setup.actions.central_tier import CentralTierAction, CentralTierConfig
