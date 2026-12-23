@@ -1,4 +1,4 @@
-"""Console sinks in commands/_helpers, _post_build and _query_on survive markup-shaped text."""
+"""Console sinks in commands/_tree_removal, _post_build and _query_on survive markup-shaped text."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from rich.console import Console
 
-from bakar.commands import _helpers, _post_build, _query_on
+from bakar.commands import _post_build, _query_on, _tree_removal
 from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.steps.kas_lock import GateVerdict
 
@@ -25,7 +25,7 @@ def test_gate_refusal_prints_markup_shaped_label(monkeypatch: pytest.MonkeyPatch
     con, buf = _capture()
     monkeypatch.setattr("bakar.commands.console", con)
     verdict = GateVerdict(kind="peer-held", label=HOSTILE, refusal=f" {HOSTILE}")
-    _helpers._print_gate_refusal(verdict, "remove")
+    _tree_removal._print_gate_refusal(verdict, "remove")
     assert HOSTILE in buf.getvalue()
 
 

@@ -43,17 +43,16 @@ from bakar.cache_render import (
     render_sccache_cache_plain,
 )
 from bakar.commands._app import app, console
+from bakar.commands._global_flags import global_output_mode_override, global_sccache_scheduler
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bsp_from_cwd,
     _dispatch_from_yaml,
     _family_from_workspace_contents,
     _resolve_workspace,
-    _run_started_epoch,
-    global_output_mode_override,
-    global_sccache_scheduler,
     resolve_global_config,
 )
+from bakar.commands._run_roots import _run_started_epoch
 from bakar.commands.log import _resolve_run_dir
 from bakar.config import BSPSpec, BuildConfig, ResolveRequest
 from bakar.diagnostics import split_host_port

@@ -100,7 +100,7 @@ def test_tuning_stack_byte_identical_when_mold_off() -> None:
 def test_apply_mold_overrides_noop_when_globals_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     """Neither global set leaves cfg unchanged."""
     import bakar.commands._app as _state
-    from bakar.commands._helpers import apply_mold_overrides
+    from bakar.commands._global_flags import apply_mold_overrides
 
     monkeypatch.setattr(
         _state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, mold=False, mold_baseline=False, mold_global=False)
@@ -117,7 +117,7 @@ def test_apply_mold_overrides_noop_when_globals_unset(monkeypatch: pytest.Monkey
 def test_apply_mold_overrides_enables_list_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     """The --mold global enables mold in list mode."""
     import bakar.commands._app as _state
-    from bakar.commands._helpers import apply_mold_overrides
+    from bakar.commands._global_flags import apply_mold_overrides
 
     monkeypatch.setattr(
         _state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, mold=True, mold_baseline=False, mold_global=False)
@@ -133,7 +133,7 @@ def test_apply_mold_overrides_enables_list_mode(monkeypatch: pytest.MonkeyPatch)
 def test_apply_mold_overrides_baseline_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     """The --mold-baseline global enables mold in baseline mode."""
     import bakar.commands._app as _state
-    from bakar.commands._helpers import apply_mold_overrides
+    from bakar.commands._global_flags import apply_mold_overrides
 
     monkeypatch.setattr(
         _state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, mold=False, mold_baseline=True, mold_global=False)
@@ -149,7 +149,7 @@ def test_apply_mold_overrides_baseline_wins(monkeypatch: pytest.MonkeyPatch) -> 
 def test_apply_mold_overrides_global_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     """The --mold-global flag enables mold in the deny-list (global) mode."""
     import bakar.commands._app as _state
-    from bakar.commands._helpers import apply_mold_overrides
+    from bakar.commands._global_flags import apply_mold_overrides
 
     monkeypatch.setattr(
         _state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, mold=False, mold_baseline=False, mold_global=True)
@@ -165,7 +165,7 @@ def test_apply_mold_overrides_global_mode(monkeypatch: pytest.MonkeyPatch) -> No
 def test_apply_mold_overrides_baseline_global_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     """--mold-global with --mold-baseline selects the deny-list bfd baseline arm."""
     import bakar.commands._app as _state
-    from bakar.commands._helpers import apply_mold_overrides
+    from bakar.commands._global_flags import apply_mold_overrides
 
     monkeypatch.setattr(
         _state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, mold=False, mold_baseline=True, mold_global=True)

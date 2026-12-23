@@ -160,7 +160,7 @@ def _main_impl(opts: _GlobalOptions) -> None:
     """Validate the global flags and publish them as ``_GLOBAL_OPTIONS``.
 
     Readers go through ``_GLOBAL_OPTIONS`` (``global_no_scope()`` and friends in
-    commands/_helpers.py), so the object must be published here or every reader
+    commands/_global_flags.py), so the object must be published here or every reader
     stays on defaults.
     """
     global _USER_CONFIG

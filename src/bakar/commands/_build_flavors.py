@@ -25,16 +25,12 @@ from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
 from bakar.commands._feed_ready_build import verify_narrowing
 from bakar.commands._helpers import (
-    _clean_build_dir,
     _combine_overlays_with_tuning,
     _dispatch_bsp,
     _dispatch_from_yaml,
     _overlay_for,
     _print_layer_hashes,
-    _refuse_if_build_live,
-    _remove_tree_or_exit,
     _run_doctor_gate,
-    _sweep_dead_trash,
     _tuning_extra_overlays,
     resolve_global_config,
     split_kas_yaml_arg,
@@ -45,6 +41,12 @@ from bakar.commands._helpers import (
 # pre-split ``build.py``. ``_CveRequest`` already makes this a runtime import,
 # so the guard deferred nothing.
 from bakar.commands._post_build import _CveRequest, _FeedRequest, _SbomRequest
+from bakar.commands._tree_removal import (
+    _clean_build_dir,
+    _refuse_if_build_live,
+    _remove_tree_or_exit,
+    _sweep_dead_trash,
+)
 from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
 from bakar.feed_ready import FeedSelection
 from bakar.kas import translate_bbsetup_config, write_bbsetup_yaml

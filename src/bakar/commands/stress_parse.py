@@ -21,12 +21,11 @@ from bakar.commands._helpers import (
     _dispatch_bsp,
     _dispatch_from_yaml,
     _overlay_for,
-    _print_gate_refusal,
-    _refuse_if_build_live,
     _resolve_workspace,
     resolve_global_config,
     split_kas_yaml_arg,
 )
+from bakar.commands._tree_removal import _print_gate_refusal, _refuse_if_build_live
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.fmt import neutralize
 from bakar.observability import RunLogger

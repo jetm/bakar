@@ -203,8 +203,8 @@ def test_on_unreachable_host_exits_2_naming_255(monkeypatch: pytest.MonkeyPatch)
     assert "--version" in mock.call_args.args[1]
 
 
-def test_registered_run_helpers_are_shared_from_commands_helpers(tmp_path: Path) -> None:
-    from bakar.commands._helpers import registered_run_dir, registered_run_entry, registered_run_root
+def test_registered_run_helpers_are_shared_from_run_roots(tmp_path: Path) -> None:
+    from bakar.commands._run_roots import registered_run_dir, registered_run_entry, registered_run_root
 
     assert registered_run_dir(None) is None
     run_dir = tmp_path / "root" / "build" / "runs" / RUN_ID

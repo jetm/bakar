@@ -29,7 +29,7 @@ from rich.markup import escape
 import bakar.commands._app as _state
 from bakar import detach_records, observability, proc_tree, run_discovery
 from bakar.commands._app import app, console
-from bakar.commands._helpers import _run_started_epoch
+from bakar.commands._run_roots import _run_started_epoch
 from bakar.fmt import fmt_duration
 
 _UNKNOWN = "unknown"
@@ -49,7 +49,7 @@ class _Row:
 def _elapsed_seconds(run_dir: Path | None, now: float) -> float:
     """Elapsed seconds since ``run_dir`` started, or ``0`` when unknown.
 
-    Wraps :func:`bakar.commands._helpers._run_started_epoch`, which returns
+    Wraps :func:`bakar.commands._run_roots._run_started_epoch`, which returns
     ``None`` when the run-dir name does not parse (or ``run_dir`` is
     unavailable, e.g. a row whose run directory could not be resolved).
     The conversion of that absent value to the literal ``0`` happens HERE,

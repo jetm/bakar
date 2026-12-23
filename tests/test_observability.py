@@ -680,7 +680,7 @@ def test_run_id_round_trips_to_creation_time(monkeypatch: pytest.MonkeyPatch) ->
 def test_run_started_epoch_elapsed_time_is_correct_west_of_utc(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import calendar
 
-    from bakar.commands._helpers import _run_started_epoch
+    from bakar.commands._run_roots import _run_started_epoch
 
     _set_tz(monkeypatch, "America/Costa_Rica")
     run_dir = tmp_path / "20260304-050607-4242"

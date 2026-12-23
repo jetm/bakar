@@ -20,7 +20,8 @@ import typer
 from bakar import detach_records, observability
 from bakar.commands import _hints, _remote_query
 from bakar.commands._app import app, console
-from bakar.commands._helpers import WorkspaceOption, _find_run, _find_workspace_from_cwd
+from bakar.commands._helpers import WorkspaceOption, _find_workspace_from_cwd
+from bakar.commands._run_roots import _find_run
 from bakar.commands._status_detail import build_detail, detail_lines
 from bakar.commands.monitor import _build_progress
 from bakar.commands.triage import _read_structured_failures, _resolve_triage_dirs

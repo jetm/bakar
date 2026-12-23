@@ -19,9 +19,9 @@ from bakar.commands._helpers import (
     _find_workspace_from_cwd,
     _normalize_dispatch,
     _resolve_workspace,
-    _run_started_epoch,
     split_kas_yaml_arg,
 )
+from bakar.commands._run_roots import _run_started_epoch
 from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.fmt import fmt_duration, neutralize
 from bakar.steps import dispatch_stop

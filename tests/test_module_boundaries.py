@@ -479,6 +479,51 @@ RELOCATED_KAS_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.commands._helpers``. Nothing there re-exports them:
+# a stale patch of a removal helper would let a test run a real delete. The last
+# group are imports only the moved code read.
+RELOCATED_HELPER_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.commands._helpers", name)
+    for name in (
+        # _tree_removal
+        "_print_leftover",
+        "_remove_tree_report",
+        "_TRASH_PREFIX",
+        "_TRASH_RE",
+        "_restore_trash",
+        "_remove_trees_or_exit",
+        "_remove_tree_or_exit",
+        "_sweep_dead_trash",
+        "_refuse_if_build_live",
+        "_print_gate_refusal",
+        "_clean_build_dir",
+        # _run_roots
+        "RunFamily",
+        "candidate_runs_dirs",
+        "resolve_run_config",
+        "_find_run",
+        "registered_run_dir",
+        "registered_run_root",
+        "registered_run_entry",
+        "_run_started_epoch",
+        # _global_flags
+        "global_output_mode_override",
+        "apply_sccache_overrides",
+        "global_no_scope",
+        "global_sccache_scheduler",
+        "global_sccache_dist_override",
+        "apply_scope_override",
+        "apply_mold_overrides",
+        # imports that left with them
+        "os",
+        "re",
+        "neutralize",
+        "detach_records",
+        "is_bbsetup_workspace",
+        "run_id_epoch",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -537,6 +582,9 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/kas_yaml.py",
     "src/bakar/steps/kas_dryrun.py",
     "src/bakar/commands/_build_dispatch.py",
+    "src/bakar/commands/_tree_removal.py",
+    "src/bakar/commands/_run_roots.py",
+    "src/bakar/commands/_global_flags.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -674,6 +722,15 @@ def test_relocated_kas_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_KAS_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_helper_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_HELPER_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"

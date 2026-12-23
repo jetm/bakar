@@ -16,12 +16,14 @@ from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
-    _find_run,
     _find_workspace_from_cwd,
     _print_layer_hashes,
     _render_sstate_lines,
     _SstateRender,
     _workspace_from_cwd,
+)
+from bakar.commands._run_roots import (
+    _find_run,
     candidate_runs_dirs,
     registered_run_dir,
     registered_run_entry,
@@ -32,7 +34,7 @@ from bakar.report import assemble_report
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from bakar.commands._helpers import RunFamily
+    from bakar.commands._run_roots import RunFamily
 
 
 NOT_REGISTERED = (

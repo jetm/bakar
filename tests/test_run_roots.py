@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from bakar.commands._helpers import _find_run, candidate_runs_dirs
+from bakar.commands._run_roots import _find_run, candidate_runs_dirs
 
 if TYPE_CHECKING:
     from pathlib import Path

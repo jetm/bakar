@@ -11,7 +11,7 @@ from rich.markup import escape
 import bakar.commands._app as _state
 from bakar.cache_render import daemon_doc
 from bakar.commands._app import app, console
-from bakar.commands._helpers import global_sccache_scheduler
+from bakar.commands._global_flags import global_sccache_scheduler
 from bakar.probes import probe_build_daemon, probe_cluster
 
 

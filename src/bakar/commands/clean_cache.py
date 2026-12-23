@@ -25,12 +25,8 @@ import typer
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
-from bakar.commands._helpers import (
-    _find_workspace_from_cwd,
-    _print_leftover,
-    _remove_tree_report,
-    _sweep_dead_trash,
-)
+from bakar.commands._helpers import _find_workspace_from_cwd
+from bakar.commands._tree_removal import _print_leftover, _remove_tree_report, _sweep_dead_trash
 from bakar.commands._workspace import _is_workspace_root
 from bakar.config import shared_ccache_dir
 from bakar.diagnostics import markup_safe

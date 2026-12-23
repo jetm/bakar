@@ -176,7 +176,7 @@ def test_json_once_unparseable_run_id_reports_null_elapsed(
 ) -> None:
     """An unparseable run-dir name (no leading 15-char timestamp) yields a
     null ``elapsed_seconds`` rather than raising - covers ``_run_started_epoch``
-    returning ``None`` after its move to ``commands/_helpers.py``. None of the
+    returning ``None`` after its move to ``commands/_run_roots.py``. None of the
     other fixtures in this file use an unparseable run-id name, so this is the
     only coverage of that branch through the promoted helper."""
     run = tmp_path / "nxp" / "build" / "runs" / "not-a-timestamp"

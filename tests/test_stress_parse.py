@@ -900,7 +900,7 @@ def test_command_gate_and_step_gate_return_equal_verdicts(
     """Both gates are thin wrappers over ``kas_lock.removal_gate_verdict``."""
     import typer
 
-    from bakar.commands import _helpers
+    from bakar.commands import _tree_removal
     from bakar.steps import kas_lock
 
     cfg = _cfg(tmp_path)
@@ -927,7 +927,7 @@ def test_command_gate_and_step_gate_return_equal_verdicts(
     else:
         step_refused = False
     try:
-        _helpers._refuse_if_build_live(cfg)
+        _tree_removal._refuse_if_build_live(cfg)
     except typer.Exit as exc:
         assert exc.exit_code == 1
         command_refused = True

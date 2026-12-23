@@ -16,7 +16,6 @@ from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
-    _clean_build_dir,
     _dispatch_bsp,
     _overlay_for,
     _print_layer_hashes,
@@ -25,6 +24,7 @@ from bakar.commands._helpers import (
     _workspace_from_cwd,
     resolve_global_config,
 )
+from bakar.commands._tree_removal import _clean_build_dir
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.observability import RunLogger
 from bakar.workspace import detect

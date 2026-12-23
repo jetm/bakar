@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 import bakar.cli  # noqa: F401 - registers all subcommands on the shared app
 import bakar.commands._app as _state
 from bakar.commands._app import app
-from bakar.commands._helpers import global_output_mode_override
+from bakar.commands._global_flags import global_output_mode_override
 from bakar.output_mode import OutputMode
 
 runner = CliRunner()

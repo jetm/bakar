@@ -199,7 +199,7 @@ class TestGlobalCallbackPublishesModuleState:
     """The ``@app.callback()`` shim must still publish its flags on the options object.
 
     Readers resolve the published ``_GLOBAL_OPTIONS`` on ``bakar.commands._app`` at
-    call time (the ``global_*()`` helpers in commands/_helpers.py), so a
+    call time (the ``global_*()`` helpers in commands/_global_flags.py), so a
     callback that carries the values without publishing them leaves every reader
     on its import-time default.
     """
@@ -231,7 +231,7 @@ class TestGlobalCallbackPublishesModuleState:
         assert opts.sccache_scheduler == "http://localhost:10600"
 
     def test_output_mode_override_lands_on_module_global(self) -> None:
-        from bakar.commands._helpers import global_output_mode_override
+        from bakar.commands._global_flags import global_output_mode_override
         from bakar.output_mode import OutputMode
 
         self._invoke("--plain")

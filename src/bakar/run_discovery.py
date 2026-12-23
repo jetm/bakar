@@ -45,7 +45,7 @@ class RunRoot:
     and every ``build-*`` root pass the root itself with
     ``bsp_family="bbsetup"``, whose :attr:`BuildConfig.bsp_root` is
     unconditionally its own ``workspace`` input - mirroring
-    ``resolve_run_config`` in ``commands/_helpers.py`` (not reused directly,
+    ``resolve_run_config`` in ``commands/_run_roots.py`` (not reused directly,
     because this module must not import ``bakar.commands.*``).
 
     A caller with just one already-known root - group 9's future host-mode

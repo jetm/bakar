@@ -17,7 +17,8 @@ from rich.console import Console
 import bakar.commands._app as _state
 import bakar.commands._hints as _hints
 from bakar.commands._app import console
-from bakar.commands._helpers import _print_sstate_summary, global_output_mode_override
+from bakar.commands._global_flags import global_output_mode_override
+from bakar.commands._helpers import _print_sstate_summary
 from bakar.commands._post_build import (
     _CveRequest,
     _FeedRequest,

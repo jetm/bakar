@@ -16,7 +16,7 @@ import pytest
 import bakar.commands.report as report_module
 from bakar import task_timings
 from bakar.cli import app
-from bakar.commands._helpers import resolve_run_config
+from bakar.commands._run_roots import resolve_run_config
 from bakar.report import ReportSummary
 
 if TYPE_CHECKING:

@@ -12,15 +12,14 @@ from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bsp_from_cwd,
-    _clean_build_dir,
     _dispatch_bsp,
     _dispatch_from_yaml,
-    _refuse_if_build_live,
     _resolve_workspace,
     _workspace_from_cwd,
     resolve_global_config,
     split_kas_yaml_arg,
 )
+from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
 from bakar.config import ResolveRequest
 
 if TYPE_CHECKING:

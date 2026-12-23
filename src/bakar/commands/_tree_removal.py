@@ -1,0 +1,230 @@
+"""Build-directory removal: the live-build gate, the move aside and the delete."""
+
+from __future__ import annotations
+
+import os
+import re
+from typing import TYPE_CHECKING
+
+import typer
+
+from bakar.diagnostics import markup_safe
+from bakar.fmt import neutralize
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from bakar.config import BuildConfig
+    from bakar.steps.kas_lock import GateVerdict
+
+
+def _print_leftover(target: Path, path: Path, err: BaseException) -> None:
+    """Print one undeletable leftover in the wording ``bakar clean`` uses."""
+    from bakar.commands import console
+
+    total = getattr(err, "residue_count", 1)
+    more = f" (+{total - 1} more undeletable entries)" if total > 1 else ""
+    # Build-tree filenames are untrusted: ``x[`` raises MarkupError, ``[id].js``
+    # loses its text, and an OSC escape reaches the terminal.
+    console.print(
+        f"[red]could not fully remove[/] {neutralize(target)}: {neutralize(path)}: {neutralize(err)}{more}",
+        highlight=False,
+    )
+
+
+def _remove_tree_report(target: Path, description: str, *, label: Path | None = None) -> bool:
+    """Remove ``target`` via ``parallel_rmtree``; return False naming the residue.
+
+    ``label`` is the path shown in the "removed" line when ``target`` is a
+    trash sibling standing in for the directory the user asked to remove.
+
+    A partial removal must not read as success: the caller would go on to build
+    on a half-deleted tree. Prints "removed" only when nothing was left behind.
+    """
+    from bakar.commands import console
+    from bakar.fsremove import parallel_rmtree
+
+    residue = parallel_rmtree(target, description=description)
+    if residue is not None:
+        path, err = residue
+        _print_leftover(target, path, err)
+        return False
+    console.print(f"[green]removed[/] {neutralize(label if label is not None else target)}")
+    return True
+
+
+_TRASH_PREFIX = ".bakar-trash-"
+_TRASH_RE = re.compile(r"^\.bakar-trash-(\d+)-")
+
+
+def _restore_trash(target: Path, trash: Path) -> None:
+    """Put an undeleted ``trash`` back under ``target`` so a rerun retries as before.
+
+    When ``target`` is occupied (a build started meanwhile) the trash stays and
+    its path is printed; the next run's sweep handles it once this pid is dead.
+    """
+    from bakar.commands import console
+
+    if os.path.lexists(target):
+        console.print(
+            f"[yellow]left the undeleted remainder at {neutralize(trash)} "
+            f"({neutralize(target)} was recreated meanwhile)[/]",
+            highlight=False,
+        )
+        return
+    try:
+        trash.rename(target)
+    except OSError as exc:
+        console.print(
+            f"[yellow]could not restore {neutralize(target)} ({neutralize(exc)}); "
+            f"the remainder is at {neutralize(trash)}[/]",
+            highlight=False,
+        )
+
+
+def _remove_trees_or_exit(items: list[tuple[Path, str]]) -> None:
+    """Remove every ``(target, description)``; exit 1 on any residue.
+
+    Every target is first renamed to a sibling ``.bakar-trash-<pid>-<name>`` and
+    only then are the trashes deleted, so a build that starts while any delete
+    runs creates fresh directories the removal never touches (the live-build
+    gate ran before the delete and cannot see it). A residue or an interrupt
+    renames the undeleted trashes back (:func:`_restore_trash`) so a rerun sees
+    exactly what it saw before. A failed rename falls back to an in-place delete
+    and says so.
+    """
+    from bakar.commands import console
+
+    moved: list[tuple[Path, Path, str]] = []
+    in_place: list[tuple[Path, str]] = []
+    for target, description in items:
+        trash = target.with_name(f"{_TRASH_PREFIX}{os.getpid()}-{target.name}")
+        try:
+            target.rename(trash)
+        except OSError as exc:
+            console.print(
+                f"[yellow]warning: could not move {neutralize(target)} aside ({neutralize(exc)}); "
+                "removing it in place[/]",
+                highlight=False,
+            )
+            in_place.append((target, description))
+        else:
+            moved.append((target, trash, description))
+
+    pending = list(moved)
+    try:
+        while pending:
+            target, trash, description = pending[0]
+            if not _remove_tree_report(trash, description, label=target):
+                break
+            pending.pop(0)
+    except BaseException:
+        # KeyboardInterrupt included: a half-deleted tree under a name nothing
+        # looks at would let the rerun report success over leftovers.
+        for target, trash, _ in pending:
+            _restore_trash(target, trash)
+        raise
+    if pending:
+        for target, trash, _ in pending:
+            _restore_trash(target, trash)
+        raise typer.Exit(1)
+    for target, description in in_place:
+        if not _remove_tree_report(target, description):
+            raise typer.Exit(1)
+
+
+def _remove_tree_or_exit(target: Path, description: str) -> None:
+    """Remove ``target`` via :func:`_remove_trees_or_exit`; exit 1 on any residue."""
+    _remove_trees_or_exit([(target, description)])
+
+
+def _sweep_dead_trash(*parents: Path) -> None:
+    """Delete ``.bakar-trash-<pid>-*`` siblings under ``parents`` whose pid is dead.
+
+    A run killed between the rename and the delete strands its trash under a
+    name nothing else looks at. Trash of a live pid is never touched (that run
+    may still be deleting it). Leftovers are reported, not fatal.
+    """
+    from bakar.commands import console
+    from bakar.proc_tree import pid_alive
+
+    for parent in dict.fromkeys(parents):
+        try:
+            entries = sorted(parent.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            m = _TRASH_RE.match(entry.name)
+            if m is None or pid_alive(int(m.group(1))):
+                continue
+            if not _remove_tree_report(entry, f"Sweeping {entry.name}/"):
+                console.print(f"[yellow]stale trash remains at {neutralize(entry)}[/]", highlight=False)
+
+
+def _refuse_if_build_live(
+    cfg: BuildConfig,
+    *,
+    action: str = "remove the build directory",
+    doing: str = "removing the build directory",
+) -> None:
+    """Exit 1 before any removal when a build still holds this build directory.
+
+    A ``peer-held`` marker refuses outright. The guard never reports a build
+    running on THIS node (a marker naming this host returns None), so every
+    non-peer verdict also consults :func:`kas_lock.local_build_holder`.
+    ``unattributable`` and ``shared-inaction`` with no local holder only warn
+    (``clean`` is the recovery path from an unreadable lock), after one
+    re-read of the marker so a single failed read cannot pass for "no owner".
+    """
+    from bakar.commands import console
+    from bakar.steps import kas_lock
+
+    verdict = kas_lock.removal_gate_verdict(cfg)
+    if verdict.refuses:
+        _print_gate_refusal(verdict, action)
+        raise typer.Exit(1)
+    if verdict.kind == "warn":
+        console.print(
+            f"[yellow]warning: {markup_safe(verdict.warning)}; {doing} anyway[/]",
+            highlight=False,
+            soft_wrap=True,
+        )
+
+
+def _print_gate_refusal(verdict: GateVerdict, action: str) -> None:
+    """Print the one refusal wording for a refusing :class:`GateVerdict`."""
+    from bakar.commands import console
+
+    console.print(
+        f"[red]refusing to {action}: {markup_safe(verdict.label)}[/]{markup_safe(verdict.refusal)}",
+        highlight=False,
+        soft_wrap=True,
+    )
+
+
+def _clean_build_dir(cfg: BuildConfig, *, gated: bool = False) -> None:
+    """Remove the BSP-specific ``build/`` dir. Shared by ``bakar clean``
+    and ``bakar build --clean``. No-op if the dir is already absent; exits 1
+    when the removal leaves anything behind.
+
+    Uses :func:`bakar.fsremove.parallel_rmtree` - the same pooled-removal path
+    ``clean-cache`` uses for sstate GC - so wiping a multi-hundred-GB ``tmp/``
+    parallelizes per-recipe subtree deletion instead of serializing one rmtree.
+
+    ``gated=True`` means the caller already ran :func:`_refuse_if_build_live`
+    and the check is not repeated (a second run would print the unattributable
+    warning twice).
+    """
+    if not gated:
+        _refuse_if_build_live(cfg)
+    build_dir = cfg.bsp_root / cfg.build_dir_name
+    tmpdir = cfg.resolved_tmpdir
+    # tmpdir.parent is build_dir, where the bitbake-setup clean strands the trash of a killed tmp-only removal.
+    _sweep_dead_trash(build_dir.parent, tmpdir.parent)
+    items: list[tuple[Path, str]] = []
+    if build_dir.exists():
+        items.append((build_dir, f"Removing {build_dir.name}/"))
+    # The build directory moves aside before it is deleted, so a build
+    # published during the delete finds none of the old tree.
+    if items:
+        _remove_trees_or_exit(items)

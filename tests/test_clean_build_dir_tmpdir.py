@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import typer
 
-from bakar.commands._helpers import _clean_build_dir
+from bakar.commands._tree_removal import _clean_build_dir
 from bakar.config import BuildConfig
 
 if TYPE_CHECKING:
@@ -86,7 +86,7 @@ def test_remove_tree_report_returns_false_and_prints_the_leftover_without_exitin
 ) -> None:
     """The reporting function returns False and names the residue; it never exits."""
     from bakar.commands import console
-    from bakar.commands._helpers import _remove_tree_report
+    from bakar.commands._tree_removal import _remove_tree_report
 
     target = tmp_path / "tree"
     stuck = target / "stuck"
@@ -110,7 +110,7 @@ def test_remove_tree_report_returns_false_and_prints_the_leftover_without_exitin
 @pytest.mark.unit
 def test_remove_tree_or_exit_still_exits_one_on_a_leftover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The exiting wrapper raises typer.Exit(1) when the report function says False."""
-    from bakar.commands._helpers import _remove_tree_or_exit
+    from bakar.commands._tree_removal import _remove_tree_or_exit
 
     target = tmp_path / "tree"
     monkeypatch.setattr(
@@ -463,7 +463,7 @@ def test_second_removal_gets_its_own_trash_when_the_first_leaves_residue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two targets sharing a parent never collide on one trash name."""
-    from bakar.commands._helpers import _remove_tree_or_exit
+    from bakar.commands._tree_removal import _remove_tree_or_exit
     from bakar.fsremove import parallel_rmtree
 
     first = tmp_path / "first"
@@ -529,7 +529,7 @@ def test_residue_renames_the_tree_back_and_the_rerun_exits_one_again(
 @pytest.mark.unit
 def test_every_target_is_moved_aside_before_any_is_deleted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The multi-target helper renames all its targets before its first delete."""
-    from bakar.commands._helpers import _remove_trees_or_exit
+    from bakar.commands._tree_removal import _remove_trees_or_exit
     from bakar.fsremove import parallel_rmtree
 
     first = tmp_path / "a" / "first"
@@ -647,7 +647,7 @@ def test_dead_pid_trash_is_swept_and_live_pid_trash_is_kept(tmp_path: Path, monk
 @pytest.mark.parametrize("pid", ["0", "99999999999999999999"])
 def test_trash_named_with_an_impossible_pid_is_swept(tmp_path: Path, pid: str) -> None:
     """No process can have these numbers; pid 0 would otherwise signal our own group and look alive."""
-    from bakar.commands._helpers import _sweep_dead_trash
+    from bakar.commands._tree_removal import _sweep_dead_trash
 
     trash = tmp_path / f".bakar-trash-{pid}-build"
     (trash / "x").mkdir(parents=True)

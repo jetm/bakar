@@ -68,10 +68,10 @@ from bakar.commands._build_options import (
     YesOption,
 )
 from bakar.commands._feed_ready_build import feed_recipe_refusal, write_overlay
+from bakar.commands._global_flags import global_sccache_dist_override, global_sccache_scheduler
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
-    _clean_build_dir,
     _combine_overlays_with_tuning,
     _dispatch_bsp,
     _dispatch_from_yaml,
@@ -79,8 +79,6 @@ from bakar.commands._helpers import (
     _resolve_workspace,
     _uninitialized_bbsetup_dir,
     _workspace_from_cwd,
-    global_sccache_dist_override,
-    global_sccache_scheduler,
     resolve_global_config,
     split_kas_yaml_arg,
 )
@@ -102,6 +100,7 @@ from bakar.commands._post_build import (
     _SbomRequest,  # noqa: F401
     _sync_feed,  # noqa: F401
 )
+from bakar.commands._tree_removal import _clean_build_dir
 from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
 from bakar.feed_ready import overlay_name
 from bakar.preset_config import load_presets

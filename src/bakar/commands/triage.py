@@ -14,13 +14,15 @@ from bakar import detach_records
 from bakar.bsp_detect import is_meta_avocado_yaml, layer_repo_of
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
-    RunFamily,
     WorkspaceOption,
     _bbsetup_workspace,
-    _find_run,
     _find_workspace_from_cwd,
     _resolve_workspace,
     _workspace_from_cwd,
+)
+from bakar.commands._run_roots import (
+    RunFamily,
+    _find_run,
     candidate_runs_dirs,
     registered_run_dir,
     registered_run_entry,

@@ -296,7 +296,7 @@ def _resolve_mold(
     config > default off. The mode is ``[build] mold_mode`` config > default
     ``list``; the CLI ``--mold`` / ``--mold-baseline`` / ``--mold-global``
     overrides are applied above ``resolve()`` via
-    :func:`bakar.commands._helpers.apply_mold_overrides` and win over whatever
+    :func:`bakar.commands._global_flags.apply_mold_overrides` and win over whatever
     this function returns. Unlike mold, the global ``--sccache-dist`` flag is
     threaded INTO ``resolve()`` itself via its ``sccache_dist_override``
     parameter, not folded in afterward - ccache's own resolution depends on the
@@ -1192,7 +1192,7 @@ def resolve(request: ResolveRequest) -> BuildConfig:
     Mold is resolved from env/config only here (``BAKAR_MOLD`` env > ``[build]
     mold`` config > default off, always ``list`` mode); the CLI ``--mold`` /
     ``--mold-baseline`` overrides are folded into the returned config above
-    ``resolve()`` via :func:`bakar.commands._helpers.apply_mold_overrides`.
+    ``resolve()`` via :func:`bakar.commands._global_flags.apply_mold_overrides`.
 
     ``sccache_dist_override`` threads the global ``--sccache-dist`` CLI flag
     into ``sccache_dist``'s own resolution: when not ``None`` it wins over the

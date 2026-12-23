@@ -103,7 +103,7 @@ def test_cli_mold_flips_cfg_via_apply(tmp_path: Path, monkeypatch: pytest.Monkey
     apply_mold_overrides(); this asserts that sequence enables mold in list mode.
     """
     import bakar.commands._app as _state
-    from bakar.commands._helpers import apply_mold_overrides
+    from bakar.commands._global_flags import apply_mold_overrides
 
     monkeypatch.setattr(
         _state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, mold=True, mold_baseline=False, mold_global=False)
@@ -121,7 +121,7 @@ def test_cli_mold_flips_cfg_via_apply(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_cli_mold_overrides_disabling_user_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """--mold wins over a config-file `mold = false` (CLI is the top tier)."""
     import bakar.commands._app as _state
-    from bakar.commands._helpers import apply_mold_overrides
+    from bakar.commands._global_flags import apply_mold_overrides
 
     monkeypatch.setattr(
         _state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, mold=True, mold_baseline=False, mold_global=False)
@@ -164,7 +164,7 @@ def test_cli_mold_baseline_sets_baseline_mode_via_apply(tmp_path: Path, monkeypa
     apply_mold_overrides() folds the callback-set global in.
     """
     import bakar.commands._app as _state
-    from bakar.commands._helpers import apply_mold_overrides
+    from bakar.commands._global_flags import apply_mold_overrides
 
     monkeypatch.setattr(
         _state, "_GLOBAL_OPTIONS", replace(_state._GLOBAL_OPTIONS, mold=False, mold_baseline=True, mold_global=False)

@@ -29,11 +29,11 @@ from bakar.commands._helpers import (
     _bsp_from_cwd,
     _dispatch_bsp,
     _dispatch_from_yaml,
-    _find_run,
     _print_diagnosis,
     _workspace_from_cwd,
     failed_capture_tail,
 )
+from bakar.commands._run_roots import _find_run
 from bakar.config import DEFAULT_NXP_MANIFEST
 from bakar.diagnostics import CheckResult, Severity, Status
 

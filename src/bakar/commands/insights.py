@@ -64,9 +64,11 @@ from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
-    _find_run,
     _find_workspace_from_cwd,
     _workspace_from_cwd,
+)
+from bakar.commands._run_roots import (
+    _find_run,
     candidate_runs_dirs,
     registered_run_dir,
     registered_run_entry,
