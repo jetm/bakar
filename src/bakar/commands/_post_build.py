@@ -15,8 +15,10 @@ from typing import cast
 import typer
 
 from bakar import cve_report, feed_ops, feed_preflight, sbom_publish
+from bakar import feed as feed_mod
 from bakar.commands._app import console
 from bakar.diagnostics import Status, markup_safe
+from bakar.fmt import neutralize
 from bakar.steps import kas_build as step_kas
 
 # Runtime, not TYPE_CHECKING-guarded. ``_CveRequest.kas_ctx`` is annotated with
@@ -260,6 +262,7 @@ def _resolve_feed_request(
     dry_run: bool,
     release: str | None,
     channel: str | None,
+    clean: bool = False,
 ) -> _FeedRequest | None:
     """Return the feed request for this build, or None when --feed must not run.
 
@@ -276,6 +279,10 @@ def _resolve_feed_request(
     milliseconds now. A blocking result refuses the whole command rather than
     downgrading to a warning - the user asked for a feed, and finding out at the
     end that they cannot have one is the outcome being avoided.
+
+    Missing package output is not such a prerequisite: this build writes it.
+    ``clean`` says that the output of an earlier build is about to be removed, so
+    what that output declares neither fills nor contradicts the pair.
     """
     if not feed:
         return None
@@ -283,25 +290,33 @@ def _resolve_feed_request(
         console.print("[yellow]--dry-run: skipping --feed[/] (no build ran, so there is nothing new to stage).")
         return None
 
-    # An omitted release or channel comes from the build's declared codename, the
-    # same default `bakar feed sync` uses, so the two paths cannot disagree.
-    release, channel, used_constants = feed_ops.default_release_channel(cfg, release, channel)
-    if used_constants:
-        console.print(f"build declares no usable codename; using {release}/{channel}")
-
-    # release/channel are passed so the codename cross-check runs here too: a
-    # --feed-release that disagrees with the build's DISTRO_CODENAME renders into
-    # a channel no client resolves, and that is worth catching before the build
-    # rather than after it.
-    results = feed_ops.preflight_results(cfg, cfg.kas_yaml, release=release, channel=channel)
+    results = feed_ops.preflight_results(cfg, cfg.kas_yaml, before_build=True)
+    if clean:
+        release = feed_mod.DEFAULT_RELEASE if release is None else release
+        channel = feed_mod.DEFAULT_CHANNEL if channel is None else channel
+    else:
+        typed = release is not None or channel is not None
+        # An omitted release or channel comes from the build's declared codename, the
+        # same default `bakar feed sync` uses, so the two paths cannot disagree.
+        release, channel, used_constants = feed_ops.default_release_channel(cfg, release, channel)
+        if used_constants:
+            console.print(f"build declares no usable codename; using {release}/{channel}")
+        if typed:
+            # A typed pair that disagrees with the build's DISTRO_CODENAME renders
+            # into a channel no client resolves, and that is worth catching before
+            # the build rather than after it. Only a disagreement is kept: output
+            # that declares no codename is ordinary before a build.
+            check = feed_preflight.check_release_channel(feed_ops.deploy_dir(cfg), release, channel)
+            if check.status is Status.FAIL:
+                results.append(check)
     if feed_preflight.blocking(results):
         console.print("[red]--feed cannot run: the feed prerequisites are not met.[/]")
         for result in results:
             if result.status is Status.PASS:
                 continue
-            console.print(f"FAIL {markup_safe(result.name)}: {markup_safe(result.message)}")
+            console.print(f"FAIL {neutralize(result.name)}: {neutralize(result.message)}", highlight=False)
             if result.fix_hint:
-                console.print(f"     -> {markup_safe(result.fix_hint)}")
+                console.print(f"     -> {neutralize(result.fix_hint)}", highlight=False)
         console.print("Fix the above, or drop --feed to build without touching the feed.")
         raise typer.Exit(code=2)
 

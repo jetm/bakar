@@ -23,6 +23,8 @@ green while production raises ``TypeError`` on the first real ``--feed`` build.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
 import time
@@ -218,19 +220,12 @@ def test_feed_request_carries_the_requested_release_and_channel(monkeypatch, cfg
 
 def test_omitted_feed_release_and_channel_default_from_the_build_codename(monkeypatch, cfg) -> None:
     """`bakar build --feed` must pick the pair `bakar feed sync` picks, not 2024/edge."""
-    seen: dict = {}
-
-    def preflight(_cfg, _yaml, *, release, channel):
-        seen.update(release=release, channel=channel)
-        return []
-
-    monkeypatch.setattr(feed_ops, "preflight_results", preflight)
+    monkeypatch.setattr(feed_ops, "preflight_results", lambda *a, **k: [])
     monkeypatch.setattr(feed_ops, "declared_release_channel", lambda _cfg: ("2026-wrynose", "local"))
 
     request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=None, channel=None)
 
     assert request == build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release="2026-wrynose", channel="local")
-    assert seen == {"release": "2026-wrynose", "channel": "local"}
 
 
 def test_an_explicit_feed_release_is_kept_and_only_the_channel_is_inferred(monkeypatch, cfg) -> None:
@@ -273,6 +268,143 @@ def test_blocking_preflight_refuses_before_the_build(monkeypatch, capsys, cfg) -
     printed = _plain(capsys.readouterr().err)
     assert "createrepo_c" in printed
     assert "pacman -S createrepo_c" in printed
+
+
+@pytest.fixture
+def ready_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Satisfy the host tools and the layer scripts; every other check stays real."""
+    scripts = tmp_path / "meta-avocado" / "scripts"
+    scripts.mkdir(parents=True)
+    for name in ("render-pool-local.py", "repo-stage-rpms.sh"):
+        (scripts / name).write_text("#!/bin/sh\n")
+        (scripts / name).chmod(0o755)
+    monkeypatch.setattr("shutil.which", lambda tool, *a, **k: f"/usr/bin/{tool}")
+    monkeypatch.setattr(feed_ops.feed, "meta_avocado_scripts", lambda _yaml: scripts)
+    return scripts
+
+
+def _declare_codename(cfg, codename: str) -> None:
+    """Leave the package output of an earlier build that declares ``codename``."""
+    rpm = cfg.resolved_tmpdir / "deploy" / "rpm"
+    rpm.mkdir(parents=True)
+    (rpm / "avocado-repo.map").write_text("repo=target/qemux86-64\n")
+    images = cfg.resolved_tmpdir / "deploy" / "images" / "qemux86-64"
+    images.mkdir(parents=True)
+    (images / "image-qemux86-64.testdata.json").write_text(json.dumps({"DISTRO_CODENAME": codename}))
+
+
+def _refusal(capsys, cfg, **overrides) -> str:
+    """Return what a refused request prints, joined to one line."""
+    kwargs = {"feed": True, "dry_run": False, "release": None, "channel": None, **overrides}
+    with pytest.raises(typer.Exit) as exc:
+        build_mod._resolve_feed_request(cfg, **kwargs)
+    assert exc.value.exit_code == 2
+    return " ".join(_plain(capsys.readouterr().err).split())
+
+
+@pytest.mark.parametrize("clean", [False, True])
+@pytest.mark.parametrize(("release", "channel"), [(None, None), ("dev", "local")])
+def test_a_first_build_needs_no_earlier_package_output(ready_host, cfg, clean, release, channel) -> None:
+    """The build writes the RPM output, so its absence before the build is no failure."""
+    assert not cfg.resolved_tmpdir.exists()
+
+    request = build_mod._resolve_feed_request(
+        cfg, feed=True, dry_run=False, release=release, channel=channel, clean=clean
+    )
+
+    assert request is not None
+
+
+def test_output_without_a_repo_map_does_not_refuse_the_build(ready_host, cfg) -> None:
+    """An earlier build of a leaf recipe leaves deploy/rpm without a map; this build writes one."""
+    (cfg.resolved_tmpdir / "deploy" / "rpm").mkdir(parents=True)
+
+    assert build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=None, channel=None) is not None
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_a_missing_renderer_is_refused_without_earlier_output(monkeypatch, capsys, ready_host, cfg, clean) -> None:
+    monkeypatch.setattr("shutil.which", lambda tool, *a, **k: None if tool == "createrepo_c" else f"/usr/bin/{tool}")
+
+    printed = _refusal(capsys, cfg, clean=clean)
+
+    assert "FAIL createrepo_c" in printed
+    assert "build output" not in printed
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_a_kas_file_outside_meta_avocado_is_refused_without_earlier_output(monkeypatch, capsys, cfg, clean) -> None:
+    """Leaving out the build-output rows must not leave out the row for the checkout."""
+    monkeypatch.setattr("shutil.which", lambda tool, *a, **k: f"/usr/bin/{tool}")
+    cfg.kas_yaml.write_text("header: {}\n")
+
+    assert "no meta-avocado checkout found" in _refusal(capsys, cfg, clean=clean)
+
+
+def test_an_unwritable_feed_root_is_refused_without_earlier_output(monkeypatch, capsys, ready_host, cfg) -> None:
+    monkeypatch.setattr("bakar.feed_preflight.os.access", lambda _path, mode: mode != os.W_OK)
+
+    printed = _refusal(capsys, cfg)
+
+    assert "FAIL feed root" in printed
+    assert "FAIL stage root" in printed
+
+
+@pytest.mark.parametrize(
+    ("typed", "targets"),
+    [
+        ({"release": "2025"}, "2025/edge"),
+        ({"channel": "local"}, "2026/local"),
+        ({"release": "2025", "channel": "local"}, "2025/local"),
+    ],
+)
+def test_a_typed_pair_the_kept_output_contradicts_is_refused(capsys, ready_host, cfg, typed, targets) -> None:
+    """The half that was not typed comes from the build, so only the typed half can disagree."""
+    _declare_codename(cfg, "2026/edge")
+
+    printed = _refusal(capsys, cfg, **typed)
+
+    assert f"build declares DISTRO_CODENAME=2026/edge but this sync targets {targets}" in printed
+
+
+def test_a_typed_pair_the_kept_output_confirms_is_accepted(ready_host, cfg) -> None:
+    _declare_codename(cfg, "2026/edge")
+
+    request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release="2026", channel=None)
+
+    assert request is not None
+    assert (request.release, request.channel) == ("2026", "edge")
+
+
+@pytest.mark.parametrize("release", [None, "2025"])
+def test_a_clean_build_ignores_the_output_it_is_about_to_remove(monkeypatch, ready_host, cfg, release) -> None:
+    _declare_codename(cfg, "2026/edge")
+    read = create_autospec(feed_ops.feed_consolidate.declared_release_channel, return_value=("2026", "edge"))
+    monkeypatch.setattr(feed_ops.feed_consolidate, "declared_release_channel", read)
+
+    request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=release, channel=None, clean=True)
+
+    assert request is not None
+    assert request.release != "2026"
+    read.assert_not_called()
+
+
+def test_a_refused_codename_cannot_write_control_characters(capsys, ready_host, cfg) -> None:
+    """The codename is read from a file of the build tree, so it is not trusted."""
+    _declare_codename(cfg, "20\x1b]0;x\x0726/edge")
+
+    build_exit = {"feed": True, "dry_run": False, "release": "2025", "channel": None}
+    with pytest.raises(typer.Exit):
+        build_mod._resolve_feed_request(cfg, **build_exit)
+
+    assert "\x1b]0;" not in capsys.readouterr().err
+
+
+def test_a_sync_still_requires_package_output(ready_host, cfg) -> None:
+    """The default keeps the full check that ``bakar feed sync`` runs."""
+    results = feed_ops.preflight_results(cfg, cfg.kas_yaml, release="dev", channel="local")
+
+    assert [r.name for r in feed_ops.feed_preflight.blocking(results)] == ["build output"]
 
 
 def test_feed_flags_are_discoverable() -> None:

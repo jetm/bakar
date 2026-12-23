@@ -32,6 +32,10 @@ if TYPE_CHECKING:
     from bakar.diagnostics import CheckResult
 
 
+# Names of the preflight rows that only a finished build can satisfy.
+_BUILD_OUTPUT_ROWS = frozenset({"build output", "avocado-repo.map", "release/channel"})
+
+
 def deploy_dir(cfg: BuildConfig) -> Path:
     """Return the RPM deploy directory the build wrote.
 
@@ -102,6 +106,7 @@ def preflight_results(
     *,
     release: str | None = None,
     channel: str | None = None,
+    before_build: bool = False,
 ) -> list[CheckResult]:
     """Run every feed prerequisite check that the arguments make answerable.
 
@@ -115,6 +120,11 @@ def preflight_results(
     to resolve degrades the report rather than refusing it. ``release`` and
     ``channel`` are likewise optional: they enable the codename cross-check,
     which only a caller that knows where it intends to render can ask for.
+
+    ``before_build`` leaves out the rows only a finished build can satisfy, for a
+    caller that is about to run that build. They are dropped by name rather than by
+    passing no ``deploy_dir``, which would also drop the row for a missing
+    meta-avocado checkout.
     """
     has_build = cfg is not None and kas_yaml is not None
     roots = (
@@ -128,7 +138,10 @@ def preflight_results(
         release=release,
         channel=channel,
     )
-    return feed_preflight.preflight(roots=roots, build=build)
+    results = feed_preflight.preflight(roots=roots, build=build)
+    if before_build:
+        return [result for result in results if result.name not in _BUILD_OUTPUT_ROWS]
+    return results
 
 
 def describe_failure(exc: BaseException) -> str:
