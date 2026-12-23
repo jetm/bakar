@@ -393,12 +393,6 @@ def _recipe_in_layer(layer_dir: Path, exact: str, prefix: str) -> Path | None:
     return None
 
 
-def find_recipe(cfg: BuildConfig, recipe: str) -> RecipeLocation | None:
-    """The first layer that provides the recipe, else None."""
-    found = find_recipes(cfg, recipe)
-    return found[0] if found else None
-
-
 def _read_pkgdata(path: Path) -> dict[str, str]:
     """Parse a bitbake pkgdata file of ``KEY: value`` lines; later keys win."""
     out: dict[str, str] = {}

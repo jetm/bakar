@@ -89,17 +89,17 @@ def test_unknown_recipe_fails_before_build_and_names_it(world: World) -> None:
     assert not world.req.delta_root.exists()
 
 
-def test_find_recipe_matches_exact_and_versioned_names(tmp_path: Path) -> None:
+def test_find_recipes_matches_exact_and_versioned_names(tmp_path: Path) -> None:
     rdir = tmp_path / "ws" / "layers" / "meta-oe" / "recipes-support" / "htop"
     rdir.mkdir(parents=True)
     (rdir / "htop_3.5.0.bb").write_text("")
     (tmp_path / "ws" / "layers" / "meta-oe" / "recipes-support" / "nano.bb").write_text("")
     cfg = SimpleNamespace(workspace=tmp_path / "ws", bsp_root=tmp_path / "ws")
     # SimpleNamespace stands in for BuildConfig.
-    assert refresh.find_recipe(cfg, "htop") is not None  # ty: ignore[invalid-argument-type]
-    assert refresh.find_recipe(cfg, "nano") is not None  # ty: ignore[invalid-argument-type]
-    assert refresh.find_recipe(cfg, "ht") is None  # ty: ignore[invalid-argument-type]
-    assert refresh.find_recipe(cfg, "bash") is None  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipes(cfg, "htop")  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipes(cfg, "nano")  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipes(cfg, "ht") == []  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipes(cfg, "bash") == []  # ty: ignore[invalid-argument-type]
 
 
 def test_failed_build_keeps_previous_delta(world: World) -> None:
@@ -217,7 +217,7 @@ def test_build_guard_and_reads_use_one_workspace_for_a_meta_avocado_cfg(world: W
     assert _delta_rpms(world) == ["htop-1.0-r0.1.core2_64.rpm"]
 
 
-def test_find_recipe_follows_a_symlinked_layer_and_skips_tmp(tmp_path: Path) -> None:
+def test_find_recipes_follows_a_symlinked_layer_and_skips_tmp(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     real = tmp_path / "elsewhere" / "meta-avocado"
     (real / "recipes-x" / "foo").mkdir(parents=True)
@@ -230,14 +230,12 @@ def test_find_recipe_follows_a_symlinked_layer_and_skips_tmp(tmp_path: Path) -> 
     cfg = SimpleNamespace(workspace=ws, bsp_root=build)
 
     # SimpleNamespace stands in for BuildConfig.
-    found = refresh.find_recipe(cfg, "foo")  # ty: ignore[invalid-argument-type]
+    found = refresh.find_recipes(cfg, "foo")[0]  # ty: ignore[invalid-argument-type]
 
-    assert found is not None
     assert found.layer == "meta-avocado"
     assert found.path.name == "foo_1.0.bb"
     # SimpleNamespace stands in for BuildConfig.
-    assert refresh.find_recipe(cfg, "foo") is not None  # ty: ignore[invalid-argument-type]
-    assert refresh.find_recipe(cfg, "inside-tmp") is None  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipes(cfg, "inside-tmp") == []  # ty: ignore[invalid-argument-type]
 
 
 def test_layer_and_srcrev_come_from_the_recipe_file_not_pkgdata(world: World) -> None:
@@ -394,32 +392,28 @@ def _real_shape_workspace(tmp_path: Path) -> SimpleNamespace:
     )
 
 
-def test_find_recipe_reads_layers_from_bblayers_conf(tmp_path: Path) -> None:
+def test_find_recipes_reads_layers_from_bblayers_conf(tmp_path: Path) -> None:
     cfg = _real_shape_workspace(tmp_path)
 
     # SimpleNamespace stands in for BuildConfig.
-    found = refresh.find_recipe(cfg, "htop")  # ty: ignore[invalid-argument-type]
-
-    assert found is not None
+    found = refresh.find_recipes(cfg, "htop")[0]  # ty: ignore[invalid-argument-type]
     assert found.layer == "meta-oe"  # the layer directory; the map records the repository
     assert found.path == cfg.workspace.resolve() / "meta-openembedded/meta-oe/recipes-support/htop/htop_3.5.0.bb"
     assert found.repo_path == (cfg.workspace / "meta-openembedded").resolve()
     # SimpleNamespace stands in for BuildConfig.
-    foo = refresh.find_recipe(cfg, "foo")  # ty: ignore[invalid-argument-type]
-    assert foo is not None
+    foo = refresh.find_recipes(cfg, "foo")[0]  # ty: ignore[invalid-argument-type]
     assert foo.layer == "meta-avocado"
     assert foo.repo_path.name == "meta-avocado"
     assert foo.repo_path.parent.name == "wrynose"
     # SimpleNamespace stands in for BuildConfig.
-    assert refresh.find_recipe(cfg, "stray") is None  # ty: ignore[invalid-argument-type]
-    assert refresh.find_recipe(cfg, "bash") is None  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipes(cfg, "stray") == []  # ty: ignore[invalid-argument-type]
+    assert refresh.find_recipes(cfg, "bash") == []  # ty: ignore[invalid-argument-type]
 
 
 def test_layer_commit_is_the_layer_repository_head(tmp_path: Path) -> None:
     cfg = _real_shape_workspace(tmp_path)
     # SimpleNamespace stands in for BuildConfig.
-    found = refresh.find_recipe(cfg, "htop")  # ty: ignore[invalid-argument-type]
-    assert found is not None
+    found = refresh.find_recipes(cfg, "htop")[0]  # ty: ignore[invalid-argument-type]
 
     commit = refresh._layer_commit(found, [])
 
