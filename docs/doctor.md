@@ -72,7 +72,7 @@ unattributable result names the lock marker file in its fix hint. When no build 
 - `shared-mounts` writes no probe file, so write access and clock skew are not tested (the message says so); existence and the mount type are.
 - `bitbake-locks` removes no stale lock or socket. It still blocks on a lock a build holds.
 - `uninative-dldir-links` deletes no cache entry and `uninative-cluster-ceiling` publishes no record.
-- `kas-yaml-syntax` skips the kas steps that clone and check out repositories, so includes from other repositories are not read.
+- `kas-yaml-syntax` skips the kas steps that clone and check out repositories, so includes from other repositories are not read. A kas file that is checked through the meta-avocado wrapper is not validated at all in a dry run and shows as SKIP.
 
 ## When a check blocks a build
 

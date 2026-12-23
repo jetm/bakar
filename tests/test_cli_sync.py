@@ -1576,7 +1576,7 @@ def test_doctor_manifest_check_of_a_hand_initialized_qualcomm_tree(tmp_path: Pat
     assert result.status is Status.FAIL
     assert result.severity is Severity.INFO
     assert result.message == f"repo URL '{_FORK_SHOWN}' -> '{DEFAULT_QCOM_REPO_URL}'"
-    assert result.fix_hint == "A sync keeps the old repo URL; set BAKAR_REPO_URL to switch."
+    assert result.fix_hint == "A sync keeps the old repo URL; add a vendor entry with repo_url to switch."
 
 
 @pytest.mark.parametrize("family", ["nxp", "qcom"])

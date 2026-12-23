@@ -239,7 +239,8 @@ def keep_default_origin(cfg: BuildConfig) -> tuple[BuildConfig, str | None]:
     url = repo_url_difference(cfg)
     if url is None or url.explicit:
         return cfg, None
-    warning = f"differs from the default ({url.masked()}); keeping the old one, set BAKAR_REPO_URL to switch"
+    how = "add a vendor entry with repo_url" if cfg.bsp_family == "qcom" else "set BAKAR_REPO_URL"
+    warning = f"differs from the default ({url.masked()}); keeping the old one, {how} to switch"
     return replace(cfg, repo_url=url.origin), warning
 
 

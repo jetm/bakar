@@ -722,7 +722,8 @@ def check_manifest_consistency(cfg: BuildConfig) -> CheckResult:
     if url is not None:
         issues.append(f"repo URL {url.masked()}")
         if not url.explicit:
-            hints.append("A sync keeps the old repo URL; set BAKAR_REPO_URL to switch.")
+            how = "add a vendor entry with repo_url" if cfg.bsp_family == "qcom" else "set BAKAR_REPO_URL"
+            hints.append(f"A sync keeps the old repo URL; {how} to switch.")
     if issues:
         return _fail("manifest", Severity.INFO, "; ".join(issues), fix_hint=" ".join(hints))
     # Qualcomm pins its layers in included manifests, which the drift check does not read.
@@ -989,7 +990,7 @@ def check_bitbake_locks(cfg: BuildConfig, *, read_only: bool = False) -> CheckRe
         return _ok("bitbake-locks", Severity.BLOCK, f"stale files removed: {names}")
 
     if read_only:
-        return _ok("bitbake-locks", Severity.BLOCK, "no build holds the lock; stale files, if any, were left in place")
+        return _ok("bitbake-locks", Severity.BLOCK, "no active build found; stale files, if any, were left in place")
 
     return _ok("bitbake-locks", Severity.BLOCK, "no stale locks or sockets")
 

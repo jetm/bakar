@@ -18,6 +18,7 @@ from bakar.fmt import shown_value
 from bakar.steps import kas_env
 from bakar.steps import kas_yaml as step_yaml
 from bakar.steps.kas_overlay import _OVERLAY_DIR_RELPATH
+from bakar.workspace import SYNC_INCOMPLETE_MARKER
 
 if TYPE_CHECKING:
     from bakar.config import BuildConfig
@@ -183,7 +184,10 @@ def _sync_step_lines(cfg: BuildConfig, kas_arg: str) -> list[str]:
         init = f"repo init -u {repo_url} -b {shlex.quote(cfg.repo_branch)} -m {shlex.quote(cfg.manifest)} --config-name"
         sync = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
         nxp_dir = cfg.workspace / "nxp"
-        return [f"(cd {shlex.quote(str(nxp_dir))} && {init} && {sync})"]
+        # As in init_and_sync: the marker stays when the sync does not succeed.
+        marker = SYNC_INCOMPLETE_MARKER
+        unmark = f"{{ rm -f {marker} 2>/dev/null || :; }}"
+        return [f"(cd {shlex.quote(str(nxp_dir))} && : > {marker} && {init} && {sync} && {unmark})"]
     if cfg.bsp_family == "ti":
         from bakar.steps.ti_layertool import _build_layertool_cmd
 

@@ -88,6 +88,14 @@ def _manifest_shas(repo_dir: Path) -> list[str]:
     return sorted(shas)
 
 
+def _checkout_description(repo_dir: Path) -> tuple[bytes, bytes] | None:
+    """The bytes ``repo init`` rewrites (origin and manifest), or None when unreadable."""
+    try:
+        return (repo_dir / "manifests.git" / "config").read_bytes(), (repo_dir / "manifest.xml").read_bytes()
+    except OSError:
+        return None
+
+
 def _warn_local_commits(root: Path, log: RunLogger) -> None:
     """Name each layer whose ``HEAD`` or local branches hold unpublished commits.
 
@@ -158,6 +166,8 @@ def init_and_sync(
     marker = root / SYNC_INCOMPLETE_MARKER
     if need_init:
         root.mkdir(parents=True, exist_ok=True)
+        marked_before = marker.exists()
+        described = _checkout_description(repo_dir)
         marker.touch()
         init_argv = [
             "repo",
@@ -173,7 +183,13 @@ def init_and_sync(
         # qcom (and any other) manifest layout does not use it.
         if cfg.bsp_family == "nxp":
             init_argv.append("--config-name")
-        _run_repo(init_argv, log, cwd=root, stdin=subprocess.DEVNULL)
+        try:
+            _run_repo(init_argv, log, cwd=root, stdin=subprocess.DEVNULL)
+        except RepoSyncError:
+            # An init that changed nothing leaves a synced checkout synced.
+            if not marked_before and described is not None and _checkout_description(repo_dir) == described:
+                marker.unlink(missing_ok=True)
+            raise
     # Wipe build/conf/ on every sync (init or drift). bblayers.conf
     # rendered against the old tree may reference layer state that has
     # moved under the sync - setup_env regenerates it correctly.

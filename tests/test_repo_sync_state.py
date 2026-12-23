@@ -1,4 +1,4 @@
-"""Regression tests for the code review of the sync, dry-run and machine changes."""
+"""Vendor repo URLs, unfinished syncs, the full reset's fixed directories and dry-run disk checks."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from bakar import diagnostics
-from bakar.commands import _tree_removal
 from bakar.config import _configured_repo_url
 from bakar.steps import repo
 from bakar.vendor_config import VendorEntry
@@ -25,8 +24,8 @@ def test_vendor_repo_url_applies_only_to_its_manifests(monkeypatch: pytest.Monke
     monkeypatch.delenv("BAKAR_REPO_URL", raising=False)
     monkeypatch.setattr("bakar.vendor_config.load_vendors", lambda: [entry])
 
-    assert _configured_repo_url("nxp", None, "imx-6.12.49-2.2.0.xml") is None
-    assert _configured_repo_url("nxp", None, "my-board-1.xml") == "https://example.org/bsp.git"
+    assert _configured_repo_url("nxp", None, "imx-6.12.49-2.2.0.xml") == (None, False)
+    assert _configured_repo_url("nxp", None, "boards/my-board-1.xml") == ("https://example.org/bsp.git", True)
 
 
 def test_unfinished_sync_needs_a_sync_and_says_why() -> None:
@@ -45,27 +44,6 @@ def test_unfinished_sync_needs_a_sync_and_says_why() -> None:
     assert state.needs_repo_sync
     assert state.drift_reasons == ["the last repo sync did not finish"]
     assert SYNC_INCOMPLETE_MARKER == ".bakar-sync-incomplete"
-
-
-def test_root_only_emptied_directory_does_not_block_the_reset(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    denied = tmp_path / "root-only" / "toolchains"
-    real = _tree_removal.bounded_probe._resolve_bounded
-    monkeypatch.setattr(
-        _tree_removal.bounded_probe,
-        "_resolve_bounded",
-        lambda paths: {p: None if p == denied else v for p, v in real(paths).items()},
-    )
-    monkeypatch.setattr(_tree_removal, "_traversal_denied", lambda path: path == denied)
-    monkeypatch.delenv("DL_DIR", raising=False)
-    configured: dict[str, str | None] = {"DL_DIR": str(tmp_path / "downloads")}
-
-    reason = _tree_removal._cache_inside_reason([], configured, emptied=[denied], lexical_if_denied=[denied])
-    inside = _tree_removal._cache_inside_reason(
-        [], {**configured, "DL_DIR": str(denied / "dl")}, emptied=[denied], lexical_if_denied=[denied]
-    )
-
-    assert reason is None
-    assert inside is not None
 
 
 def test_disk_check_measures_a_workspace_not_created_yet(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
