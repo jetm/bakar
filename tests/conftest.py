@@ -41,6 +41,29 @@ from unittest import mock
 import pytest
 from typer.testing import CliRunner
 
+# git hooks and ``rebase -x`` export the location of the repository they run in,
+# and it beats ``git -C <tmp_path>``: fixtures would commit and write config into
+# that repository. Dropped at import so module and session fixtures are covered.
+for _name in (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+):
+    os.environ.pop(_name, None)
+
 # Record the developer's real home, then point HOME at a throwaway directory
 # BEFORE the first ``bakar`` import: several modules compute state locations
 # from ``Path.home()`` at import time, and those must land in the session home.
