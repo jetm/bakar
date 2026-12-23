@@ -13,6 +13,7 @@ exceptions, and on-disk side effects - never call counts alone.
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -105,6 +106,152 @@ class _FakeLogger(RunLogger):
 
     def step_fail(self, step: str, reason: str, **fields: Any) -> None:
         self.events.append(("step_fail", step, {"reason": reason, **fields}))
+
+    def warn(self, msg: str, **fields: Any) -> None:
+        self.events.append(("warn", msg, fields))
+
+
+# ---------------------------------------------------------------------------
+# local-commit warning and repo count (qcom)
+# ---------------------------------------------------------------------------
+
+_REAL_RUN = subprocess.run
+
+
+def _git(cwd: Path, *args: str) -> str:
+    argv = ["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    argv += ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args]
+    return _REAL_RUN(argv, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _layer(path: Path) -> str:
+    """A clone-like layer whose only commit is on a remote ref; returns its SHA."""
+    path.mkdir(parents=True)
+    _git(path, "init", "-q", "-b", "main")
+    _git(path, "commit", "-q", "--allow-empty", "-m", "upstream")
+    sha = _git(path, "rev-parse", "HEAD")
+    _git(path, "update-ref", "refs/remotes/origin/main", sha)
+    _git(path, "checkout", "-q", "--detach")
+    _git(path, "branch", "-q", "-D", "main")
+    return sha
+
+
+def _commit(path: Path) -> str:
+    _git(path, "commit", "-q", "--allow-empty", "-m", "local")
+    return _git(path, "rev-parse", "HEAD")
+
+
+def _sync(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    git_error: Exception | None = None,
+) -> tuple[list[str], int, list[str]]:
+    """Run a qcom sync with ``repo`` faked; return (warnings, repo_count, repo subcommands)."""
+    repo_calls: list[str] = []
+
+    def _run(argv: list[str], **kwargs: Any) -> Any:
+        if argv[0] == "repo":
+            repo_calls.append(argv[1])
+            return _fake_completed()
+        assert kwargs["timeout"] > 0, f"unbounded git call: {argv!r}"
+        if git_error is not None:
+            raise git_error
+        return _REAL_RUN(argv, **kwargs)
+
+    monkeypatch.setattr(repo_step.subprocess, "run", _run)
+    log = _FakeLogger()
+    repo_step.init_and_sync(_qcom_cfg(root.parent), log)
+    warnings = [ev[1] for ev in log.events if ev[0] == "warn"]
+    count = next(ev[2]["repo_count"] for ev in log.events if ev[0] == "step_ok")
+    return warnings, count, repo_calls
+
+
+def test_qcom_sync_warns_for_each_layer_with_unpublished_commits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "qcom"
+    _layer(root / "layers" / "clean")
+    _layer(root / "layers" / "head-ahead")
+    _commit(root / "layers" / "head-ahead")
+    # A local branch that is not checked out.
+    side = root / "layers" / "side-branch"
+    base = _layer(side)
+    _git(side, "checkout", "-q", "-b", "topic")
+    _commit(side)
+    _git(side, "checkout", "-q", base)
+    _layer(root / "layers" / "tagged")
+    _commit(root / "layers" / "tagged")
+    _git(root / "layers" / "tagged", "tag", "v1")
+    (root / ".repo").mkdir()
+
+    warnings, count, repo_calls = _sync(root, monkeypatch)
+
+    assert len(warnings) == 2, warnings
+    assert warnings[0].startswith("layers/head-ahead holds commits"), warnings
+    assert warnings[1].startswith("layers/side-branch holds commits"), warnings
+    assert count == 4
+    assert repo_calls == ["sync"]
+
+
+def test_qcom_sync_is_quiet_for_commits_pinned_by_the_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A SHA pin with no remote ref, reached through an include and a local manifest."""
+    root = tmp_path / "qcom"
+    _layer(root / "layers" / "included")
+    included = _commit(root / "layers" / "included")
+    _layer(root / "layers" / "local")
+    local = _commit(root / "layers" / "local")
+    manifests = root / ".repo" / "manifests"
+    manifests.mkdir(parents=True)
+    (root / ".repo" / "manifest.xml").write_text('<manifest><include name="real.xml"/></manifest>')
+    (manifests / "real.xml").write_text(f'<manifest><project name="a" revision="{included}"/></manifest>')
+    (root / ".repo" / "local_manifests").mkdir()
+    (root / ".repo" / "local_manifests" / "x.xml").write_text(
+        f'<manifest><extend-project name="b" revision="{local}"/></manifest>'
+    )
+
+    warnings, _, _ = _sync(root, monkeypatch)
+
+    assert warnings == []
+
+
+def test_qcom_sync_takes_layers_from_project_list_and_neutralizes_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "qcom"
+    _layer(root / "meta-[red]x")
+    _commit(root / "meta-[red]x")
+    _layer(root / "layers" / "unlisted")
+    _commit(root / "layers" / "unlisted")
+    (root / ".repo").mkdir()
+    (root / ".repo" / "project.list").write_text("meta-[red]x\n")
+
+    warnings, count, _ = _sync(root, monkeypatch)
+
+    assert len(warnings) == 1, warnings
+    assert warnings[0].startswith("meta-\\[red]x holds commits"), warnings
+    assert count == 1
+
+
+@pytest.mark.parametrize("error", [subprocess.TimeoutExpired(["git"], 1), OSError("no git")])
+def test_qcom_sync_runs_when_git_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    root = tmp_path / "qcom"
+    _layer(root / "layers" / "a")
+    (root / ".repo").mkdir()
+
+    warnings, _, repo_calls = _sync(root, monkeypatch, git_error=error)
+
+    assert warnings == ["could not check layers/a for local commits before repo sync"]
+    assert repo_calls == ["sync"]
 
 
 # ---------------------------------------------------------------------------

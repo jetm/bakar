@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
-from bakar.fmt import mask_url_userinfo
+from defusedxml import DefusedXmlException
+from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
+
+from bakar.fmt import mask_url_userinfo, neutralize
+from bakar.gitutil import git_stdout
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from bakar.config import BuildConfig
     from bakar.observability import RunLogger
+
+_FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
+# Generous for a history walk on a slow disk, still bounded.
+_GIT_TIMEOUT = 30
 
 
 class RepoSyncError(RuntimeError):
@@ -34,6 +43,79 @@ def _run_repo(argv: list[str], log: RunLogger, *, cwd: Path, stdin: int | None =
         log.step_fail("repo_sync", reason=str(err), cmd=shown, returncode=exc.returncode)
         # ``from None``: the CalledProcessError text holds the unmasked argv.
         raise err from None
+
+
+def _layer_names(root: Path) -> list[str]:
+    """Checkout paths under ``root``: ``.repo/project.list``, else ``layers/*``."""
+    try:
+        text = (root / ".repo" / "project.list").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    names = [line.strip() for line in text.splitlines() if line.strip()]
+    if names:
+        return names
+    try:
+        return sorted(f"layers/{p.name}" for p in (root / "layers").iterdir() if p.is_dir())
+    except OSError:
+        return []
+
+
+def _manifest_shas(repo_dir: Path) -> list[str]:
+    """Every full-SHA ``revision`` in the active manifest, its includes and local manifests.
+
+    A SHA-pinned checkout can sit on a commit no remote ref or tag names.
+    A file that cannot be read contributes nothing.
+    """
+    pending = [repo_dir / "manifest.xml", *sorted((repo_dir / "local_manifests").glob("*.xml"))]
+    seen: set[Path] = set()
+    shas: set[str] = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            tree = ET.parse(str(path)).getroot()
+        except OSError, ET.ParseError, DefusedXmlException:
+            continue
+        for element in tree.iter():
+            revision = element.get("revision", "")
+            if _FULL_SHA.fullmatch(revision):
+                shas.add(revision)
+            if element.tag == "include" and element.get("name"):
+                pending.append(repo_dir / "manifests" / element.get("name", ""))
+    return sorted(shas)
+
+
+def _warn_local_commits(root: Path, log: RunLogger) -> None:
+    """Name each layer whose ``HEAD`` or local branches hold unpublished commits.
+
+    Only warns: the sync that follows runs whatever this finds.
+    """
+    shas = _manifest_shas(root / ".repo")
+    for name in _layer_names(root):
+        layer = root / name
+        if not (layer / ".git").exists():
+            continue
+        found = git_stdout(
+            layer,
+            "rev-list",
+            "--max-count=1",
+            "--ignore-missing",
+            "HEAD",
+            "--branches",
+            "--not",
+            "--remotes",
+            "--tags",
+            *shas,
+            "--",
+            timeout=_GIT_TIMEOUT,
+            new_session=True,
+        )
+        if found is None:
+            log.warn(f"could not check {neutralize(name)} for local commits before repo sync")
+        elif found.strip():
+            log.warn(f"{neutralize(name)} holds commits that no remote, tag or manifest revision contains")
 
 
 def init_and_sync(
@@ -66,6 +148,9 @@ def init_and_sync(
     )
     root = cfg.workspace / cfg.workspace_subdir
     repo_dir = root / ".repo"
+    # Before ``repo init``, which rewrites the manifest describing this checkout.
+    if cfg.bsp_family == "qcom":
+        _warn_local_commits(root, log)
     need_init = force_init or not repo_dir.is_dir()
     if need_init:
         init_argv = [
@@ -91,5 +176,8 @@ def init_and_sync(
         shutil.rmtree(build_conf)
     nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
     _run_repo(["repo", "sync", "-j", nproc, "--force-sync", "--no-clone-bundle"], log, cwd=root)
-    count = len(list((root / "sources").iterdir())) if (root / "sources").is_dir() else 0
+    if cfg.bsp_family == "qcom":
+        count = sum((root / name).is_dir() for name in _layer_names(root))
+    else:
+        count = len(list((root / "sources").iterdir())) if (root / "sources").is_dir() else 0
     log.step_ok("repo_sync", repo_count=count)
