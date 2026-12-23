@@ -257,7 +257,6 @@ command page, the gloss links it.
 | Capability | Note | What it covers |
 |------------|------|----------------|
 | Local package feed | [capabilities/local-package-feed.md](capabilities/local-package-feed.md) | Staging, pooled rendering, index derivation, snapshot minting and static serving, and mirroring a published feed - see [feed.md](feed.md) for the commands |
-| Feed consolidation | [capabilities/feed-consolidation.md](capabilities/feed-consolidation.md) | Merging scattered RPM deploy trees into one canonical feed under a verification gate (no CLI surface today) |
 | Feed retention | [capabilities/feed-retention.md](capabilities/feed-retention.md) | Bounding pool and snapshot growth for a feed written on every build |
 | ccache under sccache-dist | [capabilities/ccache-sccache-dist-default.md](capabilities/ccache-sccache-dist-default.md) | Why `[build] ccache` defaults to the resolved `sccache_dist` value instead of `false` when no tier sets it |
 | Feed mirror | [capabilities/feed-mirror.md](capabilities/feed-mirror.md) | Populating the local feed from a remote published feed, with integrity checks, write confinement, resume and a disk-space preflight - see [feed.md](feed.md) |

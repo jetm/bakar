@@ -896,11 +896,18 @@ read and never take the lock, and neither does the default `gc` preview, which w
 `refresh` writes only the `-delta` and `-delta-stage` siblings of the feed root,
 never the feed root itself, so it does not take the feed root's `.bakar-feed.lock`.
 It holds `<feed root>-delta.lock` (a sibling file) from the start of the refresh until the delta is
-swapped in and the refresh returns, which refuses a second refresh. With `--run-avocado`, the
+swapped in and the refresh returns, which refuses a second refresh. This is a POSIX lock (`lockf`)
+too, so it also refuses a refresh on another host that shares the feed over NFS; every host that
+refreshes the feed must run a build with it. With `--run-avocado`, the
 avocado commands run after that, with the lock already released, so a second refresh can replace
 the delta while they run. From the last mirror-marker check through the swap it also holds the
 `.bakar-feed.lock` of the delta root and of the delta stage root, so a
 `bakar feed mirror` aimed at either waits instead of being wiped.
+
+A refresh killed in the middle of that swap can leave a previous delta or stage tree set aside as
+`<channel>.old` with its own place empty. The next refresh puts it back before it builds or
+publishes anything.
+
 `mirror --metadata-only` writes the feed root and takes the lock like `mirror`.
 `import` takes the feed root's lock too. `compose` writes only the overlay
 root, `<feed root>-overlay`, and takes that root's `.bakar-feed.lock` instead.
@@ -1014,18 +1021,11 @@ bakar feed gc --keep 5 --confirm
 - Extension repositories (the `-ext` suffix) are advertised by the index but
   never staged from a build; their content comes from the extension packaging
   flow.
-- `src/bakar/feed_consolidate.py` backs the consolidation capability below, but
-  it exposes no `bakar feed` subcommand, so there is no CLI surface to document.
-  The module is still live: `feed_preflight.py` imports `_read_testdata` and
-  `_split_codename` from it, and `bakar feed doctor` and `bakar feed sync` both
-  run that preflight. Do not read "no CLI surface" as "safe to delete".
 
 ## See also
 
 - [capabilities/local-package-feed.md](capabilities/local-package-feed.md) -
   staging, pooled rendering, index derivation, snapshot minting and static serving
-- [capabilities/feed-consolidation.md](capabilities/feed-consolidation.md) -
-  merging scattered RPM deploy trees into one canonical feed under a verification gate
 - [capabilities/feed-retention.md](capabilities/feed-retention.md) -
   bounding pool and snapshot growth for a feed written on every build
 - [capabilities/feed-mirror.md](capabilities/feed-mirror.md) -

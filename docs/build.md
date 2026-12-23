@@ -403,6 +403,15 @@ The parent resolves no workspace and no config: the unit re-runs the same
 command line minus `--detach` and does that itself. `bakar bitbake` and
 `bakar rebuild` take the same flag ([bitbake.md](bitbake.md)).
 
+**Environment.** From your shell, a local unit receives only these variables:
+every name that starts with `BAKAR_`, `KAS_`, `BB_`, `SSTATE_`, `DL_`, `NPROC`
+or `SDKMACHINE`, plus `PATH`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
+`SSH_AUTH_SOCK`, `http_proxy`, `https_proxy`, `no_proxy`, `HTTP_PROXY`,
+`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `LANG` and `LC_ALL`.
+`BAKAR_CONTAINER` and `BAKAR_HOST_MODE` are never passed, and bakar sets
+`BAKAR_DETACH_UNIT` itself to the unit's name. Any other variable set only in
+your shell does not reach the unit.
+
 **Handle.** stdout carries exactly one line of JSON with five keys, and
 everything else (warnings, a log tail, lifecycle hints) goes to stderr:
 
