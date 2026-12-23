@@ -4,7 +4,8 @@ Manage the local package feed: stage a finished build's RPMs, render the
 per-machine repositories, build chosen recipes and publish only their packages
 as a delta, derive the index a client reads, serve the tree over HTTP, mirror a
 published feed for offline use, import externally built RPMs, compose several
-channels into one overlay repository, and prune what accumulates. Eleven verbs
+channels into one overlay repository, check what an avocado project asks for
+against a channel, and prune what accumulates. Twelve verbs
 over one feed root, in the same shape as `bakar prserv` - the
 workspace is resolved per verb via `--workspace`/`-w` or by walking up from
 the current directory.
@@ -18,8 +19,9 @@ bakar feed refresh KAS_YAML --recipe RECIPE... --project DIR [OPTIONS]
 bakar feed mirror  SOURCE_URL [--target MACHINE]... [--repo PATH]... [--metadata-only] [OPTIONS]
 bakar feed import SOURCE_DIR [KAS_YAML] --release REL --channel CHAN --repo target/MACHINE-ext [--scripts DIR] [--label TEXT] [--layout pooled|self-contained] [OPTIONS]
 bakar feed compose --name NAME --source CHANNEL_DIR... [--target MACHINE]... [--against URL --release REL --channel CHAN [--strict]] [OPTIONS]
+bakar feed check --project DIR [--target MACHINE] [--release REL] [--channel CHAN] [OPTIONS]
 bakar feed index  [KAS_YAML] [OPTIONS]
-bakar feed serve  [KAS_YAML] [OPTIONS]
+bakar feed serve  [KAS_YAML] [--release REL --channel CHAN] [OPTIONS]
 bakar feed stop   [KAS_YAML] [OPTIONS]
 bakar feed status [KAS_YAML] [OPTIONS]
 bakar feed gc     [KAS_YAML] [OPTIONS]
@@ -38,14 +40,15 @@ destructive happens.
 | Command | What it does |
 |---------|--------------|
 | `bakar feed doctor` | Check everything a sync needs, without touching the feed |
-| `bakar feed sync` | Stage a finished build and render every repository it declares |
+| `bakar feed sync` | Add a finished build to what a channel publishes, mint a snapshot and write the index |
 | `bakar feed refresh` | Build the named recipes and publish only their packages as a delta feed |
 | `bakar feed mirror` | Copy repositories of a published feed into the local feed, or only their metadata |
 | `bakar feed import` | Import a directory of externally built RPMs into one `target/<machine>-ext` repository |
 | `bakar feed compose` | Compose several source channels into one flat overlay repository by package-name priority |
+| `bakar feed check` | Report the packages an avocado project asks for that a channel cannot provide |
 | `bakar feed index` | Write `targets.json` from what the channel has actually rendered |
-| `bakar feed serve` | Serve the feed root over HTTP in the background |
-| `bakar feed stop` | Stop the feed's static server |
+| `bakar feed serve` | Serve the feed root, or one channel of it, over HTTP in the background |
+| `bakar feed stop` | Stop the feed's static servers, those of single channels included |
 | `bakar feed status` | Report what the feed holds, without starting anything |
 | `bakar feed gc` | Prune old snapshots, stale metadata and orphaned pool entries |
 
@@ -53,13 +56,13 @@ destructive happens.
 
 | Flag | Applies to | Description |
 |------|------------|-------------|
-| `--workspace`, `-w` | all eleven | Workspace root; auto-detected if omitted |
-| `--release` | `sync`, `refresh`, `mirror`, `import`, `index`, `status`, `gc` | Feed release directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the release the finished build declares in its distribution codename; `2024` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it. `compose` takes it only with `--against`, where it names the public feed's release |
-| `--channel` | `sync`, `refresh`, `mirror`, `import`, `index`, `status`, `gc` | Feed channel directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the channel the finished build declares in its distribution codename; `edge` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it. `compose` takes it only with `--against`, where it names the public feed's channel |
+| `--workspace`, `-w` | all twelve | Workspace root; auto-detected if omitted |
+| `--release` | `sync`, `refresh`, `mirror`, `import`, `check`, `index`, `serve`, `status`, `gc` | Feed release directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the release the finished build declares in its distribution codename; `2024` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it. `compose` takes it only with `--against`, where it names the public feed's release. `check` defaults to the project's release. `serve` has no default and takes it only together with `--channel` |
+| `--channel` | `sync`, `refresh`, `mirror`, `import`, `check`, `index`, `serve`, `status`, `gc` | Feed channel directory. For `sync`, `refresh`, and `index` given a kas YAML, the default is the channel the finished build declares in its distribution codename; `edge` applies when it declares none, and for `mirror`, `status`, `gc` and `index` without a kas YAML. `import` has no default and requires it. `compose` takes it only with `--against`, where it names the public feed's channel. `check` defaults to the project's channel. `serve` has no default and takes it only together with `--release` |
 | `--base-release`, `--base-channel` | `refresh` only | Release and channel of the published feed the delta is built against; each defaults to the resolved `--release` / `--channel` |
 | `--base-snapshot` | `refresh` only | Snapshot id of the published feed the delta is built against, recorded in `delta.json`; `null` when omitted. It is never read from the local synced feed |
 | `--recipe` | `refresh` only | Recipe to build and publish into the delta (repeatable, at least one required); `mc:<multiconfig>:<recipe>` names a recipe built in an alternate BitBake multiconfig ([below](#recipes-in-an-alternate-multiconfig)) |
-| `--project` | `refresh` only | The avocado project directory the printed repository stanzas are relative to (required) |
+| `--project` | `refresh`, `check` | `refresh`: the avocado project directory the printed repository stanzas are relative to (required). `check`: the project directory that holds `avocado.yaml` (required); a relative path is read from the directory you type the command in, also with `-w` |
 | `--serve` | `refresh` only | Serve the delta over HTTP after publishing |
 | `--advertise` | `refresh` only | Host printed in the served stanza; defaults to the bound address |
 | `--snapshot` | `refresh` only | Mint a snapshot in the delta, as `sync` does |
@@ -69,7 +72,7 @@ destructive happens.
 | `--allow-pin-mismatch` | `refresh` only (with `--from`) | Publish a remote build whose layer commits differ from the kas pins, or whose meta-avocado commit is judged unknown ([below](#pulling-a-remote-build---from)); recorded as `pin_override: true` |
 | `--yes`, `-y` | `refresh` only (with `--from`) | When no [copy of the local bakar](dispatch.md) can be used on the host, accept a host bakar that differs from this one |
 | `--metadata-only` | `mirror` only | Mirror repository metadata and no package files |
-| `--target` | `mirror`, `compose` | `mirror`: machine name to resolve through the source's `targets.json` (repeatable). `compose`: machine whose repositories are read from each source (repeatable); with `--against`, exactly one |
+| `--target` | `mirror`, `compose`, `check` | `mirror`: machine name to resolve through the source's `targets.json` (repeatable). `compose`: machine whose repositories are read from each source (repeatable); with `--against`, exactly one. `check`: the one machine to check; default: the project's `default_target` |
 | `--repo` | `mirror`, `import` | Repository path to mirror directly, e.g. `sdk/all` (repeatable). For `import` it is required, takes one value and must be `target/<machine>-ext` |
 | `--scripts` | `import` only | A meta-avocado scripts directory, the alternative to a kas YAML; pass exactly one of the two |
 | `--label` | `import` only | Label recorded in the repository's import marker |
@@ -96,29 +99,171 @@ the real problem rather than a workspace-detection failure. Adding a workspace
 extends the checks to the feed paths; adding a kas YAML extends them again to
 the layer checkout and the build output. Exits `1` when any check blocks.
 
+The feed root and the stage root have to be writable, and either can be a network
+mount that is asleep. The check therefore queries the file system of both roots
+first, which wakes an automount, and only then asks whether it can write there.
+The two queries run at the same time and share a limit of 20 seconds. A root that
+gives no answer by then fails with `the file system did not answer within 20s`
+instead of hanging the command. Every feed command that checks these roots does
+it this way.
+
 `bakar feed sync` runs the same prerequisite set up front and reports only the
 failures, so a first run on a fresh machine surfaces every missing prerequisite
 at once instead of one round trip per exception.
 
 ## bakar feed sync
 
-Stages the build's deploy tree, renders each repository the machine's repo map
-declares, mints an immutable snapshot, and writes the `snapshots-latest.json`
-pointer clients auto-pin against. It prints the feed root, the snapshot id, the
-channel root, the rendered repositories, the pinned machines, and any repository
-that was declared but not built - the last is reported, not treated as a
-failure, because a repo map lists what a machine *could* publish.
+Adds a finished build to what the channel publishes. For every repository the
+machine's repo map declares, the new list is what the repository lists now plus
+the packages of the build. The sync also mints an immutable snapshot, writes the
+`snapshots-latest.json` pointer clients auto-pin against, and writes
+`targets.json`, so a new channel can be installed from without another command.
 
-The staging and render steps are shell/Python scripts from the layer checkout,
-run with `check=True`. A non-zero exit leaves the snapshot pointer unwritten by
-design, so the feed stays intact and the command exits `1` naming the script
-that failed.
+It prints the feed root, the snapshot id, the channel root, the rendered
+repositories, the pinned machines, the index file, and any repository that was
+declared but not built and that the channel does not have either. The last is
+reported, not treated as a failure, because a repo map lists what a machine
+*could* publish. A line that starts with `warning:` names something to look at in
+a sync that did publish.
 
-`bakar build --feed` runs a sync and then an index once the build has succeeded,
-with `--feed-release`/`--feed-channel` mirroring the flags here. A failed build
-never syncs, and neither does `--dry-run`. Before the build it checks the host
-tools, the layer scripts and the two writable roots, and exits `2` when one is
-missing; package output of an earlier build is not required. A typed release or
+**What is replaced and what stays.** A package of the build replaces a published
+one only when name, version, release and architecture are all the same. Every
+other published package stays listed: the packages of other machines in
+`sdk/all`, and also the older versions of a package you just rebuilt. A channel
+therefore grows with each new version; see
+[Reset a repository](#reset-a-repository) for the way to shorten it.
+
+**Order.** The steps are arranged so that a client never sees a shortened list:
+
+1. Read the published list of every declared repository and of the machine's
+   extension repository. A list that cannot be read refuses the sync here,
+   before anything is written.
+2. Empty the channel's stage, copy the build into it, and link the packages that
+   are already published beside it. Nothing published is copied again.
+3. Render the snapshot's repositories, read each one back and compare it with
+   what it has to list.
+4. Render each repository of the build beside its place, check it the same way,
+   and move it into place. A client reads the old list or the new one.
+5. Create the [extension repositories](#snapshots-and-extension-repositories)
+   that are missing, write the snapshot pointer, empty the stage, and write
+   `targets.json`.
+
+**The stage is temporary.** `<feed root>-stage/<release>/<channel>` is emptied at
+the start and at the end of each sync, and nothing in it decides what is
+published. Deleting it loses nothing and resets nothing. The first sync of a
+channel also clears what an older bakar left there.
+
+**When a sync fails** it exits `1` and names the reason, or the script of the
+layer checkout that failed. Each repository then still has its previous list, or
+already the new and complete one, and the pointer still names the previous
+snapshot. Fix the cause and repeat the sync. The stage can keep files until then.
+
+**Every host that writes the feed needs this version of bakar.** An older one
+publishes only what its own stage holds. With an empty stage it drops the
+packages of the other machines from `sdk/all` and still reports success.
+
+### Snapshots and extension repositories
+
+The extension repository `target/<machine>-ext` holds packages that no build
+stages, such as those from the extension packaging flow. A sync treats it like
+this:
+
+- It creates an empty one for each machine in the index that has none, because
+  the index lists that repository for every machine.
+- It never changes one that holds something. A directory with files but no index
+  is left alone with a warning that says to run `createrepo_c` on it.
+- It puts a copy into the snapshot, packages included, for the machine it syncs.
+
+An announced snapshot does not change. A package you add to an extension
+repository is in the current repository at once, and a client pinned to a
+snapshot gets it with the next snapshot, which the next sync of that machine
+mints.
+
+A snapshot also carries each declared repository that the channel has and this
+build did not produce, so a pinned client finds every repository it asks for.
+
+### Reset a repository
+
+To make a repository list only the latest build, delete its directory, for
+example `<feed root>/<release>/<channel>/sdk/all`, and sync that build. This
+drops the packages of all other builds from the repository: after a reset of
+`sdk/all`, sync the other machines again as well. Snapshots that exist already
+keep their packages.
+
+For an extension repository, also delete `.<name>.old` beside it when it is
+there, for example `target/.qemux86-64-ext.old`. It is what an interrupted write
+set aside. With the repository gone and only `.old` left, a sync cannot tell a
+reset from a half-finished write. A sync of that machine then refuses and says to
+rename `.old` back or delete it; a sync of another machine prints the same as a
+warning. When `.<name>.new` is there too, the write was killed half way, and the
+sync puts the previous repository back by itself and says so.
+
+A deleted extension repository comes back empty. Put its packages back
+afterwards.
+
+### Repair a repository
+
+A sync refuses when it cannot read what a repository publishes, because it would
+otherwise publish a list without those packages:
+
+```text
+feed sync failed: cannot read what repository 'sdk/all' publishes at <repository>: <reason>. Nothing was staged; the newest announced snapshot that holds it is <snapshot>/sdk/all
+```
+
+Look at the reason first. A mount that is down or a missing permission needs no
+repair, only the mount or the permission.
+
+**No announced snapshot has it.** The message ends with `no announced snapshot
+holds it, so deleting <repository> loses nothing that was announced`. Delete the
+directory and repeat the sync.
+
+**A snapshot has it.** Render the repository again from the packages the snapshot
+lists. Use the snapshot the message names: the newest one that a
+`target/<machine>/snapshots-latest.json` announces and that holds the repository.
+Do not take the newest directory under `snapshots/` instead, because a sync that
+failed its check can leave a short one there. If the message says that bakar
+cannot tell which one it is, read the `id` and `created` values of those pointer
+files yourself.
+
+Copying the snapshot's `repodata` does not work. Its package locations are
+relative and a snapshot lies deeper, so they would point outside the channel.
+
+Save this as a script, set the four values at the top, and run it with `bash`
+while nothing else writes the feed:
+
+```bash
+set -euo pipefail
+scripts=$HOME/meta-avocado/scripts
+channel=$HOME/feed/2026/edge
+repo=sdk/all
+snapshot=$channel/snapshots/20261223T101500Z
+
+staged=$(mktemp -d)
+cd "$snapshot/$repo"
+zcat repodata/*-primary.xml.gz | grep -o 'href="[^"]*\.rpm"' | cut -d '"' -f 2 | sort -u |
+  xargs -d '\n' realpath -e | xargs -d '\n' ln -s -t "$staged"
+"$scripts/render-pool-local.py" --staged "$staged" --channel-root "$channel" --subpath "$repo"
+```
+
+It links the files the snapshot names into an empty directory and renders that
+directory in the repository's place. `realpath -e` stops the script when a file is
+gone from the pool; without it the renderer would skip the package and report
+success. The last lines it prints name the number of packages. Then repeat the
+sync that was refused.
+
+The repaired repository lists what the snapshot listed. For an extension
+repository, add the packages again that came after that snapshot. If its RPM files
+lie in the repository's own directory, running `createrepo_c` on that directory
+is enough and loses none of them. When the snapshot's copy lists no packages, the
+script stops with `missing operand`; delete the repository's directory instead.
+
+### Publishing from a build
+
+`bakar build --feed` publishes the build in the same way once it has succeeded,
+index included, with `--feed-release`/`--feed-channel` mirroring the flags here.
+A failed build never syncs, and neither does `--dry-run`. Before the build it
+checks the host tools, the layer scripts and the two writable roots, and exits
+`2` when one is missing; package output of an earlier build is not required. A typed release or
 channel that contradicts the codename declared by existing output is refused at
 the same point, except with `--clean`, where that output does not count.
 Whatever was not typed comes from the codename the finished build declares, or
@@ -149,9 +294,9 @@ release codename. If the probe fails or the layer no longer honors the
 narrowing, the refresh refuses (the message ends with `nothing was built`),
 never falls back to an unchecked build, and leaves the previous delta in
 place. A multiconfig name in `--feed-recipe mc:<name>:<recipe>` cannot start
-with a digit and is refused. `--feed-recipe` and `--feed` cannot be combined,
-because a narrowed deploy tree would replace a feed head with a partial package
-set.
+with a digit and is refused. `--feed-recipe` and `--feed` cannot be combined:
+a narrowed build holds only the named recipes, and those belong in a delta, not
+in the shared channel.
 
 ```bash
 bakar feed refresh meta-avocado/kas/machine/qemux86-64.yml \
@@ -170,11 +315,13 @@ them:
 | Path | Holds |
 |------|-------|
 | `<feed_root>-delta` | The delta feed root; the published repositories are under `<release>/<channel>` |
-| `<feed_root>-delta-stage` | The delta's stage root, which the publish step unions into |
+| `<feed_root>-delta-stage` | The delta's stage root, which holds the packages the delta was rendered from |
 
 The `<release>/<channel>` directory of each is wiped and rewritten on every
-refresh, so the delta always equals the last request. The ordinary feed and its
-stage root are not touched.
+refresh, so the delta always equals the last request. Unlike a sync, a refresh
+does not add to what is published, and it neither empties its stage at the end
+nor creates extension repositories. The ordinary feed and its stage root are not
+touched.
 
 **Pipeline.** The feed-ready build runs first; a build that fails leaves the previous
 delta untouched. Then bakar builds a filtered view of the deploy directory that
@@ -294,8 +441,8 @@ The `--from` refresh applies the same rule to the pair its host build declares
   the synced feed root. The same mirror and stage-root guards above are
   re-checked for the changed pair before bitbake starts.
 - The delta stage root resolves (symlinks followed) to the synced feed root or
-  to the stage root `feed sync` uses. A refresh would wipe the packages those
-  hold.
+  to the stage root `feed sync` uses. A refresh would wipe the published
+  packages, or the stage of a running sync.
 - A named recipe is in none of the configured layers, or the build produced no
   packages for it. A plain name is looked up in the primary multiconfig only; a
   recipe built in an alternate multiconfig must be named
@@ -616,13 +763,27 @@ Do not mix `sync` and `mirror` for the same repository. `sync` renders it from
 a local build's deploy tree and `mirror` copies it from a remote source's head.
 The mirror side is guarded by the ownership check above, which refuses to
 overwrite a repository it did not create. The sync side is guarded too: a sync
-(and so `bakar build --feed` and `bakar feed refresh`) refuses to publish into a
-channel directory in which any repository carries `.bakar-mirror.json`, whether
-or not the build declares that repository, and says to choose another feed root
-(`-w` or `[build] feed_dir`) or to remove the mirrored repository. A
-metadata-only mirror holds no packages, so rendering a local build over it
-would leave two publishers under one head and a repository that resolves
-packages it does not hold. Give each publisher its own feed root.
+(and so `bakar build --feed`) refuses to publish into a channel directory in
+which a repository carries `.bakar-mirror.json`, whether or not the build
+declares that repository, and says to choose another feed root (`-w` or
+`[build] feed_dir`) or to remove the mirrored repository. A metadata-only mirror
+holds no packages, so rendering a local build over it would leave two publishers
+under one head and a repository that resolves packages it does not hold. Give
+each publisher its own feed root.
+
+**The exception is a complete extension mirror.** A sync accepts a channel when
+every mirrored repository in it is a `target/<machine>-ext` that was mirrored
+with its packages (`mode` is `full`) and whose mirror run finished. A sync only
+reads such a repository and copies it into the snapshot, so two publishers do not
+mix. A metadata-only extension mirror still refuses the sync, and so does a
+symbolic link in the channel that leads into a mirrored repository. `bakar feed
+refresh` has no such exception: any mirrored repository in the delta's channel
+refuses it.
+
+It works in that order only: mirror the extension repository first, then sync.
+`bakar feed mirror` still refuses a channel that a sync has written to, so an
+extension mirror in it cannot be refreshed there. Mirror the new state into a new
+channel and sync the builds into that one.
 
 ### Offline-lab walkthrough
 
@@ -839,7 +1000,80 @@ does not edit the avocado project: you paste the snippet. It does not choose a
 newer version across sources, and it does not make a hidden package reachable;
 the shadow report only tells you which names are affected.
 
+## bakar feed check
+
+`bakar feed check --project DIR` compares the packages an avocado project asks
+for with the packages a channel of the local feed lists now, and names the ones
+the channel cannot provide. It finds in a moment what an install would stop at
+one package at a time. It only reads: it builds, installs and changes nothing.
+
+```bash
+bakar feed check --project ~/avocado-project
+bakar feed check --project . --target qemux86-64 --release 2026 --channel edge
+```
+
+**Load the project's environment first.** The command runs `avocado config show`
+in the project directory, so `avocado` has to be on `PATH`, and the variables that
+`avocado.yaml` uses have to be set as they are for an install. The query has a
+limit of 60 seconds. Release, channel and machine come from the project;
+`--release`, `--channel` and `--target` override them. The feed root comes from
+`--workspace`/`-w` or the usual walk up from the current directory.
+
+**What it compares.** The package lists of runtimes, extensions and the SDK come
+from avocado, which composes them. The packages of the root file systems, the SDK
+compile sections and an extension's own SDK part are not in avocado's report, so
+the check reads them from `avocado.yaml`. A package that the project builds itself
+is left out. A request counts as provided when a package name, a provided name or
+a listed file matches it in one of these repositories:
+
+| Asked for by | Looked up in |
+|--------------|--------------|
+| A runtime, an extension, an SDK compile section | `target/<machine>` |
+| The SDK, an extension's SDK part | `target/<machine>`, `sdk/<machine>`, `sdk/all` |
+| `rootfs`, `initramfs` | `target/<machine>`, `target/<machine>-ext` |
+
+avocado disables `target/<machine>-ext` in all installs except those of the root
+file systems. A package that only this repository has is therefore missing for a
+runtime, an extension or the SDK, and the line says so.
+
+**Output.** Each missing package is one line on stdout, with the part of the
+project that asks for it:
+
+```text
+missing: ethtool - extension networking
+missing: jq - runtime dev (only target/qemux86-64-ext has it, and avocado disables that repository here)
+```
+
+The channel, the machine, the `not checked:` lines and the counts go to stderr.
+
+**What it does not check.** A `not checked:` line names a request or a part of the
+project the command could not judge:
+
+- a name with a template that avocado left in place, or with a wildcard
+- a file path the channel's list does not show; such a list names only some files
+- a block in `avocado.yaml` that holds for the machine or for one kernel and asks
+  for packages
+- what differs for the machine, when `--target` is not the project's default
+  machine, because avocado composed the lists for the default one
+
+Some things are never checked, and every run says so: package versions, packages
+avocado itself adds to the root file systems, extensions fetched as packages,
+feeds the project adds, and the SDK packages, compile sections and blocks of
+extensions kept outside `avocado.yaml`. The check also compares with the current
+lists, not with the snapshot the project is pinned to.
+
+**Exit status.**
+
+| Status | Meaning |
+|--------|---------|
+| `0` | Everything the command covers was checked and is there |
+| `1` | At least one package is missing, whether or not something was not checked |
+| `2` | Nothing is missing, but something was not checked; or the check could not run (no `avocado`, no such channel, a list that cannot be read) |
+
 ## bakar feed index
+
+A sync writes the index itself. Run this command after `bakar feed mirror`, or
+when the index was lost.
 
 Derives `targets.json` from the repositories that have actually rendered in the
 channel, rather than from what a map declares. Refuses with exit `1` when the
@@ -855,14 +1089,30 @@ already up for that root it says so and returns without starting a second one.
 When nothing comes up on the requested address it exits `1` and points at
 `--port`, the port already being in use being the usual cause.
 
-`bakar feed stop` stops that server, printing `stopped` or `not running`.
+**One channel only.** `bakar feed serve --release REL --channel CHAN` serves that
+channel and nothing else of the feed. The two options go together; one alone
+exits `2`, and a channel that does not exist exits `1`. The address path is the
+same as when the whole feed is served, `http://HOST:PORT/<release>/<channel>/...`,
+so a project needs no other setting; every other channel answers 404. Such a
+server runs beside the one of the whole feed and beside those of other channels,
+each on a port of its own, so give the second one another `--port`.
+
+It serves a view: a directory that holds only a link to the channel. The view lies
+in your state directory, at
+`~/.local/state/bakar/feed-serve/<feed name>-<hash>/<release>/<channel>`, and not
+beside the feed, where you may not be allowed to write. The state file of the
+server is in the view, so `stop` and `status` find the channel servers that the
+same user started on this host.
+
+`bakar feed stop` stops every server of the feed, those of single channels
+included, and prints `stopped` or `not running`.
 
 The server that `bakar feed refresh --serve` starts runs over the delta root,
 not the feed root. `bakar feed stop` and `bakar feed status` look at the delta
 root too, so they find that server without extra options.
 `stop` and `status` therefore cover a served `refresh --serve` as well as `serve`.
 When a plain `serve` and a served `refresh --serve` run together, `stop` ends both,
-while `status` reports the plain `serve` server first.
+while `status` reports only the plain `serve` server.
 
 The `127.0.0.1` default is deliberate: the feed is not exposed to the network
 unless you pass `--bind` explicitly.
@@ -871,9 +1121,13 @@ unless you pass `--bind` explicitly.
 
 Reports the feed root, the channel root, the rendered targets, the pool entry
 count, the snapshots present, and whether a server is running (with its URL).
-It also prints the size of the stage root, which is a separate growth source
-that `bakar feed gc` does not touch - without that line, "gc freed nothing"
-would read as "nothing is using disk".
+Each running server of a single channel gets a `serving:` line of its own with
+the channel and the URL.
+
+When the stage root holds files, a `stage:` line gives its path and size. That is
+the case while a sync runs and after one that failed. `bakar feed gc` does not
+touch the stage; the next sync of a channel clears that channel's part. Without
+the line, "gc freed nothing" would read as "nothing is using disk".
 
 ## bakar feed gc
 
@@ -884,6 +1138,10 @@ entry costs a rebuild.
 `gc` refuses with exit `1` when the channel directory does not exist, and says
 that nothing was examined - planning an absent channel would report a clean
 no-op for a tree you never synced.
+
+`gc` works on the channel, not on the stage beside the feed root. A sync empties
+the stage itself, and what a failed one left there goes with the next sync of the
+channel.
 
 It also refuses to do partial damage when it cannot see the whole picture:
 
@@ -912,8 +1170,8 @@ Every command that writes the feed holds an exclusive lock on
 `<feed root>/.bakar-feed.lock` for its whole write sequence: `sync` (stage,
 render and index, including the sync that `bakar build --feed` runs), `mirror`,
 `index` and `gc --confirm`. A second writer waits, printing `waiting for the feed lock
-<path>` once, and proceeds when the first finishes. `status` and `serve` only
-read and never take the lock, and neither does the default `gc` preview, which writes nothing.
+<path>` once, and proceeds when the first finishes. `status`, `serve` and `check`
+only read the feed and never take the lock, and neither does the default `gc` preview, which writes nothing.
 `refresh` writes only the `-delta` and `-delta-stage` siblings of the feed root,
 never the feed root itself, so it does not take the feed root's `.bakar-feed.lock`.
 It holds `<feed root>-delta.lock` (a sibling file) from the start of the refresh until the delta is
@@ -947,11 +1205,15 @@ root, `<feed root>-overlay`, and takes that root's `.bakar-feed.lock` instead.
   a writer on an NFS client exclude each other: NFS clients send both kinds to
   the server as POSIX locks, and on the server `flock` and POSIX locks do not
   conflict. Every host that writes the feed must run a build with this lock; a
-  host still on the `flock` build is not excluded from the others.
+  host still on the `flock` build is not excluded from the others. The lock is not
+  the only reason for one version everywhere: a bakar from before the merging sync
+  takes the lock and then publishes only what its own stage holds, see
+  [bakar feed sync](#bakar-feed-sync).
 - The feed root is created if it does not exist. If it or the lock file cannot be
   written the command fails with the reason rather than running unlocked.
 - The lock covers the feed root only; the stage root beside it is not separately
-  locked. The exception is `refresh`, which locks its delta root and its delta
+  locked. A sync empties and fills the stage while it holds the feed root's lock,
+  so two syncs of one feed do not meet there. The exception is `refresh`, which locks its delta root and its delta
   stage root for the swap, waits up to the same timeout, and on a timeout leaves
   the previous delta in place.
 
@@ -968,8 +1230,13 @@ workspaces do not render into one another's feed. Two settings change that:
 Inside the root, a channel is `<feed_root>/<release>/<channel>`; the content pool
 lands at `<release>/<channel>/_pkgs`, per-machine repositories under `target/`,
 immutable snapshots under `snapshots/`, and the client pointer at
-`snapshots-latest.json`. Staging happens in a *sibling* of the feed root named
-`<feed_root>-stage`, never inside it, because the feed root is what gets served.
+`target/<machine>/snapshots-latest.json`, one per machine. Staging happens in a
+*sibling* of the feed root named `<feed_root>-stage`, never inside it, because the
+feed root is what gets served. The stage holds files only while a sync runs or
+after one that failed: each sync empties `<feed_root>-stage/<release>/<channel>`
+before and after. What a channel publishes is recorded in its own repositories,
+not in the stage. A `.next-*` directory in a channel is a repository that a sync
+is about to move into place; one that a killed sync left is removed by the next.
 A repository `bakar feed mirror` publishes also carries a `.bakar-mirror.json`
 marker alongside its `repomd.xml`, recording the source channel it was copied
 from; the ownership guard in "Mirroring a published feed" above reads this file
@@ -991,7 +1258,7 @@ bakar feed doctor
 # Full check for one build's feed sync
 bakar feed doctor meta-avocado/kas/machine/qemux86-64.yml
 
-# Stage a finished build and render its repositories
+# Add a finished build to the channel, with a snapshot and the index
 bakar feed sync meta-avocado/kas/machine/qemux86-64.yml
 
 # Same, into a non-default release/channel
@@ -1018,6 +1285,9 @@ bakar feed compose --name dev --source <delta channel dir> --source <import chan
 # Mirror only the metadata of a published feed
 bakar feed mirror https://repo.avocadolinux.org --target qemux86-64 --metadata-only
 
+# Which packages of a project can the channel not provide?
+bakar feed check --project ~/avocado-project
+
 # Rewrite the client index from what has rendered
 bakar feed index
 
@@ -1025,6 +1295,9 @@ bakar feed index
 bakar feed serve --port 8080
 bakar feed status
 bakar feed stop
+
+# Serve one channel and nothing else of the feed
+bakar feed serve --release 2026 --channel edge --port 8099
 
 # Preview a prune, then apply it
 bakar feed gc --keep 5
@@ -1042,9 +1315,10 @@ bakar feed gc --keep 5 --confirm
   Fetch the full history of a shallow layer clone (`git fetch --unshallow`).
   The workspace the loop was measured in had no shallow layer: all 45 layer
   repositories reported not shallow, and the smallest held 7 commits.
-- Extension repositories (the `-ext` suffix) are advertised by the index but
+- Extension repositories (the `-ext` suffix) are listed by the index but
   never staged from a build; their content comes from the extension packaging
-  flow.
+  flow. A sync creates the missing ones empty and copies the synced machine's into
+  its snapshot ([above](#snapshots-and-extension-repositories)).
 
 ## See also
 
