@@ -54,7 +54,15 @@ _LINGER_TIMEOUT_SECS = 5
 _POLL_INTERVAL_SECS = 0.2
 
 _FORWARDED_PREFIXES = ("BAKAR_", *BUILD_ENV_PREFIXES)
-_FORWARDED_EXACT = ("PATH", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", *SESSION_FORWARD_VARS)
+# HASHSERVER_ANON_PERMS: dropping it would start a hash server with broader
+# anonymous rights than the user asked for.
+_FORWARDED_EXACT = (
+    "PATH",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "HASHSERVER_ANON_PERMS",
+    *SESSION_FORWARD_VARS,
+)
 
 
 @dataclass(frozen=True)

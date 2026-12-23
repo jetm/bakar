@@ -117,6 +117,9 @@ exists, is not empty and holds neither `conf/bblayers.conf` nor
 `build/conf/bblayers.conf`. To remove it anyway, name it with `--build-dir`,
 which skips this one check.
 
+An empty or `.` value for `--sstate-dir`, `--build-dir` or `--ccache-dir`, usually
+an unset shell variable, is refused before anything else.
+
 A refusal prints `refusing --full: <setting> <path> is <reason>; nothing was
 removed` and exits 2, `--dry-run` included.
 

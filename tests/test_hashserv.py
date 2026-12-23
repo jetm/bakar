@@ -1350,6 +1350,24 @@ def test_ensure_running_adopts_when_argv_host_matches_cluster_bind_host(
     assert calls == [("10.42.0.1", 51117)]
 
 
+@pytest.mark.parametrize(
+    ("bound", "requested", "serves"),
+    [
+        ("0.0.0.0", "localhost", True),
+        ("0.0.0.0", "10.42.0.1", True),
+        ("127.0.0.1", "localhost", True),
+        ("localhost", "127.0.0.1", True),
+        ("localhost", "10.42.0.1", False),
+        ("10.42.0.1", "localhost", False),
+        ("localhost", "0.0.0.0", False),
+    ],
+)
+def test_serves_covers_wildcard_and_loopback_binds(bound: str, requested: str, serves: bool) -> None:
+    from bakar import hashserv as hashserv_mod
+
+    assert hashserv_mod._serves(bound, requested) is serves
+
+
 def test_ensure_running_refuses_daemon_that_exits_while_probed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A daemon dead after the probe answered is not adopted and no state file is written."""
     hashserv_mod = _adoption_setup(tmp_path, monkeypatch, argv_bind="ws://localhost:51118", alive=False)

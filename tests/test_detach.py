@@ -97,6 +97,7 @@ def test_forwarded_env_allowlist():
         "NPROC": "3",
         "BB_NUMBER_THREADS": "4",
         "SDKMACHINE": "aarch64",
+        "HASHSERVER_ANON_PERMS": "@none",
     }
     out = detach.forwarded_env(env)
     assert out == {
@@ -111,6 +112,7 @@ def test_forwarded_env_allowlist():
         "NPROC": "3",
         "BB_NUMBER_THREADS": "4",
         "SDKMACHINE": "aarch64",
+        "HASHSERVER_ANON_PERMS": "@none",
     }
 
 

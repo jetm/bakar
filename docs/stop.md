@@ -54,10 +54,9 @@ bakar stop --run 20260701-090000-48213
 
 ## Multiple live builds in one workspace
 
-A workspace can have more than one build running at once - a host-mode build
-and a container-mode build started separately, or two family roots (NXP and
-a BYO kas YAML) both dispatched. `bakar stop` with no `--run` has to decide
-which one you mean:
+A workspace can have more than one build running at once, for example two family
+roots (NXP and a BYO kas YAML) both dispatched. `bakar stop` with no `--run` has
+to decide which one you mean:
 
 - **Exactly one** live build: stopped directly, no listing, no prompt - the
   same behavior as before this feature existed.
@@ -119,11 +118,8 @@ case, and the cwd walk finds no workspace - it falls back to scanning every
 **host-mode** build on the host instead of failing outright. This is the
 same fallback the `--run` row above points at.
 
-The fallback is host-mode only. A container-mode build is filtered out even
-when it shares a `bsp_root` with a host-mode build under the same run
-directory - the scan looks at each run's recorded launch mode individually,
-not just at which topdirs have a live cooker, so a container-mode build
-never gets swept in alongside a host-mode sibling.
+The fallback reads each run's recorded launch mode and skips any record that is
+not `host`, such as one an older bakar left for a container build.
 
 Confirmation is required on every signal this fallback sends, with exactly
 one exception: an explicit `--run <id>` combined with `--force` skips the
@@ -215,28 +211,8 @@ not turn it into a stop. The request is how `bakar status` and `bakar triage` te
 a run stopped on purpose from one that failed: the run reads `failed` with
 failure step `stopped`.
 
-**Container builds** (the default - kas-container under docker/podman): bitbake
-runs under the runtime daemon in a process tree separate from the wrapper, so
-signalling the wrapper PGID would orphan it. `bakar stop` instead:
-
-1. Resolves the container by its label
-   (`docker|podman ps -q -f label=bakar.run_id=<run_id>`).
-2. Sends `SIGINT` to the **main bitbake process inside the container**
-   (`<runtime> exec <cid> pkill -INT -f 'bin/bitbake '`). bitbake runs its
-   graceful shutdown ("Keyboard Interrupt, closing down..."), letting running
-   tasks finish and writing consistent sstate. The container's PID 1 is not
-   signalled: the kas-container entrypoint runs under docker-init and does not
-   forward signals to bitbake, so the SIGINT goes straight to the cooker. If the
-   in-container exec fails, it falls back to a PID-1 SIGINT.
-3. Waits, unbounded and task-aware, until the container is no longer running
-   (see [Graceful wait](#graceful-wait)). There is no fixed 60-second cap.
-4. On Ctrl-C or after `--timeout` seconds, escalates to `<runtime> stop --timeout=5`
-   (SIGTERM), `<runtime> kill --signal=SIGKILL`, then `<runtime> rm -f` to
-   force-remove a wedged container so it cannot block the next build.
-
-**Host builds** (`bakar --host build` - plain `kas` on the host, no container):
-bitbake is a real descendant of the wrapper, so `bakar stop` signals the recorded
-process group directly:
+bitbake is a descendant of the recorded group, so `bakar stop` signals that group
+directly:
 
 1. Sends `SIGINT` to the build process group and to bitbake-server's own detached
    PID (read from `bitbake.lock`); bitbake runs its graceful shutdown.
@@ -245,14 +221,14 @@ process group directly:
 3. On Ctrl-C or after `--timeout` seconds, runs the scoped SIGTERM -> SIGKILL
    reaper (see [Forced cleanup and verification](#forced-cleanup-and-verification)).
 
-   Before signalling, it verifies the recorded PGID still belongs to a
-   kas-container/kas process (`/proc/<pgid>/cmdline`). When the wrapper is dead
-   *and* no detached cooker survives, `bakar stop` clears any stale
+   Before signalling, it verifies the recorded PGID still belongs to the kind of
+   process the record names, kas or bitbake (`/proc/<pgid>/cmdline`). When the
+   leader is dead *and* no detached cooker survives, `bakar stop` clears any stale
    `bitbake.lock` / `bitbake.sock` and exits 0 (an idempotent clean-tree no-op).
-   A wrapper that is gone while a detached cooker still holds the build is
+   A leader that is gone while a detached cooker still holds the build is
    escalated against directly.
 
-`--force` skips the SIGINT step in both modes and escalates straight to the scoped
+`--force` skips the SIGINT step and escalates straight to the scoped
 SIGTERM -> SIGKILL reaper.
 
 ## Graceful wait
@@ -260,7 +236,7 @@ SIGTERM -> SIGKILL reaper.
 The SIGINT grace wait is task-aware and, by default, bounded by
 `[build] stop_grace_seconds` (30s, overridable per-invocation with `--timeout`;
 set to `0` to wait unbounded). After the SIGINT, `bakar stop` waits until the build
-process (host) or container (container mode) is no longer running, so a long
+process is no longer running, so a long
 `do_compile` is allowed to finish and write consistent sstate rather than being cut
 off at a fixed 60-second cap. The bound exists so a *wedged* cooker - one whose
 client fds are dead but never reaped, leaving the server waiting on them forever -
@@ -271,19 +247,14 @@ While it waits, it renders live progress from the build's event log
 one `recipe:task elapsed` row per running task. When task progress is unavailable -
 no event log, a malformed or truncated log, or the log stops updating during the
 drain - it falls back to a spinner and elapsed timer with a periodic
-`still waiting; press Ctrl-C to force` hint plus the alive PID / container id.
+`still waiting; press Ctrl-C to force` hint plus the alive PID.
 
 Pressing Ctrl-C during the wait, or the `--timeout` elapsing, escalates immediately
 to the scoped SIGTERM -> SIGKILL reaper. `--force` skips the graceful wait entirely.
 
-In container mode, a liveness query that errors (docker/podman transiently
-unreachable) is not treated as "container stopped"; `bakar stop` warns and keeps
-waiting. If the runtime stays unreachable across repeated liveness queries,
-`bakar stop` gives up and exits 1 with `lost contact with the container runtime`.
-
 ## Forced cleanup and verification
 
-Escalation on a host build is scoped to **this build only** - it never touches
+Escalation is scoped to **this build only** - it never touches
 another workspace's cooker on the same host. `bakar stop` identifies the target
 process set by the build directory: bitbake-server is spawned with this build's
 `bitbake.lock`, `bitbake.sock`, and `bitbake-cookerdaemon.log` paths in its argv,
@@ -301,8 +272,8 @@ are removed - but only after confirming no live process still holds them, so a l
 is never yanked out from under a running cooker.
 
 `bakar stop` reports success only after **verifying** the cleanup: zero remaining
-cooker/worker processes, a dead wrapper process group and bitbake-server PID, no
-build container, and both `bitbake.lock` and `bitbake.sock` gone. If anything
+cooker/worker processes, a dead process group and bitbake-server PID, and both
+`bitbake.lock` and `bitbake.sock` gone. If anything
 survives (for example a process it lacks permission to kill), it prints
 `stop incomplete` with the specific remainders and exits 1.
 
@@ -331,14 +302,12 @@ or `bakar rebuild <recipe>`).
 
 ## Scope and safety
 
-- `bakar stop` targets only the recorded run for the workspace: container builds
-  by their unique `bakar.run_id` label, host builds by the recorded process group
-  and by the argv-scoped `/proc` scan for this build's `bitbake.lock` /
-  `bitbake.sock` / `bitbake-cookerdaemon.log` paths. Because a second build on the
-  same host has a different build directory, its cooker's argv references
-  different paths and can never match - a concurrent build is left untouched. The
-  container `pkill` runs **inside** the resolved container only, and the label is
-  per-run so it cannot collide with another build.
+- `bakar stop` targets only the recorded run for the workspace, by the recorded
+  process group and by the argv-scoped `/proc` scan for this build's
+  `bitbake.lock` / `bitbake.sock` / `bitbake-cookerdaemon.log` paths. Because a
+  second build on the same host has a different build directory, its cooker's argv
+  references different paths and can never match - a concurrent build is left
+  untouched.
 - It leaves the persistent `bitbake-hashserv` daemon untouched - that daemon is
   shared and long-lived. Use [`bakar hashserv stop`](hashserv.md) to stop it
   deliberately.
@@ -352,7 +321,7 @@ or `bakar rebuild <recipe>`).
 
 ## See also
 
-- [ps.md](ps.md) - list the builds whose bitbake has started (host or container mode) and the detached or dispatched units not yet at bitbake (run id, mode, family, machine) to find the id for `--run`; a foreground local build still in doctor or sync is not listed
+- [ps.md](ps.md) - list the builds whose bitbake has started and the detached or dispatched units not yet at bitbake (run id, mode, family, machine) to find the id for `--run`; a foreground local build still in doctor or sync is not listed
 - [build.md](build.md) - the build pipeline whose run writes `build.pid`
 - [hashserv.md](hashserv.md) - the persistent daemon `bakar stop` deliberately leaves running
 - [triage.md](triage.md) - post-mortem a build that failed or was interrupted

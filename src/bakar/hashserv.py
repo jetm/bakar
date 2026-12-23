@@ -243,13 +243,25 @@ def _recorded_bind_host(state_key: Path) -> str | None:
     return parsed[0] if parsed is not None else None
 
 
+_WILDCARD_HOSTS = frozenset({"0.0.0.0", "::"})
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _serves(bound: str, requested: str) -> bool:
+    """Whether a daemon bound to ``bound`` answers clients that use ``requested``.
+
+    A wildcard bind covers every address, and the loopback names are one place.
+    """
+    return bound == requested or bound in _WILDCARD_HOSTS or (bound in _LOOPBACK_HOSTS and requested in _LOOPBACK_HOSTS)
+
+
 def _adoptable_port(argv: tuple[str, ...], database: Path, bind_host: str) -> int | str:
     """Return the port a found daemon answers on, or the reason it cannot be adopted."""
     parsed = _bind_host_port(argv)
     if parsed is None:
         return "its --bind names no ws:// port"
     host, port = parsed
-    if host != bind_host:
+    if not _serves(host, bind_host):
         return f"it is bound to ws://{host}:{port}, not {bind_host}"
     if not database.exists():
         return "its database file is gone"
@@ -305,7 +317,7 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
 
     if is_running(state_key):
         recorded_host = _recorded_bind_host(state_key)
-        if recorded_host is not None and recorded_host != bind_host:
+        if recorded_host is not None and not _serves(recorded_host, bind_host):
             # Not restarted: other builds may be using it. append: it owns this log.
             daemon_log.record_refusal(
                 state_dir / _STDERR_FILENAME,

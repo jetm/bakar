@@ -30,7 +30,7 @@ from bakar.observability import RunLogger
 from bakar.steps import qcom_build as qcom_build_step
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
@@ -65,6 +65,9 @@ class _FakePopen:
         self.kwargs = kwargs
         self._returncode = returncode
         self.stdout = iter(output_lines)
+
+    def poll(self) -> int | None:
+        return self._returncode
 
     def wait(self) -> int:
         return self._returncode
@@ -154,7 +157,8 @@ def test_qcom_build_single_bash_invocation(tmp_path: Path, monkeypatch: pytest.M
     assert argv[0] == "bash" and argv[1] == "-c", f"not a bash -c invocation: {argv!r}"
     cmd = recorder.bash_command
     assert ". ./setup-environment" in cmd, f"setup-environment not sourced: {cmd!r}"
-    assert "bitbake qcom-multimedia-image" in cmd, f"bitbake target missing: {cmd!r}"
+    assert "bitbake -w " in cmd, f"bitbake not invoked: {cmd!r}"
+    assert cmd.endswith(" qcom-multimedia-image"), f"bitbake target missing: {cmd!r}"
     assert recorder.cwd == tmp_path / "qcom", f"wrong cwd: {recorder.cwd!r}"
     env = recorder.env
     assert env["MACHINE"] == "exmp-q911"
@@ -180,8 +184,10 @@ def test_qcom_build_emits_monitor_artifacts(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
 
     qcom_build_step.run(cfg, log, target="qcom-multimedia-image")
-
-    assert recorder.env["BB_DEFAULT_EVENTLOG"] == str(run_dir / "bitbake_eventlog.json")
+    assert f"bitbake -w {run_dir / 'bitbake_eventlog.json'} " in recorder.bash_command
+    # A per-run path in the environment would change bitbake's configuration hash.
+    assert "BB_DEFAULT_EVENTLOG" not in recorder.env
+    assert "BB_DEFAULT_EVENTLOG" not in recorder.env.get("BB_ENV_PASSTHROUGH_ADDITIONS", "")
     # The stream target is kas.log (bakar's conventional build-log name), not
     # bitbake.log; _stream_build opens it for writing, so it must exist after run.
     assert (run_dir / "kas.log").exists(), "stream log must be kas.log"
@@ -252,7 +258,7 @@ def test_qcom_build_keep_going_adds_k(tmp_path: Path, monkeypatch: pytest.Monkey
 
     qcom_build_step.run(cfg, log, target="qcom-multimedia-image", keep_going=True)
 
-    assert "bitbake -k qcom-multimedia-image" in recorder.bash_command
+    assert recorder.bash_command.endswith(" -k qcom-multimedia-image")
 
 
 def test_qcom_build_dry_run_skips_bitbake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -304,7 +310,7 @@ def test_qcom_build_wraps_in_systemd_scope(tmp_path: Path, monkeypatch: pytest.M
     argv = recorder.calls[0][0]
     assert argv[0] == "systemd-run", f"build not wrapped in a systemd scope: {argv!r}"
     assert "bash" in argv and "-c" in argv, f"bash invocation missing from scoped argv: {argv!r}"
-    assert any("bitbake qcom-multimedia-image" in tok for tok in argv), f"bitbake target missing: {argv!r}"
+    assert any(tok.endswith(" qcom-multimedia-image") for tok in argv), f"bitbake target missing: {argv!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -423,33 +429,38 @@ def test_qcom_build_dry_run_takes_no_gate_or_marker(tmp_path: Path, monkeypatch:
 
 
 # ---------------------------------------------------------------------------
-# qcom_build.run - event-log passthrough, launch record and interrupt
+# qcom_build.run - launch record, interrupt and abandoned stream
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("inherited", "expected"),
+    "stream",
     [
-        (None, ["BB_DEFAULT_EVENTLOG"]),
-        ("SSTATE_DIR DL_DIR", ["SSTATE_DIR", "DL_DIR", "BB_DEFAULT_EVENTLOG"]),
-        ("BB_DEFAULT_EVENTLOG DL_DIR", ["BB_DEFAULT_EVENTLOG", "DL_DIR"]),
+        pytest.param(lambda: [OSError("disk full")], id="write-error"),
+        pytest.param(lambda: [KeyboardInterrupt(), KeyboardInterrupt(), KeyboardInterrupt()], id="third-ctrl-c"),
     ],
 )
-def test_qcom_build_lets_the_event_log_variable_through(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inherited: str | None, expected: list[str]
+def test_qcom_build_ends_the_group_when_the_stream_is_abandoned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stream: Callable[[], list[BaseException]]
 ) -> None:
-    """BitBake drops variables that are not listed, so the event-log path must be listed too."""
+    """Leaving early must not leave a build running that ``bakar stop`` has no record of."""
     _no_buildtools(monkeypatch)
-    if inherited is None:
-        monkeypatch.delenv("BB_ENV_PASSTHROUGH_ADDITIONS", raising=False)
-    else:
-        monkeypatch.setenv("BB_ENV_PASSTHROUGH_ADDITIONS", inherited)
-    recorder = _PopenRecorder()
-    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", recorder)
+    items = stream()
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", _PopenRecorder(output_lines=_ScriptedLines(*items)))
+    monkeypatch.setattr(_FakePopen, "poll", lambda _self: None)
+    monkeypatch.setattr(build_stop, "stop_running_proc", lambda _proc: None)
+    ended: list[tuple[int, bool]] = []
 
-    qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
+    def fake_terminate(proc: _FakePopen, *, grace: float) -> None:
+        ended.append((proc.pid, (tmp_path / "build.pid").exists()))
 
-    assert recorder.env["BB_ENV_PASSTHROUGH_ADDITIONS"].split() == expected
+    monkeypatch.setattr(qcom_build_step.proc_tree, "terminate_group", fake_terminate)
+
+    with pytest.raises(type(items[-1])):
+        qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
+
+    assert ended == [(_FakePopen.pid, True)]
+    assert not (tmp_path / "build.pid").exists()
 
 
 @pytest.mark.parametrize("returncode", [0, 2])

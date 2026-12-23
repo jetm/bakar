@@ -637,6 +637,20 @@ def _run_full_reset(
     a live ``sccache --dist-status`` call, so that resolution is itself deferred
     into its own thunk - a ``--dry-run`` must never trigger it.
     """
+    # An empty value, usually an unset shell variable, parses as "." and would
+    # make the current directory the one to delete, here and on every secondary.
+    for flag, override in (
+        ("--sstate-dir", sstate_override),
+        ("--build-dir", build_dir_override),
+        ("--ccache-dir", ccache_override),
+    ):
+        if override == Path():
+            console.print(
+                f"[red]refusing --full:[/] {flag} is empty or '.'; name the directory; nothing was removed",
+                highlight=False,
+                soft_wrap=True,
+            )
+            raise typer.Exit(code=2)
     sstate = _resolve_sstate_dir(sstate_override)
     if sstate is None:
         console.print(

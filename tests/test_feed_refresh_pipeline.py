@@ -1483,7 +1483,7 @@ def _interrupt_swap(root: Path, release: str = "2026", channel: str = "edge") ->
     assert files
     final = feed.channel_root(root, release=release, channel=channel)
     final.parent.mkdir(parents=True, exist_ok=True)
-    published.rename(final.with_name(f"{channel}.old"))
+    published.rename(final.with_name(f".bakar-aside-{channel}"))
     return final, files
 
 
@@ -1521,14 +1521,27 @@ def test_interrupted_swap_is_repaired_before_a_build_that_fails(world: World, re
     assert during == [True]
     assert _tree(delta) == delta_files
     assert _tree(stage) == stage_files
-    assert not list(world.tmp.glob("delta*/*/*.old"))
+    assert not list(world.tmp.glob("delta*/*/.bakar-aside-*"))
+
+
+def test_a_directory_merely_named_old_is_left_alone(world: World) -> None:
+    world.recipe("htop")
+    world.run()
+    mine = world.req.delta_root / "2025" / "stable.old"
+    mine.mkdir(parents=True)
+    (mine / "keep").write_text("keep")
+
+    world.run()
+
+    assert _tree(mine) == {"keep": b"keep"}
+    assert not (world.req.delta_root / "2025" / "stable").exists()
 
 
 def test_set_aside_copy_never_replaces_a_delta_in_place(world: World) -> None:
     world.recipe("htop")
     world.run()
     before = _delta_files(world)
-    aside = world.req.delta_root / "2026" / "edge.old"
+    aside = world.req.delta_root / "2026" / ".bakar-aside-edge"
     aside.mkdir()
     (aside / "older").write_text("older")
     world.build_exit = 2
@@ -1608,7 +1621,7 @@ def test_repair_fails_before_the_build_while_a_feed_lock_is_held(
 
     assert world.build_calls == []
     assert not delta.exists()
-    assert _tree(delta.with_name("edge.old")) == files
+    assert _tree(delta.with_name(".bakar-aside-edge")) == files
 
 
 @pytest.mark.parametrize("error", [ValueError("bad timeout"), OSError(30, "Read-only file system")])

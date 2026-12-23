@@ -12,11 +12,12 @@ v1 streams ``bitbake`` output line-by-line to the operator and the run log.
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from bakar import build_scope, build_stop
+from bakar import build_scope, build_stop, proc_tree
 from bakar.fmt import neutralize
 from bakar.steps.kas_lock import (
     LockHeldByPeerError,
@@ -34,6 +35,10 @@ if TYPE_CHECKING:
     from bakar.observability import RunLogger
 
 
+_FORWARDED_INTERRUPTS = 2
+_TERMINATE_GRACE_SECONDS = 10.0
+
+
 def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> int:
     """Run ``argv`` streaming stdout to the operator and ``log_path``.
 
@@ -44,12 +49,14 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
 
     The child leads its own process group, recorded in the run dir while it
     runs so ``bakar stop`` can target it. The terminal's Ctrl-C therefore no
-    longer reaches it: each one is forwarded and the stream is read on, because
-    bitbake finishes its running tasks after the first and drops them after the
-    second.
+    longer reaches it: the first two are forwarded and the stream is read on,
+    because bitbake finishes its running tasks after the first and drops them
+    after the second. A third one gives up: it ends the group and propagates.
+    No exit from here leaves the group running without its record.
     """
     run_dir = log_path.parent
-    proc = subprocess.Popen(
+    interrupts = 0
+    proc: subprocess.Popen[Any] = subprocess.Popen(
         argv,
         cwd=cwd,
         env=env,
@@ -76,11 +83,16 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
                         fh.write(line)
                     return proc.wait()
                 except KeyboardInterrupt:
+                    interrupts += 1
+                    if interrupts > _FORWARDED_INTERRUPTS:
+                        raise
                     try:
                         build_stop.stop_running_proc(proc)
                     except ProcessLookupError:
                         pass  # the build ended before the signal
     finally:
+        if proc.poll() is None:
+            proc_tree.terminate_group(proc, grace=_TERMINATE_GRACE_SECONDS)
         build_stop.remove_pid(run_dir)
 
 
@@ -104,7 +116,10 @@ def run(
         return 0
 
     qcom = cfg.workspace / cfg.workspace_subdir
-    bitbake = "bitbake " + ("-k " if keep_going else "") + target
+    # ``-w`` and not BB_DEFAULT_EVENTLOG: a variable holding a per-run path enters
+    # bitbake's configuration hash, and every build would re-parse all recipes.
+    event_log = shlex.quote(str(log.run_dir / "bitbake_eventlog.json"))
+    bitbake = f"bitbake -w {event_log} " + ("-k " if keep_going else "") + target
     command = f"{qcom_buildtools_prefix(log, step='qcom_build')}. ./setup-environment && {bitbake}"
     # Emit the artifacts bakar monitor/log/triage read: bitbake writes its
     # base64-pickled event log where _build_progress reads it, and the stream
@@ -112,12 +127,6 @@ def run(
     # _recent_kas_errors, `bakar log`, and `bakar triage` all read). qcom is a
     # host build, so bitbake writes the host path directly.
     env = qcom_env(cfg)
-    env["BB_DEFAULT_EVENTLOG"] = str(log.run_dir / "bitbake_eventlog.json")
-    # bitbake drops every environment variable that is not listed here.
-    passthrough = env.get("BB_ENV_PASSTHROUGH_ADDITIONS", "").split()
-    if "BB_DEFAULT_EVENTLOG" not in passthrough:
-        passthrough.append("BB_DEFAULT_EVENTLOG")
-    env["BB_ENV_PASSTHROUGH_ADDITIONS"] = " ".join(passthrough)
     # Self-scope the build in a transient systemd user scope like the kas path
     # (build_scope.wrap_build_command), so qcom builds get the cgroup
     # memory/CPU/IO ceilings and survive session teardown. No-op when scoping is

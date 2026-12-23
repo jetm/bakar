@@ -905,8 +905,8 @@ the delta while they run. From the last mirror-marker check through the swap it 
 `bakar feed mirror` aimed at either waits instead of being wiped.
 
 A refresh killed in the middle of that swap can leave a previous delta or stage tree set aside as
-`<channel>.old` with its own place empty. The next refresh puts it back before it builds or
-publishes anything.
+`.bakar-aside-<channel>` with its own place empty. The next refresh puts it back before it builds or
+publishes anything. It touches no other name, so a copy you made yourself stays where it is.
 
 `mirror --metadata-only` writes the feed root and takes the lock like `mirror`.
 `import` takes the feed root's lock too. `compose` writes only the overlay

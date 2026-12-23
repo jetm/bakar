@@ -1178,6 +1178,25 @@ def test_full_refuses_build_dir_env_naming_home(tmp_path: Path, monkeypatch: pyt
     assert (sstate / "sentinel").exists()
 
 
+@pytest.mark.parametrize("value", ["", "."])
+@pytest.mark.parametrize("option", ["--build-dir", "--sstate-dir", "--ccache-dir"])
+def test_full_refuses_an_empty_directory_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str, value: str
+) -> None:
+    """An unset shell variable must not turn the current directory into the one to delete."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    here = tmp_path / "project"
+    here.mkdir()
+    (here / "sentinel").write_text("keep")
+    monkeypatch.chdir(here)
+
+    # A dry run: a missing check must fail this test without deleting anything.
+    result = runner.invoke(app, ["clean-cache", "--full", option, value, "--dry-run"])
+
+    _assert_refused(result, calls, f"{option} is empty or '.'")
+    assert (here / "sentinel").exists()
+
+
 @pytest.mark.parametrize("option", ["--build-dir", "--sstate-dir", "--ccache-dir"])
 @pytest.mark.parametrize(
     ("which", "reason"),

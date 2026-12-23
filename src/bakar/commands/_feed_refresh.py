@@ -51,6 +51,8 @@ if TYPE_CHECKING:
     from bakar.user_config import UserConfig
 
 LOCK_SUFFIX = "-delta.lock"
+# Where :func:`_swap_in` puts the served tree while the new one takes its place.
+_ASIDE_PREFIX = ".bakar-aside-"
 
 # Lock files this process holds, resolved; see :func:`refresh_lock`.
 _held_locks: set[Path] = set()
@@ -761,7 +763,7 @@ def _swap_in(new: Path, final: Path) -> Path | None:
     final.parent.mkdir(parents=True, exist_ok=True)
     aside = None
     if final.exists():
-        aside = _sibling(final, ".old")
+        aside = final.with_name(_ASIDE_PREFIX + final.name)
         _wipe(aside)
         final.rename(aside)
     try:
@@ -791,9 +793,15 @@ def _swap_all(pairs: list[tuple[Path, Path]]) -> None:
 
 
 def _set_aside_trees(root: Path) -> list[tuple[Path, Path]]:
-    """``(aside, final)`` of every ``.old`` channel tree below ``root`` whose own place is empty."""
-    pattern = feed.channel_root(Path(), release="*", channel="*.old")
-    pairs = [(aside, aside.with_name(aside.name.removesuffix(".old"))) for aside in sorted(root.glob(str(pattern)))]
+    """``(aside, final)`` of every set-aside channel tree below ``root`` whose own place is empty.
+
+    Only :func:`_swap_in`'s own name counts: a channel or a hand-made copy that
+    merely looks old is left alone.
+    """
+    pattern = feed.channel_root(Path(), release="*", channel=f"{_ASIDE_PREFIX}*")
+    pairs = [
+        (aside, aside.with_name(aside.name.removeprefix(_ASIDE_PREFIX))) for aside in sorted(root.glob(str(pattern)))
+    ]
     return [(aside, final) for aside, final in pairs if aside.is_dir() and not final.exists(follow_symlinks=False)]
 
 

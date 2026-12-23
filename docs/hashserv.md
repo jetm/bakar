@@ -49,8 +49,8 @@ Keying state to `SSTATE_DIR` means every workspace that shares one sstate cache 
 
 When `[build] hashserv = true` is set in `~/.config/bakar/config.toml`, every `bakar build` calls `hashserv.ensure_running(state_key, binary_root=bsp_root)` before launching kas-container:
 
-1. If a live daemon already exists for this state key and its own `--bind` names the requested address (`[build] cluster_bind_host`, or `localhost` when unset), it is reused. A daemon whose command line cannot be read is reused too. A daemon bound to another address is not used: it keeps running with its state files, a line naming its PID, both addresses and `bakar hashserv stop` is appended to `hashserv.stderr`, and the build proceeds without it. Run `bakar hashserv stop` and start again.
-2. Otherwise, a bind test of the derived port runs on every address the daemon will bind. A held port ends the start with no daemon spawned (see "When the daemon will not start"). When the port is free, `<bsp_root>/sources/poky/bitbake/bin/bitbake-hashserv` is spawned with `--bind ws://localhost:<port>` and `--database <state_key>/.bakar/hashserv.db`, detached from the bakar process group via `start_new_session=True`.
+1. If a live daemon already exists for this state key and its own `--bind` names the requested address (`[build] cluster_bind_host`, or `localhost` when unset), it is reused. A wildcard bind (`0.0.0.0`, `::`) names every address, and `localhost`, `127.0.0.1` and `::1` are treated as one. A daemon whose command line cannot be read is reused too. A daemon bound to another address is not used: it keeps running with its state files, a line naming its PID, both addresses and `bakar hashserv stop` is appended to `hashserv.stderr`, and the build proceeds without it. Run `bakar hashserv stop` and start again.
+2. Otherwise, a bind test of the derived port runs on every address the daemon will bind. A held port ends the start with no daemon spawned (see "When the daemon will not start"). When the port is free, `<bsp_root>/sources/poky/bitbake/bin/bitbake-hashserv` is spawned with `--bind ws://<cluster_bind_host or localhost>:<port>` and `--database <state_key>/.bakar/hashserv.db`, detached from the bakar process group via `start_new_session=True`.
 3. A 2 s TCP probe gates the return: until `socket.create_connection` succeeds, the daemon is not considered ready. If the probe times out the spawned process is SIGTERMed, its stderr is captured to `hashserv.stderr`, and the build falls through to `BB_HASHSERVE=auto` (the legacy transient behaviour).
 
 The daemon persists across `bakar` exits. A subsequent build, doctor invocation, or `hashserv status` finds it alive and reuses it. Implicit shutdown does **not** happen on bakar exit - that is the whole point: the cache must survive between runs.
@@ -73,9 +73,8 @@ change to a running one.
 BitBake older than 2.8 has no such rights. It ignores the variable, so every
 client that can reach the daemon keeps full access.
 
-`--detach` does not forward `HASHSERVER_ANON_PERMS` to the detached build.
-Export it for `bakar hashserv start` or for a foreground build, and a later
-detached build reuses that daemon.
+`--detach` forwards an exported `HASHSERVER_ANON_PERMS` to the detached build.
+`--on` does not forward it, so export it on the remote host.
 
 ## Container build wiring
 
