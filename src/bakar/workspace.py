@@ -14,6 +14,11 @@ imx-A.B.C-X.Y.Z to a newer version), ``.repo/`` still looks
 belong to the old manifest. Without a mismatch check we skip ``repo
 sync`` and silently build against the wrong tree.
 
+The manifest checkout's origin is compared with the configured repo URL
+too. Only a URL the user set makes ``repo init`` run again: a checkout
+initialized by hand from a fork or a mirror stays on its origin when just
+the built-in default differs.
+
 Qualcomm path
 -------------
 
@@ -37,11 +42,14 @@ from __future__ import annotations
 
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
+
+from bakar.fmt import mask_url_userinfo
+from bakar.gitutil import git_stdout
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -175,6 +183,62 @@ def _read_ti_recorded_config(ti_root: Path) -> str | None:
         return None
 
 
+# -- repo URL ----------------------------------------------------------------
+
+
+_USERINFO_RE = re.compile(r"\A(?:([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@|[^/:@]+@)")
+
+
+def _comparable_url(url: str) -> str:
+    """``url`` without its userinfo, a trailing ``.git`` and trailing slashes."""
+    bare = _USERINFO_RE.sub(lambda m: m[1] or "", url.strip())
+    return bare.rstrip("/").removesuffix(".git").rstrip("/")
+
+
+@dataclass(frozen=True)
+class RepoUrlDifference:
+    """The manifest checkout's origin and the other repo URL that is configured."""
+
+    origin: str
+    requested: str
+    # False when ``requested`` is only bakar's built-in default.
+    explicit: bool
+
+    def masked(self) -> str:
+        """Both URLs as ``'old' -> 'new'``, without credentials."""
+        return f"{mask_url_userinfo(self.origin)!r} -> {mask_url_userinfo(self.requested)!r}"
+
+
+def repo_url_difference(cfg: BuildConfig) -> RepoUrlDifference | None:
+    """Compare ``cfg.repo_url`` with the origin of ``.repo/manifests.git`` (NXP and Qualcomm).
+
+    ``None`` when they name the same repository, or when the origin cannot be read.
+    """
+    if cfg.bsp_family not in ("nxp", "qcom") or not cfg.repo_url:
+        return None
+    config = cfg.workspace / cfg.bsp_family / ".repo" / "manifests.git" / "config"
+    if not config.is_file():
+        return None
+    out = git_stdout(config.parent, "config", "--file", str(config), "--get", "remote.origin.url")
+    origin = (out or "").strip()
+    if not origin or _comparable_url(origin) == _comparable_url(cfg.repo_url):
+        return None
+    return RepoUrlDifference(origin=origin, requested=cfg.repo_url, explicit=cfg.repo_url_explicit)
+
+
+def keep_default_origin(cfg: BuildConfig) -> tuple[BuildConfig, str | None]:
+    """Return the config to sync with, and a warning when it keeps the checkout's origin.
+
+    The built-in default URL never re-points a checkout, also when a changed
+    manifest or branch runs ``repo init`` again.
+    """
+    url = repo_url_difference(cfg)
+    if url is None or url.explicit:
+        return cfg, None
+    warning = f"differs from the default ({url.masked()}); keeping the old one, set BAKAR_REPO_URL to switch"
+    return replace(cfg, repo_url=url.origin), warning
+
+
 # -- state -------------------------------------------------------------------
 
 
@@ -201,6 +265,8 @@ class WorkspaceState:
     recorded_config: str | None = None
     # Selected pinned projects with no checkout (NXP only)
     missing_projects: tuple[str, ...] = ()
+    # Set when an explicitly set repo URL is not the checkout's origin (NXP and Qualcomm)
+    new_repo_url: RepoUrlDifference | None = None
 
     @property
     def repo_broken(self) -> bool:
@@ -233,7 +299,7 @@ class WorkspaceState:
     @property
     def needs_full_reinit(self) -> bool:
         """Caller must re-run `repo init` (not just `repo sync`)."""
-        return self.repo_broken or self.manifest_mismatch or self.branch_mismatch
+        return self.repo_broken or self.manifest_mismatch or self.branch_mismatch or self.new_repo_url is not None
 
     @property
     def needs_repo_sync(self) -> bool:
@@ -263,6 +329,8 @@ class WorkspaceState:
             reasons.append(f"manifest {self.repo_manifest_include!r} -> {self.requested_manifest!r}")
         if self.branch_mismatch:
             reasons.append(f"branch {self.repo_manifests_branch!r} -> {self.requested_branch!r}")
+        if self.new_repo_url is not None:
+            reasons.append(f"repo URL {self.new_repo_url.masked()}")
         if self.config_mismatch:
             reasons.append(f"config {self.recorded_config!r} -> {self.requested_manifest!r}")
         if self.sha_drift:
@@ -312,6 +380,7 @@ def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir
         if family == "nxp":
             missing = tuple(find_missing_projects(root, pins))
 
+    url = repo_url_difference(cfg)
     return WorkspaceState(
         bsp_family=family,
         repo_initialized=repo_dir.is_dir(),
@@ -323,6 +392,7 @@ def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir
         requested_branch=cfg.repo_branch,
         sha_drift=drift,
         missing_projects=missing,
+        new_repo_url=url if url is not None and url.explicit else None,
     )
 
 

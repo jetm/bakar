@@ -16,18 +16,29 @@ sync.py is skipped, avoiding the need to patch setup_env too).
 
 from __future__ import annotations
 
+import subprocess
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from bakar.bsp_model import get_model
 from bakar.commands import app
-from bakar.workspace import WorkspaceState
+from bakar.commands._build_flavors import _preview_sync_and_setup, _sync_and_setup
+from bakar.config import DEFAULT_QCOM_REPO_URL, DEFAULT_REPO_URL, BSPSpec, ResolveRequest, resolve
+from bakar.diagnostics import Severity, Status, check_manifest_consistency, run_all
+from bakar.user_config import UserConfig
+from bakar.vendor_config import VendorEntry
+from bakar.workspace import WorkspaceState, detect, repo_url_difference
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from typer.testing import CliRunner
+
+    from bakar.config import BuildConfig
+    from bakar.diagnostics import CheckResult
 
 pytestmark = pytest.mark.unit
 
@@ -397,11 +408,12 @@ def test_sync_dry_run_nxp_previews_repo_init_only_without_a_repo_dir(
     result = runner.invoke(app, ["sync", "--manifest", "imx-6.6.52-2.2.2.xml", "--dry-run"])
 
     assert result.exit_code == 0, result.output
+    cd = f"command: cd {fake_workspace / 'nxp'} && "
     sync_cmd = "repo sync -j 4 --force-sync --no-clone-bundle"
     if initialized:
-        assert result.stderr.splitlines() == [f"command: {sync_cmd}"]
+        assert result.stderr.splitlines() == [f"{cd}{sync_cmd}"]
     else:
-        assert result.stderr.startswith("command: repo init -u ")
+        assert result.stderr.startswith(f"{cd}repo init -u ")
         assert result.stderr.endswith(f" -m imx-6.6.52-2.2.2.xml --config-name && {sync_cmd}\n")
 
 
@@ -1272,3 +1284,357 @@ def test_sync_qualcomm_changed_manifest_inits_and_keeps_local_settings(
     assert repo_calls == ["init", "sync"]
     assert bblayers.read_text() == "# fresh\n"
     assert local_conf.read_text() == "# mine\n"
+
+
+_NXP_MANIFEST = "imx-6.6.52-2.2.2.xml"
+_FORK = "https://user:hunter2@git.example/fork.git"
+_FORK_SHOWN = "https://***@git.example/fork.git"
+_NEW = "https://other:hunter3@git.example/new.git"
+_MANIFESTS = {"nxp": _NXP_MANIFEST, "qcom": _QCOM_MANIFEST}
+
+
+def _repo_checkout(workspace: Path, family: str, origin: str | None, *, manifest: str | None = None) -> BuildConfig:
+    """A synced and configured ``repo`` checkout cloned from ``origin``; return its config."""
+    root = workspace / family
+    branch = {"nxp": "scarthgap", "qcom": "qcom-linux-scarthgap"}[family]
+    git_dir = root / ".repo" / "manifests.git"
+    git_dir.mkdir(parents=True)
+    remote = f'[remote "origin"]\n\turl = {origin}\n' if origin is not None else ""
+    (git_dir / "config").write_text(f'{remote}[branch "default"]\n\tremote = origin\n\tmerge = refs/heads/{branch}\n')
+    (root / ".repo" / "manifest.xml").write_text(
+        f'<manifest><include name="{manifest or _MANIFESTS[family]}"/></manifest>\n'
+    )
+    marker = root / {"nxp": "sources", "qcom": "layers"}[family] / "poky" / "oe-init-build-env"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("")
+    cfg = _resolved(workspace, family)
+    cfg.bblayers_conf.parent.mkdir(parents=True)
+    cfg.bblayers_conf.write_text("")
+    return cfg
+
+
+def _resolved(workspace: Path, family: str) -> BuildConfig:
+    return resolve(
+        ResolveRequest(
+            workspace=workspace,
+            # Parametrized str passed where a Literal is declared.
+            bsp_family=family,  # ty: ignore[invalid-argument-type]
+            spec=BSPSpec(manifest=_MANIFESTS[family]),
+        )
+    )
+
+
+@pytest.fixture
+def repo_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Record every ``repo`` argv instead of running it; other tools still run."""
+    calls: list[list[str]] = []
+    real_run = subprocess.run
+
+    def _run(argv: list[str], *args: Any, **kwargs: Any) -> Any:
+        if argv[0] == "repo":
+            calls.append(argv)
+            return _fake_completed()
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", _run)
+    for step in ("bakar.steps.setup_env.run", "bakar.steps.qcom_setup_env.run"):
+        monkeypatch.setattr(step, lambda _cfg, _log: None)
+    return calls
+
+
+def _previewed(result: Any) -> str:
+    return next(line for line in result.stderr.splitlines() if line.startswith("command: "))
+
+
+@pytest.mark.parametrize("family", ["nxp", "qcom"])
+def test_sync_explicit_new_repo_url_runs_repo_init(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch, repo_calls: list[list[str]], family: str
+) -> None:
+    monkeypatch.chdir(fake_workspace)
+    monkeypatch.setenv("BAKAR_REPO_URL", _NEW)
+    _repo_checkout(fake_workspace, family, _FORK)
+
+    preview = runner.invoke(app, ["sync", "--manifest", _MANIFESTS[family], "--dry-run"])
+    assert preview.exit_code == 0, preview.output
+    assert repo_calls == []
+    result = runner.invoke(app, ["sync", "--manifest", _MANIFESTS[family]])
+
+    assert result.exit_code == 0, result.output
+    assert [call[1] for call in repo_calls] == ["init", "sync"]
+    assert repo_calls[0][repo_calls[0].index("-u") + 1] == _NEW
+    assert f"cd {fake_workspace / family} && repo init -u https://***@git.example/new.git " in _previewed(preview)
+    assert f"repo URL '{_FORK_SHOWN}' -> 'https://***@git.example/new.git'" in " ".join(result.output.split())
+    assert "hunter" not in preview.output + result.output
+
+
+def test_sync_configured_repo_url_is_explicit(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch, repo_calls: list[list[str]]
+) -> None:
+    monkeypatch.chdir(fake_workspace)
+    config = UserConfig(hashserv=False, nxp_repo_url=_NEW)
+    monkeypatch.setattr("bakar.commands._app.load_user_config", lambda *_a, **_k: config)
+    _repo_checkout(fake_workspace, "nxp", _FORK)
+
+    result = runner.invoke(app, ["sync", "--manifest", _NXP_MANIFEST])
+
+    assert result.exit_code == 0, result.output
+    assert [call[1] for call in repo_calls] == ["init", "sync"]
+
+
+@pytest.mark.parametrize("source", ["env", "config"])
+def test_sync_explicit_default_url_leaves_a_fork(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch, repo_calls: list[list[str]], source: str
+) -> None:
+    """The default URL is as explicit as any other when the user sets it."""
+    monkeypatch.chdir(fake_workspace)
+    if source == "env":
+        monkeypatch.setenv("BAKAR_REPO_URL", DEFAULT_REPO_URL)
+    else:
+        config = UserConfig(hashserv=False, nxp_repo_url=DEFAULT_REPO_URL)
+        monkeypatch.setattr("bakar.commands._app.load_user_config", lambda *_a, **_k: config)
+    _repo_checkout(fake_workspace, "nxp", _FORK)
+
+    result = runner.invoke(app, ["sync", "--manifest", _NXP_MANIFEST])
+
+    assert result.exit_code == 0, result.output
+    assert [call[1] for call in repo_calls] == ["init", "sync"]
+
+
+@pytest.mark.parametrize("family", ["nxp", "qcom"])
+def test_sync_default_repo_url_only_warns(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch, repo_calls: list[list[str]], family: str
+) -> None:
+    monkeypatch.chdir(fake_workspace)
+    cfg = _repo_checkout(fake_workspace, family, _FORK)
+
+    preview = runner.invoke(app, ["sync", "--manifest", _MANIFESTS[family], "--dry-run"])
+    result = runner.invoke(app, ["sync", "--manifest", _MANIFESTS[family]])
+
+    assert result.exit_code == 0, result.output
+    # Qualcomm always syncs; a synced NXP tree does not.
+    assert [call[1] for call in repo_calls] == (["sync"] if family == "qcom" else [])
+    assert "repo init" not in preview.stderr
+    if family == "nxp":
+        assert _previewed(preview) == "command: (already synced)"
+    for output in (preview.output, result.output):
+        assert f"('{_FORK_SHOWN}' -> '{cfg.repo_url}')" in output
+        assert "hunter" not in output
+    assert cfg.bblayers_conf.is_file()
+
+
+@pytest.mark.parametrize("family", ["nxp", "qcom"])
+def test_sync_changed_manifest_does_not_move_a_fork_to_the_default_url(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch, repo_calls: list[list[str]], family: str
+) -> None:
+    """The re-init a new manifest needs stays on the origin the checkout has."""
+    monkeypatch.chdir(fake_workspace)
+    _repo_checkout(fake_workspace, family, _FORK, manifest="older.xml")
+
+    preview = runner.invoke(app, ["sync", "--manifest", _MANIFESTS[family], "--dry-run"])
+    result = runner.invoke(app, ["sync", "--manifest", _MANIFESTS[family]])
+
+    assert result.exit_code == 0, result.output
+    assert [call[1] for call in repo_calls] == ["init", "sync"]
+    assert repo_calls[0][repo_calls[0].index("-u") + 1] == _FORK
+    assert f"repo init -u {_FORK_SHOWN} " in _previewed(preview)
+
+
+@pytest.mark.parametrize(
+    ("origin", "url"),
+    [
+        ("https://git.example/m.git", "https://u:pw@git.example/m"),
+        ("https://u:pw@git.example/m/", "https://git.example/m.git"),
+        ("https://git.example/m.git/", "https://git.example/m"),
+        ("git@git.example:m.git", "git.example:m"),
+        ("/srv/m.git", "/srv/m/"),
+    ],
+)
+def test_same_repo_url_in_another_spelling_is_no_difference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, url: str
+) -> None:
+    monkeypatch.setenv("BAKAR_REPO_URL", url)
+
+    cfg = _repo_checkout(tmp_path, "nxp", origin)
+
+    assert repo_url_difference(cfg) is None
+    assert not detect(cfg).needs_repo_sync
+
+
+@pytest.mark.parametrize(
+    ("origin", "url"),
+    [("https://git.example/m.git", "https://git.example/n.git"), ("https://a.example/m", "https://b.example/m")],
+)
+def test_other_repo_url_is_a_difference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, url: str) -> None:
+    monkeypatch.setenv("BAKAR_REPO_URL", url)
+
+    assert detect(_repo_checkout(tmp_path, "nxp", origin)).needs_full_reinit
+
+
+def test_unreadable_origin_is_no_difference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BAKAR_REPO_URL", _NEW)
+    cfg = _repo_checkout(tmp_path, "nxp", None)
+    assert not detect(cfg).needs_repo_sync
+
+    config = tmp_path / "nxp" / ".repo" / "manifests.git" / "config"
+    config.write_text(f'[remote "origin"]\n\turl = {_FORK}\n')
+    assert detect(cfg).needs_full_reinit
+    monkeypatch.setattr("bakar.workspace.git_stdout", lambda *_a, **_k: None)
+    assert not detect(cfg).needs_repo_sync
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_build_follows_the_repo_url_like_sync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    repo_calls: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+    explicit: bool,
+) -> None:
+    if explicit:
+        monkeypatch.setenv("BAKAR_REPO_URL", _NEW)
+    cfg = _repo_checkout(tmp_path, "nxp", _FORK)
+    ctx: Any = SimpleNamespace(family="nxp", skip_sync=False)
+    log = MagicMock()
+
+    _preview_sync_and_setup(cfg, log, ctx)
+
+    assert repo_calls == []
+    previewed = capsys.readouterr().err
+    reasons = [call.kwargs["reason"] for call in log.step_skip.call_args_list]
+    if explicit:
+        assert "repo init -u https://***@git.example/new.git " in previewed
+        assert reasons == ["dry run, would run:", f"dry run, would configure {cfg.bblayers_conf.parent}"]
+    else:
+        assert previewed.count("keeping the old one") == 1
+        assert reasons == ["already synced", "bblayers.conf present"]
+
+    _sync_and_setup(cfg, log, ctx, get_model("nxp"))
+
+    assert [call[1] for call in repo_calls] == (["init", "sync"] if explicit else [])
+    assert "hunter" not in previewed + capsys.readouterr().err
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_doctor_manifest_check_reports_the_repo_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit: bool
+) -> None:
+    if explicit:
+        monkeypatch.setenv("BAKAR_REPO_URL", _NEW)
+    cfg = _repo_checkout(tmp_path, "nxp", _FORK)
+
+    result = check_manifest_consistency(cfg)
+
+    assert result.status is Status.FAIL
+    assert result.message.startswith(f"repo URL '{_FORK_SHOWN}' -> ")
+    assert "hunter" not in result.message
+    assert result.fix_hint is not None
+    assert ("force a full re-sync" in result.fix_hint) is explicit
+    assert ("keeps the old repo URL" in result.fix_hint) is not explicit
+
+
+def _qcom_doctor(cfg: BuildConfig) -> CheckResult:
+    """The manifest check as the Qualcomm doctor runs it."""
+    (result,) = run_all(cfg, get_model("qcom"), only={"manifest"})
+    return result
+
+
+def test_doctor_manifest_check_skips_a_never_synced_qualcomm_workspace(tmp_path: Path) -> None:
+    # An NXP tree beside it is not the Qualcomm one.
+    _repo_checkout(tmp_path, "nxp", _FORK, manifest="older.xml")
+
+    assert _qcom_doctor(_resolved(tmp_path, "qcom")).status is Status.SKIP
+
+
+def test_doctor_manifest_check_of_a_synced_qualcomm_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Layers sit in ``layers/``; an unselected project without a checkout is no issue."""
+    cfg = _repo_checkout(tmp_path, "qcom", DEFAULT_QCOM_REPO_URL + ".git")
+    cfg.manifest_path.parent.mkdir(parents=True)
+    cfg.manifest_path.write_text(
+        f'<manifest><include name="base.xml"/><project path="layers/poky" revision="{"a" * 40}"/>'
+        f'<project path="layers/optional" revision="{"a" * 40}"/></manifest>'
+    )
+    heads = {tmp_path / "qcom" / "layers" / "poky": "a" * 40}
+    monkeypatch.setattr("bakar.workspace._head_sha", heads.get)
+
+    result = _qcom_doctor(cfg)
+
+    assert result.status is Status.PASS
+    assert result.message == "matches .repo/ state (included manifests not checked)"
+
+    heads[tmp_path / "qcom" / "layers" / "poky"] = "b" * 40
+    assert _qcom_doctor(cfg).message == "1 pinned SHA drift (e.g. layers/poky)"
+
+
+def test_doctor_manifest_check_of_a_hand_initialized_qualcomm_tree(tmp_path: Path) -> None:
+    """Only the origin differs, and the hint does not announce a re-sync to fix it."""
+    result = _qcom_doctor(_repo_checkout(tmp_path, "qcom", _FORK))
+
+    assert result.status is Status.FAIL
+    assert result.severity is Severity.INFO
+    assert result.message == f"repo URL '{_FORK_SHOWN}' -> '{DEFAULT_QCOM_REPO_URL}'"
+    assert result.fix_hint == "A sync keeps the old repo URL; set BAKAR_REPO_URL to switch."
+
+
+@pytest.mark.parametrize("family", ["nxp", "qcom"])
+@pytest.mark.parametrize("source", [None, "env", "empty-env", "vendor", "config"])
+def test_repo_url_explicit_follows_the_source_not_the_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str, source: str | None
+) -> None:
+    """Every source names the built-in default here, so only the source can tell."""
+    default = {"nxp": DEFAULT_REPO_URL, "qcom": DEFAULT_QCOM_REPO_URL}[family]
+    if source in ("env", "empty-env"):
+        monkeypatch.setenv("BAKAR_REPO_URL", default if source == "env" else "")
+    vendor = VendorEntry(name="v", family=family, manifest_regex=".*", repo_url=default)
+    monkeypatch.setattr("bakar.vendor_config.load_vendors", lambda: [vendor] if source == "vendor" else [])
+    cfg = resolve(
+        ResolveRequest(
+            workspace=tmp_path,
+            bsp_family=family,  # ty: ignore[invalid-argument-type]
+            user_config=UserConfig(nxp_repo_url=default) if source == "config" else None,
+        )
+    )
+
+    assert cfg.repo_url == default
+    # The configuration key belongs to NXP; Qualcomm ignores it.
+    assert cfg.repo_url_explicit is (source in ("env", "vendor") or (source == "config" and family == "nxp"))
+
+
+def test_doctor_manifest_check_reports_missing_projects(tmp_path: Path) -> None:
+    cfg = _repo_checkout(tmp_path, "nxp", DEFAULT_REPO_URL)
+    assert check_manifest_consistency(cfg).status is Status.PASS
+    cfg.manifest_path.parent.mkdir(parents=True)
+    cfg.manifest_path.write_text(f'<manifest><project path="sources/meta-imx" revision="{"a" * 40}"/></manifest>')
+
+    result = check_manifest_consistency(cfg)
+
+    assert result.status is Status.FAIL
+    assert result.message == "1 manifest project(s) not checked out (e.g. sources/meta-imx)"
+
+
+@pytest.mark.parametrize("recorded", ["same", "other", None])
+def test_sync_dry_run_ti_previews_what_the_real_sync_runs(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: str | None
+) -> None:
+    """Only a changed config needs the script; a missing record counts as synced."""
+    manifest = "processor-sdk-scarthgap-chromium-11.00.09.04-config_var01.txt"
+    (tmp_path / ".bakar.toml").write_text("")
+    ti = tmp_path / "ti"
+    marker = ti / "sources" / "oe-core" / "oe-init-build-env"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("")
+    (ti / "oe-layertool").mkdir()
+    (ti / "oe-layertool" / "oe-layertool-setup.sh").write_text("")
+    if recorded is not None:
+        (ti / "conf").mkdir()
+        (ti / "conf" / "active-config.txt").write_text(manifest if recorded == "same" else "other.txt")
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(app, ["sync", "--manifest", manifest, "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    if recorded == "other":
+        script = f"bash ./oe-layertool-setup.sh -f configs/variscite/{manifest} -b {ti} -d "
+        assert result.stderr.startswith(f"command: cd {ti / 'oe-layertool'} && {script}")
+        assert " -r" not in result.stderr
+    else:
+        assert result.stderr.splitlines() == ["command: (already synced)"]

@@ -600,6 +600,10 @@ class BuildConfig:
     host_inotify_watches: int = 524288
     host_swappiness_max: int = 20
     host_mem_min_gb: float = 16.0
+    # Whether the user set repo_url (environment, vendor file or config.toml), also
+    # when it equals the built-in default. Only such a URL re-points an existing
+    # manifest checkout; see bakar.workspace.keep_default_origin.
+    repo_url_explicit: bool = False
 
     @property
     def effective_ccache_dir(self) -> Path:
@@ -953,18 +957,17 @@ def _resolve_branch(
     )
 
 
-def _resolve_repo_url(
+def _configured_repo_url(
     bsp_family: Literal["nxp", "ti", "generic", "bbsetup", "qcom"],
     user_config: UserConfig | None,
-) -> str:
-    """Resolve the default repo URL (the ``BAKAR_REPO_URL`` env override is
-    applied by the caller and always wins over this).
+) -> str | None:
+    """Return the repo URL the user set, or ``None`` when nothing sets one.
 
-    A matching :class:`VendorEntry` with ``repo_url`` set wins first; then
-    qcom's fixed quic-yocto default; then the NXP user-config override; then
-    the Variscite built-in default. NXP behavior is byte-identical when no
-    vendor entry matches, since the vendor list is empty by default.
+    ``BAKAR_REPO_URL`` wins; then a :class:`VendorEntry` of the family with
+    ``repo_url`` set; then the NXP user-config value, which Qualcomm ignores.
     """
+    if env_url := os.environ.get("BAKAR_REPO_URL"):
+        return env_url
     try:
         from bakar.vendor_config import load_vendors
 
@@ -973,11 +976,9 @@ def _resolve_repo_url(
                 return entry.repo_url
     except ValueError:
         pass
-    if bsp_family == "qcom":
-        return DEFAULT_QCOM_REPO_URL
-    if user_config is not None and user_config.nxp_repo_url:
+    if bsp_family != "qcom" and user_config is not None and user_config.nxp_repo_url:
         return user_config.nxp_repo_url
-    return DEFAULT_REPO_URL
+    return None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -1330,6 +1331,7 @@ def resolve(request: ResolveRequest) -> BuildConfig:
         ws_val=workspace_config.ccache if workspace_config is not None else None,
         user_val=user_config.ccache if user_config is not None else None,
     )
+    configured_repo_url = _configured_repo_url(bsp_family, user_config)
 
     return BuildConfig(
         workspace=workspace.resolve(),
@@ -1365,11 +1367,8 @@ def resolve(request: ResolveRequest) -> BuildConfig:
             ),
         ),
         manifest=resolved_manifest,
-        repo_url=pick(
-            None,
-            "BAKAR_REPO_URL",
-            FallbackTiers(default=_resolve_repo_url(bsp_family, user_config)),
-        ),
+        repo_url=configured_repo_url or (DEFAULT_QCOM_REPO_URL if bsp_family == "qcom" else DEFAULT_REPO_URL),
+        repo_url_explicit=configured_repo_url is not None,
         repo_branch=resolved_branch,
         kas_yaml_override=kas_yaml.resolve() if kas_yaml is not None else None,
         dl_dir=user_config.dl_dir if user_config else None,

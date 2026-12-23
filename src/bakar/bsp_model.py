@@ -230,7 +230,7 @@ def get_model(family: ManifestFamily) -> BspModel:
             sync_step=step_repo.init_and_sync,
             setup_env_step=step_qcom_setup.run,
             kas_template=QCOM_KAS_TEMPLATE,
-            doctor_extras=(),
+            doctor_extras=(check_manifest_consistency,),
         )
     else:
         raise ValueError(f"Unknown BSP family: {family!r}")

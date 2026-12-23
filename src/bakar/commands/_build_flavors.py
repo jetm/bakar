@@ -367,6 +367,10 @@ def _print_drift(state: WorkspaceState, consequence: str) -> None:
 
 def _sync_and_setup(cfg, log, ctx: _BuildCtx, bsp: BspModel) -> None:
     """Run the sync and setup steps the workspace needs."""
+    # Lazy, as in the preview below.
+    from bakar.commands.sync import _keep_default_origin
+
+    cfg = _keep_default_origin(cfg)
     state = detect(cfg)
     # Read now: after the sync the manifest or config matches again.
     needs_setup = state.needs_setup_env
@@ -391,8 +395,9 @@ def _sync_and_setup(cfg, log, ctx: _BuildCtx, bsp: BspModel) -> None:
 def _preview_sync_and_setup(cfg, log, ctx: _BuildCtx) -> None:
     """Say which of the steps of :func:`_sync_and_setup` a real build would run; run none."""
     # Lazy: importing the module registers the sync command, ahead of build when done from here.
-    from bakar.commands.sync import _print_dry_run
+    from bakar.commands.sync import _keep_default_origin, _print_dry_run
 
+    cfg = _keep_default_origin(cfg)
     state = detect(cfg)
     syncs = state.needs_repo_sync and not ctx.skip_sync
     if syncs:

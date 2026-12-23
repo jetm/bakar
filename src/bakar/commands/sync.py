@@ -31,43 +31,46 @@ from bakar.config import BSPSpec, ResolveRequest
 from bakar.fmt import mask_url_userinfo, neutralize
 from bakar.observability import RunLogger
 from bakar.steps.ti_layertool import _build_layertool_cmd, _record_active_config
-from bakar.workspace import detect
+from bakar.workspace import detect, keep_default_origin
 
 if TYPE_CHECKING:
     from bakar.bsp_model import BspModel
     from bakar.config import BuildConfig
 
 
+def _keep_default_origin(cfg: BuildConfig) -> BuildConfig:
+    """Return the config to sync with; warn when it keeps a checkout off the default repo URL."""
+    cfg, warning = keep_default_origin(cfg)
+    if warning is not None:
+        console.print(f"[yellow]repo URL[/] {neutralize(warning)}", highlight=False, soft_wrap=True)
+    return cfg
+
+
 def _print_dry_run(cfg, family) -> None:
     """Print the sync commands that would run as structured ``key: value`` lines.
 
-    Reflects the actual resolved manifest/branch/paths so the preview matches
-    what a real sync would invoke. NXP and Qualcomm check workspace state and
-    emit ``repo init`` only when ``.repo/`` is missing or the state calls for a
-    full re-init. NXP emits nothing when the workspace is already synced;
-    Qualcomm, which runs ``repo`` in ``<ws>/qcom``, always syncs. TI emits the
-    ``oe-layertool-setup.sh`` invocation unconditionally.
+    Reflects the actual resolved manifest/branch/paths and the workspace state,
+    so the preview matches what a real sync would invoke, each command in the
+    directory it runs in. ``repo init`` is listed only when ``.repo/`` is
+    missing or the state calls for a full re-init. A workspace that needs no
+    sync is reported as already synced; Qualcomm always syncs.
     """
-    nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
-    sync_cmd = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
-    if family == "qcom":
-        state = detect(cfg)
-        init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest}"
-        # The condition the real sync runs ``repo init`` on.
-        needs_init = state.needs_full_reinit or not state.repo_initialized
-        steps = f"{init} && {sync_cmd}" if needs_init else sync_cmd
-        command = f"cd {shlex.quote(str(cfg.bsp_root))} && {steps}"
-    elif family == "nxp":
-        state = detect(cfg)
-        if state.needs_repo_sync:
-            init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest} --config-name"
-            # The condition the real sync runs ``repo init`` on.
-            needs_init = state.needs_full_reinit or not state.repo_initialized
-            command = f"{init} && {sync_cmd}" if needs_init else sync_cmd
-        else:
-            command = "(already synced)"
+    cfg = _keep_default_origin(cfg)
+    state = detect(cfg)
+    if not state.needs_repo_sync:
+        command = "(already synced)"
+    elif family == "ti":
+        layertool = " ".join(_build_layertool_cmd(cfg, force_init=state.needs_full_reinit))
+        command = f"cd {shlex.quote(str(cfg.bsp_root / 'oe-layertool'))} && {layertool}"
     else:
-        command = " ".join(_build_layertool_cmd(cfg))
+        nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
+        steps = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
+        # The condition the real sync runs ``repo init`` on.
+        if state.needs_full_reinit or not state.repo_initialized:
+            config_name = " --config-name" if family == "nxp" else ""
+            init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest}{config_name}"
+            steps = f"{init} && {steps}"
+        command = f"cd {shlex.quote(str(cfg.bsp_root))} && {steps}"
     # Preview prose is for a human, so it goes to the diagnostic stream with
     # every other human-facing line (see ``commands/_app.py``). Plain print
     # rather than console.print: this line interpolates a shell command built
@@ -88,6 +91,7 @@ def _run_sync_body(
     """Execute the sync steps inside an active RunLogger context."""
     _run_doctor_gate(cfg, log, bsp)
 
+    cfg = _keep_default_origin(cfg)
     state = detect(cfg)
     # Read now: after the sync the manifest or config matches again.
     needs_setup = state.needs_setup_env

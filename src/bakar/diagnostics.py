@@ -686,12 +686,12 @@ def check_forks_linux_imx(cfg: BuildConfig) -> CheckResult:
 
 
 def check_manifest_consistency(cfg: BuildConfig) -> CheckResult:
-    """Report when the requested manifest/branch or on-disk SHAs drift from .repo/.
+    """Report when the requested manifest/branch/repo URL or the on-disk checkouts drift from .repo/.
 
     Imported inside the function to keep the workspace/diagnostics
     dependency direction one-way.
     """
-    from bakar.workspace import detect
+    from bakar.workspace import detect, repo_url_difference
 
     state = detect(cfg)
     if not state.repo_initialized:
@@ -704,16 +704,22 @@ def check_manifest_consistency(cfg: BuildConfig) -> CheckResult:
     if state.sha_drift:
         sample = ", ".join(p for p, _, _ in state.sha_drift[:3])
         issues.append(f"{len(state.sha_drift)} pinned SHA drift (e.g. {sample})")
+    if state.missing_projects:
+        sample = ", ".join(state.missing_projects[:3])
+        issues.append(f"{len(state.missing_projects)} manifest project(s) not checked out (e.g. {sample})")
     if state.repo_broken:
         issues.append(".repo/manifest.xml unreadable")
+    hints = ["`bakar build` will force a full re-sync to reconcile."] if issues or state.new_repo_url else []
+    url = repo_url_difference(cfg)
+    if url is not None:
+        issues.append(f"repo URL {url.masked()}")
+        if not url.explicit:
+            hints.append("A sync keeps the old repo URL; set BAKAR_REPO_URL to switch.")
     if issues:
-        return _fail(
-            "manifest",
-            Severity.INFO,
-            "; ".join(issues),
-            fix_hint="`bakar build` will force a full re-sync to reconcile.",
-        )
-    return _ok("manifest", Severity.INFO, "matches .repo/ state")
+        return _fail("manifest", Severity.INFO, "; ".join(issues), fix_hint=" ".join(hints))
+    # Qualcomm pins its layers in included manifests, which the drift check does not read.
+    unread = " (included manifests not checked)" if cfg.bsp_family == "qcom" else ""
+    return _ok("manifest", Severity.INFO, f"matches .repo/ state{unread}")
 
 
 def check_git_object_cache(cfg: BuildConfig) -> CheckResult:
@@ -4126,9 +4132,10 @@ _CHECK_METADATA: tuple[tuple[CheckFunc, str, Severity], ...] = (
     (check_dl_mirror_links, "dl-mirror-links", Severity.WARN),
     (check_scheduler_value, "scheduler", Severity.WARN),
     (check_central_endpoints, "central-endpoints", Severity.WARN),
+    # NXP and Qualcomm (BspModel.doctor_extras)
+    (check_manifest_consistency, "manifest", Severity.INFO),
     # NXP-only (BspModel.doctor_extras)
     (check_forks_linux_imx, "forks-linux-imx", Severity.INFO),
-    (check_manifest_consistency, "manifest", Severity.INFO),
     (check_git_object_cache, "git-cache", Severity.INFO),
     # TI-only (BspModel.doctor_extras)
     (check_ti_layertool_present, "ti-layertool", Severity.BLOCK),
