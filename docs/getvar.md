@@ -267,9 +267,10 @@ bakar getvar IMAGE_INSTALL --on pc2 --json
   the host. A refusal while delivering the snapshot (for example untracked key material, the
   untracked-size cap, a failed workspace check, blocked pins) exits 1 and names
   its reason. Otherwise the exit status is the host command's own, passed through
-  unchanged. A missing bakar on the host, or one with a different base version,
-  is a failed preflight (exit 2); a build of the same version with a different
-  content hash prints a warning and continues.
+  unchanged. The host answers with a copy of your own bakar, installed on first
+  use (see [dispatch.md](dispatch.md)). When no copy can be used, the host's own
+  bakar answers: a different version, or none, exits 2, and a different content
+  hash prints a warning and continues.
 - **Refusals (exit 2).** `-w` with `--on`, a kas file that does not exist, and a
   kas file that is not a meta-avocado machine file are refused.
 - **The kas file.** Type it positionally or as `-f FILE.yml`. Typing both exits 2,
@@ -277,7 +278,7 @@ bakar getvar IMAGE_INSTALL --on pc2 --json
   file as `-f FILE.yml` or positionally), because the host re-parses the typed line.
 - **Side effects on the host.** Each snapshot leaves a ref
   `refs/bakar/<name>/<commit12>` and a worktree on the host, the same as a build
-  dispatch. A refusal that happens after the push still leaves the pushed ref.
+  dispatch, besides the bakar copy. A refusal that happens after the push still leaves the pushed ref.
   getvar creates no `runs/<timestamp>` directory, locally or on the host.
 - **Limit.** The query resolves against the snapshot you deliver, so it reflects
   your local kas files, not whatever the host last built. It does not need a
