@@ -39,7 +39,7 @@ def host_run(meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch):
     def local_run(*_a, **_k):
         raise AssertionError("show ran locally")
 
-    monkeypatch.setattr("bakar.commands.show.resolve_global_config", local_run)
+    monkeypatch.setattr("bakar.commands.show.resolve_query_target", local_run)
 
     class Run:
         outcome = avocado_dispatch.QueryOutcome(kind="ran", rc=0)
@@ -151,3 +151,22 @@ def test_manifest_kas_file_reaches_the_host_as_typed(
     assert result.exit_code == 0, result.output
     ((_host, request),) = host_run.calls
     assert request.kas_arg == str(host_run.kas_yaml)
+
+
+def test_local_show_describes_a_workspace_that_is_not_routed(
+    runner: CliRunner, meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without ``--on``, a missing routed workspace falls back instead of refusing."""
+    from bakar.steps import kas_pins
+    from bakar.user_config import UserConfig
+
+    cfg = UserConfig(workspaces_releases={"wrynose": str(tmp_path / "absent")})
+    monkeypatch.setattr("bakar.commands._workspace.load_user_config", lambda: cfg)
+    monkeypatch.setattr(kas_pins, "probe_release", lambda _yaml, _checkout: "wrynose")
+
+    result = _invoke(runner, monkeypatch, str(meta_avocado_worktree_layout.kas_yaml))
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert "using the unrouted workspace" in output
+    assert "Config:" in output

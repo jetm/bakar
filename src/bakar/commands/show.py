@@ -9,17 +9,11 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-import bakar.commands._app as _state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
-    _combine_overlays_with_tuning,
-    _overlay_for,
-    _resolve_workspace,
-    normalize_stack_dispatch,
-    resolve_global_config,
+    resolve_query_target,
 )
-from bakar.config import BSPSpec, ResolveRequest
 from bakar.layers import collect_layer_hashes, discover_source_repos
 
 
@@ -92,19 +86,10 @@ def show(
             manifest=manifest,
             workspace=workspace,
         )
-    stack = normalize_stack_dispatch(kas_yaml, manifest)
-    ws = _resolve_workspace(workspace, kas_yaml=stack.kas_yaml, family=stack.family, strict_routing=False)
-    cfg = resolve_global_config(
-        ResolveRequest(
-            workspace=ws,
-            bsp_family=stack.family,
-            spec=BSPSpec(manifest=stack.manifest),
-            kas_yaml=stack.kas_yaml,
-            user_config=_state._USER_CONFIG,
-        )
-    )
-    overlay_source = _overlay_for(stack.bsp)
-    extra_overlays = _combine_overlays_with_tuning(stack.extras, cfg)
+    target = resolve_query_target(kas_yaml, manifest, workspace, strict_routing=False)
+    cfg = target.cfg
+    overlay_source = target.overlay_source
+    extra_overlays = target.extra_overlays
 
     # Collect local data - none of these invoke bitbake.
     layer_hashes = collect_layer_hashes(cfg)

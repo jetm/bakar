@@ -8,17 +8,11 @@ from typing import Annotated
 
 import typer
 
-import bakar.commands._app as _state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
-    _combine_overlays_with_tuning,
-    _overlay_for,
-    _resolve_workspace,
-    normalize_stack_dispatch,
-    resolve_global_config,
+    resolve_query_target,
 )
-from bakar.config import BSPSpec, ResolveRequest
 from bakar.observability import RunLogger
 from bakar.steps import kas_build as step_kas
 from bakar.steps.kas_build import KasBuildContext
@@ -80,24 +74,12 @@ def dump(
                 else None
             ),
         )
-    stack = normalize_stack_dispatch(kas_yaml, manifest)
-    family, bsp, main_yaml, manifest = stack.family, stack.bsp, stack.kas_yaml, stack.manifest
-    ws = _resolve_workspace(workspace, kas_yaml=main_yaml, family=family)
-    cfg = resolve_global_config(
-        ResolveRequest(
-            workspace=ws,
-            bsp_family=family,
-            spec=BSPSpec(manifest=manifest),
-            kas_yaml=main_yaml,
-            user_config=_state._USER_CONFIG,
-        )
-    )
-    overlay_source = _overlay_for(bsp)
-    extra_overlays = _combine_overlays_with_tuning(stack.extras, cfg)
+    target = resolve_query_target(kas_yaml, manifest, workspace)
+    cfg = target.cfg
     # dump is not a build: use an ephemeral run dir so it does not leave a
     # bogus build/runs/<ts>/ entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=extra_overlays)
+        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
         try:
             rc = step_kas.run_kas_subcommand(
                 kas_ctx,
