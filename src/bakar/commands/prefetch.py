@@ -13,6 +13,7 @@ import bakar.commands._app as _state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
+    _apply_machine_flag,
     _bbsetup_workspace,
     _combine_overlays_with_tuning,
     _normalize_dispatch,
@@ -79,6 +80,8 @@ def prefetch(
         overlay_source = _overlay_for(None)
     else:
         family, bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
+        if kas_yaml is not None and machine is not None:
+            _apply_machine_flag(machine)
         ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)
         cfg = resolve_global_config(
             ResolveRequest(

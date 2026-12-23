@@ -18,6 +18,7 @@ for the same reason.
 
 from __future__ import annotations
 
+import json
 import os
 from typing import TYPE_CHECKING
 
@@ -25,10 +26,13 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from bakar import feed
 from bakar.cli import app
 from bakar.commands._build_flavors import _ReleaseCtx, _run_single_preset_release
+from bakar.commands.feed import _resolve_refresh_cfg
 from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.preset_config import PresetEntry
+from tests._feed_world import make_world
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -248,6 +252,71 @@ def test_the_machine_flag_of_a_manifest_run_is_not_exported(
 
     assert [(cfg.bsp_family, cfg.machine) for cfg in resolved] == [("nxp", FLAG)], result.output
     assert "KAS_MACHINE" not in os.environ
+
+
+def test_prefetch_exports_the_machine_flag_of_a_kas_file(
+    stack: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: list[BuildConfig]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(app, ["prefetch", str(stack[0]), "--machine", FLAG])
+
+    assert [cfg.machine for cfg in resolved] == [FLAG], result.output
+    assert os.environ.get("KAS_MACHINE") == FLAG
+
+
+def test_prefetch_does_not_export_the_machine_flag_of_a_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: list[BuildConfig]
+) -> None:
+    (tmp_path / "nxp").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(app, ["prefetch", "-f", "imx-6.6.52-2.2.2.xml", "--machine", FLAG])
+
+    assert [cfg.machine for cfg in resolved] == [FLAG], result.output
+    assert "KAS_MACHINE" not in os.environ
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["prefetch"], ["shell"], ["doctor"], ["lock"], ["feed", "refresh"], ["hashserv", "status"], ["prserv", "status"]],
+    ids=" ".join,
+)
+def test_a_single_file_command_refuses_a_stack(
+    stack: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: list[BuildConfig], command: list[str]
+) -> None:
+    """These have no later files to resolve: a stack stops them before a config, instead of losing its tail."""
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(app, [*command, ":".join(map(str, stack))])
+
+    assert result.exit_code == 2, result.output
+    assert resolved == []
+
+
+@pytest.mark.parametrize(("exported", "slug"), [(None, "qemux86-64"), ("avocado-qemuarm64", "qemuarm64")])
+def test_feed_refresh_publishes_to_the_resolved_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exported: str | None, slug: str
+) -> None:
+    """An exported KAS_MACHINE moves the packages to that machine's target; without it the kas file decides."""
+    kas_yaml = _kas_file(tmp_path / "m.yml", "avocado-qemux86-64")
+    if exported:
+        monkeypatch.setenv("KAS_MACHINE", exported)
+    machine = _resolve_refresh_cfg(tmp_path, kas_yaml).machine
+    # The publish step gets the resolved machine only, so that is what this test observes.
+    monkeypatch.delenv("KAS_MACHINE", raising=False)
+    world = make_world(tmp_path / "world", monkeypatch)
+    world.recipe("htop")
+    repo_map = world.deploy / "avocado-repo.map"
+    repo_map.write_text("repo=$releasever/target/qemux86-64\nrepo=$releasever/target/qemuarm64\n")
+    os.utime(repo_map, (3_000_000, 3_000_000))
+    world.cfg.machine = machine
+
+    world.run()
+
+    channel = feed.channel_root(world.req.delta_root, release="2026", channel="edge")
+    (entry,) = json.loads((channel / "recipe-map.json").read_text())["entries"]
+    assert entry["machine"] == slug
 
 
 def _release(root: Path, machine: str | None) -> _ReleaseCtx:
