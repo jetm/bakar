@@ -1,0 +1,273 @@
+"""The move checker accepts verbatim moves and reports anything else."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+from pathlib import Path
+from textwrap import dedent
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_SCRIPT = Path(__file__).parent.parent / "scripts" / "check_pure_move.py"
+_SPEC = importlib.util.spec_from_file_location("check_pure_move", _SCRIPT)
+assert _SPEC is not None
+assert _SPEC.loader is not None
+checker = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(checker)
+
+type Files = dict[str, str]
+type Check = Callable[..., tuple[int, str]]
+
+_FUNCTION = '''\
+@cache
+def moved(a: int, b: str = "x", *, c: bool = False) -> int:
+    """Doc."""
+    total = a + 1
+    return total
+'''
+
+
+def _git(root: Path, *args: str) -> None:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
+
+
+def _write(root: Path, files: Files) -> None:
+    for name, text in files.items():
+        path = root / "src" / "bakar" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(dedent(text), encoding="utf-8")
+
+
+@pytest.fixture
+def check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Check:
+    """Commit *before*, leave *after* uncommitted (new files untracked), run the checker."""
+
+    def run(before: Files, after: Files, *extra: str) -> tuple[int, str]:
+        _git(tmp_path, "init", "-q")
+        _write(tmp_path, {"__init__.py": "", "steps/__init__.py": "", **before})
+        _git(tmp_path, "add", "-A")
+        _git(tmp_path, "commit", "-q", "--no-verify", "-m", "base")
+        for name in before:
+            (tmp_path / "src" / "bakar" / name).unlink()
+        _write(tmp_path, after)
+        monkeypatch.chdir(tmp_path)
+        code = checker.main(["--base", "HEAD", *extra])
+        captured = capsys.readouterr()
+        return code, captured.out + captured.err
+
+    return run
+
+
+def test_unchanged_tree_passes(check: Check) -> None:
+    assert check({"a.py": _FUNCTION}, {"a.py": _FUNCTION})[0] == 0
+
+
+def test_verbatim_move_to_untracked_module_passes(check: Check) -> None:
+    before = {"a.py": f'"""Old."""\nimport os\nLIMIT = 3\n{_FUNCTION}\nclass K:\n    x = 1\n'}
+    after = {
+        "a.py": '"""Old, smaller."""\nfrom bakar.steps.b import moved\n',
+        "steps/b.py": f'"""New."""\nclass K:\n    x = 1\n{_FUNCTION}\nLIMIT = 3\n',
+    }
+    code, out = check(before, after)
+    assert code == 0, out
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("a + 1", "a + 2"),
+        ("a + 1", "a + 1.0"),
+        ("a + 1", "a - 1"),
+        ("@cache\n", ""),
+        ("@cache", "@lru_cache"),
+        ('b: str = "x"', 'b: str = "y"'),
+        ("a: int", "a: float"),
+        ("-> int", "-> float"),
+        ("c: bool = False", "c: bool"),
+        (", *, c", ", c"),
+        ("Doc.", "Docs."),
+        ("    return total\n", ""),
+        ("    total = a + 1\n", "    total = a + 1\n    print(total)\n"),
+        ("def moved", "async def moved"),
+    ],
+)
+def test_changed_function_is_reported(check: Check, old: str, new: str) -> None:
+    assert _FUNCTION.count(old) == 1
+    code, out = check({"a.py": _FUNCTION}, {"b.py": _FUNCTION.replace(old, new)})
+    assert code == 1
+    assert "moved" in out
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "name"),
+    [
+        ("LIMIT = 3\n", "LIMIT = 4\n", "LIMIT"),
+        ("LIMIT: int = 3\n", "LIMIT: float = 3\n", "LIMIT"),
+        ("A, B = 1, 2\n", "A, B = 1, 3\n", "B"),
+        ("type T = int\n", "type T = str\n", "T"),
+        ("ITEMS = [1]\nITEMS += [2]\n", "ITEMS = [1]\n", "ITEMS"),
+        ("X = 1\nX = 2\n", "X = 2\nX = 1\n", "X"),
+        ("class K:\n    def m(self):\n        return 1\n", "class K:\n    def m(self):\n        return 2\n", "K"),
+        ("class K(Base):\n    pass\n", "class K:\n    pass\n", "K"),
+        ("if FLAG:\n    X = 1\n", "if not FLAG:\n    X = 1\n", "X"),
+        ("if FLAG:\n    X = 1\n", "X = 1\n", "X"),
+        ("app.register(f)\n", "", "app.register(f)"),
+    ],
+)
+def test_other_module_level_changes_are_reported(check: Check, before: str, after: str, name: str) -> None:
+    code, out = check({"a.py": before}, {"b.py": after})
+    assert code == 1
+    assert name in out
+
+
+def test_vanished_name_is_reported(check: Check) -> None:
+    code, out = check({"a.py": f"{_FUNCTION}\nKEPT = 1\n"}, {"a.py": "KEPT = 1\n"})
+    assert code == 1
+    assert "moved" in out
+    assert "KEPT" not in out
+
+
+def test_copy_left_behind_is_reported(check: Check) -> None:
+    code, out = check({"a.py": _FUNCTION}, {"a.py": _FUNCTION, "b.py": _FUNCTION})
+    assert code == 1
+    assert "moved" in out
+
+
+def test_one_changed_definition_of_a_repeated_name_is_reported(check: Check) -> None:
+    first, second = "def run():\n    return 1\n", "def run():\n    return 2\n"
+    code, out = check({"a.py": first, "b.py": second}, {"a.py": first, "c.py": second.replace("2", "3")})
+    assert code == 1
+    assert "run" in out
+
+
+def test_repeated_names_may_move(check: Check) -> None:
+    first, second = "def run():\n    return 1\n", "def run():\n    return 2\n"
+    assert check({"a.py": first, "b.py": second}, {"c.py": first, "d.py": second})[0] == 0
+
+
+def test_new_name_is_not_a_failure(check: Check) -> None:
+    code, out = check({"a.py": _FUNCTION}, {"a.py": f"{_FUNCTION}\nADDED = 1\n"})
+    assert code == 0
+    assert "ADDED" in out
+
+
+def test_allow_covers_only_the_given_names(check: Check) -> None:
+    before = {"a.py": "X = 1\nY = 1\nZ = 1\n"}
+    code, out = check(before, {"a.py": "X = 2\nZ = 2\n"}, "--allow", "X", "Y", "--allow", "Q")
+    assert code == 1
+    assert "changed: Z" in out
+    assert "changed: X" not in out
+    assert "vanished: Y" not in out
+
+
+def test_all_differences_allowed_passes(check: Check) -> None:
+    assert check({"a.py": "X = 1\n"}, {"a.py": "X = 2\n"}, "--allow", "X")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("header", "use"),
+    [
+        ("from bakar.a import helper", "helper"),
+        ("from bakar import a", "a.helper"),
+        ("from bakar import a as alias", "alias.helper"),
+        ("import bakar.a", "bakar.a.helper"),
+        ("import bakar.a as alias", "alias.helper"),
+        ("from bakar import steps", "steps.c.helper"),
+    ],
+)
+def test_module_qualifier_is_ignored(check: Check, header: str, use: str) -> None:
+    target = "def helper():\n    return 1\n"
+    before = {"a.py": f"{target}\ndef caller():\n    return helper()\n", "steps/c.py": ""}
+    after = {"a.py": target, "steps/c.py": "", "b.py": f"{header}\ndef caller():\n    return {use}()\n"}
+    code, out = check(before, after)
+    assert code == 0, out
+
+
+def test_changed_attribute_of_a_module_is_reported(check: Check) -> None:
+    head = "from bakar import a\ndef caller():\n    return a."
+    before = {"a.py": "", "b.py": f"{head}one()\n"}
+    assert check(before, {"a.py": "", "b.py": f"{head}two()\n"})[0] == 1
+
+
+def test_qualifier_of_a_foreign_module_counts(check: Check) -> None:
+    before = {"a.py": "import os\ndef f():\n    return os.getcwd()\n"}
+    assert check(before, {"a.py": "from os import getcwd\ndef f():\n    return getcwd()\n"})[0] == 1
+
+
+def test_qualifier_of_a_local_variable_counts(check: Check) -> None:
+    """A parameter that shares its name with an imported module is no module."""
+    head = "from bakar import a\ndef f(a, size):\n    return "
+    before = {"a.py": "", "b.py": f"{head}a.size\n"}
+    assert check(before, {"a.py": "", "b.py": f"{head}size\n"})[0] == 1
+
+
+def test_local_variable_named_like_a_module_survives_a_move(check: Check) -> None:
+    """The old module imports ``a`` as a module, the new one does not."""
+    body = "def f(a):\n    return a.size, [a.x for a in a.items], lambda a: a.y\n"
+    before = {"a.py": "", "b.py": f"from bakar import a\n{body}"}
+    code, out = check(before, {"a.py": "", "c.py": body})
+    assert code == 0, out
+
+
+def test_module_attribute_is_not_the_local_of_that_name(check: Check) -> None:
+    head = "from bakar import a\ndef f():\n    value = "
+    before = {"a.py": "", "b.py": f"{head}a.value\n    return value\n"}
+    assert check(before, {"a.py": "", "b.py": f"{head}value\n    return value\n"})[0] == 1
+
+
+def test_assignment_through_a_module_is_not_a_local_assignment(check: Check) -> None:
+    head = "from bakar import a\ndef f():\n    "
+    before = {"a.py": "", "b.py": f"{head}a.STATE = 1\n"}
+    assert check(before, {"a.py": "", "b.py": f"{head}STATE = 1\n"})[0] == 1
+
+
+def test_assignment_through_a_module_may_change_module(check: Check) -> None:
+    before = {"a.py": "", "b.py": "from bakar import a\ndef f():\n    a.STATE = 1\n"}
+    after = {"a.py": "", "c.py": "", "b.py": "from bakar import c\ndef f():\n    c.STATE = 1\n"}
+    assert check(before, after)[0] == 0
+
+
+def test_body_import_with_new_module_path_passes(check: Check) -> None:
+    before = {"a.py": "", "b.py": "def f():\n    from bakar.a import helper\n    return helper()\n"}
+    after = {"steps/a.py": "", "b.py": "def f():\n    from bakar.steps.a import helper\n    return helper()\n"}
+    code, out = check(before, after)
+    assert code == 0, out
+
+
+def test_body_import_of_a_module_is_resolved(check: Check) -> None:
+    before = {"a.py": "", "b.py": "def f():\n    from bakar import a as old\n    return old.helper()\n"}
+    after = {"steps/c.py": "", "b.py": "def f():\n    import bakar.steps.c\n    return bakar.steps.c.helper()\n"}
+    code, out = check(before, after)
+    assert code == 0, out
+
+
+def test_type_checking_imports_are_ignored(check: Check) -> None:
+    before = {"a.py": f"if TYPE_CHECKING:\n    from x import Y\n{_FUNCTION}"}
+    code, out = check(before, {"a.py": _FUNCTION})
+    assert code == 0, out
+
+
+def test_unknown_base_is_an_error(check: Check, capsys: pytest.CaptureFixture[str]) -> None:
+    check({"a.py": _FUNCTION}, {"a.py": _FUNCTION})
+    assert checker.main(["--base", "no-such-rev"]) == 2
+    assert "no-such-rev" in capsys.readouterr().err
+
+
+def test_base_without_modules_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "commit", "-q", "--no-verify", "--allow-empty", "-m", "base")
+    _write(tmp_path, {"a.py": _FUNCTION})
+    monkeypatch.chdir(tmp_path)
+    assert checker.main(["--base", "HEAD"]) == 2
+
+
+def test_unparsable_module_is_an_error(check: Check) -> None:
+    code, out = check({"a.py": _FUNCTION}, {"a.py": "def broken(:\n"})
+    assert code == 2
+    assert "a.py" in out
