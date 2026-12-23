@@ -289,8 +289,9 @@ def _print_diagnosis(results: list[CheckResult]) -> None:
 def _run_doctor_gate(cfg: BuildConfig, log, bsp: BspModel | None, *, dry_run: bool = False) -> None:
     """Run pre-flight checks; raise typer.Exit(2) on any blocking failure.
 
-    A dry run leaves out ``dl-mirror-links``, the one check that writes to the
-    filesystem, so ``--dry-run`` creates nothing.
+    A dry run leaves out ``dl-mirror-links``, whose only work is to create
+    links, and runs the other checks read-only, so ``--dry-run`` creates and
+    deletes nothing.
 
     Checks always run. The full report is printed unless the report is hidden
     (the global ``--hide-doctor-report`` flag or ``[build] show_doctor_report =
@@ -306,7 +307,7 @@ def _run_doctor_gate(cfg: BuildConfig, log, bsp: BspModel | None, *, dry_run: bo
             log.check_end(event.name, status=event.status, severity=event.severity, seconds=event.seconds)
 
     log.step_start("doctor")
-    results = run_all(cfg, bsp, on_check=_on_check, exclude={"dl-mirror-links"} if dry_run else None)
+    results = run_all(cfg, bsp, on_check=_on_check, exclude={"dl-mirror-links"} if dry_run else None, read_only=dry_run)
     diag_path = log.run_dir / "diagnosis.txt"
     diag_path.write_text(
         "\n".join(f"{r.severity.value:5} {r.status.value:4} {r.name:22} {r.message}" for r in results) + "\n"

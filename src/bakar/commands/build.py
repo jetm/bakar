@@ -35,6 +35,7 @@ from bakar.commands._build_flavors import (
     _BbsetupCtx,
     _BuildCtx,
     _is_multi_release,
+    _open_run_record,
     _preset_completer,
     _ReleaseCtx,
     _run_bbsetup_build,
@@ -706,8 +707,7 @@ def build(
         feed_selection=feed_selection,
     )
 
-    cfg.runs_dir.mkdir(parents=True, exist_ok=True)
-    with _open_run_logger(cfg) as log:
+    with _open_run_record(cfg, dry_run=dry_run) as log:
         overlays = [p for p in (cfg.kas_yaml, overlay_source, *extra_overlays) if p is not None]
         log.info(
             f"build mode={'byo' if byo_form else 'manifest'} bsp={family}, merging {len(overlays)} overlays:\n"

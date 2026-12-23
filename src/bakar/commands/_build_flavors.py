@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import typer
@@ -66,7 +69,11 @@ from bakar.steps import qcom_build as step_qcom_build
 from bakar.workspace import detect
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from bakar.bsp_model import BspModel
+    from bakar.observability import RunLogger
+    from bakar.workspace import WorkspaceState
 
 
 def _preset_completer(incomplete: str) -> list[str]:
@@ -264,6 +271,31 @@ class _BuildCtx:
     feed_selection: FeedSelection | None = None
 
 
+@contextmanager
+def _open_run_record(cfg, *, dry_run: bool) -> Generator[RunLogger]:
+    """Open the run record: under the build directory, or in a temporary directory for a dry run.
+
+    A dry run is not a build, so it leaves no run that ``report``, ``triage`` or
+    ``feed refresh --from`` would take for the newest one.
+    """
+    if dry_run:
+        # The factory reads nothing but ``runs_dir``.
+        with (
+            tempfile.TemporaryDirectory(prefix="bakar-dry-run-") as runs_tmp,
+            _open_run_logger(SimpleNamespace(runs_dir=Path(runs_tmp))) as log,
+        ):
+            yield log
+        return
+    cfg.runs_dir.mkdir(parents=True, exist_ok=True)
+    with _open_run_logger(cfg) as log:
+        yield log
+
+
+def _finish_dry_run() -> None:
+    """Close a dry run without a run id, which would name a record that is about to go."""
+    console.print("[bold green]dry run:[/] nothing was synced or built")
+
+
 def _run_byo_build(
     cfg,
     log,
@@ -306,6 +338,9 @@ def _run_byo_build(
         extra_overlays=ctx.extra_overlays,
         show_layers=ctx.effective_show_layers and not ctx.dry_run,
     )
+    if ctx.dry_run:
+        _finish_dry_run()
+        return
     _finish_build(
         cfg,
         log,
@@ -317,6 +352,74 @@ def _run_byo_build(
         cve=_CveRequest(kas_ctx=kas_ctx, extra_overlays=ctx.extra_overlays) if ctx.cve else None,
         sbom=ctx.sbom,
     )
+
+
+def _sync_step_name(family: str) -> str:
+    return "repo_sync" if family in ("nxp", "qcom") else "ti_layertool"
+
+
+def _print_drift(cfg, state: WorkspaceState, consequence: str) -> None:
+    """Print why the workspace does not match the request, or nothing when it only lacks a sync."""
+    reasons: list[str] = []
+    if state.repo_broken:
+        reasons.append(".repo/ broken")
+    if state.manifest_mismatch:
+        reasons.append(f"manifest {state.repo_manifest_include!r} -> {cfg.manifest!r}")
+    if state.branch_mismatch:
+        reasons.append(f"branch {state.repo_manifests_branch!r} -> {cfg.repo_branch!r}")
+    if state.sha_drift:
+        reasons.append(f"{len(state.sha_drift)} pinned SHA drift")
+    if reasons:
+        console.print("[yellow]manifest drift:[/] " + "; ".join(reasons) + f" - {consequence}")
+
+
+def _sync_and_setup(cfg, log, ctx: _BuildCtx, bsp: BspModel) -> None:
+    """Run the sync and setup steps the workspace needs."""
+    state = detect(cfg)
+    # Read now: after the sync the manifest matches again.
+    reinit = state.needs_full_reinit and not ctx.skip_sync
+    if state.needs_repo_sync and not ctx.skip_sync:
+        _print_drift(cfg, state, "forcing full re-sync")
+        bsp.sync_step(cfg, log, force_init=state.needs_full_reinit)
+    else:
+        log.step_skip(
+            _sync_step_name(ctx.family),
+            reason="already synced" if not ctx.skip_sync else "user skipped",
+        )
+
+    state = detect(cfg)
+    if state.needs_setup_env or reinit:
+        bsp.setup_env_step(cfg, log)
+    else:
+        log.step_skip("setup_env", reason="bblayers.conf present")
+
+
+def _preview_sync_and_setup(cfg, log, ctx: _BuildCtx) -> None:
+    """Say which of the steps of :func:`_sync_and_setup` a real build would run; run none."""
+    # Lazy: importing the module registers the sync command, ahead of build when done from here.
+    from bakar.commands.sync import _print_dry_run
+
+    state = detect(cfg)
+    syncs = state.needs_repo_sync and not ctx.skip_sync
+    if syncs:
+        _print_drift(cfg, state, "a real build would re-sync")
+        log.step_skip(_sync_step_name(ctx.family), reason="dry run, would run:")
+        _print_dry_run(cfg, ctx.family)
+    else:
+        log.step_skip(
+            _sync_step_name(ctx.family),
+            reason="already synced" if not ctx.skip_sync else "user skipped",
+        )
+
+    if syncs and ctx.family == "ti" and state.needs_setup_env and not state.needs_full_reinit:
+        # The layertool script writes bblayers.conf itself.
+        reason = "dry run, would run only if the sync leaves no bblayers.conf"
+    elif state.needs_setup_env or (syncs and ctx.family == "nxp"):
+        # An NXP sync removes the build configuration.
+        reason = f"dry run, would configure {cfg.bblayers_conf.parent}"
+    else:
+        reason = "bblayers.conf present"
+    log.step_skip("setup_env", reason=reason)
 
 
 def _run_manifest_build(
@@ -336,33 +439,10 @@ def _run_manifest_build(
         _print_layer_hashes(cfg)
 
     assert ctx.bsp is not None
-    state = detect(cfg)
-    # Read now: after the sync the manifest matches again.
-    reinit = state.needs_full_reinit and not ctx.skip_sync
-    if state.needs_repo_sync and not ctx.skip_sync:
-        reasons: list[str] = []
-        if state.repo_broken:
-            reasons.append(".repo/ broken")
-        if state.manifest_mismatch:
-            reasons.append(f"manifest {state.repo_manifest_include!r} -> {cfg.manifest!r}")
-        if state.branch_mismatch:
-            reasons.append(f"branch {state.repo_manifests_branch!r} -> {cfg.repo_branch!r}")
-        if state.sha_drift:
-            reasons.append(f"{len(state.sha_drift)} pinned SHA drift")
-        if reasons:
-            console.print("[yellow]manifest drift:[/] " + "; ".join(reasons) + " - forcing full re-sync")
-        ctx.bsp.sync_step(cfg, log, force_init=state.needs_full_reinit)
+    if ctx.dry_run:
+        _preview_sync_and_setup(cfg, log, ctx)
     else:
-        log.step_skip(
-            "repo_sync" if ctx.family in ("nxp", "qcom") else "ti_layertool",
-            reason="already synced" if not ctx.skip_sync else "user skipped",
-        )
-
-    state = detect(cfg)
-    if state.needs_setup_env or reinit:
-        ctx.bsp.setup_env_step(cfg, log)
-    else:
-        log.step_skip("setup_env", reason="bblayers.conf present")
+        _sync_and_setup(cfg, log, ctx, ctx.bsp)
 
     if ctx.family == "qcom":
         # QLI is not a kas build: skip the bitbake-swap override, the kas YAML
@@ -386,6 +466,9 @@ def _run_manifest_build(
             extra_overlays=_tuning_extra_overlays(cfg),
             show_layers=ctx.effective_show_layers and not ctx.dry_run,
         )
+    if ctx.dry_run:
+        _finish_dry_run()
+        return
     # Qualcomm runs bitbake with its own MACHINE, so KAS_MACHINE does not reach it.
     _finish_build(cfg, log, rc, cfg.machine if ctx.family == "qcom" else feed_ops.built_machine(cfg))
 
@@ -545,8 +628,7 @@ def _run_single_preset_release(
             # Resolved again: a link is gone now, and this is the directory the build creates.
             ctx.cleaned_dirs.add(_build_dir_key(cfg))
 
-        cfg.runs_dir.mkdir(parents=True, exist_ok=True)
-        with _open_run_logger(cfg) as log:
+        with _open_run_record(cfg, dry_run=ctx.dry_run) as log:
             log.info(
                 f"build mode={'byo' if byo_form else 'manifest'} bsp={escape(family)}"
                 f" yaml={cfg.kas_yaml} overlay={overlay_source}"

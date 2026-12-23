@@ -111,6 +111,7 @@ from bakar.worktree import meta_avocado_checkout, meta_avocado_worktree
 
 if TYPE_CHECKING:
     from bakar.bsp_model import BspModel
+    from bakar.lock_gate import LockClearOutcome
 
 
 class Severity(StrEnum):
@@ -919,7 +920,26 @@ def _with_manual_clear(hint: str, marker: Path | None) -> str:
     return f"{hint}. {manual_clear_hint(marker)}"
 
 
-def check_bitbake_locks(cfg: BuildConfig) -> CheckResult:
+def _judge_bitbake_locks(cfg: BuildConfig) -> LockClearOutcome:
+    """The verdict on the bitbake lock without removing anything.
+
+    ``shared-inaction`` is no refusal here either: the clearing path reports it
+    as a pass that removed nothing.
+    """
+    from bakar import lock_gate
+    from bakar.steps.kas_lock import local_build_holder
+
+    refusal = lock_gate.lock_mutation_guard(cfg)
+    if refusal is not None and refusal.reason == "shared-inaction":
+        refusal = None
+    if refusal is None:
+        pid = local_build_holder(cfg)
+        if pid is not None:
+            refusal = lock_gate.LockRefusal(reason="held-locally", pid=pid)
+    return lock_gate.LockClearOutcome(removed=[], refusal=refusal)
+
+
+def check_bitbake_locks(cfg: BuildConfig, *, read_only: bool = False) -> CheckResult:
     """Remove stale bitbake lock and socket files and report the result.
 
     Defers entirely to :func:`bakar.steps.kas_build.clear_stale_bitbake_locks`,
@@ -928,10 +948,12 @@ def check_bitbake_locks(cfg: BuildConfig) -> CheckResult:
     checked before any removal happens. This check has no probe or unlink
     logic of its own - it just renders the returned
     :class:`bakar.lock_gate.LockClearOutcome` as a :class:`CheckResult`.
+
+    ``read_only`` removes nothing and still blocks on a lock a build holds.
     """
     from bakar.steps.kas_build import clear_stale_bitbake_locks
 
-    outcome = clear_stale_bitbake_locks(cfg)
+    outcome = _judge_bitbake_locks(cfg) if read_only else clear_stale_bitbake_locks(cfg)
     refusal = outcome.refusal
 
     if refusal is not None:
@@ -970,6 +992,9 @@ def check_bitbake_locks(cfg: BuildConfig) -> CheckResult:
         if outcome.note:
             return _ok("bitbake-locks", Severity.BLOCK, f"stale files removed: {names} ({outcome.note})")
         return _ok("bitbake-locks", Severity.BLOCK, f"stale files removed: {names}")
+
+    if read_only:
+        return _ok("bitbake-locks", Severity.BLOCK, "no build holds the lock; stale files, if any, were left in place")
 
     return _ok("bitbake-locks", Severity.BLOCK, "no stale locks or sockets")
 
@@ -2419,7 +2444,7 @@ def check_git_global_config(cfg: BuildConfig) -> CheckResult:
     return _ok(name, Severity.BLOCK, f"user.email={email}")
 
 
-def check_kas_yaml_syntax(cfg: BuildConfig) -> CheckResult:
+def check_kas_yaml_syntax(cfg: BuildConfig, *, read_only: bool = False) -> CheckResult:
     """Validate the generated kas YAML parses cleanly via ``kas dump``.
 
     A malformed kas YAML otherwise fails mid-build with an opaque kas
@@ -2429,6 +2454,8 @@ def check_kas_yaml_syntax(cfg: BuildConfig) -> CheckResult:
     Skipped when the YAML has not been generated yet (manifest-flow runs
     create it on the fly) or when no ``kas`` binary is on PATH
     (``check_host_tools`` enforces the ``kas`` requirement separately).
+
+    ``read_only`` keeps kas from cloning or checking out any repository.
     """
     name = "kas-yaml-syntax"
     kas_yaml = cfg.kas_yaml
@@ -2503,8 +2530,12 @@ def check_kas_yaml_syntax(cfg: BuildConfig) -> CheckResult:
         # per-machine build-<x>/ dir) makes kas default KAS_WORK_DIR to that
         # subdir and trip on stale clones left there, failing an otherwise-valid
         # YAML on a spurious `git remote set-url` error.
+        # A plain dump clones missing repositories and checks out the pins. Without
+        # those steps kas still validates the file, and leaves an include from
+        # another repository unread.
+        skips = ("repo_setup_loop", "finish_setup_repos", "repos_checkout") if read_only else ()
         return subprocess.run(
-            ["kas", "dump", str(target)],
+            ["kas", "dump", *(arg for step in skips for arg in ("--skip", step)), str(target)],
             capture_output=True,
             text=True,
             timeout=15,
@@ -3675,7 +3706,7 @@ def check_scheduler_value(cfg: BuildConfig) -> CheckResult:
     )
 
 
-def check_shared_cache_mounts(cfg: BuildConfig) -> CheckResult:
+def check_shared_cache_mounts(cfg: BuildConfig, *, read_only: bool = False) -> CheckResult:
     """Cluster-mode: verify each effective shared cache dir is a writable NFS mount.
 
     Only runs in cluster mode (run_all filters the cluster checks out otherwise).
@@ -3688,6 +3719,9 @@ def check_shared_cache_mounts(cfg: BuildConfig) -> CheckResult:
     snapshot. A silently-local shared dir is a BLOCK (a private cache defeats
     cross-node reuse); clock skew and soft mounts are WARN riders off the same
     probe file.
+
+    ``read_only`` writes no probe file, so write access and clock skew are not
+    judged and the message says so; existence and the mount type still are.
     """
     name = "shared-mounts"
     # (label, path, critical): sstate + downloads must be the shared NFS mounts
@@ -3710,6 +3744,9 @@ def check_shared_cache_mounts(cfg: BuildConfig) -> CheckResult:
         sink = block_problems if critical else warnings
         if not path.exists():
             sink.append(f"{label} {path} is missing")
+            continue
+        if read_only:
+            probed.append((label, path, critical))
             continue
         # Write probe first: triggers an autofs automount and is truthful where
         # os.access lies on an NFS root_squash export. A unique temp name avoids a
@@ -3773,6 +3810,8 @@ def check_shared_cache_mounts(cfg: BuildConfig) -> CheckResult:
             ),
         )
     detail = "; ".join(oks)
+    if read_only and detail:
+        detail += "; write access not tested"
     if warnings:
         return _fail(name, Severity.WARN, "; ".join(warnings) + (f" ({detail})" if detail else ""))
     return _ok(name, Severity.BLOCK, detail or "shared cache mounts OK")
@@ -4135,6 +4174,7 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     exclude: Collection[str] | None = None,
     deadline: float | None = None,
     removed_tree: Path | None = None,
+    read_only: bool = False,
 ) -> list[CheckResult]:
     """Run every applicable check, return results in order.
 
@@ -4148,6 +4188,13 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     so ``workspace-filesystem`` judges the layout that removal leaves,
     ``disk-free`` skips the device it frees, ``uninative-dldir-links`` deletes
     nothing and ``uninative-cluster-ceiling`` publishes nothing.
+
+    ``read_only`` is for a run that must change nothing, such as a dry run: those
+    two checks behave the same way, ``shared-mounts`` writes no probe file,
+    ``bitbake-locks`` removes no stale lock and ``kas-yaml-syntax`` fetches and
+    checks out no repository. Unlike ``removed_tree`` it relaxes no verdict about
+    the layout or the disk. It leaves ``dl-mirror-links`` as is, so such a caller
+    also excludes that check.
 
     When ``bsp`` is provided, the assembled list is
     ``SHARED_CHECKS + bsp.doctor_extras``. ``bsp=None`` runs only
@@ -4328,9 +4375,17 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
                 elif check is check_disk_free:
                     slot["result"] = check_disk_free(cfg, removed_tree=removed_tree)
                 elif check is check_uninative_dldir_links:
-                    slot["result"] = check_uninative_dldir_links(cfg, read_only=removed_tree is not None)
+                    slot["result"] = check_uninative_dldir_links(cfg, read_only=read_only or removed_tree is not None)
                 elif check is check_uninative_cluster_consistency:
-                    slot["result"] = check_uninative_cluster_consistency(cfg, read_only=removed_tree is not None)
+                    slot["result"] = check_uninative_cluster_consistency(
+                        cfg, read_only=read_only or removed_tree is not None
+                    )
+                elif check is check_shared_cache_mounts:
+                    slot["result"] = check_shared_cache_mounts(cfg, read_only=read_only)
+                elif check is check_bitbake_locks:
+                    slot["result"] = check_bitbake_locks(cfg, read_only=read_only)
+                elif check is check_kas_yaml_syntax:
+                    slot["result"] = check_kas_yaml_syntax(cfg, read_only=read_only)
                 else:
                     slot["result"] = check(cfg)
             except Exception as exc:  # noqa: BLE001 - one check's bug must not abort the doctor run
