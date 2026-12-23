@@ -11,6 +11,7 @@ the host-tool lookups are stubbed.
 from __future__ import annotations
 
 import json
+import os
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -234,6 +235,53 @@ def test_sync_no_codename_keeps_defaults_when_testdata_is_unreadable(cli: CliRun
     assert result.exit_code == 0, result.output
     assert _published(synced) == (feed_mod.DEFAULT_RELEASE, feed_mod.DEFAULT_CHANNEL)
     assert "build declares no usable codename" in result.output
+
+
+# --- several testdata files ---------------------------------------------------
+
+
+def _testdata(cfg, machine: str, codename: str, mtime: int) -> Path:
+    """Write one machine's testdata file with a fixed modification time."""
+    images = cfg.resolved_tmpdir / "deploy" / "images" / machine
+    images.mkdir(parents=True, exist_ok=True)
+    path = images / f"core-image-minimal-{machine}.testdata.json"
+    path.write_text(json.dumps(_codename(codename)))
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_declared_release_channel_takes_the_newest_testdata(cfg) -> None:
+    _testdata(cfg, "aaa-old", "2024/edge", 1_000)
+    _testdata(cfg, "zzz-new", _WRYNOSE, 2_000)
+
+    assert feed_ops.declared_release_channel(cfg) == ("2026-wrynose", "local")
+
+
+def test_declared_release_channel_dates_a_symlink_by_its_target(cfg) -> None:
+    old = _testdata(cfg, "zzz-old", "2024/edge", 1_000)
+    _testdata(cfg, "mmm-new", _WRYNOSE, 2_000)
+    link = cfg.resolved_tmpdir / "deploy" / "images" / "aaa-link" / "link.testdata.json"
+    link.parent.mkdir()
+    link.symlink_to(old)
+    os.utime(link, (3_000, 3_000), follow_symlinks=False)
+
+    assert feed_ops.declared_release_channel(cfg) == ("2026-wrynose", "local")
+
+
+def test_declared_release_channel_breaks_a_modification_time_tie_by_name(cfg) -> None:
+    _testdata(cfg, "zzz", "2024/edge", 1_000)
+    _testdata(cfg, "aaa", _WRYNOSE, 1_000)
+
+    assert feed_ops.declared_release_channel(cfg) == ("2026-wrynose", "local")
+
+
+def test_declared_release_channel_skips_a_dangling_testdata_link(cfg) -> None:
+    _testdata(cfg, "zzz", _WRYNOSE, 1_000)
+    link = cfg.resolved_tmpdir / "deploy" / "images" / "aaa" / "gone.testdata.json"
+    link.parent.mkdir()
+    link.symlink_to(link.parent / "missing.json")
+
+    assert feed_ops.declared_release_channel(cfg) == ("2026-wrynose", "local")
 
 
 # --- the feed_ops reader ------------------------------------------------------

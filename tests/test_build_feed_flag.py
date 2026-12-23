@@ -28,8 +28,10 @@ import os
 import re
 import subprocess
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from unittest.mock import create_autospec
 
 import pytest
@@ -39,6 +41,9 @@ from bakar import feed as feed_mod
 from bakar import feed_ops
 from bakar.commands import build as build_mod
 from bakar.diagnostics import CheckResult, Severity, Status
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.unit
 
@@ -218,34 +223,13 @@ def test_feed_request_carries_the_requested_release_and_channel(monkeypatch, cfg
     assert request == build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release="dev", channel="local")
 
 
-def test_omitted_feed_release_and_channel_default_from_the_build_codename(monkeypatch, cfg) -> None:
-    """`bakar build --feed` must pick the pair `bakar feed sync` picks, not 2024/edge."""
-    monkeypatch.setattr(feed_ops, "preflight_results", lambda *a, **k: [])
-    monkeypatch.setattr(feed_ops, "declared_release_channel", lambda _cfg: ("2026-wrynose", "local"))
+@pytest.mark.parametrize(("release", "channel"), [(None, None), ("2026", None), (None, "edge")])
+def test_a_feed_request_holds_only_what_was_typed(capsys, ready_host, cfg, release, channel) -> None:
+    """The finished build decides the rest, so nothing is filled or announced before it."""
+    request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=release, channel=channel)
 
-    request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=None, channel=None)
-
-    assert request == build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release="2026-wrynose", channel="local")
-
-
-def test_an_explicit_feed_release_is_kept_and_only_the_channel_is_inferred(monkeypatch, cfg) -> None:
-    monkeypatch.setattr(feed_ops, "preflight_results", lambda *a, **k: [])
-    monkeypatch.setattr(feed_ops, "declared_release_channel", lambda _cfg: ("2026-wrynose", "local"))
-
-    request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release="dev", channel=None)
-
-    assert request is not None
-    assert (request.release, request.channel) == ("dev", "local")
-
-
-def test_a_build_with_no_codename_keeps_the_constant_feed_defaults(monkeypatch, cfg) -> None:
-    monkeypatch.setattr(feed_ops, "preflight_results", lambda *a, **k: [])
-    monkeypatch.setattr(feed_ops, "declared_release_channel", lambda _cfg: (None, None))
-
-    request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=None, channel=None)
-
-    assert request is not None
-    assert (request.release, request.channel) == (feed_mod.DEFAULT_RELEASE, feed_mod.DEFAULT_CHANNEL)
+    assert request == build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release=release, channel=channel)
+    assert "codename" not in capsys.readouterr().err
 
 
 def test_blocking_preflight_refuses_before_the_build(monkeypatch, capsys, cfg) -> None:
@@ -284,20 +268,19 @@ def ready_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 
 def _declare_codename(cfg, codename: str) -> None:
-    """Leave the package output of an earlier build that declares ``codename``."""
+    """Leave the package output of a build that declares ``codename``, replacing an earlier one."""
     rpm = cfg.resolved_tmpdir / "deploy" / "rpm"
-    rpm.mkdir(parents=True)
+    rpm.mkdir(parents=True, exist_ok=True)
     (rpm / "avocado-repo.map").write_text("repo=target/qemux86-64\n")
     images = cfg.resolved_tmpdir / "deploy" / "images" / "qemux86-64"
-    images.mkdir(parents=True)
+    images.mkdir(parents=True, exist_ok=True)
     (images / "image-qemux86-64.testdata.json").write_text(json.dumps({"DISTRO_CODENAME": codename}))
 
 
-def _refusal(capsys, cfg, **overrides) -> str:
+def _refusal(capsys, cfg, *, release: str | None = None, channel: str | None = None, clean: bool = False) -> str:
     """Return what a refused request prints, joined to one line."""
-    kwargs = {"feed": True, "dry_run": False, "release": None, "channel": None, **overrides}
     with pytest.raises(typer.Exit) as exc:
-        build_mod._resolve_feed_request(cfg, **kwargs)
+        build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=release, channel=channel, clean=clean)
     assert exc.value.exit_code == 2
     return " ".join(_plain(capsys.readouterr().err).split())
 
@@ -368,12 +351,12 @@ def test_a_typed_pair_the_kept_output_contradicts_is_refused(capsys, ready_host,
 
 
 def test_a_typed_pair_the_kept_output_confirms_is_accepted(ready_host, cfg) -> None:
+    """The half that was not typed stays open: the build may still change it."""
     _declare_codename(cfg, "2026/edge")
 
     request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release="2026", channel=None)
 
-    assert request is not None
-    assert (request.release, request.channel) == ("2026", "edge")
+    assert request == build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release="2026", channel=None)
 
 
 @pytest.mark.parametrize("release", [None, "2025"])
@@ -384,8 +367,7 @@ def test_a_clean_build_ignores_the_output_it_is_about_to_remove(monkeypatch, rea
 
     request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=release, channel=None, clean=True)
 
-    assert request is not None
-    assert request.release != "2026"
+    assert request == build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release=release, channel=None)
     read.assert_not_called()
 
 
@@ -393,11 +375,118 @@ def test_a_refused_codename_cannot_write_control_characters(capsys, ready_host, 
     """The codename is read from a file of the build tree, so it is not trusted."""
     _declare_codename(cfg, "20\x1b]0;x\x0726/edge")
 
-    build_exit = {"feed": True, "dry_run": False, "release": "2025", "channel": None}
     with pytest.raises(typer.Exit):
-        build_mod._resolve_feed_request(cfg, **build_exit)
+        build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release="2025", channel=None)
 
     assert "\x1b]0;" not in capsys.readouterr().err
+
+
+@dataclass
+class _Finished:
+    """What one successful build did with its feed request."""
+
+    pairs: list[tuple[str, str]] = field(default_factory=list)
+    failures: list[str] = field(default_factory=list)
+    raw: str = ""
+
+    @property
+    def printed(self) -> str:
+        """The output joined to one line."""
+        return " ".join(_plain(self.raw).split())
+
+
+@pytest.fixture
+def finish(monkeypatch, capsys, cfg, log_stub) -> Callable[[build_mod._FeedRequest | None], _Finished]:
+    """Finish a successful build; only the publishing itself is replaced.
+
+    Returning normally is the exit status of a successful build, so each test
+    that calls this also checks that no feed problem changes it.
+    """
+    done = _Finished()
+    spec = create_autospec(feed_ops.sync_then_index, spec_set=True)
+
+    def record(_cfg, _yaml, *, release, channel, sboms=None):
+        done.pairs.append((release, channel))
+        return {"snapshot": "20260101T000000Z", "machines": ["qemux86-64"], "unstaged": []}
+
+    spec.side_effect = record
+    monkeypatch.setattr(feed_ops, "sync_then_index", spec)
+    log_stub.step_fail = lambda _step, *, reason: done.failures.append(reason)
+
+    def run(request: build_mod._FeedRequest | None) -> _Finished:
+        capsys.readouterr()
+        build_mod._finish_build(cfg, log_stub, 0, cfg.machine, feed=request)
+        done.raw = capsys.readouterr().err
+        return done
+
+    return run
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_the_pair_comes_from_the_finished_build(ready_host, cfg, finish, clean) -> None:
+    """The build may change the release, so the output that was there before it does not count."""
+    _declare_codename(cfg, "2025/edge")
+    request = build_mod._resolve_feed_request(cfg, feed=True, dry_run=False, release=None, channel=None, clean=clean)
+    _declare_codename(cfg, "2026/edge")
+
+    done = finish(request)
+
+    assert done.pairs == [("2026", "edge")]
+    assert "no usable codename" not in done.printed
+
+
+@pytest.mark.parametrize(
+    ("release", "channel", "targets"),
+    [("2025", None, "2025/edge"), (None, "local", "2026/local"), ("2025", "local", "2025/local")],
+)
+def test_a_typed_pair_the_finished_build_contradicts_is_not_published(cfg, finish, release, channel, targets) -> None:
+    _declare_codename(cfg, "2026/edge")
+
+    done = finish(build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release=release, channel=channel))
+
+    assert done.pairs == []
+    reason = f"build declares DISTRO_CODENAME=2026/edge but this sync targets {targets}"
+    assert f"build succeeded but the feed was not updated: {reason}" in done.printed
+    assert "bakar feed sync --release 2026 --channel edge " in done.printed
+    assert len(done.failures) == 1
+    assert reason in done.failures[0]
+
+
+@pytest.mark.parametrize(
+    ("release", "pair"),
+    [(None, (feed_mod.DEFAULT_RELEASE, feed_mod.DEFAULT_CHANNEL)), ("dev", ("dev", feed_mod.DEFAULT_CHANNEL))],
+)
+def test_a_finished_build_without_a_codename_publishes_under_the_constants(cfg, finish, release, pair) -> None:
+    done = finish(build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release=release, channel=None))
+
+    assert done.pairs == [pair]
+    assert f"build declares no usable codename; using {pair[0]}/{pair[1]}" in done.printed
+
+
+@pytest.mark.parametrize(
+    ("release", "channel", "options"),
+    [(None, None, ""), ("dev", None, "--release dev "), (None, "local", "--channel local ")],
+)
+def test_an_unreadable_pair_keeps_the_build_successful(monkeypatch, finish, release, channel, options) -> None:
+    """The repeat hint names only what was typed when the pair could not be completed."""
+    unreadable = create_autospec(feed_ops.default_release_channel, side_effect=PermissionError("unreadable testdata"))
+    monkeypatch.setattr(feed_ops, "default_release_channel", unreadable)
+
+    done = finish(build_mod._FeedRequest(kas_yaml=Path("m.yml"), release=release, channel=channel))
+
+    assert done.pairs == []
+    assert "the feed was not updated: unreadable testdata" in done.printed
+    assert f"`bakar feed sync {options}m.yml`" in done.printed
+
+
+def test_a_codename_of_the_finished_build_cannot_write_control_characters(cfg, finish) -> None:
+    _declare_codename(cfg, "20\x1b]0;x\x0726/[red]edge")
+
+    done = finish(build_mod._FeedRequest(kas_yaml=cfg.kas_yaml, release="2025", channel=None))
+
+    assert done.pairs == []
+    assert "\x1b]0;" not in done.raw
+    assert "--channel [red]edge" in done.printed
 
 
 def test_a_sync_still_requires_package_output(ready_host, cfg) -> None:

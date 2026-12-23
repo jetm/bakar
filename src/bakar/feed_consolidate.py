@@ -25,8 +25,21 @@ _CODENAME_KEY = "DISTRO_CODENAME"
 
 
 def _read_testdata(deploy_root: Path) -> dict[str, str]:
-    """Return the first readable testdata mapping, or an empty one."""
+    """Return the newest readable testdata mapping, or an empty one.
+
+    A tree built for several machines or images keeps their older files, so the
+    candidates are tried newest first by the modification time of the file a
+    symlink points to, ties broken by name. One that cannot be stat'ed or read
+    is skipped.
+    """
+    dated: list[tuple[int, Path]] = []
     for candidate in sorted(deploy_root.glob(_TESTDATA_GLOB)):
+        try:
+            dated.append((candidate.stat().st_mtime_ns, candidate))
+        except OSError:
+            continue
+    # The sort is stable, so equal times keep the name order above.
+    for _, candidate in sorted(dated, key=lambda entry: entry[0], reverse=True):
         try:
             loaded = json.loads(candidate.read_text())
         except OSError, ValueError:

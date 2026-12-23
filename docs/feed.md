@@ -116,7 +116,17 @@ that failed.
 
 `bakar build --feed` runs a sync and then an index once the build has succeeded,
 with `--feed-release`/`--feed-channel` mirroring the flags here. A failed build
-never syncs, and neither does `--dry-run`.
+never syncs, and neither does `--dry-run`. Before the build it checks the host
+tools, the layer scripts and the two writable roots, and exits `2` when one is
+missing; package output of an earlier build is not required. A typed release or
+channel that contradicts the codename declared by existing output is refused at
+the same point, except with `--clean`, where that output does not count.
+Whatever was not typed comes from the codename the finished build declares, or
+from `2024`/`edge` when it declares none, which is printed. When a typed value
+disagrees with the finished build, nothing is published: the command says that
+the build succeeded but the feed was not updated, prints the `bakar feed sync`
+command with the pair the build declares, and keeps the exit status of the
+successful build.
 
 ## bakar feed refresh
 

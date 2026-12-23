@@ -15,7 +15,6 @@ from typing import cast
 import typer
 
 from bakar import cve_report, feed_ops, feed_preflight, sbom_publish
-from bakar import feed as feed_mod
 from bakar.commands._app import console
 from bakar.diagnostics import Status, markup_safe
 from bakar.fmt import neutralize
@@ -248,11 +247,15 @@ def _filter_image_sbom(cfg, log, request: _SbomRequest) -> list[Path]:
 
 @dataclass(frozen=True)
 class _FeedRequest:
-    """What ``--feed`` needs to run: the build's YAML and where to render it."""
+    """What ``--feed`` needs to run: the build's YAML and where to render it.
+
+    ``release`` and ``channel`` hold only what was typed. None means that the
+    finished build decides, which ``_sync_feed`` reads once it exists.
+    """
 
     kas_yaml: Path
-    release: str
-    channel: str
+    release: str | None
+    channel: str | None
 
 
 def _resolve_feed_request(
@@ -282,7 +285,7 @@ def _resolve_feed_request(
 
     Missing package output is not such a prerequisite: this build writes it.
     ``clean`` says that the output of an earlier build is about to be removed, so
-    what that output declares neither fills nor contradicts the pair.
+    what that output declares does not contradict a typed pair.
     """
     if not feed:
         return None
@@ -291,24 +294,16 @@ def _resolve_feed_request(
         return None
 
     results = feed_ops.preflight_results(cfg, cfg.kas_yaml, before_build=True)
-    if clean:
-        release = feed_mod.DEFAULT_RELEASE if release is None else release
-        channel = feed_mod.DEFAULT_CHANNEL if channel is None else channel
-    else:
-        typed = release is not None or channel is not None
-        # An omitted release or channel comes from the build's declared codename, the
-        # same default `bakar feed sync` uses, so the two paths cannot disagree.
-        release, channel, used_constants = feed_ops.default_release_channel(cfg, release, channel)
-        if used_constants:
-            console.print(f"build declares no usable codename; using {release}/{channel}")
-        if typed:
-            # A typed pair that disagrees with the build's DISTRO_CODENAME renders
-            # into a channel no client resolves, and that is worth catching before
-            # the build rather than after it. Only a disagreement is kept: output
-            # that declares no codename is ordinary before a build.
-            check = feed_preflight.check_release_channel(feed_ops.deploy_dir(cfg), release, channel)
-            if check.status is Status.FAIL:
-                results.append(check)
+    if not clean and (release is not None or channel is not None):
+        # A typed pair that disagrees with the build's DISTRO_CODENAME renders
+        # into a channel no client resolves, and that is worth catching before
+        # the build rather than after it. Only a disagreement is kept: output
+        # that declares no codename is ordinary before a build. The filled half
+        # serves this check alone; the finished build decides what is published.
+        kept_release, kept_channel, _ = feed_ops.default_release_channel(cfg, release, channel)
+        check = feed_preflight.check_release_channel(feed_ops.deploy_dir(cfg), kept_release, kept_channel)
+        if check.status is Status.FAIL:
+            results.append(check)
     if feed_preflight.blocking(results):
         console.print("[red]--feed cannot run: the feed prerequisites are not met.[/]")
         for result in results:
@@ -339,23 +334,45 @@ def _sync_feed(cfg, log, request: _FeedRequest, *, sboms: list[Path] | None = No
     raises ``TypeError``. Either would escape a narrow tuple and reach the user
     as a traceback AFTER "build succeeded" has printed, which is the one outcome
     this path exists to prevent.
+
+    The pair is completed here rather than before the build, because the build
+    may change the release it declares. That happens inside the ``try`` too, so
+    the repeat hint must cope with a pair that is still incomplete.
     """
     log.step_start(_STEP_FEED_SYNC)
+    release, channel = request.release, request.channel
     try:
+        release, channel, used_constants = feed_ops.default_release_channel(cfg, release, channel)
+        if used_constants:
+            console.print(
+                f"build declares no usable codename; using {neutralize(release)}/{neutralize(channel)}", highlight=False
+            )
+        check = feed_preflight.check_release_channel(feed_ops.deploy_dir(cfg), release, channel)
+        if check.status is Status.FAIL:
+            # Repeating the refused pair would be refused again, so the hint
+            # below names the one the build declares.
+            release, channel = feed_ops.declared_release_channel(cfg)
+            raise ValueError(check.message)
         result = feed_ops.sync_then_index(
             cfg,
             request.kas_yaml,
-            release=request.release,
-            channel=request.channel,
+            release=release,
+            channel=channel,
             sboms=sboms,
         )
     except Exception as exc:  # noqa: BLE001 - see the docstring: the contract is absolute
         reason = feed_ops.describe_failure(exc)
         log.step_fail(_STEP_FEED_SYNC, reason=reason)
-        console.print(f"[yellow]build succeeded but the feed was not updated:[/] {markup_safe(reason)}")
+        console.print(f"[yellow]build succeeded but the feed was not updated:[/] {neutralize(reason)}", highlight=False)
+        options = "".join(
+            f"{flag} {neutralize(value)} "
+            for flag, value in (("--release", release), ("--channel", channel))
+            if value is not None
+        )
         console.print(
-            f"Re-run `bakar feed sync --release {request.release} --channel {request.channel} "
-            f"{request.kas_yaml}` once the cause is fixed; the build output is untouched."
+            f"Re-run `bakar feed sync {options}{neutralize(request.kas_yaml)}` once the cause is fixed; "
+            "the build output is untouched.",
+            highlight=False,
         )
         return
     log.step_ok(_STEP_FEED_SYNC)
