@@ -45,9 +45,9 @@ MANUAL_STEPS_TEXT = (
     "stop the build and create no stop-request.json, and `systemctl --user stop <unit>` followed by `bakar status "
     '<handle> --json` must show no stop-request.json and a failure step other than "stopped". A person runs this '
     "because both need a live build and a real unit.",
-    "Remote cases: `bakar stop --on HOST` must leave <run_dir>/stop-request.json in each registered run directory "
-    "before the unit is signalled, none for a unit with no registered run, and none for a registry entry naming a "
-    "non-directory; then `bakar status <handle> --on HOST --json` must show the same failure object plus "
+    "Remote cases: `bakar stop --on HOST --run <unit>` must leave <run_dir>/stop-request.json in each registered run "
+    "directory before the unit is signalled, none for a unit with no registered run, and none for a registry entry "
+    "naming a non-directory; then `bakar status <handle> --on HOST --json` must show the same failure object plus "
     '"host": "HOST". A person runs this because it writes to the build host.',
     "Real error capture: `bakar build kas.yml --target does-not-exist --detach`, a kas file with a missing include, "
     "and a target whose ERROR line exceeds 200 characters with colour codes. `bakar status <handle> --json` must show "

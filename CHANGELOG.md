@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `bakar stop --on HOST --run <unit or run id>` stops exactly the dispatched build it names. When several builds run there and none is named, `bakar stop --on HOST` prints one ready-to-paste stop command for each
+- `bakar doctor` warns about a shallow meta-avocado clone, in which local package versions sort by commit hash
+- `bakar triage` explains a build that failed because a package version went backwards, and names the way out
+
+### Changed
+
+- **BREAKING** `bakar stop --on HOST` no longer stops a lone build that nobody named: on a terminal it asks first, and elsewhere it refuses and prints the command that names the build
+- **BREAKING** `bakar stop --on HOST` now exits 2 when it is also given a kas YAML, `-f` or `-w`, which it ignored before. So do `--run` together with `--all`, and `--all` without `--on`
+- **BREAKING** A stop now ends a multi-release build: after Ctrl-C, `bakar stop` or `bakar stop --on`, the remaining releases are not started, the summary says so and the command exits 1. One Ctrl-C used to skip to the next release
+- **BREAKING** Stopping the unit of a `--detach` or `--on` build now ends the build too, also when the unit is stopped by hand. When the grace period of `bakar stop --on` runs out, tasks that still run are killed, as in a local stop; `--timeout 0` waits for them, unless a second stop or Ctrl-C interrupts the build again
+- A `--detach` or `--on` build now stops an idle bitbake server that an earlier build left in the scope it is about to use, instead of using it. A server that `bakar bitbake` or a foreground build left under another scope name is not covered, and a stop does not reach it. Such a server exists only with `BB_SERVER_TIMEOUT` set
+- `bakar stop --on` now says before it stops a unit that the whole unit stops, releases it has not started included
+
+### Fixed
+
+- `bakar stop --on` returned while bitbake was still running on the host and held the build lock. It now returns when the build is gone, and exits 1 when part of it survives
+- The stop commands printed for an interrupted, lost or refused dispatch now name the build's own unit
+
 ## [0.47.0] - 2026-12-24
 
 ### Added
