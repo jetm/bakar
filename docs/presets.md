@@ -152,15 +152,17 @@ Non-preset builds use the existing `<bsp_root>/build/` layout unchanged.
 When a preset defines `manifests`/`branches` or `kas_yamls`, bakar builds each release sequentially, writes each into its own output directory, then prints a summary table:
 
 ```text
-Release               Status   Duration
---------------------  -------  --------
-imx-6.6.52-2.2.2.xml Success  14m 02s
-imx-6.12.49-2.2.0.xml Failed  09m 47s
+Release                Status  Duration
+---------------------  ------  --------
+imx-6.6.52-2.2.2.xml   passed  14m 02s
+imx-6.12.49-2.2.0.xml  failed  9m 47s
 
-1 of 2 releases failed.
+1 of 2 release(s) failed.
 ```
 
 The exit code is 0 only when all releases succeed. Partial outputs from failed releases remain in their directories for inspection.
+
+A release that fails does not keep the next one from being built. A stop does: after Ctrl-C or `bakar stop` (which needs the release's directory or kas file, see the link below), the release that was building reads `stopped`, the ones after it read `not started`, and the command exits 1. See [stop.md](stop.md#stopping-a-multi-release-build).
 
 Releases whose generic kas files (outside meta-avocado) sit in one directory build in the same `build/` there. With `--clean` that directory is cleaned once, before the first release, so a later release does not build from scratch and bakar says so. Keep the kas files in separate directories when each release needs its own build.
 

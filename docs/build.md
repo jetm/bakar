@@ -250,7 +250,13 @@ kas/kas-container invocation inside a transient
   longer SIGHUPs kas and bitbake to death. The scope keeps kas and bitbake
   running; the bakar front-end, which writes `kas.log` and the run record, is
   still a child of your shell and survives a reaped background shell only under
-  [`--detach`](#detached-builds---detach). The scope
+  [`--detach`](#detached-builds---detach). A build started with `--detach` or
+  `--on` runs in a unit of its own, and there the scope is part of that unit
+  (`PartOf=`): stopping the unit, with `bakar stop` or by hand, stops the build,
+  and whatever still runs 5 seconds later is killed. systemd does not stop the
+  build of a unit that ends by itself. A kas build still ends about 30 seconds
+  after its bakar dies, a closed terminal included, because bakar holds the
+  build's terminal. The scope
   inherits the caller's TTY, environment, and CWD, so the live UI, `kas`,
   `docker`, `sccache`, and every `BAKAR_*`/`KAS_*` env var behave exactly as
   before.
@@ -363,12 +369,13 @@ next identical run failed with
 `Unit bakar-bitbake-<hash>.scope was already loaded or has a fragment file`
 before any bitbake output appeared. bakar now inspects the scope's cgroup before
 launching, and when nothing but that idle cooker remains it takes one of two
-routes depending on whether this run carries cgroup resource controls:
+routes depending on whether the cooker has to run inside this run's scope:
 
-| Resource controls | What happens | Cost |
-|-------------------|--------------|------|
-| None (the default) | Launch under a run-scoped unit name, leaving the cooker alive | None - the parse cache carries over |
-| `scope_memory_max` set | Stop the unit, then reuse the stable name | The cooker dies and the next run re-parses |
+| This run | What happens | Cost |
+|----------|--------------|------|
+| In the foreground without resource controls (the default) | Launch under a run-scoped unit name, leaving the cooker alive | None - the parse cache carries over |
+| With `scope_memory_max` set | Stop the unit, then reuse the stable name | The cooker dies and the next run re-parses |
+| Started with `--detach` or `--on` | Stop the unit, then reuse the stable name; while a live build uses the server, launch under a run-scoped name | The cooker dies and the next run re-parses |
 
 The split exists because a memory ceiling that does not contain the process
 doing the allocating is not a ceiling: with controls configured the cooker has
@@ -376,7 +383,12 @@ to run inside *this* run's cgroup, and that is worth a re-parse. With no
 controls configured the scope's remaining jobs are session-survival, which
 applies to the client being launched, and `oom_score_adj`, which the surviving
 cooker already inherited at fork and keeps - so stopping it would buy a unit
-name and cost a full re-parse of every recipe.
+name and cost a full re-parse of every recipe. A detached or dispatched build
+needs the cooker inside for another reason: one left in an earlier scope would
+go on building after the unit is stopped. Only the scope this build is about to
+use is checked. With `BB_SERVER_TIMEOUT` set, a cooker that `bakar bitbake` or a
+foreground build left under another scope name stays outside the unit, and a
+stop does not reach it.
 
 A scope containing a live `kas`/`bitbake` client or any `bitbake-worker` takes
 neither route: it keeps the stable name and is left to collide, so a genuinely
@@ -463,6 +475,11 @@ nothing runs.
   with `Type=exec`, so a unit that cannot start at all (a missing working
   directory, say) is refused the same way, with systemd-run's own message in
   `<reason>`, instead of returning a handle for a log that never appears.
+
+**Stopping.** `bakar stop <kas.yml> --run <run id>` stops a detached build like
+one in the foreground. `systemctl --user stop <unit>` ends it too, but without
+letting running tasks finish and without a stop record, so `bakar status <unit>`
+reads `unknown`.
 
 **Lingering.** A user unit stops when the user's last session ends unless the
 account lingers. When `loginctl` reports `Linger=no`, bakar prints a warning on

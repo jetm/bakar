@@ -112,6 +112,25 @@ An out-of-range choice exits 1 without stopping anything. The choice is
 translated to a run id and dispatched through the exact same stop path
 `--run` uses - there is no separate interactive stopping logic.
 
+## Stopping a multi-release build
+
+`bakar build --preset` with several releases builds them one after another in one
+process. A stop ends that process, not only the release being built: after
+Ctrl-C, `bakar stop --run <id>` or `bakar stop --on <host>`, no further release
+starts. The summary reads `stopped` for the release that was building and
+`not started` for the ones after it, and the build exits 1. A release whose build
+had already finished stays `passed`.
+
+`bakar stop` finds a build by its running bitbake. While the next release is
+still in doctor or sync there is none, so use Ctrl-C there, or
+`systemctl --user stop <unit>` for a detached build.
+
+A release builds under `<workspace>/build/<release>/`, which `bakar stop` run at
+the workspace root does not search. For an NXP, TI or meta-avocado release give
+it that directory: `bakar stop -w <workspace>/build/<release> --run <id>`. For a
+preset of your own kas files, pass the release's file: `bakar stop <kas.yml>`.
+Ctrl-C and `bakar stop --on` are not affected.
+
 ## Host-wide fallback
 
 `bakar stop` normally resolves a workspace from cwd (or from `--workspace`,
@@ -167,10 +186,31 @@ terminal that started it, so Ctrl-C there no longer reaches it.
 It needs no workspace and no kas YAML: it lists the host's active
 `bakar-dispatch-*.service` units and the runs each registered over ssh, and
 walks the same ladder the local stop does - `SIGINT` first, so bitbake drains
-its running tasks and writes its run log, then `systemctl --user stop` once
-`--timeout` seconds (default 30) are spent. `--timeout 0` waits unbounded, as it
-does locally. `--force` skips straight to the hard stop and costs you the run
-log.
+its running tasks and writes its run log, then a hard stop once `--timeout`
+seconds (default 30) are spent. `--timeout 0` waits unbounded, as it does
+locally. The grace period lasts while the unit runs. For NXP, TI and kas YAML
+builds, a stop that interrupts a build a second time makes bakar leave before bitbake has drained, and the build
+is then hard-stopped without waiting the rest of it out. Without a scope
+(`build.scope = false` or `--no-scope`) the tasks run in the unit itself, so the
+`SIGINT` reaches them too and they end instead of draining.
+`--force` skips straight to the hard stop and costs you the run log.
+
+The hard stop ends the unit and the build it started. bitbake runs in a scope of
+its own that is part of the unit (see
+[Transient systemd scope](build.md#transient-systemd-scope)), and whatever still
+runs 5 seconds later is killed. The command returns when nothing of the build is
+left, so the next dispatch does not meet its lock; when something survives, the
+command names it and exits 1. A second `bakar stop --on` may not find what
+survived, because the unit is gone; look on the host with
+`systemctl --user status <name>`. One thing is not part of the build: a bitbake
+server that an earlier command left in another scope, which happens only with
+`BB_SERVER_TIMEOUT` set (see
+[Transient systemd scope](build.md#transient-systemd-scope)). A task killed in the middle can leave the work
+directory of its recipe inconsistent, as after a local `--force` (see
+[Why graceful matters](#why-graceful-matters)).
+
+A build dispatched by a bakar that did not tie the two together loses only its
+front end in a hard stop, and bitbake can run on for a while.
 
 Exits 1 when no detached build is running on that host, matching a local
 `bakar stop` with no build to stop.
@@ -187,8 +227,8 @@ A run that has ended does not stop its unit, because the unit is then building
 another run. A run whose log cannot be read cannot be selected by its id; name
 its unit instead. A run id is looked up when the command
 starts, and what is stopped is its unit, even if that run ends before the signal
-arrives. A unit that builds several releases stops as a whole, and the
-output says so.
+arrives. A unit stops as a whole, releases it has not started included, and the
+output says so first.
 
 Without `--run` or `--all`, several running builds are listed with one stop
 command each and none is signalled. A lone build is printed with its command
