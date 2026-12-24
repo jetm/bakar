@@ -848,6 +848,7 @@ DIAGNOSTICS_CHECK_NAMES: frozenset[str] = frozenset(
         "check_host_preflight",
         "check_host_tools",
         "check_kas_yaml_syntax",
+        "check_layer_history",
         "check_manifest_consistency",
         "check_memory",
         "check_native_forecast",

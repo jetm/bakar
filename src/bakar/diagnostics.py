@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import stat
@@ -71,6 +72,7 @@ from bakar.elfscan import (
     _version_tuple,
 )
 from bakar.fmt import mask_endpoint, mask_url_userinfo, neutralize
+from bakar.gitutil import git_stdout
 from bakar.kas import parse_bblayers
 from bakar.kas_wrapper import meta_avocado_wrapper_text
 from bakar.log_text import join_bounded, one_line
@@ -2503,6 +2505,35 @@ def check_git_global_config(cfg: BuildConfig) -> CheckResult:
     return _ok(name, Severity.BLOCK, f"user.email={email}")
 
 
+def check_layer_history(cfg: BuildConfig) -> CheckResult:
+    """Warn when the meta-avocado clone that holds the kas file is shallow.
+
+    The layer numbers a local build by the commits behind HEAD, and writes 0 in a
+    shallow clone because its depth is not a real count. Two builds then order by
+    commit hash alone, so a newer package can sort below an older one, and nothing
+    else reports it. A git that cannot answer is a skip, never a pass.
+
+    The hint says when to run the fix: a build reads the version again in its
+    workers, so a count that changes under a running build would not match.
+    """
+    name = "layer-history"
+    checkout = meta_avocado_checkout(cfg.kas_yaml)
+    if checkout is None:
+        return _skip(name, Severity.INFO, "the kas file is not in a meta-avocado checkout")
+    answer = git_stdout(checkout, "rev-parse", "--is-shallow-repository")
+    if answer is None:
+        return _skip(name, Severity.WARN, f"git could not read {checkout}")
+    if answer.strip() != "true":
+        return _ok(name, Severity.WARN, f"{checkout} has its full history")
+    return _fail(
+        name,
+        Severity.WARN,
+        f"{checkout} is a shallow clone, so the layer numbers every local build 0 and a newer package "
+        "can sort below an older one",
+        fix_hint=f"git -C {shlex.quote(str(checkout))} fetch --unshallow, while no build runs from this clone",
+    )
+
+
 def check_kas_yaml_syntax(cfg: BuildConfig, *, read_only: bool = False) -> CheckResult:
     """Validate the generated kas YAML parses cleanly via ``kas dump``.
 
@@ -4000,6 +4031,7 @@ SHARED_CHECKS: tuple[CheckFunc, ...] = (
     check_scope_controller_weights,
     check_git_global_config,
     check_kas_yaml_syntax,
+    check_layer_history,
     check_workspace_filesystem,
     # WARN: this host exports the build tree over NFS and a peer holds
     # delegations on it, so local opens stall in __break_lease. Distinct from
@@ -4174,6 +4206,7 @@ CHECK_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "git-global-config",
             "kas-yaml-syntax",
+            "layer-history",
             "override-syntax",
             "bitbake-override",
             "bitbake-locks",
@@ -4211,6 +4244,7 @@ _CHECK_METADATA: tuple[tuple[CheckFunc, str, Severity], ...] = (
     (check_scope_controller_weights, "scope-controller-weights", Severity.WARN),
     (check_git_global_config, "git-global-config", Severity.BLOCK),
     (check_kas_yaml_syntax, "kas-yaml-syntax", Severity.BLOCK),
+    (check_layer_history, "layer-history", Severity.WARN),
     (check_workspace_filesystem, "workspace-filesystem", Severity.BLOCK),
     (check_ccache_health, "ccache-health", Severity.WARN),
     (check_hashserv, "hashserv", Severity.WARN),
