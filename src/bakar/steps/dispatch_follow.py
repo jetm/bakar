@@ -235,9 +235,15 @@ class _StreamState:
     """
 
     unit_seen: bool = False
+    unit: str | None = None
 
 
 _stream_state = _StreamState()
+
+
+def _stop_command(host: str, unit: str | None) -> str:
+    """The command that stops ``unit`` on ``host`` and no other build; without a trusted name, the bare form."""
+    return f"bakar stop --on {host}" + (f" --run {unit}" if unit else "")
 
 
 def _print_refused_announcement(host: str) -> None:
@@ -304,8 +310,10 @@ def _stream_remote_build(host: str, script: str, *, follow: bool = True) -> tupl
                 for pattern in (_DISPATCH_UNIT_RE, _DISPATCH_LOG_RE, _DISPATCH_WARN_RE, _DISPATCH_NO_UNIT_RE)
             ):
                 # Transport, not build output.
-                if _DISPATCH_UNIT_RE.search(line):
+                if announced := _DISPATCH_UNIT_RE.search(line):
                     _stream_state.unit_seen = True
+                    name = announced.group(1)
+                    _stream_state.unit = name if dispatch_script._DISPATCH_UNIT_NAME_RE.fullmatch(name) else None
                 launch.append(line)
                 continue
             if _DISPATCH_START_RE.search(line):
@@ -352,7 +360,8 @@ def _stream_remote_build(host: str, script: str, *, follow: bool = True) -> tupl
         dispatch_ssh.console.print(
             f"[yellow]lost the log stream from {escape(host)}[/] - the build keeps running under {escape(unit)}.\n"
             f"re-attach:  ssh {escape(host)} tail -F {escape(log)}\n"
-            f"stop it:    bakar stop --on {escape(host)}"
+            f"stop it:    {escape(_stop_command(host, unit))}",
+            soft_wrap=True,
         )
     return follow_rc, [*launch, *follow_lines], finished
 
@@ -589,7 +598,9 @@ def _report_detached(
         )
         check = _status_command(host, unit, host_bakar)
         dispatch_ssh.console.print(f"check it:   {check}", markup=False, highlight=False, soft_wrap=True)
-        dispatch_ssh.console.print(f"stop it:    bakar stop --on {escape(host)}", highlight=False)
+        dispatch_ssh.console.print(
+            f"stop it:    {_stop_command(host, unit)}", markup=False, highlight=False, soft_wrap=True
+        )
         return 130
     state = record.get("state") or "starting"
     run_id = record.get("run_id") or None
@@ -644,6 +655,7 @@ def run_remote_build(
     ``RemoteScriptSpec.detach``, never runs the coupled fallback then).
     """
     _stream_state.unit_seen = False
+    _stream_state.unit = None
     try:
         if options.detach:
             rc, captured, finished = _stream_remote_build(host, script, follow=False)
@@ -658,7 +670,9 @@ def run_remote_build(
                 "[yellow]Ctrl-C does not stop the remote build[/] - a unit was requested and, if it started, "
                 f"it keeps running on the host. `bakar ps` / `bakar stop` on {escape(host)} show whether it is."
             )
-            dispatch_ssh.console.print(f"stop it:    bakar stop --on {host}", markup=False, soft_wrap=True)
+            dispatch_ssh.console.print(
+                f"stop it:    {_stop_command(host, _stream_state.unit)}", markup=False, highlight=False, soft_wrap=True
+            )
             triage = (
                 f"bakar triage <run-id> --on {host}"
                 if options.host_bakar.copy_dir is not None

@@ -3282,3 +3282,84 @@ def test_a_detached_start_is_polled_with_the_bakar_that_runs_the_build(
     options = dispatch_follow.FollowOptions(detach=True, host_bakar=host_bakar)
     assert dispatch_follow.run_remote_build(HOST, "script", WS, options=options) == 0
     assert scripts == [host_bakar.script(f"bakar status {_DETACH_UNIT} --json")]
+
+
+def _follow_output(capsys: pytest.CaptureFixture[str]) -> list[str]:
+    return "".join(capsys.readouterr()).splitlines()
+
+
+def _announced(unit: str) -> list[str]:
+    return [f"BAKAR_DISPATCH_UNIT={unit}\n", f"BAKAR_DISPATCH_LOG=/run/user/1000/{_DETACH_UNIT}.log\n"]
+
+
+def _interrupt_after(monkeypatch: pytest.MonkeyPatch, fake_sp: FakeSubprocess, lines: list[str]) -> None:
+    """Deliver ``lines`` through the real stream loop, then Ctrl-C."""
+    real_popen = fake_sp.Popen
+
+    def popen(argv, **kwargs):
+        proc = real_popen(argv, **kwargs)
+
+        def stream():
+            yield from lines
+            raise KeyboardInterrupt
+
+        proc.stdout = stream()
+        return proc
+
+    monkeypatch.setattr(fake_sp, "Popen", popen)
+
+
+def test_ctrl_c_after_an_announcement_names_the_unit(
+    fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _interrupt_after(monkeypatch, fake_sp, _announced(_DETACH_UNIT))
+    assert dispatch_follow.run_remote_build(HOST, "script", WS) == 130
+    assert f"stop it:    bakar stop --on {HOST} --run {_DETACH_UNIT}" in _follow_output(capsys)
+
+
+def test_ctrl_c_after_a_malformed_announcement_does_not_print_the_name(
+    fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _interrupt_after(monkeypatch, fake_sp, _announced("bakar-dispatch-x;reboot"))
+    assert dispatch_follow.run_remote_build(HOST, "script", WS) == 130
+    lines = _follow_output(capsys)
+    assert f"stop it:    bakar stop --on {HOST}" in lines
+    assert not any("stop --on" in line and "reboot" in line for line in lines)
+
+
+def test_ctrl_c_while_a_detached_start_is_confirmed_names_the_unit(
+    fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def interrupted(host, unit, **_kw):
+        raise KeyboardInterrupt
+
+    fake_sp.popen_lines = _announced(_DETACH_UNIT)
+    monkeypatch.setattr(dispatch_follow, "_poll_detached_status", interrupted)
+    options = dispatch_follow.FollowOptions(detach=True)
+    assert dispatch_follow.run_remote_build(HOST, "script", WS, options=options) == 130
+    assert f"stop it:    bakar stop --on {HOST} --run {_DETACH_UNIT}" in _follow_output(capsys)
+
+
+def test_a_lost_log_stream_names_the_unit(
+    fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_sp.popen_lines = _announced(_DETACH_UNIT)
+    monkeypatch.setattr(dispatch_follow, "_follow_remote_log", lambda *_a: (255, [], False))
+    dispatch_follow._stream_remote_build(HOST, "script")
+    assert f"stop it:    bakar stop --on {HOST} --run {_DETACH_UNIT}" in _follow_output(capsys)
+
+
+def test_a_second_dispatch_does_not_inherit_the_unit_of_the_first(
+    fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _interrupt_after(monkeypatch, fake_sp, _announced(_DETACH_UNIT))
+    dispatch_follow.run_remote_build(HOST, "script", WS)
+    capsys.readouterr()
+
+    def interrupt(host: str, script: str):
+        dispatch_follow._stream_state.unit_seen = True
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(dispatch_follow, "_stream_remote_build", interrupt)
+    assert dispatch_follow.run_remote_build(HOST, "script", WS) == 130
+    assert f"stop it:    bakar stop --on {HOST}" in _follow_output(capsys)
