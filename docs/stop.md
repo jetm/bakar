@@ -19,12 +19,12 @@ bakar stop [OPTIONS] [KAS_YAML]
 | Flag | Description |
 |------|-------------|
 | `--run` | Stop the run whose run directory name exactly matches this id, resolved against every family root in the workspace rather than only the one root/kas YAML would resolve. When no workspace can be found from cwd (and no `--workspace` was given), this pairing composes with the [host-wide fallback](#host-wide-fallback) below instead of failing - `--run` is then resolved against every host-mode build on the host. Find run ids with [`bakar ps`](ps.md) |
-| `--on` | Stop the detached build dispatched to this host with `bakar build --on <host>`; resolves nothing locally, so it works from any directory |
-| `--all` | With `--on`, stop every detached build on the host instead of refusing when more than one is running |
+| `--on` | Stop a detached build dispatched to this host with `bakar build --on <host>`; resolves nothing locally, so it works from any directory. A kas YAML, `-f` or `-w` with it exits 2. With `--on`, `--run` takes a run id or a unit name |
+| `--all` | Only with `--on`: stop every detached build on the host. Exits 2 without `--on`, or together with `--run` |
 | `--force` | Skip the SIGINT grace period and escalate straight to the scoped SIGTERM -> SIGKILL reaper. On the [host-wide fallback](#host-wide-fallback), this also skips the confirmation prompt, but only when paired with an explicit `--run <id>` - every other host-wide path still confirms regardless of `--force` |
 | `--timeout` | Auto-escalate after this many seconds of graceful waiting instead of waiting for a Ctrl-C. Defaults to `[build] stop_grace_seconds` (30s); `0` waits unbounded |
-| `--manifest`, `-f` | Manifest filename used to resolve the BSP family (NXP/TI); mutually exclusive with a positional `KAS_YAML` |
-| `--workspace`, `-w` | Workspace root; changes directory into the resolved workspace before resolving paths, so a relative `KAS_YAML` resolves from outside the workspace. An invalid path exits 2 |
+| `--manifest`, `-f` | Manifest filename used to resolve the BSP family (NXP/TI); mutually exclusive with a positional `KAS_YAML`. Exits 2 with `--on` |
+| `--workspace`, `-w` | Workspace root; changes directory into the resolved workspace before resolving paths, so a relative `KAS_YAML` resolves from outside the workspace. An invalid path exits 2, and so does `--on` |
 
 ## Examples
 
@@ -44,8 +44,8 @@ bakar stop --force
 # Bound the graceful wait explicitly (auto-escalate after 10s)
 bakar stop --timeout 10
 
-# Stop a build dispatched with `bakar build --on pc2`
-bakar stop --on pc2
+# Stop one build dispatched with `bakar build --on pc2`
+bakar stop --on pc2 --run bakar-dispatch-20261224-140203-a1b2c3
 
 # Two or more builds live in this workspace: stop one by run id
 bakar ps
@@ -164,23 +164,39 @@ transient `bakar-dispatch-*` systemd user unit and deliberately outlives the
 terminal that started it, so Ctrl-C there no longer reaches it.
 `bakar stop --on <host>` is its kill path.
 
-It needs no workspace, no kas YAML and no run-id: it lists the host's active
-`bakar-dispatch-*.service` units over ssh and walks the same ladder the local
-stop does - `SIGINT` first, so bitbake drains its running tasks and writes its
-run log, then `systemctl --user stop` once `--timeout` seconds (default 30) are
-spent. `--timeout 0` waits unbounded, as it does locally. `--force` skips
-straight to the hard stop and costs you the run log.
+It needs no workspace and no kas YAML: it lists the host's active
+`bakar-dispatch-*.service` units and the runs each registered over ssh, and
+walks the same ladder the local stop does - `SIGINT` first, so bitbake drains
+its running tasks and writes its run log, then `systemctl --user stop` once
+`--timeout` seconds (default 30) are spent. `--timeout 0` waits unbounded, as it
+does locally. `--force` skips straight to the hard stop and costs you the run
+log.
 
 Exits 1 when no detached build is running on that host, matching a local
 `bakar stop` with no build to stop.
 
-It stops exactly one build. A host that takes `--on` dispatches is a shared
-builder by definition, so a second running `bakar-dispatch-*` unit is somebody
-else's work: when more than one is running, bakar lists them and signals
-nothing. Pass `--all` to stop every one deliberately.
+It stops one build unless `--all` is given. A host that takes `--on` dispatches
+is a shared builder by definition, so a `bakar-dispatch-*` unit you did not
+name is somebody else's work.
+
+Name the build with `--run`. It takes the unit name, with or without
+`.service`, or the id of a run that unit registered. A dispatch with `--detach`
+prints both, and `bakar ps --on <host>` lists what runs there. A value that
+matches no running build stops nothing and exits 1, and so does an empty one.
+A run that has ended does not stop its unit, because the unit is then building
+another run. A unit that builds several releases stops as a whole, and the
+output says so.
+
+Without `--run` or `--all`, several running builds are listed with one stop
+command each and none is signalled. A lone build is printed with its command
+too, then confirmed on a terminal and refused elsewhere: on a shared host it
+may be somebody else's. `--force` does not skip that question.
 
 ```bash
-# Refuses and lists them when two builds are running on pc2
+# Stop the named build and no other
+bakar stop --on pc2 --run bakar-dispatch-20261224-140203-a1b2c3
+
+# Asks about a lone build on a terminal, lists them when there are several
 bakar stop --on pc2
 
 # Stop all of them

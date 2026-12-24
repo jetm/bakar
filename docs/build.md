@@ -1050,7 +1050,8 @@ copy the build's packages into the local delta feed, and a run dispatched by a
 bakar that did not record the two variables is refused there. See
 [Pulling a remote build](feed.md#pulling-a-remote-build---from).
 
-Stop a detached build with `bakar stop --on <host>` - see [stop.md](stop.md).
+Stop a detached build with `bakar stop --on <host> --run <unit or run id>` - see
+[stop.md](stop.md).
 Ctrl-C on the dispatching terminal does not reach it: the local command exits
 130 and prints the stop and triage commands.
 
