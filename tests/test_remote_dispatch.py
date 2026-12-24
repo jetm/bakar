@@ -711,7 +711,7 @@ class FakeSubprocess:
         return proc
 
 
-from bakar.commands import _build_dispatch  # noqa: E402
+from bakar.commands import _build_dispatch, _hints  # noqa: E402
 from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh, dispatch_stop  # noqa: E402
 from bakar.steps import remote_dispatch as rd  # noqa: E402
 
@@ -2748,7 +2748,8 @@ def test_detached_hints_reach_the_bakar_that_runs_the_build(
     err = capsys.readouterr().err
     assert f"`{status}`" in err
     assert f"`{wait}`" in err
-    assert f"`bakar stop --on {HOST}`" in err
+    hints = _hints.after_detach("u", None, on=HOST, over_ssh=host_bakar.copy_dir is None)
+    assert [line for line in hints if line not in err] == []
     command = status.replace(" --json", "")
     assert f"check with {command};" in err
 

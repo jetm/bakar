@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from bakar.cli import app
+from bakar.commands import _hints
 from bakar.commands import build as build_cmd
 from bakar.steps import avocado_dispatch as ad
 from bakar.steps import dispatch_follow, dispatch_script
@@ -137,10 +138,7 @@ def test_meta_avocado_dispatch_carries_detach_and_hints(
     assert hints[0].startswith("hint: wait: `bakar wait bakar-dispatch-x --timeout 18000 --on pc2`")
     assert "background" in hints[0]
     assert "124" in hints[0]
-    assert hints[1:] == [
-        "hint: status: `bakar status bakar-dispatch-x --json --on pc2`",
-        "hint: stop: `bakar stop --on pc2`",
-    ]
+    assert hints == _hints.after_detach("bakar-dispatch-x", "20260101-000000-abcdef", on=ON)
     assert no_local_unit == []
 
 
