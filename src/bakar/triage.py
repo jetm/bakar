@@ -314,6 +314,12 @@ def _find_recipe_log(
     return None
 
 
+# buildhistory's version check. Matched on error lines only, because a layer can
+# make the same check a warning. When a setscene task fails it, bitbake records no
+# failed task, runs the real one and fails at the very end of the build, so the
+# line is looked for in the whole log.
+_VERSION_WENT_BACKWARDS = re.compile(r"^[ \t]*ERROR: .*\[version-going-backwards\]", re.MULTILINE)
+
 _SUGGESTIONS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(r"do_fetch:.*Fetcher failure"),
@@ -367,6 +373,15 @@ _SUGGESTIONS: list[tuple[re.Pattern[str], str]] = [
         "PREMIRROR to serve sources locally.",
     ),
     (
+        _VERSION_WENT_BACKWARDS,
+        "A package version is lower than the one this build directory recorded before. Usual causes: the "
+        "directory built another commit or uncommitted changes before, or the PR server lost its counts. "
+        "If nothing is published from this directory, build again: the lower version is now recorded, so the "
+        "check passes (if one recipe after another fails, delete buildhistory/ first). If packages are published "
+        "from it, keep such builds in a separate directory: a second run that passes does not make their versions "
+        "newer.",
+    ),
+    (
         re.compile(r"Connection refused"),
         "PREMIRROR connection refused. The configured PREMIRROR is unreachable - check that the mirror "
         "server is running and the URL in PREMIRROR (local_conf_header) is correct.",
@@ -374,7 +389,7 @@ _SUGGESTIONS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
-def _match_suggestions(text: str) -> list[str]:
+def _match_suggestions(text: str, *, whole_log: str = "") -> list[str]:
     hits: list[str] = []
     # The fork-race symptoms are matched by fork_race_signatures.scan rather
     # than by a _SUGGESTIONS entry: scan is the single owner of that pattern
@@ -385,7 +400,7 @@ def _match_suggestions(text: str) -> list[str]:
     if scan(text):
         hits.append(FORK_RACE_SUGGESTION)
     for pattern, suggestion in _SUGGESTIONS:
-        if pattern.search(text):
+        if pattern.search(text) or (pattern is _VERSION_WENT_BACKWARDS and pattern.search(whole_log)):
             hits.append(suggestion)
     return hits
 
@@ -403,10 +418,11 @@ def write_error_report(run_dir: Path, cfg, exit_code: int | None, *, machine: st
     the original build failure exit code is never masked.
     """
     kas_log = run_dir / "kas.log"
-    kas_tail = tail_lines(kas_log, 60)
+    kas_text = kas_log.read_text(errors="replace") if kas_log.is_file() else ""
+    kas_tail = tail_lines(kas_log, 60, text=kas_text)
     tail_text = "\n".join(kas_tail)
-    recipe_errors = _scan_recipe_errors(kas_log)
-    suggestions = _match_suggestions(tail_text)
+    recipe_errors = _scan_recipe_errors(kas_log, text=kas_text)
+    suggestions = _match_suggestions(tail_text, whole_log=kas_text)
 
     report: dict = {
         "step": "kas_build",
@@ -496,14 +512,15 @@ def analyse(run_dir: Path, workspace: Path, *, translate_root: Path | None = Non
             # error-report.json; derive them the same way the live-parse path
             # does so the two paths produce equivalent output.
             kas_log = run_dir / "kas.log"
+            kas_text = kas_log.read_text(errors="replace") if kas_log.is_file() else ""
             fail = last_run_event(events_path, is_build_failure_event)
             fail_reason: str | None = step_fail_text(fail) if fail else None
             failing_step, fail_reason = _apply_stop_rule(run_dir, fail, failing_step, fail_reason)
-            recipe_log = _find_recipe_log(kas_log, workspace, translate_root=translate_root)
+            recipe_log = _find_recipe_log(kas_log, workspace, text=kas_text, translate_root=translate_root)
             recipe_log_tail = tail_lines(recipe_log, 60, keep_errors=FAILURE_LOG_ERROR_LINES) if recipe_log else []
             # Recompute suggestions over combined text (table order) so the fast
             # path produces the same ordering as the live-parse path.
-            suggestions = _match_suggestions("\n".join(kas_log_tail + recipe_log_tail))
+            suggestions = _match_suggestions("\n".join(kas_log_tail + recipe_log_tail), whole_log=kas_text)
             suggestions = _prepend_recipe_headers(suggestions, recipe_errors)
             override_line = _bitbake_override_summary(events_path)
             if override_line:
@@ -542,7 +559,7 @@ def analyse(run_dir: Path, workspace: Path, *, translate_root: Path | None = Non
     recipe_errors = _scan_recipe_errors(kas_log, text=kas_text)
 
     suggestions_text = "\n".join(kas_log_tail + recipe_log_tail)
-    suggestions = _match_suggestions(suggestions_text)
+    suggestions = _match_suggestions(suggestions_text, whole_log=kas_text)
 
     # Prepend the recipe-level failures so they land in the same rendered
     # section as suggestions (cli.py iterates `suggestions` under the

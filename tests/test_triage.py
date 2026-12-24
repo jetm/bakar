@@ -11,10 +11,12 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bakar import triage
 from bakar.cli import app
 from bakar.observability import last_run_event
 from bakar.triage import (
@@ -729,3 +731,47 @@ def test_read_failure_log_result_is_frozen(tmp_path: Path) -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
         # Negative test: assigning to a read-only attribute is the assertion.
         result.state = "read"  # ty: ignore[invalid-assignment]
+
+
+_BACKWARDS = (
+    "linux-raspberrypi-1_6.12.93+git-r0 do_packagedata_setscene: QA Issue: Package version for package "
+    "kernel-image went backwards which would break package feeds (from 0:6.12.93+2-r0 to 0:6.12.93+1-r0) "
+    "[version-going-backwards]"
+)
+
+
+@pytest.mark.parametrize("report", [False, True])
+@pytest.mark.parametrize(("level", "hinted"), [("ERROR", True), ("WARNING", False)])
+def test_a_version_that_went_backwards_is_explained_from_the_whole_log(
+    tmp_path: Path, report: bool, level: str, hinted: bool
+) -> None:
+    """bitbake reports it once and fails hours later, far below the line."""
+    run_dir = tmp_path / "build" / "runs" / "20261224-000000-1"
+    run_dir.mkdir(parents=True)
+    # A retry got past the network error, so no other hint may come back from up there.
+    head = [f"{level}: {_BACKWARDS}", "WARNING: Connection timed out"]
+    rest = [f"NOTE: recipe r{i}: task do_compile: Succeeded" for i in range(300)]
+    (run_dir / "kas.log").write_text("\n".join([*head, *rest]) + "\n")
+    (run_dir / "events.jsonl").write_text("")
+    if report:
+        triage.write_error_report(run_dir, SimpleNamespace(machine="m", distro="d", bsp_family="generic"), 1)
+        assert (
+            any("buildhistory" in s for s in json.loads((run_dir / "error-report.json").read_text())["suggestions"])
+            is hinted
+        )
+    suggestions = triage.analyse(run_dir, tmp_path).suggestions
+    assert sum("buildhistory" in s for s in suggestions) == int(hinted)
+    assert not any("Network failure" in s for s in suggestions)
+
+
+def test_a_version_that_went_backwards_is_explained_from_the_log_of_its_task(tmp_path: Path) -> None:
+    """When the real task runs the check, bitbake records its failure and triage reads that log only."""
+    log = tmp_path / "log.do_packagedata.1"
+    log.write_text(
+        "ERROR: QA Issue: Package version for package demo went backwards which would break package feeds "
+        "(from 0:2.0-r0 to 0:1.0-r0) [version-going-backwards]\nERROR: Fatal QA errors were found, failing task.\n"
+    )
+    [hint] = triage.read_failure_log(str(log), tmp_path).suggestions
+    # The failed task recorded the lower version, so a second build passes without a newer version.
+    assert "build again" in hint
+    assert "a second run that passes does not make their versions newer" in hint

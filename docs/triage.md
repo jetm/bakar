@@ -236,6 +236,7 @@ Recognized patterns include:
 - GitHub rate-limit (`HTTP Error 429`, API rate limit exceeded) - suggests waiting for the limit to reset
 - network/DNS failure (`Name or service not known`, `Temporary failure in name resolution`, `Connection timed out`)
 - PREMIRROR connection failure (`Connection refused` during a mirror fetch)
+- a package version that went backwards (an error line tagged `[version-going-backwards]`) - names the usual causes and the way out. bitbake can go on after this error and fail at the very end, so the whole kas.log is searched for it and not only the tail
 
 ## Notes
 
