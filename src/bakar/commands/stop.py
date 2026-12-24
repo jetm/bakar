@@ -42,6 +42,16 @@ def _is_tty() -> bool:
     return sys.stdin.isatty()
 
 
+def _confirm_remote(handle: str) -> bool:
+    """Ask before stopping a remote build that no selector named.
+
+    Without a TTY nobody can answer, so the answer is no.
+    """
+    if not _is_tty():
+        return False
+    return typer.confirm(f"Stop {handle}?", default=False)
+
+
 def _run_machine(candidate: run_discovery.RunCandidate) -> str:
     """Return the machine recorded with the run, as ``bakar ps`` shows it."""
     return _recorded_identity(candidate.run_dir, candidate.root.family, candidate.cfg.machine)[1]
@@ -242,8 +252,8 @@ def stop(
             "--on",
             help=(
                 "Stop the detached build dispatched to this host with `bakar build --on <host>`. "
-                "Name one with --run, or add --all to stop every one. Without either, refuses and "
-                "lists them when more than one is running."
+                "Name one with --run, or add --all to stop every one. Without either, a lone build "
+                "is confirmed on a terminal and refused elsewhere."
             ),
         ),
     ] = None,
@@ -293,7 +303,7 @@ def stop(
     if on is not None:
         grace = timeout if timeout is not None else _REMOTE_STOP_GRACE_SECONDS
         if not dispatch_stop.stop_remote_dispatch(
-            on, force=force, grace_seconds=grace, stop_all=all_units, selector=run_id
+            on, force=force, grace_seconds=grace, stop_all=all_units, selector=run_id, confirm=_confirm_remote
         ):
             raise typer.Exit(code=1)
         return

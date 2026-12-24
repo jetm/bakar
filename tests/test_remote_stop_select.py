@@ -17,6 +17,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 import bakar.cli
+import bakar.commands.stop as stop_cmd
 from bakar.steps import dispatch_ssh, dispatch_stop
 
 if TYPE_CHECKING:
@@ -205,15 +206,41 @@ def test_a_hostile_registry_value_is_not_printed(host: Host) -> None:
     assert "reboot" not in out
 
 
+def _answer(monkeypatch: pytest.MonkeyPatch, *, tty: bool, yes: bool = False) -> list[str]:
+    asked: list[str] = []
+
+    def _confirm(prompt: str, *, default: bool) -> bool:
+        assert default is False
+        asked.append(prompt)
+        return yes
+
+    monkeypatch.setattr(stop_cmd, "_is_tty", lambda: tty)
+    monkeypatch.setattr(stop_cmd.typer, "confirm", _confirm)
+    return asked
+
+
 @pytest.mark.parametrize("args", [(), ("--force",)])
-def test_a_lone_unnamed_build_is_refused_without_a_terminal(host: Host, args: tuple[str, ...]) -> None:
+def test_a_lone_unnamed_build_is_refused_without_a_terminal(
+    host: Host, args: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _answer(monkeypatch, tty=False, yes=True)
     host.unit(A, RUN_A)
     code, out = _stop(*args)
-    assert (code, host.signalled) == (1, set()), out
+    assert (code, host.signalled, asked) == (1, set(), []), out
     lines = [line.strip() for line in out.splitlines()]
     assert "1 detached bakar build is running on pc2:" in lines
     assert f"bakar stop --on pc2 --run {A}" in lines
     assert f"not stopping {A}: no build was named." in lines
+
+
+@pytest.mark.parametrize(("yes", "code", "signalled"), [(True, 0, {A}), (False, 1, set())])
+def test_a_lone_unnamed_build_is_asked_about_on_a_terminal(
+    host: Host, yes: bool, code: int, signalled: set[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _answer(monkeypatch, tty=True, yes=yes)
+    host.unit(A, RUN_A)
+    got, out = _stop("--force")
+    assert (got, host.signalled, asked) == (code, signalled, [f"Stop {A}?"]), out
 
 
 @pytest.mark.parametrize("force", [False, True])
