@@ -47,6 +47,7 @@ Checks cover:
 - Kernel sysctls (`fs.inotify.max_user_instances`, `fs.inotify.max_user_watches`)
 - Unprivileged user namespaces (`userns`, `WARN`, never blocks): BitBake cuts a task off the network inside one. It warns on `kernel.apparmor_restrict_unprivileged_userns=1` (tasks can fail unless an AppArmor profile allows user namespaces), and on `kernel.unprivileged_userns_clone=0` or `user.max_user_namespaces=0` (a task can keep network access, and BitBake does not say so). A sysctl the kernel does not have counts as unrestricted
 - Kas YAML syntax (`kas dump` parse check)
+- Layer history (`layer-history`): `WARN`, never a block, when the meta-avocado checkout holding the kas file, or the clone behind a linked worktree of it, is shallow. The layer then numbers every local build 0, so a newer package can sort below an older one. Fix it with `git -C <checkout> fetch --unshallow`, while no build runs from that clone. Skipped for any other tree and when git gives no answer.
 - BSP-specific checks, among them `manifest` for NXP and Qualcomm: the requested manifest, branch and [repo URL](sync.md#repo-url-changes) and the on-disk checkouts against `.repo/` (for Qualcomm, included manifests are not read)
 - PSI pressure support (kernel feature check, threshold calibration)
 - Persistent hashserv daemon (when `[build] hashserv = true` - PID + TCP probe; see [hashserv.md](hashserv.md))
