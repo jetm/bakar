@@ -242,7 +242,8 @@ def stop(
             "--on",
             help=(
                 "Stop the detached build dispatched to this host with `bakar build --on <host>`. "
-                "Refuses and lists them when more than one is running; add --all to stop every one."
+                "Name one with --run, or add --all to stop every one. Without either, refuses and "
+                "lists them when more than one is running."
             ),
         ),
     ] = None,
@@ -265,7 +266,8 @@ def stop(
                 "Stop the run whose run directory name exactly matches this id, "
                 "resolved against every family root in the workspace rather than "
                 "only the one root/kas YAML would resolve. Useful when more than "
-                "one build is live in the same workspace at once."
+                "one build is live in the same workspace at once. With --on, a run id "
+                "or the unit name `bakar build --on <host> --detach` prints, resolved on that host."
             ),
         ),
     ] = None,
@@ -290,7 +292,9 @@ def stop(
     # be, having lost the dispatching terminal.
     if on is not None:
         grace = timeout if timeout is not None else _REMOTE_STOP_GRACE_SECONDS
-        if not dispatch_stop.stop_remote_dispatch(on, force=force, grace_seconds=grace, stop_all=all_units):
+        if not dispatch_stop.stop_remote_dispatch(
+            on, force=force, grace_seconds=grace, stop_all=all_units, selector=run_id
+        ):
             raise typer.Exit(code=1)
         return
 

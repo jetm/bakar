@@ -129,6 +129,40 @@ def _running_dispatch_units(host: str) -> list[DispatchUnit] | None:
     return _parse_unit_listing(result.stdout)
 
 
+def _say(line: str) -> None:
+    """Print one line literally and unwrapped, so a command in it can be copied whole."""
+    dispatch_ssh.console.print(line, markup=False, highlight=False, soft_wrap=True)
+
+
+def _print_stop_commands(host: str, units: list[DispatchUnit]) -> None:
+    """List each running build with the command that stops only that one."""
+    for unit in units:
+        _say(f"  {unit.handle}  {f'run {unit.live_runs[-1]}' if unit.live_runs else 'no run registered yet'}")
+        _say(f"    bakar stop --on {host} --run {unit.handle}")
+
+
+def _select_unit(host: str, units: list[DispatchUnit], selector: str) -> DispatchUnit | None:
+    """Return the one unit ``selector`` names, or None after saying why nothing is stopped.
+
+    A run that has ended does not name its unit: the unit is then building another run,
+    and stopping that one would stop a build nobody named.
+    """
+    handle = selector.removesuffix(".service")
+    matches = [unit for unit in units if handle == unit.handle or selector in unit.live_runs]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        _say(f"{selector!r} matches more than one build on {host}; nothing was stopped.")
+    elif any(selector in unit.ended_runs for unit in units):
+        _say(f"run {selector} on {host} has already ended; nothing was stopped.")
+    else:
+        _say(f"no running dispatched build on {host} matches {selector!r}; nothing was stopped.")
+    if units:
+        _say("running there:")
+        _print_stop_commands(host, units)
+    return None
+
+
 def _stop_request_lines(*, force: bool) -> list[str]:
     """Bash lines that write the stop request into every run the unit registered.
 
@@ -214,7 +248,14 @@ def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: flo
     return "\n".join(lines)
 
 
-def stop_remote_dispatch(host: str, *, force: bool, grace_seconds: float, stop_all: bool = False) -> bool:
+def stop_remote_dispatch(
+    host: str,
+    *,
+    force: bool,
+    grace_seconds: float,
+    stop_all: bool = False,
+    selector: str | None = None,
+) -> bool:
     """Stop the detached build running on ``host``. Returns True if one was.
 
     A detached build with no kill path is its own trap: it outlives the terminal
@@ -227,7 +268,12 @@ def stop_remote_dispatch(host: str, *, force: bool, grace_seconds: float, stop_a
     running, they are listed and nothing is signalled, so the caller can name
     ``--all`` deliberately.
 
-    Returns False when nothing was running, so the caller exits nonzero the same
+    ``selector`` names the build by its unit or by the id of a run it registered.
+    Any value but None selects, the empty string included: a selector that names
+    no running build stops nothing, whatever else is running. It wins over
+    ``stop_all``.
+
+    Returns False when nothing was stopped, so the caller exits nonzero the same
     way a local ``bakar stop`` with no build does.
     """
     try:
@@ -242,7 +288,14 @@ def stop_remote_dispatch(host: str, *, force: bool, grace_seconds: float, stop_a
     if not units:
         dispatch_ssh.console.print(f"no detached bakar build is running on {escape(host)}.")
         return False
-    if len(units) > 1 and not stop_all:
+    if selector is not None:
+        chosen = _select_unit(host, units, selector)
+        if chosen is None:
+            return False
+        if len(chosen.live_runs) + len(chosen.ended_runs) > 1:
+            _say(f"{chosen.handle} builds several runs in turn; every one of them ends with it.")
+        units = [chosen]
+    elif len(units) > 1 and not stop_all:
         dispatch_ssh.console.print(f"[yellow]{len(units)} detached bakar builds are running on {escape(host)}[/]:")
         for unit in units:
             dispatch_ssh.console.print(f"  {escape(unit.name)}")

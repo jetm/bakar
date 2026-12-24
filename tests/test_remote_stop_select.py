@@ -113,6 +113,68 @@ def test_the_listing_is_none_when_the_host_cannot_be_queried(host: Host) -> None
     assert dispatch_stop._running_dispatch_units("pc2") is None
 
 
+@pytest.mark.parametrize("selector", [A, f"{A}.service", RUN_A])
+def test_only_the_named_build_is_stopped(host: Host, selector: str) -> None:
+    host.unit(A, RUN_A)
+    host.unit(B, RUN_B)
+    code, out = _stop("--run", selector)
+    assert (code, host.signalled) == (0, {A}), out
+
+
+@pytest.mark.parametrize("selector", [B, RUN_B, f"{RUN_A}.service", "20261224-000000-1", ""])
+def test_an_unrelated_build_is_left_running(host: Host, selector: str) -> None:
+    host.unit(A, RUN_A)
+    code, out = _stop("--run", selector)
+    assert (code, host.signalled) == (1, set()), out
+    assert repr(selector) in out
+
+
+def test_a_run_that_ended_does_not_stop_the_run_its_unit_builds_now(host: Host) -> None:
+    host.unit(A, RUN_A, RUN_A2, ended=(RUN_A,))
+    code, out = _stop("--run", RUN_A)
+    assert (code, host.signalled) == (1, set()), out
+    assert "already ended" in out
+
+
+def test_a_unit_with_several_runs_stops_whole_and_says_so(host: Host) -> None:
+    host.unit(A, RUN_A, RUN_A2, ended=(RUN_A,))
+    code, out = _stop("--run", RUN_A2)
+    assert (code, host.signalled) == (0, {A}), out
+    assert "builds several runs" in out
+
+
+def test_a_starting_unit_without_a_registered_run_stops_by_name(host: Host) -> None:
+    host.unit(A, active="activating")
+    assert _stop("--run", A)[0] == 0
+    assert host.signalled == {A}
+
+
+def test_a_failed_listing_stops_nothing(host: Host) -> None:
+    host.unit(A, RUN_A)
+    (host.fake / "broken").touch()
+    code, out = _stop("--run", A)
+    assert (code, host.signalled) == (1, set())
+    assert "could not query pc2" in out
+
+
+def test_a_run_id_that_two_units_registered_stops_neither(host: Host) -> None:
+    host.unit(A, RUN_A)
+    host.unit(B, RUN_A)
+    code, out = _stop("--run", RUN_A)
+    assert (code, host.signalled) == (1, set()), out
+    assert "matches more than one build on pc2" in out
+
+
+@pytest.mark.parametrize(("selector", "signalled"), [(A, {A}), ("", set())])
+def test_a_selector_wins_over_stop_all(host: Host, selector: str, signalled: set[str]) -> None:
+    host.unit(A, RUN_A)
+    host.unit(B, RUN_B)
+    stopped = dispatch_stop.stop_remote_dispatch(
+        "pc2", force=False, grace_seconds=0.1, stop_all=True, selector=selector
+    )
+    assert (stopped, host.signalled) == (bool(signalled), signalled)
+
+
 def test_one_build_and_no_selector_is_still_stopped(host: Host) -> None:
     host.unit(A, RUN_A)
     assert _stop()[0] == 0
