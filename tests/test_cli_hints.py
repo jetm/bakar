@@ -86,12 +86,20 @@ def test_after_detach_without_run_id() -> None:
     assert "`bakar status h --json` names the run id" in text
 
 
-def test_after_detach_with_on_drops_run_from_stop() -> None:
+def test_after_detach_with_on_names_the_build_in_stop() -> None:
     text = "\n".join(_hints.after_detach("h", "r1", on="pc3"))
     assert "bakar wait h --timeout 18000 --on pc3" in text
     assert "bakar status h --json --on pc3" in text
-    assert "bakar stop --on pc3" in text
-    assert "--run" not in text
+    assert "`bakar stop --on pc3 --run h`" in text
+
+
+@pytest.mark.parametrize("bad", ["a;rm -rf x", "a$(id)", "a b", "$HOME", "`id`", "-x"])
+def test_after_detach_with_on_stops_by_run_id_or_bare_when_the_handle_is_hostile(bad: str) -> None:
+    by_run = "\n".join(_hints.after_detach(bad, "r1", on="pc3"))
+    assert "`bakar stop --on pc3 --run r1`" in by_run
+    bare = "\n".join(_hints.after_detach(bad, bad, on="pc3"))
+    assert "`bakar stop --on pc3`" in bare
+    assert bad not in by_run + bare
 
 
 @pytest.mark.parametrize("on", [None, "pc3"])

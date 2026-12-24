@@ -94,8 +94,9 @@ def after_detach(handle: str, run_id: str | None, on: str | None = None, *, over
             f"hint: status: `{prefix}bakar status {handle} --json{suffix}`",
         ]
     if on:
-        # `bakar stop` ignores --run when --on is given.
-        lines.append(f"hint: stop: `bakar stop --on {on}`")
+        # Without --run it would stop whichever build is the only one running there.
+        target = handle if handle_ok else run_id if run_ok else None
+        lines.append(f"hint: stop: `bakar stop --on {on}{f' --run {target}' if target else ''}`")
     elif run_ok:
         # `bakar stop` needs the kas YAML positional to resolve the BSP family.
         lines.append(f"hint: stop: `bakar stop <kas.yml> --run {run_id}`")
