@@ -6,38 +6,91 @@ The stop script goes over ``bash -s`` stdin for the reason the
 
 from __future__ import annotations
 
+import json
 import shlex
 import subprocess
+from dataclasses import dataclass
 
 from rich.markup import escape
 
 from bakar import observability
 from bakar.ssh_host import require_ssh_host
-from bakar.steps import dispatch_script, dispatch_ssh
+from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh
+
+# How both host scripts read a registry line and decide that a run has ended. One
+# copy, so the run a selector finds and the run a stop marks cannot disagree.
+_REGISTRY_DIR = '"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"'
+_RUN_DIR_SED = r"""sed -n 's/.*"run_dir": "\([^"\\]*\)".*/\1/p'"""
+_RUN_ENDED_GREP = r"""grep -qE '"event": "run_(end|error)"'"""
+_RUN_MARKER = "registered-run"
 
 
-def _running_dispatch_units(host: str) -> list[str] | None:
-    """Return the active detached dispatch units on ``host``, or None on failure.
+@dataclass(frozen=True, slots=True)
+class DispatchUnit:
+    """An active dispatched build: its unit as systemd names it and the runs that unit registered."""
 
-    ``--all`` so a unit that has already exited is still listed, then filtered on
-    the ACTIVE column: ``systemctl stop`` on a dead unit succeeds and would
-    report a build stopped that nobody stopped.
+    name: str
+    live_runs: tuple[str, ...] = ()
+    ended_runs: tuple[str, ...] = ()
 
-    Delivered as an ssh ARGUMENT rather than over ``bash -s``, unlike every other
-    script here, and safely so: the payload is a single command whose only
-    metacharacters are the single quotes around the unit glob, which the remote
-    login fish parses identically to bash. Anything carrying an assignment, a
-    loop or a redirect must use the stdin form (see the module docstring).
+    @property
+    def handle(self) -> str:
+        """The unit name without ``.service``, as ``bakar build --on --detach`` prints it."""
+        return self.name.removesuffix(".service")
+
+
+def build_unit_listing_script() -> str:
+    """Generate the bash script that lists the dispatched units and the runs they registered.
+
+    It prints systemd's own listing, then one ``registered-run <unit> <live|ended> <registry
+    line>`` for each registered run. It only reads: it signals, writes and deletes nothing,
+    and needs no bakar on the host. A unit without a readable registry prints no such line,
+    so the worst a missing registry does is leave the build selectable by its unit name only.
     """
-    cmd = "systemctl --user list-units --all --plain --no-legend 'bakar-dispatch-*.service'"
-    result = dispatch_ssh._ssh_bash_capture(host, cmd)
-    if result.returncode != 0:
-        dispatch_ssh.console.print(f"[red]could not query {escape(host)}[/] for detached builds.")
-        if result.stderr.strip():
-            dispatch_ssh.console.print(result.stderr.strip(), markup=False)
+    return "\n".join(
+        [
+            "listing=$(systemctl --user list-units --all --plain --no-legend 'bakar-dispatch-*.service') || exit $?",
+            "printf '%s\\n' \"$listing\"",
+            f"dir={_REGISTRY_DIR}",
+            "printf '%s\\n' \"$listing\" | while read -r first second _; do",
+            # systemd puts a bullet in front of a unit it wants to draw attention to.
+            '  case "$first" in *.service) unit=${first%.service} ;; *) unit=${second%.service} ;; esac',
+            '  [ -n "$unit" ] && [ -f "$dir/$unit.runs" ] || continue',
+            "  while IFS= read -r line; do",
+            f"    run_dir=$(printf '%s\\n' \"$line\" | {_RUN_DIR_SED})",
+            "    state=live",
+            f'    [ -n "$run_dir" ] && {_RUN_ENDED_GREP} "$run_dir/events.jsonl" 2>/dev/null && state=ended',
+            f'    printf \'{_RUN_MARKER} %s %s %s\\n\' "$unit" "$state" "$line"',
+            '  done < "$dir/$unit.runs"',
+            "done",
+            "exit 0",
+        ]
+    )
+
+
+def _registered_run_id(registry_line: str) -> str | None:
+    """The run id a registry line holds, or None when it is not one bakar generates."""
+    try:
+        record = json.loads(registry_line)
+    except ValueError:
         return None
-    units: list[str] = []
-    for line in result.stdout.splitlines():
+    run_id = record.get("run_id") if isinstance(record, dict) else None
+    if not isinstance(run_id, str) or not dispatch_follow._RUN_DIR_NAME_RE.fullmatch(run_id):
+        return None
+    return run_id
+
+
+def _parse_unit_listing(stdout: str) -> list[DispatchUnit]:
+    """Return the active units of a listing, each with the runs its registry names."""
+    names: list[str] = []
+    runs: dict[str, dict[str, list[str]]] = {}
+    for line in stdout.splitlines():
+        if line.startswith(f"{_RUN_MARKER} "):
+            _marker, unit, state, registry_line = [*line.split(" ", 3), "", "", ""][:4]
+            run_id = _registered_run_id(registry_line)
+            if run_id is not None and state in ("live", "ended"):
+                runs.setdefault(unit, {"live": [], "ended": []})[state].append(run_id)
+            continue
         fields = line.split()
         # UNIT LOAD ACTIVE SUB DESCRIPTION, with a leading bullet on a unit
         # systemd wants to draw attention to - split() leaves that as its own
@@ -52,8 +105,28 @@ def _running_dispatch_units(host: str) -> list[str] | None:
         # `activating` counts: a unit that is still starting is a build about to
         # run, and skipping it reports "nothing to stop" for a live dispatch.
         if active and active[0] in {"active", "activating"} and dispatch_script._DISPATCH_UNIT_NAME_RE.fullmatch(name):
-            units.append(name)
+            names.append(name)
+    units: list[DispatchUnit] = []
+    for name in names:
+        found = runs.get(name.removesuffix(".service"), {"live": [], "ended": []})
+        units.append(DispatchUnit(name, live_runs=tuple(found["live"]), ended_runs=tuple(found["ended"])))
     return units
+
+
+def _running_dispatch_units(host: str) -> list[DispatchUnit] | None:
+    """Return the active detached dispatch units on ``host``, or None when it cannot be queried.
+
+    ``--all`` in the listing so a unit that has already exited is still listed, then
+    filtered on the ACTIVE column: ``systemctl stop`` on a dead unit succeeds and would
+    report a build stopped that nobody stopped.
+    """
+    result = dispatch_ssh._ssh_bash_capture(host, build_unit_listing_script())
+    if result.returncode != 0:
+        dispatch_ssh.console.print(f"[red]could not query {escape(host)}[/] for detached builds.")
+        if result.stderr.strip():
+            dispatch_ssh.console.print(result.stderr.strip(), markup=False)
+        return None
+    return _parse_unit_listing(result.stdout)
 
 
 def _stop_request_lines(*, force: bool) -> list[str]:
@@ -70,13 +143,13 @@ def _stop_request_lines(*, force: bool) -> list[str]:
     by = shlex.quote(observability.STOP_REQUEST_BY)
     force_word = "true" if force else "false"
     return [
-        '  reg="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/${unit%.service}.runs"',
+        f'  reg={_REGISTRY_DIR}/"${{unit%.service}}.runs"',
         "  stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-        r"""  sed -n 's/.*"run_dir": "\([^"\\]*\)".*/\1/p' "$reg" 2>/dev/null | while IFS= read -r run_dir; do""",
+        f'  {_RUN_DIR_SED} "$reg" 2>/dev/null | while IFS= read -r run_dir; do',
         '    [ -n "$run_dir" ] && [ -d "$run_dir" ] || continue',
         # A run that already ended recorded how: marking it would relabel a
         # real failure from an earlier run of the same unit as a stop.
-        r"""    grep -qE '"event": "run_(end|error)"' "$run_dir/events.jsonl" 2>/dev/null && continue""",
+        f'    {_RUN_ENDED_GREP} "$run_dir/events.jsonl" 2>/dev/null && continue',
         '    tmp="$run_dir/.stop-request.$$.tmp"',
         f"""    printf '{{"requested_at": "%s", "by": "%s", "force": %s}}\\n' "$stamp" {by} {force_word} \\""",
         '      > "$tmp" 2>/dev/null \\',
@@ -171,17 +244,17 @@ def stop_remote_dispatch(host: str, *, force: bool, grace_seconds: float, stop_a
         return False
     if len(units) > 1 and not stop_all:
         dispatch_ssh.console.print(f"[yellow]{len(units)} detached bakar builds are running on {escape(host)}[/]:")
-        for name in units:
-            dispatch_ssh.console.print(f"  {escape(name)}")
+        for unit in units:
+            dispatch_ssh.console.print(f"  {escape(unit.name)}")
         dispatch_ssh.console.print(
             "refusing to stop more than one - on a shared builder the others are "
             f"someone else's in-flight build.\nstop them all:  bakar stop --on {escape(host)} --all"
         )
         return False
 
-    joined = ", ".join(units)
-    dispatch_ssh.console.print(f"stopping {len(units)} detached build(s) on {escape(host)}: {escape(joined)}")
-    script = build_stop_units_script(units, force=force, grace_seconds=grace_seconds)
+    names = [unit.name for unit in units]
+    dispatch_ssh.console.print(f"stopping {len(units)} detached build(s) on {escape(host)}: {escape(', '.join(names))}")
+    script = build_stop_units_script(names, force=force, grace_seconds=grace_seconds)
     # Over `bash -s` stdin, NOT `ssh <host> <script>`. The remote login shell is
     # fish, so an argument form is run as `fish -c '<script>'`: `waited=0` is
     # "Unsupported use of '='" there, and fish validates the WHOLE buffer before

@@ -28,7 +28,8 @@ TOKEN = "[/x] [build]"
 def test_stop_remote_dispatch_lists_bracketed_unit_names(monkeypatch: pytest.MonkeyPatch) -> None:
     buf = io.StringIO()
     monkeypatch.setattr(dispatch_ssh, "console", Console(file=buf, width=300, force_terminal=False))
-    monkeypatch.setattr(dispatch_stop, "_running_dispatch_units", lambda host: [f"unit-{TOKEN}", "other"])
+    units = [dispatch_stop.DispatchUnit(f"unit-{TOKEN}"), dispatch_stop.DispatchUnit("other")]
+    monkeypatch.setattr(dispatch_stop, "_running_dispatch_units", lambda host: units)
 
     assert dispatch_stop.stop_remote_dispatch("builder", force=False, grace_seconds=1.0) is False
 
