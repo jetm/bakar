@@ -265,8 +265,8 @@ def stop_remote_dispatch(
     dispatches is by definition a shared builder, and every other running
     ``bakar-dispatch-*`` unit on it is somebody else's build - killing those
     without being asked destroys work nobody offered up. When more than one is
-    running, they are listed and nothing is signalled, so the caller can name
-    ``--all`` deliberately.
+    running, each is listed with the command that stops only it and nothing is
+    signalled.
 
     ``selector`` names the build by its unit or by the id of a run it registered.
     Any value but None selects, the empty string included: a selector that names
@@ -297,12 +297,9 @@ def stop_remote_dispatch(
         units = [chosen]
     elif len(units) > 1 and not stop_all:
         dispatch_ssh.console.print(f"[yellow]{len(units)} detached bakar builds are running on {escape(host)}[/]:")
-        for unit in units:
-            dispatch_ssh.console.print(f"  {escape(unit.name)}")
-        dispatch_ssh.console.print(
-            "refusing to stop more than one - on a shared builder the others are "
-            f"someone else's in-flight build.\nstop them all:  bakar stop --on {escape(host)} --all"
-        )
+        _print_stop_commands(host, units)
+        _say("refusing to stop more than one - on a shared builder the others are someone else's in-flight build.")
+        _say(f"stop them all:  bakar stop --on {host} --all")
         return False
 
     names = [unit.name for unit in units]

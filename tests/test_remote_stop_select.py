@@ -6,12 +6,14 @@ against a fake ``systemctl``. Only the ssh hop is replaced.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rich.console import Console
 from typer.testing import CliRunner
 
 import bakar.cli
@@ -173,6 +175,34 @@ def test_a_selector_wins_over_stop_all(host: Host, selector: str, signalled: set
         "pc2", force=False, grace_seconds=0.1, stop_all=True, selector=selector
     )
     assert (stopped, host.signalled) == (bool(signalled), signalled)
+
+
+def test_several_builds_and_no_selector_print_one_command_each(host: Host) -> None:
+    host.unit(A, RUN_A)
+    host.unit(B)
+    code, out = _stop()
+    lines = [line.strip() for line in out.splitlines()]
+    assert (code, host.signalled) == (1, set())
+    assert f"bakar stop --on pc2 --run {A}" in lines
+    assert f"bakar stop --on pc2 --run {B}" in lines
+    assert f"run {RUN_A}" in out and "no run registered yet" in out
+    assert "bakar stop --on pc2 --all" in out
+
+
+def test_printed_commands_survive_a_narrow_terminal(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    buffer = io.StringIO()
+    monkeypatch.setattr(dispatch_ssh, "console", Console(file=buffer, width=40, force_terminal=False, emoji=False))
+    host.unit(A, RUN_A)
+    host.unit(B)
+    assert _stop()[0] == 1
+    assert f"bakar stop --on pc2 --run {A}" in [line.strip() for line in buffer.getvalue().splitlines()]
+
+
+def test_a_hostile_registry_value_is_not_printed(host: Host) -> None:
+    host.unit(A, "x; reboot")
+    host.unit(B)
+    _code, out = _stop()
+    assert "reboot" not in out
 
 
 def test_one_build_and_no_selector_is_still_stopped(host: Host) -> None:

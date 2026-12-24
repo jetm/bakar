@@ -1908,8 +1908,8 @@ def test_stop_remote_dispatch_refuses_to_kill_more_than_one_build(
     assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is False
     _cap = capsys.readouterr()
     out = _cap.out + _cap.err
-    assert "aabbcc.service" in out
-    assert "ddeeff.service" in out
+    assert f"bakar stop --on {HOST} --run bakar-dispatch-20260716-120000-aabbcc\n" in out
+    assert f"bakar stop --on {HOST} --run bakar-dispatch-20260716-130000-ddeeff\n" in out
     assert "--all" in out
     # Nothing was signalled: the only ssh call is the read-only listing.
     assert not any("systemctl --user stop" in (inp or "") for inp in fake_sp.run_inputs)
