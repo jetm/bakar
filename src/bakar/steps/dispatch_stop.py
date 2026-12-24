@@ -257,6 +257,17 @@ def _still_running_lines() -> list[str]:
     ]
 
 
+def _linked_scopes_line() -> str:
+    """Bash line that adds the scopes tied to ``$unit`` to ``$linked``.
+
+    A build runs in a scope of its own beside the unit, and systemd lists it under
+    ``ConsistsOf``. Read more than once, because a scope appears when its build
+    starts and the list is gone with the unit. A unit started by a bakar without
+    the link lists nothing.
+    """
+    return '  linked="$linked $(systemctl --user show --property=ConsistsOf --value "$unit" 2>/dev/null)"'
+
+
 def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: float) -> str:
     """Generate the bash script that stops detached dispatch ``units``.
 
@@ -291,7 +302,7 @@ def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: flo
     lines += _stop_request_lines(force=force)
     # Again, because writing takes time, long on a slow mount.
     lines += _still_running_lines()
-    lines += ["  signalled=$((signalled+1))"]
+    lines += ["  signalled=$((signalled+1))", "  linked=", _linked_scopes_line()]
     if not force:
         lines += ['  systemctl --user kill --signal=SIGINT "$unit" 2>/dev/null']
         if grace_seconds > 0:
@@ -312,16 +323,20 @@ def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: flo
                 "  done",
             ]
     # Anything systemd does not name as over still needs the hard stop, a unit
-    # still starting included, and a stop that fails counts unless the unit ended
-    # in the meantime.
+    # still starting and a scope still ending included, and a stop that fails
+    # counts unless the name ended in the meantime. One call per name: systemctl
+    # stops none of several names when one of them is already gone.
     lines += [
-        '  case "$(systemctl --user is-active "$unit" 2>/dev/null)" in',
-        "    inactive|failed) ;;",
-        '    *) systemctl --user stop "$unit" || case "$(systemctl --user is-active "$unit" 2>/dev/null)" in',
-        "         inactive|failed) ;;",
-        "         *) failed=1 ;;",
-        "       esac ;;",
-        "  esac",
+        _linked_scopes_line(),
+        '  for name in "$unit" $linked; do',
+        '    case "$(systemctl --user is-active "$name" 2>/dev/null)" in',
+        "      inactive|failed) ;;",
+        '      *) systemctl --user stop "$name" || case "$(systemctl --user is-active "$name" 2>/dev/null)" in',
+        "           inactive|failed) ;;",
+        '           *) echo "${name%.service} is still running."; failed=1 ;;',
+        "         esac ;;",
+        "    esac",
+        "  done",
         "done",
         '[ "$failed" -eq 0 ] || exit 1',
         f'[ "$signalled" -gt 0 ] || exit {_NOTHING_LEFT_EXIT}',

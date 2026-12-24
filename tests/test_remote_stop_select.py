@@ -30,9 +30,13 @@ RUN_A, RUN_A2, RUN_B = "20261224-200215-101", "20261224-210000-102", "20261224-2
 FAKE_SYSTEMCTL = """#!/usr/bin/env bash
 case "$2" in
   list-units) [ -e "$FAKE/broken" ] && { echo "Failed to connect to bus" >&2; exit 1; }; cat "$FAKE/units" ;;
+  show) cat "$FAKE/parts-${@: -1}" 2>/dev/null; exit 0 ;;
   kill|stop)
     [ -e "$FAKE/nobus" ] && exit 1
+    # The real one stops none of several names when one of them is gone.
+    [ "$2" = stop ] && [ $# -gt 3 ] && { echo "Failed to enqueue jobs: a unit is not loaded." >&2; exit 5; }
     [ "$2" = stop ] && [ -e "$FAKE/refuse-${@: -1}" ] && exit 1
+    [ "$2" = stop ] && [ -e "$FAKE/dead-${@: -1}" ] && exit 5
     echo "$2 ${@: -1}" >> "$FAKE/signals"; : > "$FAKE/dead-${@: -1}" ;;
   is-active)
     [ -e "$FAKE/nobus" ] && exit 1
@@ -52,6 +56,7 @@ class Host:
         (root / "bin" / "systemctl").chmod(0o755)
         (self.fake / "units").write_text("")
         self.contacted = 0
+        self.printed = ""  # what the scripts print; a real stop shows it on the user's terminal
 
     def unit(self, name: str, *runs: str, ended: tuple[str, ...] = (), active: str = "active") -> None:
         with (self.fake / "units").open("a") as fh:
@@ -73,9 +78,11 @@ class Host:
             "FAKE": str(self.fake),
             "HOME": str(self.root),
         }
-        return subprocess.run(
+        done = subprocess.run(
             ["bash", "-s"], input=kwargs["input"], env=env, capture_output=True, text=True, timeout=30, check=False
         )
+        self.printed += done.stdout
+        return done
 
     @property
     def signalled(self) -> set[str]:
@@ -85,6 +92,10 @@ class Host:
             if log.exists()
             else set()
         )
+
+    def links(self, unit: str, *scopes: str) -> None:
+        """Tie ``scopes`` to ``unit``, as systemd lists them while the unit is loaded."""
+        (self.fake / f"parts-{unit}.service").write_text(" ".join(scopes) + "\n")
 
 
 @pytest.fixture
@@ -391,3 +402,56 @@ def test_the_listing_script_only_reads() -> None:
     script = dispatch_stop.build_unit_listing_script()
     for word in ("kill", "systemctl --user stop", "rm ", "mv ", '> "', ">>"):
         assert word not in script
+
+
+SCOPE, SCOPE_2 = "bakar-build-0123456789.scope", "bakar-build-9876543210.scope"
+
+
+@pytest.mark.parametrize("args", [("--force",), ()])
+def test_a_stop_ends_the_build_beside_its_unit(host: Host, args: tuple[str, ...]) -> None:
+    host.unit(A, RUN_A)
+    host.unit(B, RUN_B)
+    host.links(A, SCOPE)
+    host.links(B, SCOPE_2)
+    code, out = _stop("--run", A, *args)
+    assert (code, host.signalled) == (0, {A, SCOPE}), out
+
+
+def test_a_scope_that_is_already_gone_does_not_hold_back_the_stop(host: Host) -> None:
+    """An earlier release's scope can end between the listing and the stop."""
+    host.unit(A, RUN_A)
+    host.links(A, SCOPE_2, SCOPE)
+    (host.fake / f"dead-{SCOPE_2}").touch()
+    code, out = _stop("--run", A, "--force")
+    assert (code, host.signalled) == (0, {A, SCOPE}), out
+
+
+def test_a_build_that_survives_the_stop_fails_it_by_name(host: Host) -> None:
+    host.unit(A, RUN_A)
+    host.links(A, SCOPE)
+    (host.fake / f"refuse-{SCOPE}").touch()
+    code, out = _stop("--run", A, "--force")
+    assert code == 1, out
+    assert f"{SCOPE} is still running." in host.printed
+    assert "stop failed on pc2" in out
+
+
+def test_a_scope_that_outlives_a_drained_unit_is_stopped(host: Host) -> None:
+    """The unit is gone after the interrupt, and with it systemd's list of its scopes."""
+    host.unit(A, RUN_A)
+    host.links(A, SCOPE)
+    script = dispatch_stop.build_stop_units_script([f"{A}.service"], force=False, grace_seconds=0.1)
+    kill = 'systemctl --user kill --signal=SIGINT "$unit" 2>/dev/null'
+    assert script.count(kill) == 1
+    drained = script.replace(kill, kill + f'; mv "$FAKE/parts-{A}.service" "$FAKE/collected"')
+    assert host.bash(["ssh", "pc2", "bash", "-s"], input=drained).returncode == 0
+    assert SCOPE in host.signalled
+
+
+def test_a_scope_that_appears_during_the_grace_period_is_stopped(host: Host) -> None:
+    host.unit(A, RUN_A)
+    script = dispatch_stop.build_stop_units_script([f"{A}.service"], force=False, grace_seconds=0.1)
+    kill = 'systemctl --user kill --signal=SIGINT "$unit" 2>/dev/null'
+    late = script.replace(kill, f'echo {SCOPE} > "$FAKE/parts-{A}.service"')
+    assert host.bash(["ssh", "pc2", "bash", "-s"], input=late).returncode == 0
+    assert host.signalled == {A, SCOPE}
