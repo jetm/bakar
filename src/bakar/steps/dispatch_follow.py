@@ -246,14 +246,20 @@ def _stop_command(host: str, unit: str | None) -> str:
     return f"bakar stop --on {host}" + (f" --run {unit}" if unit else "")
 
 
-def _print_refused_announcement(host: str) -> None:
-    """Refuse a unit or log announcement that fails its full match; the value is never printed."""
+def _print_refused_announcement(host: str, unit: str | None) -> None:
+    """Refuse a unit or log announcement that fails its full match; the value is never printed.
+
+    A malformed log name says nothing about the unit, so a ``unit`` that passes its
+    own full match is still named in the stop command.
+    """
+    trusted = unit if unit and dispatch_script._DISPATCH_UNIT_NAME_RE.fullmatch(unit) else None
     dispatch_ssh.console.print(
         f"refused the dispatch announcement from {host}: its unit or log name is malformed. "
         "The build may still be running there.\n"
-        f"stop it:    bakar stop --on {host}",
+        f"stop it:    {_stop_command(host, trusted)}",
         markup=False,
         highlight=False,
+        soft_wrap=True,
     )
 
 
@@ -330,7 +336,7 @@ def _stream_remote_build(host: str, script: str, *, follow: bool = True) -> tupl
     if (unit is not None and not dispatch_script._DISPATCH_UNIT_NAME_RE.fullmatch(unit)) or (
         log is not None and not _DISPATCH_LOG_PATH_RE.fullmatch(log)
     ):
-        _print_refused_announcement(host)
+        _print_refused_announcement(host, unit)
         return 1, [*launch, *captured], False
     if unit is None or log is None:
         return rc, [*launch, *captured], True
@@ -587,7 +593,7 @@ def _report_detached(
     if (unit and not dispatch_script._DISPATCH_UNIT_NAME_RE.fullmatch(unit)) or (
         log is not None and not _DISPATCH_LOG_PATH_RE.fullmatch(log)
     ):
-        _print_refused_announcement(host)
+        _print_refused_announcement(host, unit)
         return 1
     try:
         record, failure = _poll_detached_status(host, unit, host_bakar=host_bakar)

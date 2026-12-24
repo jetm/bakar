@@ -3363,3 +3363,25 @@ def test_a_second_dispatch_does_not_inherit_the_unit_of_the_first(
     monkeypatch.setattr(dispatch_follow, "_stream_remote_build", interrupt)
     assert dispatch_follow.run_remote_build(HOST, "script", WS) == 130
     assert f"stop it:    bakar stop --on {HOST}" in _follow_output(capsys)
+
+
+@pytest.mark.parametrize("detach", [False, True])
+@pytest.mark.parametrize(
+    ("unit", "command"),
+    [
+        (_DETACH_UNIT, f"bakar stop --on {HOST} --run {_DETACH_UNIT}"),
+        ("bakar-dispatch-x;reboot", f"bakar stop --on {HOST}"),
+    ],
+)
+def test_a_malformed_log_name_does_not_hide_a_good_unit_name(
+    fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], *, detach: bool, unit: str, command: str
+) -> None:
+    launch = [f"BAKAR_DISPATCH_UNIT={unit}\n", "BAKAR_DISPATCH_LOG=/tmp/x;reboot.log\n"]
+    if detach:
+        assert dispatch_follow._report_detached(HOST, launch, None) == 1
+    else:
+        fake_sp.popen_lines = launch
+        assert dispatch_follow._stream_remote_build(HOST, "script")[0] == 1
+    lines = _follow_output(capsys)
+    assert f"stop it:    {command}" in lines
+    assert not any("reboot" in line for line in lines)
