@@ -25,7 +25,13 @@ if TYPE_CHECKING:
 # copy, so the run a selector finds and the run a stop marks cannot disagree.
 _REGISTRY_DIR = '"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"'
 _RUN_DIR_SED = r"""sed -n 's/.*"run_dir": "\([^"\\]*\)".*/\1/p'"""
-_RUN_ENDED_GREP = r"""grep -qE '"event": "run_(end|error)"'"""
+# Bounded: a run directory on a mount that stopped answering must not hold up
+# the listing, and with it every other build on the host.
+_RUN_ENDED_GREP = r"""timeout -k 1 5 grep -qE '"event": "run_(end|error)"'"""
+# The stop script's status when every unit it was given had already moved on.
+_NOTHING_LEFT_EXIT = 3
+# How long writing one run's stop request may take before the signal goes anyway.
+_REQUEST_BOUND_SECONDS = 10
 _RUN_MARKER = "registered-run"
 
 
@@ -36,6 +42,7 @@ class DispatchUnit:
     name: str
     live_runs: tuple[str, ...] = ()
     ended_runs: tuple[str, ...] = ()
+    unknown_runs: tuple[str, ...] = ()
 
     @property
     def handle(self) -> str:
@@ -46,8 +53,9 @@ class DispatchUnit:
 def build_unit_listing_script() -> str:
     """Generate the bash script that lists the dispatched units and the runs they registered.
 
-    It prints systemd's own listing, then one ``registered-run <unit> <live|ended> <registry
-    line>`` for each registered run. It only reads: it signals, writes and deletes nothing,
+    It prints systemd's own listing, then one ``registered-run <unit> <live|ended|unknown>
+    <registry line>`` for each registered run; unknown is a run whose end could not be read,
+    or not in time. It only reads: it signals, writes and deletes nothing,
     and needs no bakar on the host. A unit without a readable registry prints no such line,
     so the worst a missing registry does is leave the build selectable by its unit name only.
     """
@@ -62,8 +70,11 @@ def build_unit_listing_script() -> str:
             '  [ -n "$unit" ] && [ -f "$dir/$unit.runs" ] || continue',
             "  while IFS= read -r line; do",
             f"    run_dir=$(printf '%s\\n' \"$line\" | {_RUN_DIR_SED})",
-            "    state=live",
-            f'    [ -n "$run_dir" ] && {_RUN_ENDED_GREP} "$run_dir/events.jsonl" 2>/dev/null && state=ended',
+            "    state=unknown",
+            '    if [ -n "$run_dir" ]; then',
+            f'      {_RUN_ENDED_GREP} "$run_dir/events.jsonl" 2>/dev/null',
+            "      case $? in 0) state=ended ;; 1) state=live ;; esac",
+            "    fi",
             f'    printf \'{_RUN_MARKER} %s %s %s\\n\' "$unit" "$state" "$line"',
             '  done < "$dir/$unit.runs"',
             "done",
@@ -87,13 +98,13 @@ def _registered_run_id(registry_line: str) -> str | None:
 def _parse_unit_listing(stdout: str) -> list[DispatchUnit]:
     """Return the active units of a listing, each with the runs its registry names."""
     names: list[str] = []
-    runs: dict[str, dict[str, list[str]]] = {}
+    runs: dict[str, list[tuple[str, str]]] = {}
     for line in stdout.splitlines():
         if line.startswith(f"{_RUN_MARKER} "):
             _marker, unit, state, registry_line = [*line.split(" ", 3), "", "", ""][:4]
             run_id = _registered_run_id(registry_line)
-            if run_id is not None and state in ("live", "ended"):
-                runs.setdefault(unit, {"live": [], "ended": []})[state].append(run_id)
+            if run_id is not None and state in ("live", "ended", "unknown"):
+                runs.setdefault(unit, []).append((run_id, state))
             continue
         fields = line.split()
         # UNIT LOAD ACTIVE SUB DESCRIPTION, with a leading bullet on a unit
@@ -112,8 +123,16 @@ def _parse_unit_listing(stdout: str) -> list[DispatchUnit]:
             names.append(name)
     units: list[DispatchUnit] = []
     for name in names:
-        found = runs.get(name.removesuffix(".service"), {"live": [], "ended": []})
-        units.append(DispatchUnit(name, live_runs=tuple(found["live"]), ended_runs=tuple(found["ended"])))
+        found = runs.get(name.removesuffix(".service"), [])
+        # A unit builds its runs one after another, so only the last can be
+        # running, whatever an earlier one failed to record.
+        found = [(run, "ended") for run, _state in found[:-1]] + found[-1:]
+        by_state = {want: tuple(run for run, state in found if state == want) for want in ("live", "ended", "unknown")}
+        units.append(
+            DispatchUnit(
+                name, live_runs=by_state["live"], ended_runs=by_state["ended"], unknown_runs=by_state["unknown"]
+            )
+        )
     return units
 
 
@@ -141,8 +160,20 @@ def _say(line: str) -> None:
 def _print_stop_commands(host: str, units: list[DispatchUnit]) -> None:
     """List each running build with the command that stops only that one."""
     for unit in units:
-        _say(f"  {unit.handle}  {f'run {unit.live_runs[-1]}' if unit.live_runs else 'no run registered yet'}")
+        if unit.live_runs:
+            state = f"run {unit.live_runs[-1]}"
+        elif unit.ended_runs or unit.unknown_runs:
+            state = "no run known to be running"
+        else:
+            state = "no run registered yet"
+        _say(f"  {unit.handle}  {state}")
         _say(f"    bakar stop --on {host} --run {unit.handle}")
+
+
+def _say_if_several_runs(unit: DispatchUnit) -> None:
+    """Say that stopping ``unit`` is not limited to the run shown or named."""
+    if len(unit.live_runs) + len(unit.ended_runs) + len(unit.unknown_runs) > 1:
+        _say(f"{unit.handle} builds several runs in turn; stopping it stops the whole unit, the other runs included.")
 
 
 def _select_unit(host: str, units: list[DispatchUnit], selector: str) -> DispatchUnit | None:
@@ -159,6 +190,8 @@ def _select_unit(host: str, units: list[DispatchUnit], selector: str) -> Dispatc
         _say(f"{selector!r} matches more than one build on {host}; nothing was stopped.")
     elif any(selector in unit.ended_runs for unit in units):
         _say(f"run {selector} on {host} has already ended; nothing was stopped.")
+    elif any(selector in unit.unknown_runs for unit in units):
+        _say(f"could not tell whether run {selector} on {host} has ended; nothing was stopped. Name its unit instead.")
     else:
         _say(f"no running dispatched build on {host} matches {selector!r}; nothing was stopped.")
     if units:
@@ -180,19 +213,47 @@ def _stop_request_lines(*, force: bool) -> list[str]:
     filename = shlex.quote(observability.STOP_REQUEST_FILENAME)
     by = shlex.quote(observability.STOP_REQUEST_BY)
     force_word = "true" if force else "false"
+    # One bounded shell per run: a mount that stopped answering blocks the test,
+    # the write and the rename as much as the read, and the signal comes after.
+    record = "\n".join(
+        [
+            '[ -d "$1" ] || exit 0',
+            # A run that already ended recorded how: marking it would relabel a
+            # real failure from an earlier run of the same unit as a stop. A read
+            # that timed out says nothing, so it is left alone too.
+            f'{_RUN_ENDED_GREP} "$1/events.jsonl" 2>/dev/null',
+            "case $? in 0|124|137) exit 0 ;; esac",
+            'tmp="$1/.stop-request.$$.tmp"',
+            f"""printf '{{"requested_at": "%s", "by": "%s", "force": %s}}\\n' "$2" {by} {force_word} \\""",
+            '  > "$tmp" 2>/dev/null \\',
+            f'  && mv -f "$tmp" "$1/"{filename} 2>/dev/null || true',
+        ]
+    )
     return [
         f'  reg={_REGISTRY_DIR}/"${{unit%.service}}.runs"',
         "  stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)",
         f'  {_RUN_DIR_SED} "$reg" 2>/dev/null | while IFS= read -r run_dir; do',
-        '    [ -n "$run_dir" ] && [ -d "$run_dir" ] || continue',
-        # A run that already ended recorded how: marking it would relabel a
-        # real failure from an earlier run of the same unit as a stop.
-        f'    {_RUN_ENDED_GREP} "$run_dir/events.jsonl" 2>/dev/null && continue',
-        '    tmp="$run_dir/.stop-request.$$.tmp"',
-        f"""    printf '{{"requested_at": "%s", "by": "%s", "force": %s}}\\n' "$stamp" {by} {force_word} \\""",
-        '      > "$tmp" 2>/dev/null \\',
-        f'      && mv -f "$tmp" "$run_dir/"{filename} 2>/dev/null || true',
+        '    [ -n "$run_dir" ] || continue',
+        f'    timeout -k 1 {_REQUEST_BOUND_SECONDS} bash -c {shlex.quote(record)} _ "$run_dir" "$stamp" </dev/null',
         "  done",
+    ]
+
+
+def _still_running_lines() -> list[str]:
+    """Bash lines that skip a unit that is no longer running.
+
+    The listing is a separate ssh call, and a confirmation can sit between the
+    two for any length of time. A unit that has ended gets no signal and is not
+    counted as stopped, and a unit whose state cannot be asked fails the stop.
+    What is stopped is the unit: a run that ends meanwhile does not cancel it.
+    """
+    return [
+        '  state=$(systemctl --user is-active "$unit" 2>/dev/null)',
+        "  asked=$?",
+        '  case "$state" in',
+        '    inactive|failed) echo "${unit%.service} is no longer running; nothing was sent to it."; continue ;;',
+        '    "") [ "$asked" -eq 0 ] || { echo "could not ask the state of ${unit%.service}."; failed=1; continue; } ;;',
+        "  esac",
     ]
 
 
@@ -222,8 +283,15 @@ def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: flo
     asks for. The poll step shrinks to match a sub-2s grace and stays at 2s above
     it, so the common 30s case keeps its original cadence and fork count.
     """
-    lines = [f"for unit in {' '.join(shlex.quote(u) for u in units)}; do"]
+    # PIPE ignored: a dropped connection must not end the loop at the first
+    # message, leaving the units after it unsignalled.
+    lines = ["trap '' PIPE", "failed=0", "signalled=0"]
+    lines += [f"for unit in {' '.join(shlex.quote(u) for u in units)}; do"]
+    lines += _still_running_lines()
     lines += _stop_request_lines(force=force)
+    # Again, because writing takes time, long on a slow mount.
+    lines += _still_running_lines()
+    lines += ["  signalled=$((signalled+1))"]
     if not force:
         lines += ['  systemctl --user kill --signal=SIGINT "$unit" 2>/dev/null']
         if grace_seconds > 0:
@@ -243,11 +311,20 @@ def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: flo
                 "    sleep 2",
                 "  done",
             ]
+    # Anything systemd does not name as over still needs the hard stop, a unit
+    # still starting included, and a stop that fails counts unless the unit ended
+    # in the meantime.
     lines += [
-        '  if systemctl --user is-active --quiet "$unit"; then',
-        '    systemctl --user stop "$unit"',
-        "  fi",
+        '  case "$(systemctl --user is-active "$unit" 2>/dev/null)" in',
+        "    inactive|failed) ;;",
+        '    *) systemctl --user stop "$unit" || case "$(systemctl --user is-active "$unit" 2>/dev/null)" in',
+        "         inactive|failed) ;;",
+        "         *) failed=1 ;;",
+        "       esac ;;",
+        "  esac",
         "done",
+        '[ "$failed" -eq 0 ] || exit 1',
+        f'[ "$signalled" -gt 0 ] || exit {_NOTHING_LEFT_EXIT}',
     ]
     return "\n".join(lines)
 
@@ -302,8 +379,7 @@ def stop_remote_dispatch(  # noqa: PLR0913 - keyword-only options of one stop re
         chosen = _select_unit(host, units, selector)
         if chosen is None:
             return False
-        if len(chosen.live_runs) + len(chosen.ended_runs) > 1:
-            _say(f"{chosen.handle} builds several runs in turn; every one of them ends with it.")
+        _say_if_several_runs(chosen)
         units = [chosen]
     elif not stop_all:
         if len(units) > 1:
@@ -314,6 +390,7 @@ def stop_remote_dispatch(  # noqa: PLR0913 - keyword-only options of one stop re
             return False
         dispatch_ssh.console.print(f"1 detached bakar build is running on {escape(host)}:")
         _print_stop_commands(host, units)
+        _say_if_several_runs(units[0])
         if confirm is None or not confirm(units[0].handle):
             _say(f"not stopping {units[0].handle}: no build was named.")
             return False
@@ -333,6 +410,9 @@ def stop_remote_dispatch(  # noqa: PLR0913 - keyword-only options of one stop re
         text=True,
         check=False,
     )
+    if result.returncode == _NOTHING_LEFT_EXIT:
+        _say(f"nothing was stopped on {host}.")
+        return False
     if result.returncode != 0:
         dispatch_ssh.console.print(f"[red]stop failed on {escape(host)}[/] (exit {result.returncode}).")
         return False

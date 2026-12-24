@@ -184,7 +184,10 @@ Name the build with `--run`. It takes the unit name, with or without
 prints both, and `bakar ps --on <host>` lists what runs there. A value that
 matches no running build stops nothing and exits 1, and so does an empty one.
 A run that has ended does not stop its unit, because the unit is then building
-another run. A unit that builds several releases stops as a whole, and the
+another run. A run whose log cannot be read cannot be selected by its id; name
+its unit instead. A run id is looked up when the command
+starts, and what is stopped is its unit, even if that run ends before the signal
+arrives. A unit that builds several releases stops as a whole, and the
 output says so.
 
 Without `--run` or `--all`, several running builds are listed with one stop

@@ -129,7 +129,7 @@ Limits, each of which reads as an ordinary failure:
 - A dispatched unit stopped before it registered its run.
 - A stop issued while the host's bakar is older than this version.
 
-A forced `bakar stop --on HOST --force` hard-kills the unit, including the wrapper that writes the exit sentinel. The run can then read `unknown` and `bakar wait` exits 3, because a stop request never decides the state.
+A forced `bakar stop --on HOST --run <unit or run id> --force` hard-kills the unit, including the wrapper that writes the exit sentinel. The run can then read `unknown` and `bakar wait` exits 3, because a stop request never decides the state.
 
 ## Refused builds
 

@@ -10,7 +10,8 @@ import io
 import json
 import os
 import subprocess
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 from rich.console import Console
@@ -19,9 +20,6 @@ from typer.testing import CliRunner
 import bakar.cli
 import bakar.commands.stop as stop_cmd
 from bakar.steps import dispatch_ssh, dispatch_stop
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -32,8 +30,15 @@ RUN_A, RUN_A2, RUN_B = "20261224-200215-101", "20261224-210000-102", "20261224-2
 FAKE_SYSTEMCTL = """#!/usr/bin/env bash
 case "$2" in
   list-units) [ -e "$FAKE/broken" ] && { echo "Failed to connect to bus" >&2; exit 1; }; cat "$FAKE/units" ;;
-  kill|stop) echo "$2 ${@: -1}" >> "$FAKE/signals"; : > "$FAKE/dead-${@: -1}" ;;
-  is-active) [ ! -e "$FAKE/dead-${@: -1}" ] ;;
+  kill|stop)
+    [ -e "$FAKE/nobus" ] && exit 1
+    [ "$2" = stop ] && [ -e "$FAKE/refuse-${@: -1}" ] && exit 1
+    echo "$2 ${@: -1}" >> "$FAKE/signals"; : > "$FAKE/dead-${@: -1}" ;;
+  is-active)
+    [ -e "$FAKE/nobus" ] && exit 1
+    if [ -e "$FAKE/dead-${@: -1}" ]; then echo inactive; exit 3; fi
+    if [ -e "$FAKE/starting-${@: -1}" ]; then echo activating; exit 3; fi
+    echo active ;;
 esac
 """
 
@@ -101,6 +106,101 @@ def _stop(*args: str) -> tuple[int, str]:
     return result.exit_code, result.output
 
 
+def _events(host: Host, unit: str, index: int) -> Path:
+    line = (host.runtime / f"{unit}.runs").read_text().splitlines()[index]
+    return Path(json.loads(line)["run_dir"]) / "events.jsonl"
+
+
+def test_only_the_last_registered_run_of_a_unit_can_be_selected(host: Host) -> None:
+    host.unit(A, RUN_A, RUN_A2)
+    code, out = _stop("--run", RUN_A)
+    assert (code, host.signalled) == (1, set()), out
+    assert "already ended" in out
+
+
+def test_a_run_whose_end_cannot_be_read_does_not_select_its_unit(host: Host) -> None:
+    host.unit(A, RUN_A)
+    _events(host, A, 0).unlink()
+    code, out = _stop("--run", RUN_A)
+    assert (code, host.signalled) == (1, set()), out
+    assert "could not tell" in out
+    assert _stop("--run", A)[0] == 0
+    assert host.signalled == {A}
+
+
+def test_a_hung_run_directory_does_not_block_stopping_another_build(host: Host) -> None:
+    host.unit(A, RUN_A)
+    host.unit(B, RUN_B)
+    events = _events(host, A, 0)
+    events.unlink()
+    os.mkfifo(events)
+    code, out = _stop("--run", B)
+    assert (code, host.signalled) == (0, {B}), out
+
+
+def test_a_build_that_ends_while_the_question_is_open_is_not_reported_stopped(host: Host) -> None:
+    host.unit(A, RUN_A)
+
+    def _ends_then_yes(handle: str) -> bool:
+        (host.fake / f"dead-{handle}.service").touch()
+        return True
+
+    stopped = dispatch_stop.stop_remote_dispatch("pc2", force=False, grace_seconds=0.1, confirm=_ends_then_yes)
+    assert (stopped, host.signalled) == (False, set())
+
+
+def _stop_after(yes_after: Any) -> bool:
+    """Stop the lone unnamed build, doing ``yes_after`` while the question is open."""
+
+    def _confirm(_handle: str) -> bool:
+        yes_after()
+        return True
+
+    return dispatch_stop.stop_remote_dispatch("pc2", force=False, grace_seconds=0.1, confirm=_confirm)
+
+
+def test_a_host_that_stops_answering_is_not_reported_stopped(host: Host) -> None:
+    host.unit(A, RUN_A)
+    assert (_stop_after((host.fake / "nobus").touch), host.signalled) == (False, set())
+
+
+def test_a_unit_still_starting_is_stopped_by_force(host: Host) -> None:
+    host.unit(A, active="activating")
+    (host.fake / f"starting-{A}.service").touch()
+    code, out = _stop("--run", A, "--force")
+    assert (code, host.signalled) == (0, {A}), out
+
+
+def test_a_hung_write_does_not_hold_back_the_signal(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dispatch_stop, "_REQUEST_BOUND_SECONDS", 1)
+    (host.root / "bin" / "mv").write_text("#!/usr/bin/env bash\nsleep 25\n")
+    (host.root / "bin" / "mv").chmod(0o755)
+    host.unit(A, RUN_A)
+    code, out = _stop("--run", A)
+    assert (code, host.signalled) == (0, {A}), out
+
+
+def test_a_closed_connection_does_not_skip_the_remaining_units(host: Host) -> None:
+    host.unit(B, RUN_B)
+    (host.fake / f"dead-{A}.service").touch()
+    script = dispatch_stop.build_stop_units_script([f"{A}.service", f"{B}.service"], force=True, grace_seconds=0.1)
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    env = {"PATH": f"{host.root / 'bin'}:{os.environ['PATH']}", "XDG_RUNTIME_DIR": str(host.runtime)}
+    env |= {"FAKE": str(host.fake), "HOME": str(host.root)}
+    with os.fdopen(write_end, "wb") as gone:
+        subprocess.run(["bash", "-s"], input=script.encode(), env=env, stdout=gone, timeout=20, check=False)
+    assert host.signalled == {B}
+
+
+def test_one_failed_stop_among_several_fails_the_command(host: Host) -> None:
+    host.unit(A, RUN_A)
+    host.unit(B, RUN_B)
+    (host.fake / f"refuse-{A}.service").touch()
+    code, out = _stop("--all", "--force")
+    assert (code, host.signalled) == (1, {B}), out
+
+
 def test_the_listing_carries_the_runs_of_each_active_unit(host: Host) -> None:
     host.unit(A, RUN_A, RUN_A2, "x; reboot", ended=(RUN_A,))
     host.unit(B, active="activating")
@@ -143,7 +243,7 @@ def test_a_unit_with_several_runs_stops_whole_and_says_so(host: Host) -> None:
     host.unit(A, RUN_A, RUN_A2, ended=(RUN_A,))
     code, out = _stop("--run", RUN_A2)
     assert (code, host.signalled) == (0, {A}), out
-    assert "builds several runs" in out
+    assert "stopping it stops the whole unit" in out
 
 
 def test_a_starting_unit_without_a_registered_run_stops_by_name(host: Host) -> None:
@@ -270,6 +370,14 @@ def test_a_named_build_and_stop_all_are_not_asked_about(host: Host, selector: st
         "pc2", force=False, grace_seconds=0.1, stop_all=stop_all, selector=selector, confirm=_confirm
     )
     assert (stopped, host.signalled) == (True, {A})
+
+
+def test_a_lone_unit_with_several_runs_says_so_before_the_question(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    _answer(monkeypatch, tty=True, yes=False)
+    host.unit(A, RUN_A, RUN_A2, ended=(RUN_A,))
+    code, out = _stop()
+    assert (code, host.signalled) == (1, set()), out
+    assert out.index("stopping it stops the whole unit") < out.index("not stopping")
 
 
 def test_all_stops_every_build(host: Host) -> None:
