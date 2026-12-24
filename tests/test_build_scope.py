@@ -11,6 +11,7 @@ run, and read the argv off that context's ``cmd`` field.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import subprocess
 import threading
 from dataclasses import replace
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import bakar.steps.kas_build as step_kas
-from bakar import build_scope, lock_gate
+from bakar import build_scope, build_stop, detach_records, lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.output_mode import OutputMode
@@ -937,3 +938,62 @@ def test_proc_cmdline_reads_nul_separated_argv(tmp_path: Path) -> None:
 def test_proc_cmdline_none_when_absent(tmp_path: Path) -> None:
     """A vanished pid yields None (caller treats it as busy, never as idle)."""
     assert build_scope._proc_cmdline(999999, proc_root=tmp_path) is None
+
+
+_UNIT = "bakar-dispatch-20261224-140203-a1b2c3"
+
+
+def _properties(argv: list[str]) -> list[str]:
+    return [value for flag, value in itertools.pairwise(argv) if flag == "--property"]
+
+
+def test_a_build_inside_a_unit_ends_with_that_unit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(detach_records._state, "unit", _UNIT)
+    out = build_scope.wrap_build_command(_CMD, _cfg(tmp_path), _FakeLog(), unit_suffix="build")
+    assert _properties(out) == [f"PartOf={_UNIT}.service", "TimeoutStopSec=5"]
+    # The same time the local `bakar stop --force` leaves between SIGTERM and SIGKILL.
+    assert build_scope.UNIT_STOP_SECONDS == build_stop._STOP_TERM_SECONDS
+
+
+def test_the_link_comes_on_top_of_the_resource_controls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(detach_records._state, "unit", _UNIT)
+    cfg = _cfg(tmp_path, scope_cpu_weight=50)
+    out = build_scope.wrap_build_command(_CMD, cfg, _FakeLog(), unit_suffix="build")
+    assert _properties(out) == ["CPUWeight=50", f"PartOf={_UNIT}.service", "TimeoutStopSec=5"]
+
+
+def test_a_build_outside_a_unit_is_tied_to_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(detach_records._state, "unit", None)
+    out = build_scope.wrap_build_command(_CMD, _cfg(tmp_path), _FakeLog(), unit_suffix="build")
+    assert _properties(out) == []
+
+
+def test_an_idle_server_is_stopped_before_a_build_inside_a_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stepping around it would leave the server outside the linked scope, still building after a stop."""
+    calls = _idle_scope(monkeypatch)
+    monkeypatch.setitem(detach_records._state, "unit", _UNIT)
+    cfg = _cfg(tmp_path)
+    stable = build_scope.scope_unit_name(cfg, "build")
+    log = _FakeLog()
+    out = build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build")
+    assert ["systemctl", "--user", "stop", stable] in calls
+    assert build_scope.unit_from_command(out) == stable
+    [line] = [msg for msg in log.infos if "reclaimed idle build scope" in msg]
+    assert "resource controls" not in line
+
+
+def test_a_server_a_live_build_uses_is_not_stopped_for_a_build_inside_a_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other build's client sits in its own scope, so the server's scope looks idle."""
+    calls = _idle_scope(monkeypatch)
+    monkeypatch.setitem(detach_records._state, "unit", _UNIT)
+    cfg = _cfg(tmp_path)
+    stable = build_scope.scope_unit_name(cfg, "build")
+    log = _FakeLog()
+    out = build_scope.wrap_build_command(_CMD, cfg, log, unit_suffix="build", in_use=lambda: 4242)
+    assert ["systemctl", "--user", "stop", stable] not in calls
+    assert build_scope.unit_from_command(out) != stable
+    assert any("pid 4242" in msg for msg in log.infos)

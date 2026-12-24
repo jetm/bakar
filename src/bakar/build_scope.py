@@ -87,9 +87,9 @@ prevent - the XFS-root-fs-corruption class of kernel panic that motivated
 this work; that is a filesystem/kernel fault tracked separately, and no
 amount of cgroup control changes it.
 
-This module is foundation-tier: it imports nothing above :mod:`bakar.config`
-(and that only for typing), so :mod:`bakar.steps.kas_build` can call it
-without an upward edge.
+This module is foundation-tier: it imports :mod:`bakar.detach_records`, a leaf
+beside it, and nothing above :mod:`bakar.config` (that one only for typing), so
+:mod:`bakar.steps.kas_build` can call it without an upward edge.
 """
 
 from __future__ import annotations
@@ -102,6 +102,8 @@ import subprocess
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from bakar import detach_records
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -244,6 +246,27 @@ def _scope_properties(cfg: BuildConfig) -> list[str]:
     if cfg.scope_io_weight > 0:
         props.append(f"IOWeight={cfg.scope_io_weight}")
     return props
+
+
+# Time between SIGTERM and SIGKILL when a build ends with its unit: what the local
+# `bakar stop --force` gives it. bitbake's server alone would hold on for 30 s.
+UNIT_STOP_SECONDS = 5
+
+
+def _unit_link_properties() -> list[str]:
+    """Return the scope properties that end this build together with the unit bakar runs in.
+
+    The scope is a sibling of a detached or dispatched unit, so stopping that unit
+    would leave the build running. ``PartOf=`` passes a stop on and nothing else:
+    systemd does not stop the scope of a unit that ends by itself. A kas build ends
+    anyway about 30 s after its bakar dies, because bakar holds its terminal.
+    ``After=`` is left out on purpose: systemd would then stop the scope first, and
+    a front end that sees its build die can go on to the next release.
+    """
+    unit = detach_records.current_unit()
+    if unit is None:
+        return []
+    return [f"PartOf={unit}.service", f"TimeoutStopSec={UNIT_STOP_SECONDS}"]
 
 
 # cgroup v2 root and procfs root, injectable so the readers below are testable
@@ -461,8 +484,13 @@ def wrap_build_command(
     log: RunLogger,
     *,
     unit_suffix: str,
+    in_use: Callable[[], int | None] | None = None,
 ) -> list[str]:
     """Return ``cmd`` wrapped in a transient ``systemd-run --user --scope``.
+
+    ``in_use`` answers with the pid of a live build in this build directory, or
+    None. It is asked before an idle-looking scope is stopped only to end this
+    build with its unit: another build can be using that server from its own scope.
 
     Returns ``cmd`` unchanged when scoping is disabled (``[build] scope =
     false`` / ``--no-scope``) or when :func:`systemd_run_available` is False
@@ -513,6 +541,7 @@ def wrap_build_command(
 
     unit = scope_unit_name(cfg, unit_suffix)
     properties = _scope_properties(cfg)
+    link = _unit_link_properties()
     # An idle scope - one holding nothing but the previous run's cooker daemon -
     # blocks this launch on its name alone. There are two ways past it, and they
     # cost different things:
@@ -521,11 +550,12 @@ def wrap_build_command(
     #   scratch. Worth it ONLY when this run carries resource controls, because a
     #   cooker inherited from the previous scope sits outside them and a
     #   MemoryMax that does not contain the process doing the allocating is not a
-    #   ceiling at all.
+    #   ceiling at all, or when this run must end with its unit, because an
+    #   inherited cooker keeps building after the unit is stopped.
     #
     #   Step around it. Take a run-scoped name and leave the cooker alive, so its
     #   in-memory parse cache carries into this run. With no resource controls
-    #   configured - the default - the scope's remaining jobs are
+    #   configured and no unit - the default - the scope's remaining jobs are
     #   session-survival, which applies to the client being launched here, and
     #   oom_score_adj, which the surviving cooker already inherited at fork and
     #   keeps. Stopping it would buy a name and cost a full re-parse.
@@ -534,21 +564,26 @@ def wrap_build_command(
     # collide, which is the concurrent-same-config guard working as designed.
     verdict = _settle_scope(unit, notify=log.info)
     if verdict == SCOPE_IDLE:
-        if properties:
+        # The cgroup cannot show a client that runs in another scope.
+        holder = in_use() if link and not properties and in_use is not None else None
+        if properties or (link and holder is None):
             if _stop_scope(unit):
                 log.info(
                     f"reclaimed idle build scope {unit} (only bitbake's persistent cooker remained; "
-                    "the next run re-parses) so this run's resource controls contain the cooker"
+                    "the next run re-parses) so that this run's cooker is inside its own scope"
                 )
         else:
             unit = f"{unit.removesuffix('.scope')}-{log.run_id}.scope"
-            log.info(
-                f"idle build scope held by the previous run's cooker; launching as {unit} and leaving "
-                "the cooker alive so its parse cache carries over"
-            )
+            if holder is None:
+                log.info(
+                    f"idle build scope held by the previous run's cooker; launching as {unit} and leaving "
+                    "the cooker alive so its parse cache carries over"
+                )
+            else:
+                log.info(f"a live build (pid {holder}) uses the server of the build scope; launching as {unit}")
     _reset_stale_scope(unit)
     prefix = ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}"]
-    for prop in properties:
+    for prop in [*properties, *link]:
         prefix += ["--property", prop]
 
     # --scope rewrites ${VAR} and $$ in its argv just as a unit's ExecStart

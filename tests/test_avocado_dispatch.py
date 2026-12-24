@@ -1091,7 +1091,7 @@ GOLDEN_PUSH = [
 GOLDEN_SHA = {
     "capability": "1c78548f9ee41f8131ce5f7d1753a22388d8874806cb0e633c1fd132873e38c6",
     "ensure": "2bb9a5c3e104395f4ad14a6333bc8b2d58214b6d7737c88cac4898badb8ace96",
-    "remote": "c5a1872b4de9240aee4f464b378f14110183d3db04ba65182b789eb8e2076511",
+    "remote": "47953875b46ee6245df1b4c7241ff7f87cdfe27ce2a8a5585526dcde3ad83740",
 }
 
 

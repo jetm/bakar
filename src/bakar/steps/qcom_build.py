@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from bakar import build_scope, build_stop, launch_record, proc_tree
 from bakar.fmt import neutralize
+from bakar.steps import kas_lock
 from bakar.steps.kas_lock import (
     LockHeldByPeerError,
     _lock_refusal_message,
@@ -175,7 +176,9 @@ def run(
     # (build_scope.wrap_build_command), so qcom builds get the cgroup
     # memory/CPU/IO ceilings and survive session teardown. No-op when scoping is
     # disabled (``[build] scope = false``) or systemd-run is unavailable.
-    argv = build_scope.wrap_build_command(["bash", "-c", command], cfg, log, unit_suffix="build")
+    argv = build_scope.wrap_build_command(
+        ["bash", "-c", command], cfg, log, unit_suffix="build", in_use=lambda: kas_lock.local_build_holder(cfg)
+    )
     env = build_scope.scope_env(env, cfg)
     # The doctor's lock check runs before the repository sync, so a crash in
     # between leaves a lock nobody attributed. Gate here, after the dry-run

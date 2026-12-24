@@ -135,6 +135,8 @@ def build_unit_argv(unit: str, request: LaunchRequest, paths: UnitPaths) -> list
         # (a missing working directory, say); the default Type=simple reports
         # success and --collect then removes the unit without a trace.
         "--property=Type=exec",
+        # For what runs in the unit itself: the whole build without a scope.
+        f"--property=TimeoutStopSec={build_scope.UNIT_STOP_SECONDS}",
         f"--working-directory={request.cwd}",
         *setenv,
         "--",

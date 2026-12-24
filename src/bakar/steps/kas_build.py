@@ -51,7 +51,7 @@ from bakar.psi import PSI_DIMS, apply_autocalibration, read_psi_avg10
 from bakar.release_workspace import (
     ReleaseRoutingError,
 )
-from bakar.steps import kas_artifacts, kas_dryrun, kas_env, repo_reuse
+from bakar.steps import kas_artifacts, kas_dryrun, kas_env, kas_lock, repo_reuse
 from bakar.steps import kas_yaml as step_yaml
 from bakar.steps.build_ui import BuildUIState
 from bakar.steps.kas_graph_capture import (
@@ -346,7 +346,9 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
     # disabled or systemd-run is unavailable. Must stay after the full kas
     # command is assembled and before the launch so proc.pid leads the scoped
     # build's process group.
-    cmd = build_scope.wrap_build_command(cmd, cfg, log, unit_suffix="build")
+    cmd = build_scope.wrap_build_command(
+        cmd, cfg, log, unit_suffix="build", in_use=lambda: kas_lock.local_build_holder(cfg)
+    )
 
     log.info(f"exec: {escape(' '.join(cmd))}")
     # Baselines are scoped per (workspace, machine): a different
@@ -558,7 +560,9 @@ def run_shell_live(ctx: KasBuildContext, command: str) -> int:
     cmd = [exe, "shell", kas_arg, "-c", command]
     # A live `bakar bitbake` is a real build; scope it like run_build (no-op when
     # disabled or systemd-run is unavailable).
-    cmd = build_scope.wrap_build_command(cmd, cfg, log, unit_suffix="bitbake")
+    cmd = build_scope.wrap_build_command(
+        cmd, cfg, log, unit_suffix="bitbake", in_use=lambda: kas_lock.local_build_holder(cfg)
+    )
 
     ui = BuildUIState(
         start_monotonic=log.start_monotonic,

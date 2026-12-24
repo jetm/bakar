@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from bakar import detach_records
+from bakar.build_scope import UNIT_STOP_SECONDS
 from bakar.detach import escape_for_systemd_run
 from bakar.observability import RUN_ID_TS_FORMAT
 from bakar.steps.host_copy_script import HOST_OWN, HostBakar
@@ -248,6 +249,8 @@ def build_remote_script(spec: RemoteScriptSpec, *, unit: str | None = None) -> s
             # non-zero, which `exec` hands back as the launch exit the dispatcher
             # already reports as "did not start".
             "--property=Type=exec",
+            # For what runs in the unit itself: the whole build without a scope.
+            f"--property=TimeoutStopSec={UNIT_STOP_SECONDS}",
             # A transient unit inherits the USER MANAGER's environment, not this
             # ssh session's, and bakar is a uv tool on ~/.local/bin - absent from
             # the manager's PATH on a normal box. Hand over the session PATH,

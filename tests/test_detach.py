@@ -185,13 +185,14 @@ def test_build_unit_argv_uses_cwd_and_quotes_log(tmp_path):
     unit = "bakar-detach-20260101-000000-abcdef"
     req = _request(tmp_path / "cwd", argv=("build", "it's here.yml"), environ={"SSH_AUTH_SOCK": "/s", "DISPLAY": ":0"})
     argv = detach.build_unit_argv(unit, req, paths)
-    assert argv[:7] == [
+    assert argv[:8] == [
         "systemd-run",
         "--user",
         f"--unit={unit}",
         "--collect",
         "--quiet",
         "--property=Type=exec",
+        "--property=TimeoutStopSec=5",
         f"--working-directory={tmp_path / 'cwd'}",
     ]
     assert "--setenv=SSH_AUTH_SOCK" in argv
