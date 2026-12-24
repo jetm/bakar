@@ -205,10 +205,44 @@ def test_a_hostile_registry_value_is_not_printed(host: Host) -> None:
     assert "reboot" not in out
 
 
-def test_one_build_and_no_selector_is_still_stopped(host: Host) -> None:
+@pytest.mark.parametrize("args", [(), ("--force",)])
+def test_a_lone_unnamed_build_is_refused_without_a_terminal(host: Host, args: tuple[str, ...]) -> None:
     host.unit(A, RUN_A)
-    assert _stop()[0] == 0
-    assert host.signalled == {A}
+    code, out = _stop(*args)
+    assert (code, host.signalled) == (1, set()), out
+    lines = [line.strip() for line in out.splitlines()]
+    assert "1 detached bakar build is running on pc2:" in lines
+    assert f"bakar stop --on pc2 --run {A}" in lines
+    assert f"not stopping {A}: no build was named." in lines
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize(("yes", "signalled"), [(True, {A}), (False, set())])
+def test_a_lone_unnamed_build_is_stopped_only_when_the_caller_confirms(
+    host: Host, force: bool, yes: bool, signalled: set[str]
+) -> None:
+    host.unit(A, RUN_A)
+    asked: list[str] = []
+
+    def _confirm(handle: str) -> bool:
+        asked.append(handle)
+        return yes
+
+    stopped = dispatch_stop.stop_remote_dispatch("pc2", force=force, grace_seconds=0.1, confirm=_confirm)
+    assert (stopped, host.signalled, asked) == (yes, signalled, [A])
+
+
+@pytest.mark.parametrize(("selector", "stop_all"), [(A, False), (RUN_A, False), (None, True)])
+def test_a_named_build_and_stop_all_are_not_asked_about(host: Host, selector: str | None, stop_all: bool) -> None:
+    host.unit(A, RUN_A)
+
+    def _confirm(handle: str) -> bool:
+        pytest.fail(f"asked about {handle}")
+
+    stopped = dispatch_stop.stop_remote_dispatch(
+        "pc2", force=False, grace_seconds=0.1, stop_all=stop_all, selector=selector, confirm=_confirm
+    )
+    assert (stopped, host.signalled) == (True, {A})
 
 
 def test_all_stops_every_build(host: Host) -> None:

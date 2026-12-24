@@ -10,12 +10,16 @@ import json
 import shlex
 import subprocess
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from rich.markup import escape
 
 from bakar import observability
 from bakar.ssh_host import require_ssh_host
 from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # How both host scripts read a registry line and decide that a run has ended. One
 # copy, so the run a selector finds and the run a stop marks cannot disagree.
@@ -248,13 +252,14 @@ def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: flo
     return "\n".join(lines)
 
 
-def stop_remote_dispatch(
+def stop_remote_dispatch(  # noqa: PLR0913 - keyword-only options of one stop request
     host: str,
     *,
     force: bool,
     grace_seconds: float,
     stop_all: bool = False,
     selector: str | None = None,
+    confirm: Callable[[str], bool] | None = None,
 ) -> bool:
     """Stop the detached build running on ``host``. Returns True if one was.
 
@@ -272,6 +277,11 @@ def stop_remote_dispatch(
     Any value but None selects, the empty string included: a selector that names
     no running build stops nothing, whatever else is running. It wins over
     ``stop_all``.
+
+    With neither ``selector`` nor ``stop_all``, a lone build is stopped only when
+    ``confirm``, called with its handle, returns True. It is printed first, with
+    the command that names it. Nobody named it and it may be somebody else's, so
+    no ``confirm`` means no, and ``force`` does not skip the question.
 
     Returns False when nothing was stopped, so the caller exits nonzero the same
     way a local ``bakar stop`` with no build does.
@@ -295,12 +305,18 @@ def stop_remote_dispatch(
         if len(chosen.live_runs) + len(chosen.ended_runs) > 1:
             _say(f"{chosen.handle} builds several runs in turn; every one of them ends with it.")
         units = [chosen]
-    elif len(units) > 1 and not stop_all:
-        dispatch_ssh.console.print(f"[yellow]{len(units)} detached bakar builds are running on {escape(host)}[/]:")
+    elif not stop_all:
+        if len(units) > 1:
+            dispatch_ssh.console.print(f"[yellow]{len(units)} detached bakar builds are running on {escape(host)}[/]:")
+            _print_stop_commands(host, units)
+            _say("refusing to stop more than one - on a shared builder the others are someone else's in-flight build.")
+            _say(f"stop them all:  bakar stop --on {host} --all")
+            return False
+        dispatch_ssh.console.print(f"1 detached bakar build is running on {escape(host)}:")
         _print_stop_commands(host, units)
-        _say("refusing to stop more than one - on a shared builder the others are someone else's in-flight build.")
-        _say(f"stop them all:  bakar stop --on {host} --all")
-        return False
+        if confirm is None or not confirm(units[0].handle):
+            _say(f"not stopping {units[0].handle}: no build was named.")
+            return False
 
     names = [unit.name for unit in units]
     dispatch_ssh.console.print(f"stopping {len(units)} detached build(s) on {escape(host)}: {escape(', '.join(names))}")

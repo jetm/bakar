@@ -1799,7 +1799,7 @@ def test_dispatch_detached_keeps_the_dispatch_start_fence(
 
 def test_stop_remote_dispatch_signals_then_stops_running_units(fake_sp: FakeSubprocess) -> None:
     fake_sp.systemctl_stdout = "bakar-dispatch-20260716-120000-aabbcc.service loaded active running\n"
-    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30, confirm=lambda _handle: True) is True
     stop_cmd = _last_remote_stdin(fake_sp)
     # SIGINT first (bitbake drains gracefully on it), `systemctl stop` only after
     # the grace period - the same ladder the local `bakar stop` walks.
@@ -1816,7 +1816,7 @@ def test_stop_script_is_delivered_over_bash_stdin_not_as_an_ssh_argument(fake_sp
     # buffer BEFORE executing, so nothing ran at all - not even the SIGINT. The
     # only kill path a detached build has was completely non-functional.
     fake_sp.systemctl_stdout = "bakar-dispatch-20260716-120000-aabbcc.service loaded active running\n"
-    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30, confirm=lambda _handle: True) is True
     ssh_calls = [argv for argv in _run_call_argvs(fake_sp) if argv[0] == "ssh"]
     delivery = ssh_calls[-1]
     assert delivery == [*_SSH, *_BATCH, "--", HOST, "bash", "-s"]
@@ -1826,7 +1826,7 @@ def test_stop_script_is_delivered_over_bash_stdin_not_as_an_ssh_argument(fake_sp
 
 def test_stop_remote_dispatch_force_skips_the_grace_period(fake_sp: FakeSubprocess) -> None:
     fake_sp.systemctl_stdout = "bakar-dispatch-20260716-120000-aabbcc.service loaded active running\n"
-    assert dispatch_stop.stop_remote_dispatch(HOST, force=True, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=True, grace_seconds=30, confirm=lambda _handle: True) is True
     stop_cmd = _last_remote_stdin(fake_sp)
     assert "--signal=SIGINT" not in stop_cmd
     assert "systemctl --user stop" in stop_cmd
@@ -1847,7 +1847,7 @@ def test_stop_remote_dispatch_catches_a_still_starting_unit(fake_sp: FakeSubproc
     # Skipping it reports "nothing to stop" for a build that is about to run,
     # and the user reasonably concludes it is already gone.
     fake_sp.systemctl_stdout = "bakar-dispatch-20260716-120000-aabbcc.service loaded activating start\n"
-    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30, confirm=lambda _handle: True) is True
 
 
 def test_stop_remote_dispatch_reads_the_active_column_not_the_description(fake_sp: FakeSubprocess) -> None:
@@ -3123,7 +3123,7 @@ def test_stop_remote_dispatch_drops_a_malformed_unit_name(
 ) -> None:
     good = "bakar-dispatch-20260716-120000-aabbcc.service"
     fake_sp.systemctl_stdout = f"{bad} loaded active running\n{good} loaded active running\n"
-    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30) is True
+    assert dispatch_stop.stop_remote_dispatch(HOST, force=False, grace_seconds=30, confirm=lambda _handle: True) is True
     out = capsys.readouterr()
     assert bad not in out.out + out.err
     assert bad not in _last_remote_stdin(fake_sp)
