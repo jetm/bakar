@@ -311,7 +311,7 @@ def test_stop_on_host_stops_the_remote_dispatch(runner: _CliRunner, monkeypatch:
     """``stop --on <host>`` stops the detached build on that host, not a local one."""
     calls: list[tuple[str, bool, float]] = []
 
-    def _rec(host: str, *, force: bool = False, grace_seconds: float = 0, stop_all: bool = False) -> bool:
+    def _rec(host: str, *, force: bool = False, grace_seconds: float = 0, stop_all: bool = False, **_kw: Any) -> bool:
         calls.append((host, force, grace_seconds))
         return True
 
@@ -359,7 +359,7 @@ def test_stop_on_host_forwards_force(runner: _CliRunner, monkeypatch: pytest.Mon
     monkeypatch.setattr(
         stop_cmd.dispatch_stop,
         "stop_remote_dispatch",
-        lambda host, *, force=False, grace_seconds=0, stop_all=False: (
+        lambda host, *, force=False, grace_seconds=0, stop_all=False, **_kw: (
             calls.append((host, force, grace_seconds)),
             True,
         )[1],
@@ -381,7 +381,7 @@ def test_stop_on_host_defaults_to_a_single_build(runner: _CliRunner, monkeypatch
     monkeypatch.setattr(
         stop_cmd.dispatch_stop,
         "stop_remote_dispatch",
-        lambda host, *, force=False, grace_seconds=0, stop_all=False: (seen.append(stop_all), True)[1],
+        lambda host, *, force=False, grace_seconds=0, stop_all=False, **_kw: (seen.append(stop_all), True)[1],
     )
 
     assert runner.invoke(app, ["stop", "--on", "pc2"]).exit_code == 0
