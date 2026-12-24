@@ -6,7 +6,7 @@ import hashlib
 import sys
 from pathlib import Path
 
-__version__ = "0.46.0"
+__version__ = "0.47.0"
 
 # Written last into a copy that ``--on`` installs on a host; a copy without it is not run.
 COPY_MARKER = "bakar-copy.json"

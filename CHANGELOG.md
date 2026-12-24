@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-24
+
 ### Added
 
 - `bakar doctor` warns when a sysctl restricts the unprivileged user namespaces BitBake uses to cut tasks off the network
@@ -19,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **BREAKING** After a dispatched build that ran from a copy under a unit, the printed follow-up command is now `bakar triage <run-id> --on <host>` instead of an ssh command that ran the host's own bakar. Otherwise it is still an ssh command, which names the bakar that ran the build
 - **BREAKING** `bakar feed sync` and `bakar build --feed` now keep a channel's packages by the channel's own lists and empty its stage afterwards, so deleting the stage no longer resets a repository. Every host that writes the feed needs this version: an older bakar syncing with an empty stage drops the other machines' packages
+- `bakar feed sync` now refuses to publish when the published state of a channel shows damage (a truncated or checksum-mismatched package, a repository emptied of packages that a snapshot lists, lost metadata, or a dead channel link). A deleted repository directory still counts as a deliberate reset
+- The age prune warning of `bakar clean-cache` on `relatime` and `noatime` mounts no longer claims that reused sstate is deleted by its mtime. The mtime tracks last use from OE-core 5.0 on and is the creation date on older releases such as kirkstone
+- The `ty` commit hook now fails on warnings, as CI does
+- Raised the PyYAML floor to 6.0.5 and moved the `uv_build` requirement to 0.14
+- Added tests that run the linker timing wrapper against a stub linker
 
 ### Removed
 
@@ -114,12 +121,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A snapshot now includes the machine's `-ext` repository with its packages, and keeps a declared repository that the channel has and the build did not produce
 - `bakar feed sync` no longer refuses a channel whose only mirrored repositories are complete `-ext` mirrors
 - The feed's write check now wakes a sleeping automount instead of reporting it as not writable
-
-### Changed
-
-- The `ty` commit hook now fails on warnings, as CI does
-- Raised the PyYAML floor to 6.0.5 and moved the `uv_build` requirement to 0.14
-- Added tests that run the linker timing wrapper against a stub linker
+- The refusal for a reused clone that is blocked only by kas patches no longer also lists it under "fix them by hand", since no hand edit clears that blocker; it now gives only the advice to move the patches into a recipe or bbappend
+- Workspace-wide run discovery now finds Qualcomm builds under `qcom/build-<distro>/runs` and resolves their configuration from the distro in the directory name
+- A failed process-group lookup while stopping a remote pull child no longer replaces the timeout or Ctrl-C being handled with a `ProcessLookupError`
+- The sweep of stale trash directories now removes ones named with a PID no process can have, such as 0 or an oversized number, instead of leaving them behind
+- `bakar feed sync` and `bakar build --feed` now print the warnings a sync returns, and refusals such as a mirrored channel, unreadable published metadata or a full disk are reported as messages instead of tracebacks. A manual `feed sync` also updates the targets index, as the post-build publish does
+- `bakar feed status` reports the stage only when it holds files, and says that the next sync of a channel clears its part, since `gc` leaves it alone
+- `bakar feed sync` accepts a linked package pool and a repository on another disk, and a broken extension repository of another machine now gives a warning instead of stopping an unrelated sync
+- The `--feed-recipe` refusal and the build docs now say that a narrowed build's packages belong in a delta published with `feed refresh`, instead of claiming that they would replace the feed head
+- Text from an `--on` host that holds a sequence like `:name:` is no longer replaced with an emoji in the dispatch output
 
 ## [0.46.0] - 2026-12-14
 
@@ -1403,7 +1413,8 @@ repos in the `bbsetup` kas translation now emit only the SHA, omitting the branc
 - `bakar triage` post-mortem with keyed failure-pattern suggestions.
 - Vendor config layer at `~/.config/bakar/vendors.toml` for custom board families.
 
-[Unreleased]: https://github.com/jetm/bakar/compare/v0.46.0...HEAD
+[Unreleased]: https://github.com/jetm/bakar/compare/v0.47.0...HEAD
+[0.47.0]: https://github.com/jetm/bakar/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/jetm/bakar/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/jetm/bakar/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/jetm/bakar/compare/v0.43.0...v0.44.0
