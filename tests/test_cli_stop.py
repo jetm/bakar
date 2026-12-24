@@ -732,12 +732,10 @@ def test_no_bulk_stop_and_isolation_between_concurrent_builds(
 ) -> None:
     """Two negative tests the design deliberately keeps out of scope.
 
-    1. ``--all`` is a flag Typer attaches to the whole ``stop`` command (it is
-       only meaningful alongside ``--on``), so it is not rejected as an unknown
-       option on the local path - but nothing on the local path reads it either,
-       so passing it with 2+ live builds present must still hit the same
-       refuse-and-list path as a bare ``stop``, never a bulk stop. ``stop_build``
-       and ``stop_run`` are both wired to raise, proving neither is reached.
+    1. ``--all`` means every build dispatched to a host, so without ``--on`` it
+       is refused before any local build is looked up, never a bulk stop.
+       ``stop_build`` and ``stop_run`` are both wired to raise, proving neither
+       is reached.
     2. With three live builds and one targeted via ``--run``, the other two
        must be provably untouched: their launch records/pid files are
        byte-identical before and after, and ``stop_run`` is never called with
@@ -760,10 +758,8 @@ def test_no_bulk_stop_and_isolation_between_concurrent_builds(
 
     result = runner.invoke(app, ["stop", "--all"])
 
-    assert result.exit_code != 0, result.output
-    assert "20260617-120000" in result.output
-    assert "20260617-130000" in result.output
-    assert "--run" in result.output
+    assert result.exit_code == 2, result.output
+    assert "--on" in result.output
 
     # --- Part 2: stopping one of three live builds leaves the other two alone. ---
     run_c = workspace / "nxp" / "build" / "runs" / "20260617-140000"
@@ -792,6 +788,32 @@ def test_no_bulk_stop_and_isolation_between_concurrent_builds(
     after_c = _snapshot_run_dir(run_c)
     assert after_b == before_b
     assert after_c == before_c
+
+
+@pytest.mark.parametrize(
+    ("args", "named"),
+    [
+        (("my.yml",), "kas YAML"),
+        (("-f", "imx.xml"), "--manifest"),
+        (("-w", "."), "--workspace"),
+        (("--run", "bakar-dispatch-x", "--all"), "--all"),
+        (("--run", "", "--all"), "--all"),
+    ],
+)
+def test_what_cannot_apply_is_refused_before_the_host_is_contacted(
+    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, args: tuple[str, ...], named: str
+) -> None:
+    def _boom(*a: Any, **k: Any) -> bool:
+        raise AssertionError("a refused combination must not reach the host")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(stop_cmd.dispatch_stop, "stop_remote_dispatch", _boom)
+
+    result = runner.invoke(app, ["stop", "--on", "pc2", *args])
+
+    assert result.exit_code == 2, result.output
+    assert len(result.output.strip().splitlines()) == 1, result.output
+    assert named in result.output
 
 
 def _make_candidate(workspace: Path, run_dir: Path) -> run_discovery.RunCandidate:

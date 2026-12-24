@@ -253,7 +253,7 @@ def stop(
             help=(
                 "Stop the detached build dispatched to this host with `bakar build --on <host>`. "
                 "Name one with --run, or add --all to stop every one. Without either, a lone build "
-                "is confirmed on a terminal and refused elsewhere."
+                "is confirmed on a terminal and refused elsewhere. Takes no kas YAML, -f or -w."
             ),
         ),
     ] = None,
@@ -262,7 +262,7 @@ def stop(
         typer.Option(
             "--all",
             help=(
-                "With --on, stop every detached build on the host instead of refusing "
+                "Only with --on: stop every detached build on the host instead of refusing "
                 "when more than one is running. On a shared builder the others are "
                 "someone else's build."
             ),
@@ -300,7 +300,21 @@ def stop(
     # dir, no PID file, no workspace to resolve. Short-circuit before any of that
     # is looked up - this is routinely typed from wherever the user happens to
     # be, having lost the dispatching terminal.
+    if all_units and on is None:
+        print("bakar stop: --all stops every build dispatched to a host and needs --on", file=sys.stderr)
+        raise typer.Exit(code=2)
     if on is not None:
+        for given, label in (
+            (kas_yaml, "the positional kas YAML"),
+            (workspace, "-w/--workspace"),
+            (manifest, "-f/--manifest"),
+        ):
+            if given is not None:
+                print(f"bakar stop: {label} names a local path and cannot be combined with --on", file=sys.stderr)
+                raise typer.Exit(code=2)
+        if run_id is not None and all_units:
+            print("bakar stop: --run stops one build and --all stops every one; choose one of them", file=sys.stderr)
+            raise typer.Exit(code=2)
         grace = timeout if timeout is not None else _REMOTE_STOP_GRACE_SECONDS
         if not dispatch_stop.stop_remote_dispatch(
             on, force=force, grace_seconds=grace, stop_all=all_units, selector=run_id, confirm=_confirm_remote
