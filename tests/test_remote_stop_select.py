@@ -30,7 +30,13 @@ RUN_A, RUN_A2, RUN_B = "20261224-200215-101", "20261224-210000-102", "20261224-2
 FAKE_SYSTEMCTL = """#!/usr/bin/env bash
 case "$2" in
   list-units) [ -e "$FAKE/broken" ] && { echo "Failed to connect to bus" >&2; exit 1; }; cat "$FAKE/units" ;;
-  show) cat "$FAKE/parts-${@: -1}" 2>/dev/null; exit 0 ;;
+  show)
+    case "$3" in
+      --property=ControlGroup) shift 4; for n in "$@"; do echo "/$n"; echo; done ;;
+      --property=InvocationID) [ -e "$FAKE/dead-$5" ] || cat "$FAKE/id-$5" 2>/dev/null || echo first ;;
+      *) cat "$FAKE/parts-${@: -1}" 2>/dev/null ;;
+    esac
+    exit 0 ;;
   kill|stop)
     [ -e "$FAKE/nobus" ] && exit 1
     # The real one stops none of several names when one of them is gone.
@@ -40,9 +46,15 @@ case "$2" in
     echo "$2 ${@: -1}" >> "$FAKE/signals"; : > "$FAKE/dead-${@: -1}" ;;
   is-active)
     [ -e "$FAKE/nobus" ] && exit 1
-    if [ -e "$FAKE/dead-${@: -1}" ]; then echo inactive; exit 3; fi
-    if [ -e "$FAKE/starting-${@: -1}" ]; then echo activating; exit 3; fi
-    echo active ;;
+    # As the real one: success when at least one of the names is active.
+    shift 2; [ "$1" = --quiet ] && shift
+    rc=3
+    for n in "$@"; do
+      if [ -e "$FAKE/dead-$n" ]; then echo inactive
+      elif [ -e "$FAKE/starting-$n" ]; then echo activating
+      else echo active; rc=0; fi
+    done
+    exit $rc ;;
 esac
 """
 
@@ -250,11 +262,21 @@ def test_a_run_that_ended_does_not_stop_the_run_its_unit_builds_now(host: Host) 
     assert "already ended" in out
 
 
-def test_a_unit_with_several_runs_stops_whole_and_says_so(host: Host) -> None:
+def test_a_unit_with_several_runs_stops_whole(host: Host) -> None:
     host.unit(A, RUN_A, RUN_A2, ended=(RUN_A,))
     code, out = _stop("--run", RUN_A2)
     assert (code, host.signalled) == (0, {A}), out
-    assert "stopping it stops the whole unit" in out
+
+
+@pytest.mark.parametrize("args", [("--run", A), ("--run", RUN_A), ("--all",)])
+def test_every_stop_says_that_the_whole_unit_stops(host: Host, args: tuple[str, ...]) -> None:
+    """One registered run says nothing about the releases the unit still has to build."""
+    host.unit(A, RUN_A)
+    host.unit(B, RUN_B)
+    stopped = {A, B} if args == ("--all",) else {A}
+    code, out = _stop(*args)
+    assert (code, host.signalled) == (0, stopped), out
+    assert {unit for unit in (A, B) if f"stopping {unit} stops the whole unit" in out} == stopped
 
 
 def test_a_starting_unit_without_a_registered_run_stops_by_name(host: Host) -> None:
@@ -383,12 +405,12 @@ def test_a_named_build_and_stop_all_are_not_asked_about(host: Host, selector: st
     assert (stopped, host.signalled) == (True, {A})
 
 
-def test_a_lone_unit_with_several_runs_says_so_before_the_question(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_lone_unit_is_said_to_stop_whole_before_the_question(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
     _answer(monkeypatch, tty=True, yes=False)
-    host.unit(A, RUN_A, RUN_A2, ended=(RUN_A,))
+    host.unit(A, RUN_A)
     code, out = _stop()
     assert (code, host.signalled) == (1, set()), out
-    assert out.index("stopping it stops the whole unit") < out.index("not stopping")
+    assert out.index("stops the whole unit") < out.index("not stopping")
 
 
 def test_all_stops_every_build(host: Host) -> None:
@@ -432,7 +454,7 @@ def test_a_build_that_survives_the_stop_fails_it_by_name(host: Host) -> None:
     (host.fake / f"refuse-{SCOPE}").touch()
     code, out = _stop("--run", A, "--force")
     assert code == 1, out
-    assert f"{SCOPE} is still running." in host.printed
+    assert host.printed.count(f"{SCOPE} is still running.") == 1
     assert "stop failed on pc2" in out
 
 
@@ -455,3 +477,75 @@ def test_a_scope_that_appears_during_the_grace_period_is_stopped(host: Host) -> 
     late = script.replace(kill, f'echo {SCOPE} > "$FAKE/parts-{A}.service"')
     assert host.bash(["ssh", "pc2", "bash", "-s"], input=late).returncode == 0
     assert host.signalled == {A, SCOPE}
+
+
+_KILL = 'systemctl --user kill --signal=SIGINT "$unit" 2>/dev/null'
+
+
+@pytest.mark.parametrize("survivor", [SCOPE, f"{A}.service"])
+def test_processes_that_outlive_a_successful_stop_fail_it(
+    host: Host, monkeypatch: pytest.MonkeyPatch, survivor: str
+) -> None:
+    """systemd gives up on a process in uninterruptible sleep and calls the unit ``failed``."""
+    monkeypatch.setattr(dispatch_stop, "_CGROUP_ROOT", str(host.root / "cgroup"))
+    (host.root / "cgroup" / survivor).mkdir(parents=True)
+    (host.root / "cgroup" / survivor / "cgroup.events").write_text("populated 1\nfrozen 0\n")
+    host.unit(A, RUN_A)
+    host.links(A, SCOPE)
+    code, out = _stop("--run", A, "--force")
+    assert code == 1, out
+    assert host.printed.count(f"{survivor.removesuffix('.service')} is still running.") == 1
+    assert "stop failed on pc2" in out
+
+
+def test_an_emptied_cgroup_is_not_a_survivor(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dispatch_stop, "_CGROUP_ROOT", str(host.root / "cgroup"))
+    (host.root / "cgroup" / SCOPE).mkdir(parents=True)
+    (host.root / "cgroup" / SCOPE / "cgroup.events").write_text("populated 0\nfrozen 0\n")
+    host.unit(A, RUN_A)
+    host.links(A, SCOPE)
+    code, out = _stop("--run", A, "--force")
+    assert (code, "still running" in host.printed) == (0, False), out
+
+
+def test_a_later_build_under_the_same_scope_name_is_left_alone(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scope names are stable per directory and machine, so the next build takes the one that just ended."""
+    monkeypatch.setattr(dispatch_stop, "_CGROUP_ROOT", str(host.root / "cgroup"))
+    (host.root / "cgroup" / SCOPE).mkdir(parents=True)
+    (host.root / "cgroup" / SCOPE / "cgroup.events").write_text("populated 1\n")
+    host.unit(A, RUN_A)
+    host.links(A, SCOPE)
+    script = dispatch_stop.build_stop_units_script([f"{A}.service"], force=False, grace_seconds=3)
+    # The later build's scope is not part of this unit, so systemd no longer lists one under it.
+    reused = script.replace(_KILL, _KILL + f'; echo second > "$FAKE/id-{SCOPE}"; : > "$FAKE/parts-{A}.service"')
+    assert host.bash(["ssh", "pc2", "bash", "-s"], input=reused).returncode == 0
+    assert SCOPE not in host.signalled
+    assert "still running" not in host.printed
+
+
+def test_a_scope_listed_before_its_id_can_be_read_is_still_stopped(host: Host) -> None:
+    """systemd lists a scope under its unit before the scope has started."""
+    host.unit(A, RUN_A)
+    host.links(A, SCOPE)
+    (host.fake / f"id-{SCOPE}").write_text("")
+    script = dispatch_stop.build_stop_units_script([f"{A}.service"], force=False, grace_seconds=0.1)
+    assert script.count(_KILL) == 1
+    # By the time the unit has drained its list is gone, and the scope has an ID.
+    started = script.replace(_KILL, _KILL + f'; echo late > "$FAKE/id-{SCOPE}"; : > "$FAKE/parts-{A}.service"')
+    assert host.bash(["ssh", "pc2", "bash", "-s"], input=started).returncode == 0
+    assert SCOPE in host.signalled
+
+
+def test_an_unbounded_grace_stops_nothing_while_the_unit_runs(host: Host) -> None:
+    host.unit(A, RUN_A)
+    host.links(A, SCOPE)
+    script = dispatch_stop.build_stop_units_script([f"{A}.service"], force=False, grace_seconds=0)
+    assert script.count(_KILL) == 1
+    # The unit outlives the interrupt for a moment, then records whether anything was stopped meanwhile.
+    drains = script.replace(
+        _KILL,
+        f'(sleep 0.5; grep -c stop "$FAKE/signals" > "$FAKE/early"; : > "$FAKE/dead-{A}.service") >/dev/null 2>&1 &',
+    )
+    assert host.bash(["ssh", "pc2", "bash", "-s"], input=drains).returncode == 0
+    assert (host.fake / "early").read_text().strip() in ("", "0")
+    assert SCOPE in host.signalled

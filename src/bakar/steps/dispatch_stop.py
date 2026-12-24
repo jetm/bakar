@@ -170,10 +170,13 @@ def _print_stop_commands(host: str, units: list[DispatchUnit]) -> None:
         _say(f"    bakar stop --on {host} --run {unit.handle}")
 
 
-def _say_if_several_runs(unit: DispatchUnit) -> None:
-    """Say that stopping ``unit`` is not limited to the run shown or named."""
-    if len(unit.live_runs) + len(unit.ended_runs) + len(unit.unknown_runs) > 1:
-        _say(f"{unit.handle} builds several runs in turn; stopping it stops the whole unit, the other runs included.")
+def _say_whole_unit(units: list[DispatchUnit]) -> None:
+    """Say that a stop is not limited to the run shown or named.
+
+    Said always: how many releases a unit still has to build is not known here.
+    """
+    for unit in units:
+        _say(f"stopping {unit.handle} stops the whole unit, releases it has not started included.")
 
 
 def _select_unit(host: str, units: list[DispatchUnit], selector: str) -> DispatchUnit | None:
@@ -257,15 +260,52 @@ def _still_running_lines() -> list[str]:
     ]
 
 
-def _linked_scopes_line() -> str:
-    """Bash line that adds the scopes tied to ``$unit`` to ``$linked``.
+# Where the unified cgroup hierarchy is mounted on the build host.
+_CGROUP_ROOT = "/sys/fs/cgroup"
+
+
+def _scope_helper_lines() -> list[str]:
+    """Bash functions that tell whether a scope name still means the scope this unit had.
+
+    Scope names are stable per directory and machine, so a later build takes the
+    one that just ended. ``replaced`` compares its ``InvocationID`` with the one
+    noted in ``$seen``. A unit that is gone has no ID, and a name whose ID was
+    never read is still taken for this unit's.
+    """
+    return [
+        'invocation() { systemctl --user show --property=InvocationID --value "$1" 2>/dev/null; }',
+        "replaced() {",
+        '  id="$(invocation "$1")"',
+        '  [ -n "$id" ] || return 1',
+        '  case " $seen " in *" $1=$id "*) return 1 ;; *" $1="*) return 0 ;; esac',
+        "  return 1",
+        "}",
+    ]
+
+
+def _cgroups_line() -> str:
+    """Bash line that adds the cgroups of ``$unit`` and ``$linked`` to ``$cgroups``.
+
+    Read while they are alive: systemd unloads a unit that failed, and a unit
+    whose processes outlive SIGKILL is one that failed.
+    """
+    return '  cgroups="$cgroups $(systemctl --user show --property=ControlGroup --value "$unit" $linked 2>/dev/null)"'
+
+
+def _linked_scopes_lines() -> list[str]:
+    """Bash lines that add the scopes tied to ``$unit`` to ``$linked``.
 
     A build runs in a scope of its own beside the unit, and systemd lists it under
     ``ConsistsOf``. Read more than once, because a scope appears when its build
     starts and the list is gone with the unit. A unit started by a bakar without
-    the link lists nothing.
+    the link lists nothing. Each scope's ``InvocationID`` goes to ``$seen``.
     """
-    return '  linked="$linked $(systemctl --user show --property=ConsistsOf --value "$unit" 2>/dev/null)"'
+    return [
+        '  new="$(systemctl --user show --property=ConsistsOf --value "$unit" 2>/dev/null)"',
+        # An empty ID is not noted: the scope is listed before its ID can be read.
+        '  for n in $new; do i="$(invocation "$n")"; [ -z "$i" ] || seen="$seen $n=$i"; done',
+        '  linked="$linked $new"',
+    ]
 
 
 def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: float) -> str:
@@ -296,14 +336,19 @@ def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: flo
     """
     # PIPE ignored: a dropped connection must not end the loop at the first
     # message, leaving the units after it unsignalled.
-    lines = ["trap '' PIPE", "failed=0", "signalled=0"]
+    lines = ["trap '' PIPE", "failed=0", "signalled=0", *_scope_helper_lines()]
     lines += [f"for unit in {' '.join(shlex.quote(u) for u in units)}; do"]
     lines += _still_running_lines()
     lines += _stop_request_lines(force=force)
     # Again, because writing takes time, long on a slow mount.
     lines += _still_running_lines()
-    lines += ["  signalled=$((signalled+1))", "  linked=", _linked_scopes_line()]
+    lines += ["  signalled=$((signalled+1))", "  linked=", "  seen=", "  cgroups=", "  left="]
+    lines += [*_linked_scopes_lines(), _cgroups_line()]
     if not force:
+        # devtool-debt: the grace period waits for the unit, not for the build's
+        # scope. Ceiling: one interrupt per build, since a second one makes the
+        # front end leave early and the build is then hard-stopped. Upgrade
+        # trigger: a reliable way to tell an idle bitbake server from a working one.
         lines += ['  systemctl --user kill --signal=SIGINT "$unit" 2>/dev/null']
         if grace_seconds > 0:
             limit_tenths = max(1, round(grace_seconds * 10))
@@ -327,15 +372,28 @@ def build_stop_units_script(units: list[str], *, force: bool, grace_seconds: flo
     # counts unless the name ended in the meantime. One call per name: systemctl
     # stops none of several names when one of them is already gone.
     lines += [
-        _linked_scopes_line(),
-        '  for name in "$unit" $linked; do',
+        *_linked_scopes_lines(),
+        _cgroups_line(),
+        """  for name in "$unit" $(printf '%s\\n' $linked | sort -u); do""",
+        '    [ "$name" != "$unit" ] && replaced "$name" && continue',
         '    case "$(systemctl --user is-active "$name" 2>/dev/null)" in',
         "      inactive|failed) ;;",
         '      *) systemctl --user stop "$name" || case "$(systemctl --user is-active "$name" 2>/dev/null)" in',
         "           inactive|failed) ;;",
-        '           *) echo "${name%.service} is still running."; failed=1 ;;',
+        '           *) left="$left $name" ;;',
         "         esac ;;",
         "    esac",
+        "  done",
+        # "failed" also means that systemd gave up on a process it could not kill,
+        # and a stop of such a unit succeeds. Only the cgroup tells.
+        "  for cg in $cgroups; do",
+        '    [ "${cg##*/}" != "$unit" ] && replaced "${cg##*/}" && continue',
+        f'    grep -qs "^populated 1" "{_CGROUP_ROOT}$cg/cgroup.events" && left="$left ${{cg##*/}}"',
+        "  done",
+        """  for name in $(printf '%s\\n' $left | sort -u); do""",
+        '    echo "${name%.service} is still running."; failed=1',
+        # The listing keeps active units only, so a second stop may not see this one.
+        '    echo "  a second stop may not find it; on that host: systemctl --user status $name"',
         "  done",
         "done",
         '[ "$failed" -eq 0 ] || exit 1',
@@ -394,9 +452,11 @@ def stop_remote_dispatch(  # noqa: PLR0913 - keyword-only options of one stop re
         chosen = _select_unit(host, units, selector)
         if chosen is None:
             return False
-        _say_if_several_runs(chosen)
         units = [chosen]
-    elif not stop_all:
+        _say_whole_unit(units)
+    elif stop_all:
+        _say_whole_unit(units)
+    else:
         if len(units) > 1:
             dispatch_ssh.console.print(f"[yellow]{len(units)} detached bakar builds are running on {escape(host)}[/]:")
             _print_stop_commands(host, units)
@@ -405,7 +465,7 @@ def stop_remote_dispatch(  # noqa: PLR0913 - keyword-only options of one stop re
             return False
         dispatch_ssh.console.print(f"1 detached bakar build is running on {escape(host)}:")
         _print_stop_commands(host, units)
-        _say_if_several_runs(units[0])
+        _say_whole_unit(units)
         if confirm is None or not confirm(units[0].handle):
             _say(f"not stopping {units[0].handle}: no build was named.")
             return False
