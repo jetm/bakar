@@ -37,10 +37,12 @@ from bakar.commands._build_flavors import (
     _open_run_record,
     _preset_completer,
     _ReleaseCtx,
+    _ReleaseStoppedError,
     _run_bbsetup_build,
     _run_byo_build,
     _run_manifest_build,
     _run_single_preset_release,
+    _watch_interrupts,
 )
 from bakar.commands._build_options import (
     BranchOption,
@@ -503,7 +505,8 @@ def build(
             raise typer.Exit(code=2)
     # Multi-release fan-out: when a preset defines more than one release,
     # run each release sequentially, collect results, print a summary table,
-    # and exit with code 1 if any release failed.
+    # and exit with code 1 unless every release was built. A failed release does
+    # not end the loop; a stopped one does.
     if active_preset is not None and dry_run_script is not None and _is_multi_release(active_preset):
         console.print("[red]--dry-run-script is not supported for multi-release presets.[/]")
         raise typer.Exit(1)
@@ -530,17 +533,28 @@ def build(
             target=target,
             no_capture_graph=no_capture_graph,
         )
-        for i in range(len(specs)):
-            release_id = compose_preset_output_path(active_preset, i)
-            console.print(
-                f"\n[bold]::[/] bakar build \\[{escape(active_preset.family)}] "
-                f"release {i + 1}/{len(specs)}: {release_id}"
-            )
-            t0 = time.monotonic()
-            rc = _run_single_preset_release(active_preset, i, ctx=release_ctx)
-            elapsed = time.monotonic() - t0
-            status = "[green]passed[/]" if rc == 0 else "[red]failed[/]"
-            results.append((release_id, status, elapsed))
+        with _watch_interrupts() as interrupts:
+            for i in range(len(specs)):
+                release_id = compose_preset_output_path(active_preset, i)
+                t0 = time.monotonic()
+                stopped = False
+                try:
+                    console.print(
+                        f"\n[bold]::[/] bakar build \\[{escape(active_preset.family)}] "
+                        f"release {i + 1}/{len(specs)}: {release_id}"
+                    )
+                    rc = _run_single_preset_release(active_preset, i, ctx=release_ctx)
+                except _ReleaseStoppedError as exc:
+                    rc, stopped = exc.exit_code, True
+                except KeyboardInterrupt:
+                    rc, stopped = 1, True
+                stopped = stopped or interrupts.seen
+                elapsed = time.monotonic() - t0
+                # A release whose build finished before the stop reached it is built.
+                status = "[green]passed[/]" if rc == 0 else "[yellow]stopped[/]" if stopped else "[red]failed[/]"
+                results.append((release_id, status, elapsed))
+                if stopped:
+                    break
 
         # Print summary table.
         table = Table(title="Multi-release build summary")
@@ -551,13 +565,17 @@ def build(
             mins, secs = divmod(int(elapsed), 60)
             duration_str = f"{mins}m {secs:02d}s" if mins else f"{secs}s"
             table.add_row(release_id, status, duration_str)
+        for i in range(len(results), len(specs)):
+            table.add_row(compose_preset_output_path(active_preset, i), "[yellow]not started[/]", "-")
         console.print(table)
 
+        passed = sum(1 for _, status, _ in results if "passed" in status)
         failures = sum(1 for _, status, _ in results if "failed" in status)
         if failures:
-            console.print(f"[red]{failures} of {len(results)} release(s) failed.[/]")
-            raise typer.Exit(code=1)
-        raise typer.Exit(code=0)
+            console.print(f"[red]{failures} of {len(specs)} release(s) failed.[/]")
+        if unbuilt := len(specs) - passed - failures:
+            console.print(f"[yellow]stopped: {unbuilt} of {len(specs)} release(s) were not built.[/]")
+        raise typer.Exit(code=0 if passed == len(specs) else 1)
 
     byo_form = kas_yaml is not None
     if byo_form and manifest is not None:

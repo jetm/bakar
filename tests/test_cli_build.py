@@ -13,13 +13,15 @@ Also covers the ``--dry-run-script`` option: writing to a file and to stdout
 from __future__ import annotations
 
 import dataclasses
+import signal
 from typing import TYPE_CHECKING, Any
 
 import pytest
+import typer
 
 import bakar.commands._app as _state
 import bakar.steps.kas_build as step_kas
-from bakar import feed_ops, launch_record, lock_gate, sbom_publish
+from bakar import feed_ops, launch_record, lock_gate, observability, sbom_publish
 from bakar.cli import app
 from bakar.commands import _build_flavors as flavors_cmd
 from bakar.commands import build as build_cmd
@@ -1470,3 +1472,92 @@ def test_build_typed_feed_pair_is_checked_only_against_output_that_is_kept(
     assert result.exit_code == (0 if clean_flags else 2), result.output
     assert sentinel.exists() is (not clean_flags)
     assert len(reached) == len(clean_flags)
+
+
+def _fan_out(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> tuple[int, dict[str, str]]:
+    """Build the two-release preset; return the exit code and what the summary says about each release."""
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    _stub_preset_loader(monkeypatch, [_make_multi_release_nxp_preset()])
+    result = runner.invoke(app, ["build", "--preset", "imx8mp-all-releases"])
+    _, _, summary = result.output.partition("Multi-release build summary")
+    status = {}
+    for release in ("6.6.52", "6.12.0"):
+        row = next((line for line in summary.splitlines() if release in line), "")
+        status[release] = next((s for s in ("not started", "stopped", "passed", "failed") if s in row), "no row")
+    return result.exit_code, status
+
+
+def _swallowed_interrupt(rc: int) -> int:
+    """A step that takes the Ctrl-C itself, lets the build drain and returns an ordinary status."""
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(signal.SIGINT)
+    return rc
+
+
+@pytest.mark.parametrize(("rc", "first"), [(2, "stopped"), (0, "passed")])
+def test_a_ctrl_c_that_a_step_handles_ends_the_fan_out(
+    runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch, rc: int, first: str
+) -> None:
+    before = signal.getsignal(signal.SIGINT)
+    monkeypatch.setattr(build_cmd, "_run_single_preset_release", lambda *_a, **_kw: _swallowed_interrupt(rc))
+    assert _fan_out(runner, monkeypatch) == (1, {"6.6.52": first, "6.12.0": "not started"})
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_a_ctrl_c_that_no_step_handles_still_prints_the_summary(
+    runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def syncing(*_args: object, **_kwargs: object) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(build_cmd, "_run_single_preset_release", syncing)
+    assert _fan_out(runner, monkeypatch) == (1, {"6.6.52": "stopped", "6.12.0": "not started"})
+
+
+def test_a_ctrl_c_after_the_last_build_finished_is_a_success(
+    runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        build_cmd, "_run_single_preset_release", lambda _preset, index, **_kw: _swallowed_interrupt(0) if index else 0
+    )
+    assert _fan_out(runner, monkeypatch) == (0, {"6.6.52": "passed", "6.12.0": "passed"})
+
+
+def test_an_ignored_ctrl_c_stays_ignored(runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A build that a script starts in the background runs with SIGINT ignored."""
+    monkeypatch.setattr(
+        build_cmd, "_run_single_preset_release", lambda *_a, **_kw: signal.raise_signal(signal.SIGINT) or 0
+    )
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        assert _fan_out(runner, monkeypatch) == (0, {"6.6.52": "passed", "6.12.0": "passed"})
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
+def _stub_build(monkeypatch: pytest.MonkeyPatch, rc: int, *, stop: bool) -> None:
+    """Keep the real release runner and replace only the build it starts."""
+
+    def build(_cfg: object, log: RunLogger, _ctx: object) -> None:
+        if stop:
+            assert observability.write_stop_request(log.run_dir)
+        raise typer.Exit(rc)
+
+    monkeypatch.setattr(flavors_cmd, "_run_manifest_build", build)
+
+
+@pytest.mark.parametrize(("rc", "first"), [(2, "stopped"), (0, "passed")])
+def test_a_recorded_stop_ends_the_fan_out(
+    runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch, rc: int, first: str
+) -> None:
+    """``bakar stop`` signals the build and not bakar, so the record is all the loop can see."""
+    _stub_build(monkeypatch, rc, stop=True)
+    assert _fan_out(runner, monkeypatch) == (1, {"6.6.52": first, "6.12.0": "not started"})
+
+
+def test_a_release_killed_by_a_signal_is_a_failure_and_not_a_stop(
+    runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bakar interrupts a build itself when a task fails; the next release is still built."""
+    _stub_build(monkeypatch, 130, stop=False)
+    assert _fan_out(runner, monkeypatch) == (1, {"6.6.52": "failed", "6.12.0": "failed"})

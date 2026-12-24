@@ -12,6 +12,7 @@ helpers the dispatchers call live in ``_build_common`` so no import cycle exists
 from __future__ import annotations
 
 import os
+import signal
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -25,7 +26,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import bounded_probe, feed_ops, lock_gate
+from bakar import bounded_probe, feed_ops, lock_gate, observability
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
 from bakar.commands._feed_ready_build import verify_narrowing
@@ -71,6 +72,7 @@ from bakar.workspace import detect
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from types import FrameType
 
     from bakar.bsp_model import BspModel
     from bakar.observability import RunLogger
@@ -512,6 +514,49 @@ class _ReleaseCtx:
         return set()
 
 
+class _ReleaseStoppedError(Exception):
+    """``bakar stop`` ended this release, so no further release may start.
+
+    ``exit_code`` is what the release itself returned: 0 when its build had already
+    finished.
+    """
+
+    def __init__(self, exit_code: int) -> None:
+        super().__init__(exit_code)
+        self.exit_code = exit_code
+
+
+@dataclass(slots=True)
+class _Interrupts:
+    seen: bool = False
+
+
+@contextmanager
+def _watch_interrupts() -> Generator[_Interrupts]:
+    """Note every Ctrl-C that reaches this process while the block runs.
+
+    A step may handle the interrupt itself, let the build drain and return an
+    ordinary exit status, which then looks like any failed build. The previous
+    handler still runs, so nothing changes for the step.
+    """
+    interrupts = _Interrupts()
+    previous = signal.getsignal(signal.SIGINT)
+    # Not callable: SIGINT is ignored here, and has to stay ignored.
+    if not callable(previous):
+        yield interrupts
+        return
+
+    def note(signum: int, frame: FrameType | None) -> None:
+        interrupts.seen = True
+        previous(signum, frame)
+
+    signal.signal(signal.SIGINT, note)
+    try:
+        yield interrupts
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 def _build_dir_key(cfg) -> Path:
     """The directory ``cfg`` builds in, links resolved, for comparing releases."""
     build_dir = cfg.bsp_root / cfg.build_dir_name
@@ -528,7 +573,8 @@ def _run_single_preset_release(
 
     Catches typer.Exit so multi-release fan-out can continue after a failed
     release without terminating the process.  Returns 0 on success, non-zero
-    on failure.
+    on failure.  Raises :class:`_ReleaseStoppedError` instead when the release's
+    run carries a stop request, so the fan-out does not continue after a stop.
     """
     from bakar.preset_config import PresetEntry, PresetSpec
 
@@ -597,6 +643,7 @@ def _run_single_preset_release(
         target=ctx.target,
     )
 
+    run_dir: Path | None = None
     try:
         # Inside the try: a refused or incomplete clean fails this release only.
         # A directory an earlier release cleaned holds that release's output by now.
@@ -618,6 +665,7 @@ def _run_single_preset_release(
             ctx.cleaned_dirs.add(_build_dir_key(cfg))
 
         with _open_run_record(cfg, dry_run=ctx.dry_run) as log:
+            run_dir = log.run_dir
             log.info(
                 f"build mode={'byo' if byo_form else 'manifest'} bsp={escape(family)}"
                 f" yaml={cfg.kas_yaml} overlay={overlay_source}"
@@ -628,9 +676,12 @@ def _run_single_preset_release(
             else:
                 _run_manifest_build(cfg, log, build_ctx)
     except typer.Exit as exc:
-        return exc.exit_code if exc.exit_code is not None else 1
+        rc = exc.exit_code if exc.exit_code is not None else 1
     except Exception as exc:  # noqa: BLE001 - last-resort CLI handler; unexpected errors must not crash silently
         console.print(f"[red]release {spec_index} failed with unexpected error:[/] {escape(str(exc))}")
-        return 1
+        rc = 1
     else:
-        return 0
+        rc = 0
+    if run_dir is not None and observability.read_stop_request(run_dir) is not None:
+        raise _ReleaseStoppedError(rc)
+    return rc
