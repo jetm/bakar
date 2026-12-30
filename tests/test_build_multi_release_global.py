@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
 
 import pytest
 
@@ -44,8 +43,9 @@ def _hermetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (ws / "nxp").mkdir(parents=True)
     (ws / ".bakar.toml").write_text("")
     monkeypatch.chdir(ws)
-    with patch("bakar.commands._doctor_gate.run_all", return_value=[]):
-        yield
+    # Not ``patch``: it exits before ``monkeypatch`` undoes, so a test that re-stubs ``run_all``
+    # through ``monkeypatch`` would put the mock back for every later test in the process.
+    monkeypatch.setattr("bakar.commands._doctor_gate.run_all", lambda *_a, **_kw: [])
 
 
 def _built_cfgs(runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str]) -> list[Any]:
