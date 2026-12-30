@@ -7,7 +7,7 @@ import dataclasses
 import io
 import json
 import sys
-from typing import TYPE_CHECKING, Annotated, Literal, NoReturn
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
 
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bakar.commands._run_roots import RunFamily
+    from bakar.report import ReportSummary
 
 
 NOT_REGISTERED = (
@@ -129,7 +130,45 @@ def report(
     """
     if on is not None:
         _report_on_host(on, run_id, manifest, workspace, json_out, show_sstate)
-    family: Literal["nxp", "ti", "qcom", "generic", "bbsetup"]
+    run_dir, family = _locate_run(run_id, workspace)
+    cfg = resolve_run_config(run_dir, family, manifest)
+
+    summary = assemble_report(run_dir, cfg)
+
+    effective_show_sstate = show_sstate or (_state._USER_CONFIG is not None and _state._USER_CONFIG.show_sstate_summary)
+    ccache_stats = _read_ccache_stats(run_dir)
+
+    if json_out:
+        payload = _json_payload(summary, show_sstate=effective_show_sstate, ccache_stats=ccache_stats)
+        # stdout, not the shared console. This is the one place the project's
+        # stream convention is visible in a single module: the machine-readable
+        # payload is piped, so it goes to stdout, while the human report below
+        # goes to stderr with every other command's output. See
+        # ``commands/_app.py`` for why, and copy this shape when adding a
+        # machine-readable format elsewhere.
+        print(json.dumps(payload))
+        return
+
+    _print_summary(summary)
+    _doctor_gate._print_layer_hashes(cfg, hashes=summary.layers)
+    if effective_show_sstate:
+        _print_sstate(summary)
+    # Presence of the buildhistory dir is the gate - no flag. ``assemble_report``
+    # already parsed the tree and recorded whether it exists, so the section and
+    # its JSON fields appear only when the user opted into buildhistory.
+    if summary.has_buildhistory:
+        _print_buildhistory(summary)
+    if summary.cache_by_language:
+        _print_cache_by_language(summary)
+    if ccache_stats is not None:
+        _print_ccache(ccache_stats)
+    if any(stat.count for stat in summary.task_family_rollup.values()):
+        _print_task_families(summary)
+
+
+def _locate_run(run_id: str | None, workspace: Path | None) -> tuple[Path, RunFamily]:
+    """Return the run directory to report and its BSP family, or exit 1 with the reason."""
+    family: RunFamily
     registered = registered_run_dir(run_id)
     in_workspace = workspace is not None or _find_workspace_from_cwd() is not None
     if registered is None and run_id is not None and not in_workspace:
@@ -163,82 +202,74 @@ def report(
     run_dir, label = found
     if family != "bbsetup":
         family = label
-    cfg = resolve_run_config(run_dir, family, manifest)
+    return run_dir, family
 
-    summary = assemble_report(run_dir, cfg)
 
-    effective_show_sstate = show_sstate or (_state._USER_CONFIG is not None and _state._USER_CONFIG.show_sstate_summary)
+def _read_ccache_stats(run_dir: Path) -> dict | None:
+    """Return the run's raw ccache tool counters, or ``None`` when absent or unreadable.
 
-    # Presence of the buildhistory dir is the gate - no flag. ``assemble_report``
-    # already parsed the tree and recorded whether it exists, so the section and
-    # its JSON fields appear only when the user opted into buildhistory.
-    has_buildhistory = summary.has_buildhistory
-
-    # ccache builds persist raw ccache tool counters to ccache-stats.json (the
-    # sccache stats live in the eventlog-derived cache_by_language section
-    # instead). Read whichever artifact is present; a missing file omits its
-    # section without error. Best-effort: a decode failure yields no section.
-    ccache_stats: dict | None = None
+    ccache builds persist them to ccache-stats.json (the sccache stats live in
+    the eventlog-derived cache_by_language section instead). A missing file
+    omits its section without error. Best-effort: a decode failure yields no
+    section.
+    """
     ccache_path = run_dir / "ccache-stats.json"
     try:
         if ccache_path.is_file():
-            ccache_stats = json.loads(ccache_path.read_text())
+            return json.loads(ccache_path.read_text())
     except OSError, ValueError:
-        ccache_stats = None
+        return None
+    return None
 
-    if json_out:
-        payload = {
-            "run_id": summary.run_id,
-            "status": summary.status,
-            "duration_s": summary.duration_s,
-            "deploy_dir": summary.deploy_dir,
-            "image_size": summary.image_size,
-            "layers": [dataclasses.asdict(layer) for layer in summary.layers],
-            "build_revision": summary.build_revision,
-            "cache_by_language": {lang: dataclasses.asdict(stat) for lang, stat in summary.cache_by_language.items()},
-            "dist_by_node": summary.dist_by_node,
-            "task_family_rollup": {
-                family: dataclasses.asdict(stat) for family, stat in summary.task_family_rollup.items()
-            },
-            "go_compile_seconds": summary.go_compile_seconds,
-        }
-        if effective_show_sstate:
-            payload.update(
-                {
-                    "sstate_wanted": summary.sstate_wanted,
-                    "sstate_local": summary.sstate_local,
-                    "sstate_mirrors": summary.sstate_mirrors,
-                    "sstate_missed": summary.sstate_missed,
-                    "sstate_current": summary.sstate_current,
-                    "sstate_match_pct": summary.sstate_match_pct,
-                    "sstate_complete_pct": summary.sstate_complete_pct,
-                }
-            )
-        if has_buildhistory:
-            payload.update(
-                {
-                    "buildhistory_imagesize_kib": summary.buildhistory_imagesize_kib,
-                    "top_packages": [list(pkg) for pkg in summary.top_packages],
-                    "pkg_count": summary.pkg_count,
-                    "layers_dirty": summary.layers_dirty,
-                }
-            )
-        if ccache_stats is not None:
-            payload["ccache_cache"] = {
-                "cache_hits": ccache_stats.get("cache_hits"),
-                "cache_misses": ccache_stats.get("cache_misses"),
-                "hit_rate": ccache_stats.get("hit_rate"),
-                "window": ccache_stats.get("window"),
+
+def _json_payload(summary: ReportSummary, *, show_sstate: bool, ccache_stats: dict | None) -> dict:
+    """Build the ``--json`` object; optional sections are added only when they apply."""
+    payload = {
+        "run_id": summary.run_id,
+        "status": summary.status,
+        "duration_s": summary.duration_s,
+        "deploy_dir": summary.deploy_dir,
+        "image_size": summary.image_size,
+        "layers": [dataclasses.asdict(layer) for layer in summary.layers],
+        "build_revision": summary.build_revision,
+        "cache_by_language": {lang: dataclasses.asdict(stat) for lang, stat in summary.cache_by_language.items()},
+        "dist_by_node": summary.dist_by_node,
+        "task_family_rollup": {family: dataclasses.asdict(stat) for family, stat in summary.task_family_rollup.items()},
+        "go_compile_seconds": summary.go_compile_seconds,
+    }
+    if show_sstate:
+        payload.update(
+            {
+                "sstate_wanted": summary.sstate_wanted,
+                "sstate_local": summary.sstate_local,
+                "sstate_mirrors": summary.sstate_mirrors,
+                "sstate_missed": summary.sstate_missed,
+                "sstate_current": summary.sstate_current,
+                "sstate_match_pct": summary.sstate_match_pct,
+                "sstate_complete_pct": summary.sstate_complete_pct,
             }
-        # stdout, not the shared console. This is the one place the project's
-        # stream convention is visible in a single function: the machine-readable
-        # payload is piped, so it goes to stdout, while the human report below
-        # goes to stderr with every other command's output. See
-        # ``commands/_app.py`` for why, and copy this shape when adding a
-        # machine-readable format elsewhere.
-        print(json.dumps(payload))
-        return
+        )
+    if summary.has_buildhistory:
+        payload.update(
+            {
+                "buildhistory_imagesize_kib": summary.buildhistory_imagesize_kib,
+                "top_packages": [list(pkg) for pkg in summary.top_packages],
+                "pkg_count": summary.pkg_count,
+                "layers_dirty": summary.layers_dirty,
+            }
+        )
+    if ccache_stats is not None:
+        payload["ccache_cache"] = {
+            "cache_hits": ccache_stats.get("cache_hits"),
+            "cache_misses": ccache_stats.get("cache_misses"),
+            "hit_rate": ccache_stats.get("hit_rate"),
+            "window": ccache_stats.get("window"),
+        }
+    return payload
 
+
+def _print_summary(summary: ReportSummary) -> None:
+    """Print the run id, status and the headline fields that have a value."""
     console.print(f"[bold]::[/] report {summary.run_id}")
     status_colour = "green" if summary.status == "success" else "red"
     console.print(f"status: [{status_colour}]{summary.status}[/]")
@@ -250,55 +281,71 @@ def report(
         console.print(f"image size: {summary.image_size} bytes")
     if summary.build_revision is not None:
         console.print(f"build_revision: {summary.build_revision}")
-    _doctor_gate._print_layer_hashes(cfg, hashes=summary.layers)
-    if effective_show_sstate:
-        _doctor_gate._render_sstate_lines(
-            console,
-            render=_doctor_gate._SstateRender(
-                wanted=summary.sstate_wanted,
-                local=summary.sstate_local,
-                mirrors=summary.sstate_mirrors,
-                missed=summary.sstate_missed,
-                current=summary.sstate_current,
-                match_pct=summary.sstate_match_pct,
-                complete_pct=summary.sstate_complete_pct,
-                header_style="bold",
-            ),
-        )
-    if has_buildhistory:
-        console.print("[bold]buildhistory:[/]")
-        if summary.buildhistory_imagesize_kib is not None:
-            console.print(f"  image size: {summary.buildhistory_imagesize_kib} KiB")
-        if summary.pkg_count is not None:
-            console.print(f"  packages: {summary.pkg_count}")
-        if summary.top_packages:
-            console.print("  top packages:")
-            for pkg, size in summary.top_packages:
-                console.print(f"    {pkg}: {size} KiB")
-        if summary.layers_dirty:
-            console.print(f"  dirty layers: {', '.join(summary.layers_dirty)}")
-    if summary.cache_by_language:
-        console.print("[bold]cache by language:[/]")
-        for lang, stat in summary.cache_by_language.items():
-            console.print(f"  {lang}: {stat.hits} hits, {stat.misses} misses, {stat.hit_rate:.1f}% hit rate")
-        if summary.dist_by_node:
-            console.print("  distribution:")
-            for node, count in summary.dist_by_node.items():
-                console.print(f"    {node}: {count}")
-    if ccache_stats is not None:
-        # Raw ccache tool counters. Deliberately free of per-language claims:
-        # the sccache cache_by_language section above is eventlog-derived and
-        # the two can visibly disagree post-delta. Older artifacts predate the
-        # "window" field, so fall back to the historical "this build" label.
-        window_label = "lifetime" if ccache_stats.get("window") == "lifetime" else "this build"
-        console.print(f"[bold]ccache ({window_label}):[/]")
-        console.print(f"  hits: {ccache_stats.get('cache_hits', 0)}")
-        console.print(f"  misses: {ccache_stats.get('cache_misses', 0)}")
-        console.print(f"  hit rate: {ccache_stats.get('hit_rate', 0.0):.1f}%")
-    if any(stat.count for stat in summary.task_family_rollup.values()):
-        total_family_s = sum(stat.seconds for stat in summary.task_family_rollup.values())
-        console.print("[bold]task families:[/]")
-        for task_family, stat in summary.task_family_rollup.items():
-            share = 100.0 * stat.seconds / total_family_s if total_family_s else 0.0
-            console.print(f"  {task_family}: {stat.seconds:.0f}s, {stat.count} tasks, {share:.1f}%")
-        console.print(f"  go compile: {summary.go_compile_seconds:.0f}s")
+
+
+def _print_sstate(summary: ReportSummary) -> None:
+    """Print the sstate summary section."""
+    _doctor_gate._render_sstate_lines(
+        console,
+        render=_doctor_gate._SstateRender(
+            wanted=summary.sstate_wanted,
+            local=summary.sstate_local,
+            mirrors=summary.sstate_mirrors,
+            missed=summary.sstate_missed,
+            current=summary.sstate_current,
+            match_pct=summary.sstate_match_pct,
+            complete_pct=summary.sstate_complete_pct,
+            header_style="bold",
+        ),
+    )
+
+
+def _print_buildhistory(summary: ReportSummary) -> None:
+    """Print the buildhistory section."""
+    console.print("[bold]buildhistory:[/]")
+    if summary.buildhistory_imagesize_kib is not None:
+        console.print(f"  image size: {summary.buildhistory_imagesize_kib} KiB")
+    if summary.pkg_count is not None:
+        console.print(f"  packages: {summary.pkg_count}")
+    if summary.top_packages:
+        console.print("  top packages:")
+        for pkg, size in summary.top_packages:
+            console.print(f"    {pkg}: {size} KiB")
+    if summary.layers_dirty:
+        console.print(f"  dirty layers: {', '.join(summary.layers_dirty)}")
+
+
+def _print_cache_by_language(summary: ReportSummary) -> None:
+    """Print per-language cache hits and, when distributed, the per-node counts."""
+    console.print("[bold]cache by language:[/]")
+    for lang, stat in summary.cache_by_language.items():
+        console.print(f"  {lang}: {stat.hits} hits, {stat.misses} misses, {stat.hit_rate:.1f}% hit rate")
+    if summary.dist_by_node:
+        console.print("  distribution:")
+        for node, count in summary.dist_by_node.items():
+            console.print(f"    {node}: {count}")
+
+
+def _print_ccache(ccache_stats: dict) -> None:
+    """Print the raw ccache tool counters.
+
+    Deliberately free of per-language claims: the sccache cache_by_language
+    section is eventlog-derived and the two can visibly disagree post-delta.
+    Older artifacts predate the "window" field, so fall back to the historical
+    "this build" label.
+    """
+    window_label = "lifetime" if ccache_stats.get("window") == "lifetime" else "this build"
+    console.print(f"[bold]ccache ({window_label}):[/]")
+    console.print(f"  hits: {ccache_stats.get('cache_hits', 0)}")
+    console.print(f"  misses: {ccache_stats.get('cache_misses', 0)}")
+    console.print(f"  hit rate: {ccache_stats.get('hit_rate', 0.0):.1f}%")
+
+
+def _print_task_families(summary: ReportSummary) -> None:
+    """Print time and share per task family, then the Go compile time."""
+    total_family_s = sum(stat.seconds for stat in summary.task_family_rollup.values())
+    console.print("[bold]task families:[/]")
+    for task_family, stat in summary.task_family_rollup.items():
+        share = 100.0 * stat.seconds / total_family_s if total_family_s else 0.0
+        console.print(f"  {task_family}: {stat.seconds:.0f}s, {stat.count} tasks, {share:.1f}%")
+    console.print(f"  go compile: {summary.go_compile_seconds:.0f}s")
