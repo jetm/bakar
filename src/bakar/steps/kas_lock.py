@@ -28,27 +28,33 @@ if TYPE_CHECKING:
     from bakar.config import BuildConfig
 
 
+# The programs a pid in bitbake.lock may run and still be a build.
+_BITBAKE_PROGRAMS = frozenset({"bitbake", "bitbake-server", "bitbake-worker"})
+
+
 def _lock_pid_is_live_bitbake(pid: int) -> bool:
-    """True when ``pid`` is a live process that looks like bitbake.
+    """True when ``pid`` is a live process whose program is a BitBake one.
 
     Liveness comes from :func:`proc_tree.pid_alive`, which also refuses a pid
     that is not a plain positive int in range. A dead PID, or a live PID whose
-    ``/proc/<pid>/cmdline`` does not mention ``bitbake`` (PID reuse), is NOT a
-    live bitbake process. A live PID this node cannot read ``cmdline`` for
-    (``PermissionError``, or the ``/proc`` entry raced away) is conservatively
-    treated as a live bitbake process - the lock is left alone rather than
-    risk deleting a real build's lock.
+    program (:func:`proc_tree.program_name`) is not in
+    :data:`_BITBAKE_PROGRAMS` (PID reuse), is NOT a live bitbake process, even
+    when another argument mentions bitbake. A live PID this node cannot read
+    ``cmdline`` for (``PermissionError``, or the ``/proc`` entry raced away) is
+    conservatively treated as a live bitbake process - the lock is left alone
+    rather than risk deleting a real build's lock.
     """
     if not proc_tree.pid_alive(pid):
         return False
     cmdline_path = Path(f"/proc/{pid}/cmdline")
     if cmdline_path.exists():
+        # Not proc_tree._proc_cmdline: it reads an unreadable file as "", which would pass for a reused pid.
         try:
             raw = cmdline_path.read_bytes()
         except OSError:
             return True
-        cmdline = raw.replace(b"\x00", b" ").decode(errors="replace")
-        return "bitbake" in cmdline.lower()
+        argv = proc_tree._split_cmdline(raw.removesuffix(b"\x00").decode(errors="replace"))
+        return proc_tree.program_name(argv) in _BITBAKE_PROGRAMS
     return True
 
 

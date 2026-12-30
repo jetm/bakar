@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1022,6 +1023,61 @@ def test_lock_pid_liveness_treats_a_cmdline_read_race_as_live(
     assert kas_lock._lock_pid_is_live_bitbake(pid) is True
     # Unverifiable as this build's idle cooker, so the probe fails closed.
     assert kas_lock.local_build_holder(cfg) == pid
+
+
+@contextlib.contextmanager
+def _running(*argv: str, program: str) -> Generator[subprocess.Popen[bytes]]:
+    """A live ``program`` started with ``argv``, whose argument zero may name another program."""
+    executable = shutil.which(program)
+    assert executable is not None
+    child = subprocess.Popen(
+        argv, executable=executable, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, start_new_session=True
+    )
+    try:
+        # Popen returns once exec has closed its pipe, which is before the new argv shows in /proc.
+        cmdline = Path(f"/proc/{child.pid}/cmdline")
+        deadline = time.monotonic() + 10
+        while cmdline.read_bytes() != b"".join(os.fsencode(word) + b"\0" for word in argv):
+            assert child.poll() is None
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        yield child
+    finally:
+        child.kill()
+        child.communicate()
+
+
+@pytest.mark.parametrize("name", ["log", "word"])
+def test_lock_pid_mention_is_not_a_holder(
+    env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    """A reused pid whose arguments only mention bitbake leaves the lock stale."""
+    cfg, build, _log = env
+    _on_nfs(monkeypatch, False)
+    log_file = tmp_path / "yocto" / "bitbake" / "bitbake-cookerdaemon.log"
+    log_file.parent.mkdir(parents=True)
+    log_file.write_text("")
+    argv = {
+        "log": ("tail", "-f", str(log_file)),
+        "word": ("tail", "-f", "/dev/null", "--", str(log_file.parent / "bitbake-server")),
+    }[name]
+    (log_file.parent / "bitbake-server").write_text("")
+    lock = build / "bitbake.lock"
+    with _running(*argv, program="tail") as reused:
+        lock.write_text(f"{reused.pid}\n")
+        assert kas_lock._lock_pid_is_live_bitbake(reused.pid) is False
+        assert kas_lock.local_build_holder(cfg) is None
+        outcome = kas_lock.clear_stale_bitbake_locks(cfg)
+        assert outcome.refusal is None
+        assert outcome.removed == [lock]
+        assert reused.poll() is None
+
+
+@pytest.mark.parametrize("name", ["bitbake", "bitbake-server", "bitbake-worker"])
+def test_lock_pid_of_a_bitbake_program_is_live(name: str) -> None:
+    # `read` waits on the pipe, so the shell runs no child that could outlive it.
+    with _running(f"/x y/bin/{name}", "-c", "read -r _", program="bash") as child:
+        assert kas_lock._lock_pid_is_live_bitbake(child.pid) is True
 
 
 @pytest.mark.parametrize("pid", [0, -1, 1099511627776])
