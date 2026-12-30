@@ -28,7 +28,14 @@ bakar mirror https://github.com/openembedded/meta-openembedded.git -o /tmp/dl
 
 ## Tarball naming
 
-The output filename follows BitBake's `git2_*` premirror convention: `git2_<netloc><path>.tar.gz`, with every `/` and `:` in the URL's network location and path normalized to `.`. The scheme (`https://`) is dropped.
+The output filename is the one BitBake looks up for the same repository: `git2_<host><path>.tar.gz`.
+
+- The scheme (`https://`), the user and password, and anything from a `;` or `?` on are dropped.
+- The host is in lower case, and the `:` before a port becomes `.`.
+- In the path, percent-encoding is decoded, `/` and `*` become `.`, and a space or a parenthesis becomes `_`.
+- One leading `.` is removed, so `file:///srv/repo.git` gives `git2_srv.repo.git.tar.gz`.
+
+`git@host:path` gives the same name as `ssh://git@host/path`, because a recipe writes that repository as `git://host/path;protocol=ssh`.
 
 For example, `https://github.com/openembedded/meta-openembedded.git` produces:
 
@@ -54,7 +61,10 @@ The tarball is created with `tar --owner oe:0 --group oe:0 --mtime <committer-da
 
 - Requires `git` and `tar` on `PATH`.
 - The tarball gets its `git2_*.tar.gz` name only when it is complete. `tar` writes to a hidden `.tmp` file in the output directory, so a failed or interrupted run leaves an earlier tarball unchanged.
-- The temporary bare clone is removed after the tarball is written, including on failure.
+- The temporary bare clone and the `.tmp` file are removed at the end, including on failure, Ctrl-C, `SIGTERM` and `SIGHUP`. `SIGKILL` leaves them behind.
+- A user and password in the URL are used for the clone only. They are not in the file name, the packed git configuration or the output. They are visible in the process list while `git clone` runs; a git credential helper or `~/.netrc` avoids that.
+- When the tarball's name in the output directory is a symbolic link, the command exits 1 and names the link's target instead of replacing the link.
+- A name longer than 255 bytes is reported before the clone starts, with exit 1.
 
 ## See also
 
