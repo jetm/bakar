@@ -48,11 +48,6 @@ def _is_manifest_xml(path: Path) -> bool:
     return path.suffix.lower() == ".xml"
 
 
-# Pin-key normalization now lives in pin_state so drift and changelog share one
-# implementation; re-exported here for callers that import the old name.
-_normalize_pins = pin_state._normalize_pin_keys
-
-
 def _read_pins_from_file(path: Path) -> tuple[dict[str, str], bool]:
     """Return ``(pins, is_manifest)`` for a file path.
 

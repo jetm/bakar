@@ -88,18 +88,27 @@ Each positional argument is classified independently:
 
 - **Manifest XML** - argument ends with `.xml`. Pins are read via
   `parse_manifest_pins`; each `<project>` element's `revision` attribute is
-  the pinned commit. Applicable to NXP and TI workspaces.
-- **Kas lockfile** - argument is a JSON file with a top-level `repos` key.
-  Pins are read from each entry's `commit` field. Applicable to BYO/bbsetup
-  workspaces.
-- **Git ref** - anything that is not a `.xml` file path and not a JSON
-  lockfile on disk. bakar runs `git show <ref>:<path>` under the workspace
-  to find a manifest XML (in `.repo/manifests/`) or a `kas.lock` at that
-  ref. Fails with exit code 2 if neither is found.
+  the pinned commit. Applicable to NXP workspaces only: TI layer configs are
+  not XML.
+- **Kas lockfile** - argument is any other existing file, read as the YAML or
+  JSON file `kas lock` writes (pins under `overrides.repos`; JSON may use a
+  top-level `repos` key). Pins are read from each entry's `commit` field.
+  Applicable to BYO/bbsetup workspaces.
+- **Git ref** - anything that is not a `.xml` path and not a file on disk.
+  bakar runs `git show <ref>:<path>` to find a manifest XML (in
+  `.repo/manifests/`) or a kas lockfile (`kas.lock` or
+  `*.lock.yml|yaml|json` at the workspace root) at that ref. A candidate that
+  does not parse is skipped.
 
 The two arguments can be different types. For example, `FROM` can be a
 manifest XML and `TO` can be a git ref; bakar auto-detects each one
 independently.
+
+**Unreadable input:** an argument that does not parse is reported with the
+reason, such as the YAML or XML parser's error, and the command exits 2. For a
+git ref where no candidate works, the last parse failure is printed. A lockfile
+`commit` value that begins with `-` is refused, so it can never reach `git` as
+an option; tags and branch names are accepted.
 
 **Commit log excerpts:** for Modified layers, bakar runs
 `git log --oneline <from-sha>..<to-sha>` in the checked-out source directory
@@ -110,7 +119,7 @@ omitted; only the SHA range is shown.
 **Exit codes:**
 
 - `0`: completed successfully
-- `2`: a pin input could not be parsed or a git ref yielded no manifest or lockfile
+- `2`: a pin input could not be parsed, a git ref yielded no manifest or lockfile, or `--format` was unknown
 
 ## See also
 

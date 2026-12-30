@@ -395,16 +395,16 @@ def test_changelog_modified_with_real_commits(runner: CliRunner, tmp_path: Path)
 
 
 # ---------------------------------------------------------------------------
-# _normalize_pins: manifest strips prefix, lockfile keeps bare names
+# Pin-key normalization: manifest strips prefix, lockfile keeps bare names
 # ---------------------------------------------------------------------------
 
 
 def test_normalize_pins_manifest_strips_prefix() -> None:
     """Manifest pins with 'sources/<name>' prefix are stripped to bare names."""
-    from bakar.commands.changelog import _normalize_pins
+    from bakar.pin_state import _normalize_pin_keys
 
     raw = {"sources/meta-imx": "aaaa" * 10, "sources/poky": "bbbb" * 10}
-    result = _normalize_pins(raw, is_manifest=True)
+    result = _normalize_pin_keys(raw, is_manifest=True)
     assert "meta-imx" in result
     assert "poky" in result
     assert "sources/meta-imx" not in result
@@ -412,10 +412,10 @@ def test_normalize_pins_manifest_strips_prefix() -> None:
 
 def test_normalize_pins_lockfile_keeps_bare_names() -> None:
     """Lockfile pins are already bare names and pass through unchanged."""
-    from bakar.commands.changelog import _normalize_pins
+    from bakar.pin_state import _normalize_pin_keys
 
     raw = {"meta-avocado": "aaaa" * 10, "poky": "bbbb" * 10}
-    result = _normalize_pins(raw, is_manifest=False)
+    result = _normalize_pin_keys(raw, is_manifest=False)
     assert result == raw
 
 
