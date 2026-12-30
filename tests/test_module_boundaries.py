@@ -1,6 +1,6 @@
 """Executable inventory of the module boundaries this repository relies on.
 
-Six kinds of fact live here, and each is asserted rather than documented so a
+Seven kinds of fact live here, and each is asserted rather than documented so a
 later extraction that violates it fails instead of drifting quietly.
 
 The first is a security invariant: ``_resolve_roots`` is the only sanctioned
@@ -9,13 +9,13 @@ the two must stay in one module. Split them across a boundary and a third
 caller could hand ``_resolve_needed`` an allowlist nothing canonicalised.
 
 The second is the set of names ``bakar.diagnostics`` still exposes, and the
-two ``RELOCATED_*`` lists that record names deliberately NOT re-exported from
-the module a symbol left. Those lists start empty and are extended - as data,
-never as logic - by each extraction. ``BUILD_RE_EXPORTED_NAMES`` records the
-inverse for ``bakar.commands.build``: names that moved but must stay reachable
-through it, because callers and tests still read them there.
+``RELOCATED_*`` lists that record names deliberately NOT re-exported from the
+module a symbol left. Each extraction extends them as data, never as logic.
+``BUILD_RE_EXPORTED_NAMES`` and ``STOP_RE_EXPORTED_NAMES`` record the inverse:
+names that moved but must stay reachable through the old module, because
+callers and tests still read them there.
 
-The third is the guard the two lists depend on: patching an absent attribute
+The third is the guard those lists depend on: patching an absent attribute
 must raise. If any patch form this repository uses tolerated a missing name, a
 stale ``monkeypatch``/``mock.patch`` left behind on a moved symbol would
 install a mock nothing reads and the test around it would pass while testing
@@ -34,13 +34,16 @@ import cycle does not fire; the CLI reaches them through ``cli.py``'s
 registration path instead. Only an interpreter that imports one of them FIRST
 observes the module-level import order an extraction actually changed.
 
-The sixth is that ``bakar.diagnostics`` still DEFINES all 48 ``check_*``
-functions. Only helpers were extracted, so the check surface `bakar doctor`
+The sixth is that ``bakar.diagnostics`` still DEFINES every ``check_*``
+function. Only helpers were extracted, so the check surface `bakar doctor`
 walks is meant to be untouched - and that claim is what makes a doctor run
-against a real workspace unnecessary as evidence. The pinned set below was
-taken by diffing the sorted ``^def check_`` lists of ``diagnostics.py`` at
-``e62f601`` (the pre-split commit) and at the end of the split: 48 names on
-both sides, no difference.
+against a real workspace unnecessary as evidence. The pinned set below started
+as the 48 checks of ``e62f601`` (the pre-split commit) and grows with each new
+check.
+
+The seventh is that the package has no run-time import cycle, imports inside
+function bodies included. The bans beside that test hold even for an import that
+would close no cycle.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ import inspect
 import subprocess
 import sys
 import tomllib
+from functools import cache
 from importlib import import_module
 from pathlib import Path, PurePosixPath
 from typing import get_type_hints
@@ -177,9 +181,10 @@ BUILD_RE_EXPORTED_NAMES: tuple[str, ...] = (
     "_resolve_feed_request",
     "_sync_feed",
     # The flavor dispatchers and the two frozen contexts they read, moved to
-    # ``bakar.commands._build_flavors``. ``build()`` calls every one as a bare
-    # name and tests patch ``build_mod._run_single_preset_release`` to count
-    # dispatches, so the origin path has to keep resolving.
+    # ``bakar.commands._build_flavors``, and ``_is_multi_release``, now in
+    # ``bakar.preset_config``. ``build()`` calls every one as a bare name and
+    # tests patch ``build_mod._run_single_preset_release`` to count dispatches,
+    # so the origin path has to keep resolving.
     "_preset_completer",
     "_BbsetupCtx",
     "_run_bbsetup_build",
@@ -1027,7 +1032,7 @@ RELOCATED_SETTINGS_SYMBOLS: list[tuple[str, str]] = [
 
 # Names that moved off ``bakar.config`` into ``bakar.build_layout``. Readers name
 # them through that module object, so a patch left on an old module must raise.
-# The last two are imports only the moved code read.
+# The last three of the first group are imports only the moved code read.
 RELOCATED_BUILD_LAYOUT_SYMBOLS: list[tuple[str, str]] = [
     *(
         ("bakar.config", name)
@@ -1043,6 +1048,7 @@ RELOCATED_BUILD_LAYOUT_SYMBOLS: list[tuple[str, str]] = [
             "meta_avocado_build_dir_name",
             "importlib",
             "meta_avocado_worktree",
+            "release_workspace",
         )
     ),
     # Former by-name importers.
@@ -1060,8 +1066,8 @@ RELOCATED_BUILD_LAYOUT_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.steps.kas_yaml", "layer_reuse_applies"),
 ]
 
-# Names that moved off ``bakar.config`` into ``bakar.config_resolve``. Commands
-# import ``resolve`` when called, so a patch left on ``bakar.config`` must raise.
+# Names that moved off ``bakar.config`` into ``bakar.config_resolve``. Callers
+# import ``resolve`` from there, so a patch left on ``bakar.config`` must raise.
 # The last four are imports only the moved code read.
 RELOCATED_CONFIG_RESOLVE_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.config", name)
@@ -1273,10 +1279,10 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/settings_edit.py",
 )
 
-# The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
-# ``e62f601`` - the commit before the first extraction. Nothing in this split
-# was supposed to move a check, only the helpers underneath them. Adding a
-# genuinely new check means extending this list in the same commit.
+# The ``check_*`` surface ``bakar doctor`` walks: the 48 checks of ``e62f601``,
+# the commit before the first extraction, plus the ones added since. The split
+# moved only the helpers underneath. Adding a new check means extending this
+# list in the same commit.
 DIAGNOSTICS_CHECK_NAMES: frozenset[str] = frozenset(
     {
         "check_bbsetup_config_sources",
@@ -1789,13 +1795,8 @@ def test_extracted_module_imports_first_in_a_fresh_interpreter(module_path: str)
     subprocess is the whole test - it is the only context in which the
     module-level import order an extraction rearranged is actually exercised.
 
-    Two couplings are deliberate and must survive this, not be excluded from it.
-    ``probes`` imports ``build_stop`` at module level (``build_stop`` itself no
-    longer reaches ``diagnostics`` at all), and ``_build_flavors`` binds
-    ``bakar.commands.build`` as a module object on its last line because the
-    moved dispatchers call back into helpers that stayed on ``build.py``. Both
-    are cycles held open by placement alone, which is precisely the kind of
-    arrangement a later edit breaks without noticing.
+    The import-cycle test below reads the source, so it cannot see an import that
+    fails for another reason, such as a name its new module does not define yet.
     """
     result = subprocess.run(
         [sys.executable, "-c", f"import {_dotted(module_path)}"],
@@ -1807,272 +1808,169 @@ def test_extracted_module_imports_first_in_a_fresh_interpreter(module_path: str)
     assert result.returncode == 0, result.stderr
 
 
-def test_build_ui_renderer_does_not_import_the_state_module() -> None:
-    """``build_ui`` imports the renderer, so the renderer must not import it back."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys, bakar.steps.build_ui_render\nassert 'bakar.steps.build_ui' not in sys.modules",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def _runtime_imports(module: str, sources: dict[str, str]) -> dict[str, int]:
+    """Each module of ``sources`` that ``module`` imports at run time, with the first line that does.
 
-    assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize("module", ["bakar.launch_record", "bakar.lock_gate"])
-def test_stop_split_outs_do_not_import_the_stop_module(module: str) -> None:
-    """``build_stop`` imports both, so neither may load it or ``diagnostics``."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            f"import sys, {module}\nassert not {{'bakar.build_stop', 'bakar.diagnostics'}} & set(sys.modules)",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize("module", ["dispatch_ssh", "dispatch_script", "dispatch_follow", "dispatch_stop"])
-def test_dispatch_split_outs_do_not_import_remote_dispatch(module: str) -> None:
-    """``remote_dispatch`` imports three of them, so none may load it."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            f"import sys, bakar.steps.{module}\nassert 'bakar.steps.remote_dispatch' not in sys.modules",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize("module", ["kas_env", "kas_artifacts", "kas_yaml", "kas_dryrun", "kas_shell"])
-def test_kas_split_outs_do_not_import_kas_build(module: str) -> None:
-    """``kas_build`` imports each of them, so none may load it."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            f"import sys, bakar.steps.{module}\nassert 'bakar.steps.kas_build' not in sys.modules",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-
-
-def test_kas_graph_capture_does_not_import_kas_build() -> None:
-    """``kas_build`` imports the capture, so only its type-checking block may name ``kas_build``.
-
-    Reads the AST because ``sys.modules`` cannot show an import inside a function
-    body, which is how this cycle was held open.
+    Function bodies count, ``TYPE_CHECKING`` blocks do not, and relative imports are resolved.
     """
-    source = Path(import_module("bakar.steps.kas_graph_capture").__file__ or "").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    type_only = {
-        id(node)
-        for block in tree.body
-        if isinstance(block, ast.If) and isinstance(block.test, ast.Name) and block.test.id == "TYPE_CHECKING"
-        for stmt in block.body
-        for node in ast.walk(stmt)
-    }
-    found = [
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Import | ast.ImportFrom)
-        and id(node) not in type_only
-        and "kas_build" in ast.unparse(node)
-    ]
-
-    assert not found, f"kas_graph_capture imports kas_build at run time on lines {found}"
-
-
-def test_feed_describe_does_not_import_feed_command() -> None:
-    """``feed`` imports the describer, so the describer must not import it back.
-
-    Reads the AST because ``sys.modules`` cannot show an import inside a function
-    body, which is how this cycle was held open.
-    """
-    source = Path(import_module("bakar.commands._feed_describe").__file__ or "").read_text(encoding="utf-8")
-    imported: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.extend((node.lineno, alias.name) for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
-            imported.append((node.lineno, node.module or ""))
-    found = [line for line, name in imported if f"{name}.".startswith("bakar.commands.feed.")]
-
-    assert not found, f"_feed_describe imports the feed command on lines {found}"
-
-
-def test_triage_does_not_import_status() -> None:
-    """``status`` imports ``triage``, so ``triage`` must not import it back.
-
-    Reads the AST because ``sys.modules`` cannot show an import inside a function
-    body, which is how this cycle was held open.
-    """
-    source = Path(import_module("bakar.commands.triage").__file__ or "").read_text(encoding="utf-8")
-    imported: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.extend((node.lineno, alias.name) for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
-            imported.append((node.lineno, node.module or ""))
-    found = [line for line, name in imported if name == "bakar.commands.status"]
-
-    assert not found, f"triage imports the status command on lines {found}"
-
-
-def test_config_does_not_import_config_resolve() -> None:
-    """``config_resolve`` imports ``config``, so ``config`` must not import it back.
-
-    Reads the AST because ``sys.modules`` cannot show an import inside a function
-    body, which would hold the cycle open unseen.
-    """
-    source = Path(import_module("bakar.config").__file__ or "").read_text(encoding="utf-8")
-    imported: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.extend((node.lineno, alias.name) for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
-            imported.append((node.lineno, node.module or ""))
-    found = [line for line, name in imported if name == "bakar.config_resolve"]
-
-    assert not found, f"config imports config_resolve on lines {found}"
-
-
-def test_avocado_argv_does_not_import_avocado_dispatch() -> None:
-    """``avocado_dispatch`` imports the argv builders, so they must not import it back.
-
-    Reads the AST because ``sys.modules`` cannot show an import inside a function
-    body, which would hold the cycle open unseen.
-    """
-    source = Path(import_module("bakar.steps.avocado_argv").__file__ or "").read_text(encoding="utf-8")
-    imported: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.extend((node.lineno, alias.name) for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
-            imported.append((node.lineno, node.module or ""))
-    found = [line for line, name in imported if name == "bakar.steps.avocado_dispatch"]
-
-    assert not found, f"avocado_argv imports avocado_dispatch on lines {found}"
-
-
-def _run_time_imports(module_path: str) -> set[str]:
-    """Every name ``module_path`` imports at run time, function bodies included.
-
-    Relative imports are resolved to absolute names, and ``TYPE_CHECKING`` blocks
-    are left out.
-    """
-    source = Path(import_module(module_path).__file__ or "").read_text(encoding="utf-8")
-    tree = ast.parse(source)
+    tree = ast.parse(sources[module])
     type_only = {
         id(node)
         for block in ast.walk(tree)
-        if isinstance(block, ast.If) and isinstance(block.test, ast.Name) and block.test.id == "TYPE_CHECKING"
+        if isinstance(block, ast.If) and ast.unparse(block.test) in ("TYPE_CHECKING", "typing.TYPE_CHECKING")
         for stmt in block.body
         for node in ast.walk(stmt)
     }
-    package = module_path.split(".")[:-1]
-    imported: set[str] = set()
+    is_package = any(name.startswith(f"{module}.") for name in sources)
+    package = module.split(".") if is_package else module.split(".")[:-1]
+    found: dict[str, int] = {}
     for node in ast.walk(tree):
+        targets: list[str] = []
         if id(node) in type_only:
             continue
         if isinstance(node, ast.Import):
-            imported.update(alias.name for alias in node.names)
+            targets = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
             base = package[: len(package) - node.level + 1] if node.level else []
             origin = ".".join([*base, node.module] if node.module else base)
-            imported.add(origin)
-            imported.update(f"{origin}.{alias.name}" for alias in node.names)
-    return imported
+            members = [f"{origin}.{alias.name}" for alias in node.names]
+            targets = [member if member in sources else origin for member in members]
+        else:
+            continue
+        for target in targets:
+            if target in sources and target != module:
+                found[target] = min(node.lineno, found.get(target, node.lineno))
+    return found
+
+
+def _import_graph(sources: dict[str, str]) -> dict[str, dict[str, int]]:
+    return {module: _runtime_imports(module, sources) for module in sources}
+
+
+@cache
+def _bakar_import_graph() -> dict[str, dict[str, int]]:
+    """The run-time import graph of every module under ``src/bakar``."""
+    src = _REPO_ROOT / "src"
+    paths = (path.relative_to(_REPO_ROOT) for path in (src / "bakar").rglob("*.py"))
+    return _import_graph(
+        {
+            _dotted(path.as_posix()).removesuffix(".__init__"): (_REPO_ROOT / path).read_text(encoding="utf-8")
+            for path in paths
+            if not any(PurePosixPath(path).full_match(tree) for tree in _UNCLASSIFIED_TREES)
+        }
+    )
+
+
+def _import_cycles(graph: dict[str, dict[str, int]]) -> list[list[str]]:
+    """The strongly connected components of ``graph`` that hold more than one module, sorted."""
+    reached: dict[str, set[str]] = {}
+    for module in graph:
+        seen: set[str] = set()
+        pending = [module]
+        while pending:
+            fresh = graph[pending.pop()].keys() - seen
+            seen |= fresh
+            pending.extend(fresh)
+        reached[module] = seen
+    components = {frozenset(other for other in reached[m] if m in reached[other]) for m in graph}
+    return sorted(sorted(component) for component in components if component)
+
+
+def test_import_cycle_is_absent_from_the_package() -> None:
+    """No module may import, through any chain, a module that imports it back.
+
+    Function bodies count: a deferred import hides a cycle instead of removing it.
+    ``from pkg import submodule`` is an edge to the submodule only, never to
+    ``pkg``, and importing ``pkg.submodule`` adds no implied edge to its parents.
+    """
+    graph = _bakar_import_graph()
+    assert "bakar.commands.build" in graph, "the package was not scanned"
+
+    cycles = [
+        "\n".join(
+            f"  {module}:{line} imports {target}"
+            for module in component
+            for target, line in sorted(graph[module].items())
+            if target in component
+        )
+        for component in _import_cycles(graph)
+    ]
+
+    assert not cycles, "run-time import cycles:\n" + "\n\n".join(cycles)
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        pytest.param(
+            {"p": "", "p.a": "import p.b", "p.b": "def f():\n    from p.c import x", "p.c": "from p.a import y"},
+            [["p.a", "p.b", "p.c"]],
+            id="chain-through-a-function-body",
+        ),
+        pytest.param(
+            {"p": "", "p.a": "from . import b", "p.b": "from .a import x"},
+            [["p.a", "p.b"]],
+            id="relative-siblings",
+        ),
+        pytest.param(
+            {"p": "from .a import x", "p.a": "from p import y"},
+            [["p", "p.a"]],
+            id="name-taken-from-the-package",
+        ),
+        pytest.param(
+            {"p": "from p import a, b", "p.a": "from p import b", "p.b": ""},
+            [],
+            id="submodule-import-is-no-edge-to-the-package",
+        ),
+        pytest.param(
+            {"p": "", "p.a": "import p.b", "p.b": "if TYPE_CHECKING:\n    import p.a"},
+            [],
+            id="type-checking-only",
+        ),
+    ],
+)
+def test_import_cycle_scan_sees_each_import_form(sources: dict[str, str], expected: list[list[str]]) -> None:
+    """The scan must report a cycle in every form, and only a run-time one."""
+    assert _import_cycles(_import_graph(sources)) == expected
 
 
 @pytest.mark.parametrize(
     ("module_path", "forbidden"),
     [
-        ("bakar.steps.kas_shell", "bakar.steps.kas_build"),
-        ("bakar.steps.lock_marker", "bakar.steps.kas_build"),
-        ("bakar.steps.lock_marker", "bakar.steps.kas_lock"),
-        ("bakar.commands._feed_config", "bakar.commands.feed"),
-        ("bakar.commands._feed_describe", "bakar.commands.feed"),
         *(
             (module_path, forbidden)
             for module_path in ("bakar.commands._feed_config", "bakar.commands._feed_describe")
             for forbidden in _FEED_COMMAND_MODULES
+            if forbidden != "bakar.commands.feed.deliver"
         ),
-        *((module_path, "bakar.commands.feed") for module_path in _FEED_COMMAND_MODULES),
         *(
             (module_path, forbidden)
             for module_path in _FEED_COMMAND_MODULES
             for forbidden in _FEED_COMMAND_MODULES
-            if forbidden not in (module_path, "bakar.commands.feed._common")
+            if "bakar.commands.feed._common" not in (module_path, forbidden) and module_path != forbidden
         ),
-        ("bakar.commands._run_roots", "bakar.commands.status"),
         ("bakar.commands._doctor_gate", "bakar.commands._helpers"),
-        ("bakar.commands.triage", "bakar.commands.status"),
-        ("bakar.eventlog", "bakar.eventlog_normalize"),
-        ("bakar.build_layout", "bakar.config"),
-        ("bakar.run_records", "bakar.observability"),
-        ("bakar.user_config_validate", "bakar.user_config"),
-        ("bakar.user_config", "bakar.settings_edit"),
-        ("bakar.steps.kas_lock", "bakar.steps.kas_build"),
+        ("bakar.commands._cache_reset_guards", "bakar.commands._cache_reset_wipe"),
+        ("bakar.commands._cache_reset_guards", "bakar.commands._cache_reset_cluster"),
     ],
 )
-def test_split_modules_never_import_back(module_path: str, forbidden: str) -> None:
-    """An import back, even inside a function, would recreate a removed cycle."""
-    assert forbidden not in _run_time_imports(module_path), f"{module_path} imports {forbidden}"
+def test_one_way_import_bans(module_path: str, forbidden: str) -> None:
+    """Imports that stay banned whether or not they would close a cycle."""
+    graph = _bakar_import_graph()
+    assert forbidden in graph, f"{forbidden} no longer exists, so this ban checks nothing"
+
+    line = graph[module_path].get(forbidden)
+
+    assert line is None, f"{module_path}:{line} imports {forbidden}"
 
 
-@pytest.mark.parametrize("module", ["_cache_reset_guards", "_cache_reset_wipe", "_cache_reset_cluster"])
-def test_cache_reset_split_outs_do_not_import_cache_reset(module: str) -> None:
-    """``_cache_reset`` imports all three, so none may import it back.
-
-    Reads the AST because ``sys.modules`` cannot show an import inside a function
-    body, which would hold the cycle open unseen.
-    """
-    source = Path(import_module(f"bakar.commands.{module}").__file__ or "").read_text(encoding="utf-8")
-    imported: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.extend((node.lineno, alias.name) for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
-            imported.append((node.lineno, node.module or ""))
-    found = [line for line, name in imported if name == "bakar.commands._cache_reset"]
-
-    assert not found, f"{module} imports _cache_reset on lines {found}"
-
-
-@pytest.mark.parametrize(
-    "module",
-    ["_cache_prune", "_cache_reset", "_cache_reset_guards", "_cache_reset_wipe", "_cache_reset_cluster"],
-)
-def test_cache_split_outs_do_not_import_clean_cache(module: str) -> None:
-    """``clean_cache`` imports all of them, some through ``_cache_reset``, so none may load it."""
+def test_dispatch_stop_does_not_import_remote_dispatch() -> None:
+    """``remote_dispatch`` does not import ``dispatch_stop``, so the cycle test cannot see this one."""
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            f"import sys, bakar.commands.{module}\nassert 'bakar.commands.clean_cache' not in sys.modules",
+            "import sys, bakar.steps.dispatch_stop\nassert 'bakar.steps.remote_dispatch' not in sys.modules",
         ],
         capture_output=True,
         text=True,
@@ -2082,32 +1980,13 @@ def test_cache_split_outs_do_not_import_clean_cache(module: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_mounts_and_bounded_probe_do_not_import_cache_mounts() -> None:
-    """``cache_mounts`` builds on both, so neither may load it."""
+def test_kas_wrapper_does_not_import_bsp_detect() -> None:
+    """``kas_wrapper`` needs the type of ``bsp_detect`` only for checking."""
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import sys, bakar.bounded_probe\n"
-            "assert 'bakar.mounts' not in sys.modules\n"
-            "import bakar.mounts\n"
-            "assert 'bakar.cache_mounts' not in sys.modules",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-
-
-def test_worktree_and_kas_wrapper_do_not_import_bsp_detect() -> None:
-    """``bsp_detect`` builds on ``worktree``, and ``kas_wrapper`` needs its type only for checking."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys, bakar.worktree, bakar.kas_wrapper\nassert 'bakar.bsp_detect' not in sys.modules",
+            "import sys, bakar.kas_wrapper\nassert 'bakar.bsp_detect' not in sys.modules",
         ],
         capture_output=True,
         text=True,

@@ -35,7 +35,6 @@ from bakar.commands._build_flavors import (
     _BuildCtx,
     _built_machine_override,
     _flag_or_env,
-    _is_multi_release,
     _open_run_record,
     _preset_completer,
     _refuse_file_on_multi_release,
@@ -113,7 +112,7 @@ from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
 from bakar.config import BSPSpec, BuildConfig, ResolveRequest
 from bakar.feed import ready as feed_ready
 from bakar.feed.ready import overlay_name
-from bakar.preset_config import PresetEntry, load_presets
+from bakar.preset_config import PresetEntry, _is_multi_release, load_presets
 
 # step_kas, step_override and step_qcom_build are read only by the flavor
 # dispatchers in _build_flavors now. They stay because several tests patch

@@ -132,6 +132,13 @@ class PresetEntry:
         ]
 
 
+def _is_multi_release(preset: object) -> bool:
+    """Return True when a preset expands to more than one release."""
+    if not isinstance(preset, PresetEntry):
+        return False
+    return len(preset.manifests) > 1 or len(preset.kas_yamls) > 1
+
+
 def load_presets(config_path: Path | None = None, vendors_path: Path | None = None) -> list[PresetEntry]:
     """Load named presets from config.toml and vendors.toml.
 

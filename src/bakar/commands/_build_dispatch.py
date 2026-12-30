@@ -123,7 +123,7 @@ def _preset_as_kas_file(preset: PresetEntry | None, request: _OnRequest) -> _OnR
     not defined here may be defined on the host, so both are forwarded by name.
     Exits 2 for a multi-release preset.
     """
-    from bakar.commands._build_flavors import _is_multi_release
+    from bakar.preset_config import _is_multi_release
 
     if preset is None:
         return request

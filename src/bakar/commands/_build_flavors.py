@@ -61,7 +61,7 @@ from bakar.fmt import neutralize
 from bakar.kas import translate_bbsetup_config, write_bbsetup_yaml
 from bakar.kas_errors import KasConfigError
 from bakar.log_text import clean_text
-from bakar.preset_config import load_presets
+from bakar.preset_config import _is_multi_release, load_presets
 from bakar.steps import bitbake_override as step_override
 from bakar.steps import kas_artifacts as step_artifacts
 from bakar.steps import kas_build as step_kas
@@ -476,15 +476,6 @@ def _run_manifest_build(
         return
     # Qualcomm runs bitbake with its own MACHINE, so KAS_MACHINE does not reach it.
     _finish_build(cfg, log, rc, cfg.machine if ctx.family == "qcom" else feed_ops.built_machine(cfg))
-
-
-def _is_multi_release(preset: object) -> bool:
-    """Return True when a preset expands to more than one release."""
-    from bakar.preset_config import PresetEntry
-
-    if not isinstance(preset, PresetEntry):
-        return False
-    return len(preset.manifests) > 1 or len(preset.kas_yamls) > 1
 
 
 def _refuse_file_on_multi_release(preset: PresetEntry, *, manifest: str | None, kas_yaml: str | None) -> None:

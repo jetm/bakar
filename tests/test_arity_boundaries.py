@@ -54,10 +54,11 @@ class Case(NamedTuple):
 
 # Each count is the number of parameters ``inspect.signature`` reports for the
 # Typer command, which test_typer_parameter_count_did_not_drop counts itself.
-# They were measured at the pre-change baseline f2aa66a, except ``sync``: 10
-# there, 13 since remote-dispatch-stale-workspace added the kas positional,
-# ``--on`` and ``--revert``. A drop here is a removed user-facing CLI option,
-# not a refactor.
+# ``clean_cache`` and ``stress_parse`` still match the pre-change baseline
+# f2aa66a. The others changed on purpose since: ``_main`` 12 to 11 (see its row),
+# ``getvar`` 10 to 11 (``--on``), ``sync`` 10 to 13 (the kas positional, ``--on``
+# and ``--revert``). An unplanned drop is a removed user-facing CLI option, not a
+# refactor.
 REPACKED: list[Case] = [
     # 10 options after --host and --container were deliberately removed, plus the
     # ``typer.Context`` that tells the loaders which command was invoked.
@@ -161,7 +162,7 @@ def test_typer_parameter_count_did_not_drop(case: Case) -> None:
 
     assert len(params) == case.typer_params, (
         f"{case.module}.{case.callable_name} has {len(params)} parameters, "
-        f"baseline is {case.typer_params} - a dropped parameter is a removed CLI option"
+        f"expected {case.typer_params} - a dropped parameter is a removed CLI option"
     )
 
 
