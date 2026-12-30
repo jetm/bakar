@@ -137,6 +137,9 @@ def _resolve_triage_dirs(
     """
     if kas_yaml is not None:
         resolved = kas_yaml.resolve()
+        # Before the build-dir choice: routing (or -w naming a release
+        # workspace) is what turns on the reuse policy that choice reads.
+        ws = _resolve_workspace(workspace, kas_yaml=resolved, family="generic", strict_routing=False)
         try:
             shared_dir = is_meta_avocado_yaml(resolved) or (
                 build_layout.layer_reuse_applies(resolved) and layer_repo_of(resolved, strict=False) is not None
@@ -154,7 +157,7 @@ def _resolve_triage_dirs(
             console.print(f"[red]{markup_safe(str(exc))}[/]", soft_wrap=True)
             raise typer.Exit(code=2) from exc
         if build_dir is not None:
-            build_root = _resolve_workspace(None, kas_yaml=resolved, family="generic", strict_routing=False) / build_dir
+            build_root = ws / build_dir
             translation_workspace = build_root.parent
         else:
             build_root = resolved.parent

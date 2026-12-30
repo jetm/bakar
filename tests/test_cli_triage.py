@@ -17,7 +17,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bakar import build_layout
+from bakar.bsp_detect import LayerRepo
 from bakar.cli import app
+from bakar.user_config import UserConfig
 from tests.conftest import SAMPLE_EVENTS_JSONL, SAMPLE_KAS_LOG
 
 if TYPE_CHECKING:
@@ -683,3 +686,52 @@ def test_triage_json_keeps_an_error_that_scrolled_out_of_the_window(
     assert tail[0] == "error: boom happened"
     assert len(tail) == 60
     assert tail[-1] == "progress 149"
+
+
+def _configure_layer_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A layer kas file on a host that routes its release to ``peridio-wrynose``; return the kas file."""
+    kas_yaml = tmp_path / "layer" / "kas" / "x.yml"
+    kas_yaml.parent.mkdir(parents=True)
+    kas_yaml.write_text("header:\n  version: 16\n")
+    repo = LayerRepo(
+        checkout=tmp_path / "layer",
+        name="layer",
+        dependency={"url": "https://example.test/meta-avocado", "branch": "wrynose"},
+        is_linked_worktree=False,
+        checkout_name="layer",
+        branch="main",
+    )
+    for target in ("bakar.bsp_detect", "bakar.commands._workspace", "bakar.commands.triage"):
+        monkeypatch.setattr(f"{target}.layer_repo_of", lambda _path, **_kwargs: repo)
+    cfg = UserConfig(workspaces_template=str(tmp_path / "peridio-{release}"))
+    monkeypatch.setattr("bakar.commands._workspace.load_user_config", lambda: cfg)
+    monkeypatch.setattr("bakar.commands.triage.load_user_config", lambda: cfg)
+    monkeypatch.delenv("BAKAR_REPO_POLICY", raising=False)
+    monkeypatch.delenv("BAKAR_WORKTREE_BUILD_DIR", raising=False)
+    return kas_yaml
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["routed", "workspace-option"])
+def test_triage_kas_yaml_finds_a_routed_layer_build(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit: bool
+) -> None:
+    """``-k`` reads the layer build in the routed (or ``-w``) release workspace with no repo policy set."""
+    kas_yaml = _configure_layer_build(tmp_path, monkeypatch)
+    (tmp_path / "peridio-wrynose").mkdir()
+    workspace = tmp_path / ("peridio-other" if explicit else "peridio-wrynose")
+    workspace.mkdir(exist_ok=True)
+    build_dir = build_layout.meta_avocado_build_dir_name(kas_yaml, None)
+    run = workspace / build_dir / "build" / "runs" / "20260301-000000"
+    run.mkdir(parents=True)
+    (run / "events.jsonl").write_text(SAMPLE_EVENTS_JSONL)
+    (run / "kas.log").write_text(SAMPLE_KAS_LOG)
+    monkeypatch.chdir(tmp_path)
+    args = ["triage", "-k", str(kas_yaml)]
+    if explicit:
+        args += ["-w", str(workspace)]
+
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 0, result.output
+    assert "triage 20260301-000000" in result.output
+    assert "kas-build" in result.output

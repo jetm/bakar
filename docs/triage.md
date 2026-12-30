@@ -182,6 +182,11 @@ Example:
 
 ## Run directory discovery
 
+With `--kas-yaml` for a meta-avocado or layer-repository kas file, triage reads
+the runs in the build directory the build used: under the `-w` workspace when
+given, else under the release workspace that `[workspaces]` maps the file to,
+else next to the checkout. `BAKAR_REPO_POLICY` does not need to be set.
+
 `bakar triage` (without a `--kas-yaml` or explicit workspace path) searches the
 workspace for run directories across all BSP families:
 
