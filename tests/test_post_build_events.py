@@ -221,3 +221,54 @@ def test_failing_cve_report_build_does_not_read_as_a_failed_build(monkeypatch, t
     assert not (run_dir / "error-report.json").exists()
     # Only the main build normalized its artifacts into the run dir.
     assert len(persisted) == 1
+
+
+@pytest.mark.parametrize("recorded_by_launcher", [True, False])
+def test_cve_kas_config_error_warns_and_records_one_step_fail(
+    monkeypatch, tmp_path: Path, recorded_by_launcher: bool
+) -> None:
+    """A report run kas cannot prepare leaves the good build good, with exactly one failed step."""
+    from bakar.config import BuildConfig
+    from bakar.kas_errors import KasConfigError
+    from bakar.steps import kas_build, kas_shell
+
+    cfg = BuildConfig(
+        workspace=tmp_path,
+        bsp_family="nxp",
+        machine="imx95-var-dart",
+        distro="fsl-imx-xwayland",
+        image="core-image-minimal",
+        manifest="imx-6.12.49-2.2.0.xml",
+        repo_url="https://example.invalid/none.git",
+        repo_branch="walnascar",
+    )
+    cfg.bsp_root.mkdir(parents=True, exist_ok=True)
+    kas_yaml = cfg.bsp_root / "build.yml"
+    kas_yaml.write_text("header: {}\n", encoding="utf-8")
+    overlay = tmp_path / "bakar-tuning-nxp.yml"
+    overlay.write_text("header: {}\n", encoding="utf-8")
+    cve_dir = cve_report.cve_data_dir(cfg, cfg.machine)
+    cve_dir.mkdir(parents=True)
+    (cve_dir / "glibc_cve.json").write_text("{}", encoding="utf-8")
+
+    def refuse(*_a, **_k):
+        raise KasConfigError("repo [meta-x] has local changes")
+
+    if recorded_by_launcher:
+        # The real launcher records the step itself before the error leaves it.
+        monkeypatch.setattr(kas_shell.step_yaml, "_build_kas_arg", refuse)
+    else:
+        monkeypatch.setattr(kas_build, "run_build", refuse)
+
+    with RunLogger(runs_dir=cfg.runs_dir) as log:
+        ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
+        request = post_build._CveRequest(kas_ctx=ctx, extra_overlays=[], kas_stack=(kas_yaml,))
+        with post_build.console.capture() as captured:
+            post_build._generate_cve_report(cfg, log, request, cfg.machine)
+        steps = _steps(log)
+
+    fails = [(step, reason) for event, step, reason in steps if event == "step_fail"]
+    assert fails == [("cve_report", "kas-config" if recorded_by_launcher else "repo [meta-x] has local changes")]
+    output = captured.get()
+    assert "repo [meta-x] has local changes" in output
+    assert f"Re-run `bakar build {kas_yaml} -t avocado-cve-report`" in output

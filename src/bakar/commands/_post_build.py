@@ -21,6 +21,7 @@ from bakar.bsp_detect import machine_from_stack, machine_from_yaml
 from bakar.commands._app import console
 from bakar.diagnostics import Status, markup_safe
 from bakar.fmt import neutralize
+from bakar.run_records import last_run_event
 from bakar.steps import kas_build as step_kas
 
 # Runtime, not TYPE_CHECKING-guarded. ``_CveRequest.kas_ctx`` is annotated with
@@ -131,24 +132,39 @@ def _generate_cve_report(cfg: BuildConfig, log: RunLogger, request: _CveRequest,
     # while this function reported a report as produced. The run shares the
     # build's RunLogger, so it records under this step: as "kas_build" its
     # failure would read to triage as the build's own.
-    rc = step_kas.run_build(
-        replace(request.kas_ctx, target=_CVE_REPORT_TARGET, dry_run=False, step=_STEP_CVE_REPORT),
-        extra_overlays=request.extra_overlays,
-    )
+    try:
+        rc = step_kas.run_build(
+            replace(request.kas_ctx, target=_CVE_REPORT_TARGET, dry_run=False, step=_STEP_CVE_REPORT),
+            extra_overlays=request.extra_overlays,
+        )
+    except Exception as exc:  # noqa: BLE001 - no report failure may fail the finished build
+        # The launcher records the failures it anticipates before they leave it.
+        recorded = last_run_event(
+            log.events_path, lambda rec: rec.get("event") == "step_fail" and rec.get("step") == _STEP_CVE_REPORT
+        )
+        if recorded is None:
+            log.step_fail(_STEP_CVE_REPORT, reason=str(exc))
+        _warn_no_cve_report(cfg, request, str(exc))
+        return
     if rc != 0:
         log.step_fail(_STEP_CVE_REPORT, reason=f"{_CVE_REPORT_TARGET} exited {rc}")
-        command = _cve_rerun_command(request.kas_stack or (cfg.kas_yaml,))
-        console.print(
-            f"[yellow]build succeeded but the CVE report was not produced[/] "
-            f"({_CVE_REPORT_TARGET} exited {rc}). "
-            f"Re-run `{neutralize(command)}` to see why.",
-            highlight=False,
-            soft_wrap=True,
-        )
+        _warn_no_cve_report(cfg, request, f"{_CVE_REPORT_TARGET} exited {rc}")
         return
 
     log.step_ok(_STEP_CVE_REPORT)
     console.print(f"CVE report: {cve_report.report_path(cfg, machine)}")
+
+
+def _warn_no_cve_report(cfg: BuildConfig, request: _CveRequest, cause: str) -> None:
+    """Say why there is no report, and which command repeats it."""
+    command = _cve_rerun_command(request.kas_stack or (cfg.kas_yaml,))
+    console.print(
+        f"[yellow]build succeeded but the CVE report was not produced[/] ({neutralize(cause)}). "
+        f"Re-run `{neutralize(command)}` to see why.",
+        highlight=False,
+        soft_wrap=True,
+        emoji=False,
+    )
 
 
 @dataclass(frozen=True)
