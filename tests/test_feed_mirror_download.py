@@ -447,6 +447,46 @@ def test_download_incomplete_read_leaves_no_part_file(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
+def test_truncated_download_is_retried(tmp_path: Path) -> None:
+    dest = tmp_path / "primary.xml.gz"
+    with _serve_garbled(garble="short_body", times=1) as (url, requested):
+        part = feed_mirror._retrying(lambda: feed_mirror._download_to(url, dest))
+
+    assert part.read_bytes() == _BODY
+    assert len(requested) == 2
+
+
+def test_truncated_download_names_the_url_and_leaves_no_part_file(tmp_path: Path) -> None:
+    dest = tmp_path / "primary.xml.gz"
+    with (
+        _serve_garbled(garble="short_body", times=3) as (url, requested),
+        pytest.raises(feed_mirror.MirrorError) as excinfo,
+    ):
+        feed_mirror._retrying(lambda: feed_mirror._download_to(url, dest))
+
+    assert url in str(excinfo.value)
+    assert "got 500 of 1000 bytes" in str(excinfo.value)
+    assert len(requested) == 3
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("call", ["fetch", "download"])
+def test_invalid_url_is_refused_without_retry(call: str, tmp_path: Path) -> None:
+    url = "http://127.0.0.1:notaport/repomd.xml"
+    calls = {
+        "fetch": lambda: feed_mirror._fetch(url),
+        "download": lambda: feed_mirror._download_to(url, tmp_path / "primary.xml.gz"),
+    }
+    slept: list[float] = []
+
+    with pytest.raises(feed_mirror.MirrorError) as excinfo:
+        feed_mirror._retrying(calls[call], sleep=slept.append)
+
+    assert url in str(excinfo.value)
+    assert slept == []
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_unbounded_undeclared_download_stops_at_the_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(feed_mirror, "_UNDECLARED_SIZE_CAP", len(_BODY) - 1, raising=False)
     dest = tmp_path / "filelists.xml.gz"

@@ -292,6 +292,16 @@ def _retrying[T](func: Callable[[], T], *, sleep: Callable[[float], None] = time
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+def _require_whole(url: str, declared: str, got: int) -> None:
+    """Raise :class:`_TransientError` when ``got`` bytes fall short of the ``Content-Length``.
+
+    A read of a bounded size returns short data without raising when the source
+    closes early.
+    """
+    if declared.isdecimal() and got < int(declared):
+        raise _TransientError(f"cannot fetch {url}: got {got} of {declared} bytes")
+
+
 def _fetch(url: str, *, allow_missing: bool = False) -> bytes | None:
     """Return the body at ``url``, or raise naming it.
 
@@ -299,27 +309,27 @@ def _fetch(url: str, *, allow_missing: bool = False) -> bytes | None:
     raising, so a caller can distinguish "not published" from every other fetch
     failure. An HTTP 5xx, a connection error, a timeout, a garbled response or a
     body shorter than its ``Content-Length`` raises :class:`_TransientError`;
-    anything else (including any other HTTP status) raises the plain
-    :class:`MirrorError` a caller should not retry. The body is capped at
-    :data:`_CONTROL_FILE_SIZE_CAP` - this fetches only small control files
-    (``repomd.xml``, ``targets.json``, a detached signature) with no
-    self-declared size to bound the transfer against instead.
+    anything else (including any other HTTP status, or a URL that cannot be
+    parsed) raises the plain :class:`MirrorError` a caller should not retry. The
+    body is capped at :data:`_CONTROL_FILE_SIZE_CAP` - this fetches only small
+    control files (``repomd.xml``, ``targets.json``, a detached signature) with
+    no self-declared size to bound the transfer against instead.
     """
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     try:
         with _OPENER.open(request, timeout=_TIMEOUT_S) as response:
             body = _read_bounded(response, limit=_CONTROL_FILE_SIZE_CAP, what=url)
-            # A bounded read returns short data without raising when the source
-            # closes early, and nothing later verifies a signature's bytes.
-            declared = response.headers.get("Content-Length", "")
-            if declared.isdecimal() and len(body) < int(declared):
-                raise _TransientError(f"cannot fetch {url}: got {len(body)} of {declared} bytes")
+            # Nothing later verifies a signature's bytes.
+            _require_whole(url, response.headers.get("Content-Length", ""), len(body))
             return body
     except urllib.error.HTTPError as exc:
         if allow_missing and exc.code == 404:
             return None
         if exc.code >= 500:
             raise _TransientError(f"cannot fetch {url}: {exc}") from exc
+        raise MirrorError(f"cannot fetch {url}: {exc}") from exc
+    except http.client.InvalidURL as exc:
+        # An HTTPException, but the same URL fails the same way every attempt.
         raise MirrorError(f"cannot fetch {url}: {exc}") from exc
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
         raise _TransientError(f"cannot fetch {url}: {exc}") from exc
@@ -352,9 +362,9 @@ def _download_to(url: str, dest: Path, *, size: int | None = None) -> Path:
     """Stream ``url`` into ``dest``'s ``.part`` sibling and return its path.
 
     Raises :class:`_TransientError` for a connection error, a timeout, an HTTP
-    5xx, a garbled response, or (when ``size`` is given) a transfer that exceeds
-    it; anything else raises the plain :class:`MirrorError` a caller should not
-    retry. ``size`` is never trusted implicitly - the transfer is capped at it
+    5xx, a garbled response, a body shorter than its ``Content-Length``, or (when
+    ``size`` is given) a transfer that exceeds it; anything else raises the plain
+    :class:`MirrorError` a caller should not retry. ``size`` is never trusted implicitly - the transfer is capped at it
     rather than left to stop on its own, since a compromised or malfunctioning
     source declaring a small size in its listing could otherwise still send an
     unbounded body. With no declared size the cap is
@@ -372,6 +382,13 @@ def _download_to(url: str, dest: Path, *, size: int | None = None) -> Path:
             part.open("wb") as fh,
         ):
             _copy_bounded(response, fh, limit=_UNDECLARED_SIZE_CAP if size is None else size)
+            _require_whole(url, response.headers.get("Content-Length", ""), fh.tell())
+    except _TransientError:
+        part.unlink(missing_ok=True)
+        raise
+    except http.client.InvalidURL as exc:
+        part.unlink(missing_ok=True)
+        raise MirrorError(f"cannot fetch {url}: {exc}") from exc
     except urllib.error.HTTPError as exc:
         part.unlink(missing_ok=True)
         if exc.code >= 500:
