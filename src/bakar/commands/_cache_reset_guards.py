@@ -7,16 +7,22 @@ module, so nothing here may import them back.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 
 import bakar.commands._app as _state
+from bakar import lock_gate, run_discovery
 from bakar.commands._app import console
 from bakar.commands._tree_removal import _cache_inside_reason, _containment_reason, _unplaceable_reason
 from bakar.commands._workspace import _is_workspace_root
 from bakar.diagnostics import markup_safe
 from bakar.fmt import neutralize, strip_control
 from bakar.sccache_cluster import SCCACHE_DIST_DIRS, is_build_process
+from bakar.steps import lock_marker
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 _PROC = Path("/proc")
 
@@ -229,8 +235,40 @@ def _full_reset_refusal(
     )
 
 
-def _refuse_if_build_running_here() -> None:
-    """Exit 1 when a bitbake build runs on this host, or when the scan cannot tell."""
+def _marker_topdirs(build_dirs: Sequence[Path], workspace: Path | None) -> list[Path]:
+    """Every directory whose ownership marker the reset looks at, listed afresh on each call.
+
+    A build directory keeps its marker directly or one level down, a preset builds
+    under ``<workspace>/build/<output>``, and a kas file in a subdirectory builds
+    next to itself, which is found up to three levels below the workspace.
+    """
+    roots = [*build_dirs]
+    beside_kas_files: list[Path] = []
+    if workspace is not None:
+        roots = [workspace, *(p for p in workspace.glob("build/*") if p.is_dir()), *roots]
+        beside_kas_files = [p for depth in (1, 2, 3) for p in workspace.glob("*/" * depth + "build")]
+    topdirs = [topdir for root in roots for topdir in run_discovery.workspace_topdirs(root)]
+    return list(dict.fromkeys([*build_dirs, *topdirs, *beside_kas_files]))
+
+
+def _marker_holder_here(build_dirs: Sequence[Path], workspace: Path | None) -> str | None:
+    """Name the first live process on this host that holds a build directory's marker, or None.
+
+    It holds the marker before bitbake starts, when the process scan sees no build yet.
+    """
+    for topdir in _marker_topdirs(build_dirs, workspace):
+        pid = lock_marker.other_marker_holder(lock_gate.marker_path(topdir))
+        if pid is not None:
+            return f"process {pid} holds the build directory {topdir}"
+    return None
+
+
+def _refuse_if_build_running_here(build_dirs: Sequence[Path] = (), workspace: Path | None = None) -> None:
+    """Exit 1 when a build runs on this host, or when the scan cannot tell.
+
+    A process that holds the marker of one of *build_dirs*, or of a build directory
+    of *workspace*, counts as a build. With neither given, only the scan decides.
+    """
     try:
         running, evidence = _bitbake_build_running()
     except OSError as exc:
@@ -250,18 +288,34 @@ def _refuse_if_build_running_here() -> None:
             highlight=False,
         )
         raise typer.Exit(code=1)
+    holder = _marker_holder_here(build_dirs, workspace)
+    if holder is not None:
+        console.print(
+            f"[red]Refusing --full: a build directory is in use:[/] {neutralize(holder)}; nothing was removed. "
+            "Wait for that command or stop it and retry, or pass --force to override.",
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1)
 
 
-def _build_started_here() -> bool:
-    """Whether the reset must stop midway: a build runs on this host now, or the scan cannot tell."""
+def _build_started_here(build_dirs: Sequence[Path] = (), workspace: Path | None = None) -> bool:
+    """Whether the reset must stop midway: a build runs on this host now, or the scan cannot tell.
+
+    Never reads the current directory, which the reset may have removed.
+    """
     try:
         running, evidence = _bitbake_build_running()
     except OSError as exc:
         why = f"could not check this host again for a running bitbake build ({exc})"
     else:
-        if not running:
-            return False
-        why = f"a bitbake build started on this host: {evidence}"
+        if running:
+            why = f"a bitbake build started on this host: {evidence}"
+        else:
+            holder = _marker_holder_here(build_dirs, workspace)
+            if holder is None:
+                return False
+            why = f"a build directory is in use now: {holder}"
     console.print(
         f"[red]cold-reset stopped:[/] {neutralize(why)}. The remaining steps are skipped; "
         "run the reset again when no build runs.",

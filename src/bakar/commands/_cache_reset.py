@@ -118,6 +118,8 @@ class _ResetTargets:
     protected: list[Path]
     emptied_links: list[Path]
     kept_links: list[Path]
+    # Resolved before any delete: the current directory may be one the reset removes.
+    workspace: Path | None
 
 
 def _refuse_empty_override(
@@ -190,6 +192,7 @@ def _resolve_reset_targets(
         protected=protected,
         emptied_links=emptied_links,
         kept_links=kept_links,
+        workspace=_cache_reset_guards._reset_workspace_from_cwd(),
     )
 
 
@@ -375,7 +378,11 @@ def _print_plan(actions: list[tuple[str, Callable[[], int]]]) -> None:
 
 
 def _run_reset_actions(
-    actions: list[tuple[str, Callable[[], int]]], reset_secondaries: Callable[[], int], *, force: bool
+    actions: list[tuple[str, Callable[[], int]]],
+    reset_secondaries: Callable[[], int],
+    targets: _ResetTargets,
+    *,
+    force: bool,
 ) -> tuple[int, bool]:
     """Run the steps in order; return the leftover count and whether the server restart was reached."""
     leftovers = 0
@@ -385,7 +392,7 @@ def _run_reset_actions(
         # The caller checked the first step just before. The secondaries are scanned for too:
         # a node sees only its own processes, not a build started on this host.
         if not force and not stopped and i > 0:
-            stopped = _cache_reset_guards._build_started_here()
+            stopped = _cache_reset_guards._build_started_here(targets.build_dirs, targets.workspace)
             # The server restart is the last local step, so only an earlier stop misses it.
             server_reset = not stopped or thunk is reset_secondaries
         if stopped:
@@ -423,7 +430,8 @@ def _run_full_reset(
     running build on this host and asks every secondary node, and removes nothing
     unless the nodes could be listed and each one answered that none runs. When
     the confirmation was asked, both are checked again after the answer. This host
-    is also scanned right before each local step: a build found before the first one
+    is also checked right before each local step, for a running build and for a process
+    that holds a build directory's marker: one found before the first step
     refuses the reset, and one found later skips every step left, the secondaries
     included, and counts each as a failure. Resolving
     the nodes requires a live ``sccache --dist-status`` call, so a ``--dry-run``
@@ -466,9 +474,9 @@ def _run_full_reset(
 
     if not force:
         # Asking the nodes can take minutes; refuse while still nothing is stopped or removed.
-        _cache_reset_guards._refuse_if_build_running_here()
+        _cache_reset_guards._refuse_if_build_running_here(targets.build_dirs, targets.workspace)
 
-    leftovers, server_reset = _run_reset_actions(actions, _secondaries_step, force=force)
+    leftovers, server_reset = _run_reset_actions(actions, _secondaries_step, targets, force=force)
 
     if server_reset:
         _cache_reset_cluster._verify_distribution()

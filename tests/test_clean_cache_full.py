@@ -16,7 +16,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -42,7 +44,7 @@ from bakar.sccache_cluster import (
 from bakar.user_config import UserConfig
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 pytestmark = pytest.mark.unit
 
@@ -2331,6 +2333,200 @@ def test_full_stops_before_the_next_step_once_a_local_build_started(
     skipped = len(_LOCAL_STEPS) - len(done) + 1
     assert flat.count("cold-reset:skipped:") == skipped, result.output
     assert f"finishedwith{skipped}leftover(s)" in flat, result.output
+
+
+# ---------------------------------------------------------------------------
+# A live process that holds a build directory's ownership marker
+# ---------------------------------------------------------------------------
+
+_HOLDER_SCRIPT = """\
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from bakar.steps.lock_marker import lock_owner_marker
+
+topdir = Path(sys.argv[1])
+cfg = SimpleNamespace(bsp_root=topdir.parent, build_dir_name=topdir.name)
+log = SimpleNamespace(warn=lambda message: print(message, file=sys.stderr))
+with lock_owner_marker(cfg, log):
+    print("held", flush=True)
+    sys.stdin.readline()
+"""
+
+
+@pytest.fixture
+def hold_marker() -> Iterator[Callable[[Path], int]]:
+    """Hold a TOPDIR's marker from another process until the test ends; returns that process's pid."""
+    children: list[subprocess.Popen[str]] = []
+    # Tests stub subprocess.run, never Popen.
+    popen = subprocess.Popen
+
+    def _hold(topdir: Path) -> int:
+        child = popen(
+            [sys.executable, "-c", _HOLDER_SCRIPT, str(topdir)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            cwd="/",
+            start_new_session=True,
+        )
+        children.append(child)
+        assert child.stdout is not None
+        assert child.stdout.readline() == "held\n"
+        return child.pid
+
+    yield _hold
+    for child in children:
+        try:
+            child.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+
+
+def _marker_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, list[list[str]]]:
+    """A workspace as the cwd with a filled ``build-a``; the process scan finds no build."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    (ws / "build-a" / "build").mkdir(parents=True)
+    (ws / "build-a" / "sentinel").write_text("keep")
+    monkeypatch.chdir(ws)
+    return ws, calls
+
+
+def _assert_held(result, topdir: Path, pid: int) -> None:
+    assert result.exit_code == 1, result.output
+    assert _flat(f"process {pid} holds the build directory {topdir}") in _flat(result.output), result.output
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "build-a/build",
+        "build-a",
+        "build",
+        "nxp/build",
+        "qcom/build-poky",
+        # Preset outputs.
+        "build/myboard/build",
+        "build/myboard/nxp/build",
+        "build/myboard/build-x/build",
+        "build/myboard/qcom/build-poky",
+    ],
+)
+def test_marker_holder_refuses_the_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int], where: str
+) -> None:
+    """A holder counts as a build before bitbake starts, wherever the workspace builds."""
+    ws, calls = _marker_env(tmp_path, monkeypatch)
+    pid = hold_marker(ws / where)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    _assert_held(result, ws / where, pid)
+    assert "Refusing --full" in result.output
+    _assert_nothing_done(tmp_path, ws / "build-a", calls)
+    assert (ws / where / ".bakar-lock-host").exists()
+
+
+@pytest.mark.parametrize("where", ["kas/build", "kas/sub/build", "kas/sub/deep/build"])
+def test_marker_holder_of_a_kas_file_build_in_a_subdirectory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int], where: str
+) -> None:
+    ws, calls = _marker_env(tmp_path, monkeypatch)
+    pid = hold_marker(ws / where)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    _assert_held(result, ws / where, pid)
+    _assert_nothing_done(tmp_path, ws / "build-a", calls)
+
+
+@pytest.mark.parametrize("below", [".", "build"])
+def test_marker_holder_in_a_named_build_dir_outside_a_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int], below: str
+) -> None:
+    """``--build-dir`` from outside any workspace still looks at the directory it removes."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    build = tmp_path / "elsewhere"
+    build.mkdir()
+    (build / "sentinel").write_text("keep")
+    pid = hold_marker(build / below)
+
+    result = _invoke_full(build, "-y")
+
+    _assert_held(result, build / below, pid)
+    _assert_nothing_done(tmp_path, build, calls)
+
+
+def test_marker_holder_that_appears_after_the_first_step_skips_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int]
+) -> None:
+    ws, calls = _marker_env(tmp_path, monkeypatch)
+    pids: list[int] = []
+    # The first step stops the daemons.
+    monkeypatch.setattr("bakar.hashserv.stop", lambda _key: pids.append(hold_marker(ws / "build-a" / "build")))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    _assert_held(result, ws / "build-a" / "build", pids[0])
+    assert "cold-reset stopped:" in result.output
+    assert "skipped:" in result.output
+    assert calls == [["prserv.stop"]], "only the first step ran"
+    assert (tmp_path / "sstate" / "sentinel").exists()
+    assert (ws / "build-a" / "sentinel").exists()
+
+
+def test_marker_holder_is_found_after_the_reset_removed_the_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int]
+) -> None:
+    """The check between two steps knows the workspace without reading the current directory."""
+    ws, calls = _marker_env(tmp_path, monkeypatch)
+    (ws / "build-b").mkdir()
+    monkeypatch.chdir(ws / "build-a")
+    pids: list[int] = []
+
+    def _scan() -> tuple[bool, str | None]:
+        if not (ws / "build-a").exists() and not pids:
+            pids.append(hold_marker(ws / "kas" / "sub" / "build"))
+        return (False, None)
+
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._bitbake_build_running", _scan)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    _assert_held(result, ws / "kas" / "sub" / "build", pids[0])
+    assert (ws / "build-b").is_dir()
+    assert not [c for c in calls if c[0] in ("bash", "pkill", "ssh")]
+
+
+def test_marker_holder_does_not_stop_a_forced_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int]
+) -> None:
+    ws, calls = _marker_env(tmp_path, monkeypatch)
+    hold_marker(ws / "kas" / "build")
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y", "--force"])
+
+    assert result.exit_code == 0, result.output
+    assert not (ws / "build-a").exists()
+    assert "bash" in {c[0] for c in calls}
+
+
+def test_marker_holder_that_is_gone_does_not_stop_the_reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A marker and a holder file that no live process has locked are leftovers of a crash."""
+    ws, _calls = _marker_env(tmp_path, monkeypatch)
+    build = ws / "build-a" / "build"
+    host = os.uname().nodename
+    (build / ".bakar-lock-host").write_text(host)
+    (build / ".bakar-holders").mkdir()
+    (build / ".bakar-holders" / f"{os.getppid()}.0badcafe.{host}").touch()
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert not (ws / "build-a").exists()
 
 
 def _unlisted_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str | BaseException):
