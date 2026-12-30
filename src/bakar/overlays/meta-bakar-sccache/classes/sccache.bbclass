@@ -481,22 +481,40 @@ python sccache_dist_guard () {
 
     distributed = 0
     dist_errors = 0
+    unread = ''
+    stderr = ''
     try:
-        st = json.loads(subprocess.run(
+        stats_proc = subprocess.run(
             [sccache, '--show-stats', '--stats-format=json'],
-            env=env, capture_output=True, text=True, timeout=15).stdout)['stats']
+            env=env, capture_output=True, text=True, timeout=15)
+        stderr = stats_proc.stderr
+        stats_proc.check_returncode()
+        st = json.loads(stats_proc.stdout)['stats']
         distributed = sum(st.get('dist_compiles', {}).values())
         dist_errors = st.get('dist_errors', 0)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-        pass
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as ex:
+        stderr = stderr or getattr(ex, 'stderr', None) or ''
+        # A time-out carries the raw bytes even under text=True.
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode('utf-8', 'replace')
+        unread = stderr.strip() or str(ex) or type(ex).__name__
     subprocess.run([sccache, '--zero-stats'], env=env,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    # Neither case measured a dispatch, so neither can judge the token.
+    unmeasured = ''
     if probe_rc != 0:
-        bb.warn('sccache-dist guard: the auth probe compile did not run cleanly (%s); '
-                'skipping the end-to-end auth check (reachability only)'
-                % (sccache_mask_credentials(probe_err, dist_urls) or 'no output'))
-    elif distributed < 1:
+        unmeasured = ('the auth probe compile did not run cleanly (%s)'
+                      % (sccache_mask_credentials(probe_err, dist_urls) or 'no output'))
+    elif unread:
+        unmeasured = ('the statistics could not be read after the auth probe compile (%s)'
+                      % sccache_mask_credentials(unread, dist_urls))
+    if unmeasured:
+        bb.warn('sccache-dist guard: %s; skipping the end-to-end auth check (reachability only)' % unmeasured)
+        bb.plain('sccache-dist: scheduler reachable, %d build server(s) - distribution active' % num_servers)
+        return
+
+    if distributed < 1:
         bb.fatal(
             'sccache-dist auth probe FELL BACK to local (%d dist error(s)): the scheduler is '
             'reachable but the client could not allocate a job, so the token-gated '

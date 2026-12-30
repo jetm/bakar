@@ -947,6 +947,7 @@ def _run_sccache_guard(
     *,
     status: subprocess.CompletedProcess[str] | Exception,
     probe: subprocess.CompletedProcess[str] | Exception | None = None,
+    stats: subprocess.CompletedProcess[str] | Exception | None = None,
 ) -> str:
     """Run the packaged guard body with a fake bb and sccache; return every message it emits."""
     text = _sccache_bbclass_text()
@@ -974,6 +975,8 @@ def _run_sccache_guard(
             result = status
         elif "-c" in cmd:
             result = probe
+        elif "--show-stats" in cmd and stats is not None:
+            result = stats
         else:
             result = subprocess.CompletedProcess(cmd, 0, stdout='{"stats": {}}', stderr="")
         if isinstance(result, Exception):
@@ -1075,6 +1078,99 @@ def test_sccache_guard_masks_by_pattern_without_a_usable_conf_url(
     assert "dial http://***@conf.example refused" in out
     assert "SCCACHE_DIST_SCHEDULER_URL=http://sched.example\n" in out
     assert "s3cret" not in out
+
+
+_SHOW_STATS = ["/usr/bin/sccache", "--show-stats", "--stats-format=json"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("stats", "reason"),
+    [
+        (_completed(rc=1, stderr="daemon went away\n"), "daemon went away"),
+        (_completed(rc=1, stdout='{"stats": {}}'), "non-zero exit status 1"),
+        (subprocess.TimeoutExpired(_SHOW_STATS, 15), "timed out after 15 seconds"),
+        (subprocess.TimeoutExpired(_SHOW_STATS, 15, stderr=b"still waiting\n"), "still waiting"),
+        (_completed(stdout="not json"), "Expecting value"),
+        (_completed(stdout="{}"), "'stats'"),
+        (_completed(stdout="[]"), "list indices"),
+        (_completed(stdout='{"stats": []}'), "has no attribute 'get'"),
+    ],
+    ids=["status", "silent-status", "time-out", "time-out-stderr", "not-json", "no-stats", "list", "stats-list"],
+)
+def test_sccache_guard_stats_failure_warns_and_goes_on(
+    monkeypatch: pytest.MonkeyPatch, stats: subprocess.CompletedProcess[str] | Exception, reason: str
+) -> None:
+    """Statistics that could not be read measured nothing: warn with the reason and do not blame the token."""
+    out = _run_sccache_guard(
+        monkeypatch,
+        {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example"},
+        status=_REACHABLE,
+        probe=_completed(),
+        stats=stats,
+    )
+
+    assert "sccache-dist guard: the statistics could not be read after the auth probe compile (" in out
+    assert reason in out
+    assert "skipping the end-to-end auth check (reachability only)" in out
+    assert "scheduler reachable, 1 build server(s) - distribution active" in out
+    assert "bearer" not in out
+    assert "authenticated" not in out
+
+
+@pytest.mark.unit
+def test_sccache_guard_stats_failure_reason_hides_the_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = _run_sccache_guard(
+        monkeypatch,
+        {"SCCACHE_DIST_SCHEDULER_URL": "user:s3cret@sched.example"},
+        status=_REACHABLE,
+        probe=_completed(),
+        stats=_completed(rc=1, stderr="no route to user:s3cret@sched.example"),
+    )
+
+    assert "no route to ***@sched.example" in out
+    assert "s3cret" not in out
+
+
+@pytest.mark.unit
+def test_sccache_guard_counted_nothing_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = _run_sccache_guard(
+        monkeypatch,
+        {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example"},
+        status=_REACHABLE,
+        probe=_completed(),
+        stats=_completed(stdout='{"stats": {"dist_compiles": {}, "dist_errors": 1}}'),
+    )
+
+    assert "FELL BACK to local (1 dist error(s))" in out
+    assert "distribution active" not in out
+
+
+@pytest.mark.unit
+def test_sccache_guard_counted_dispatch_is_authenticated(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = _run_sccache_guard(
+        monkeypatch,
+        {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example"},
+        status=_REACHABLE,
+        probe=_completed(),
+        stats=_completed(stdout='{"stats": {"dist_compiles": {"node:10501": 1}}}'),
+    )
+
+    assert "scheduler reachable, 1 build server(s), dispatch authenticated - distribution active" in out
+
+
+@pytest.mark.unit
+def test_sccache_guard_failed_probe_claims_no_authentication(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = _run_sccache_guard(
+        monkeypatch,
+        {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example"},
+        status=_REACHABLE,
+        probe=_completed(rc=1, stderr="gcc: error"),
+    )
+
+    assert "the auth probe compile did not run cleanly (gcc: error)" in out
+    assert "scheduler reachable, 1 build server(s) - distribution active" in out
+    assert "authenticated" not in out
 
 
 @pytest.mark.unit
