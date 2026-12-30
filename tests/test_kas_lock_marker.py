@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import fcntl
 import os
+import select
 import shutil
 import socket
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+import typer
 
 from bakar import launch_record, lock_gate, observability
 from bakar.config import BuildConfig
@@ -27,7 +32,7 @@ from bakar.steps.lock_marker import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from contextlib import AbstractContextManager
 
 
@@ -1318,3 +1323,182 @@ def test_exit_unlink_failure_text_is_escaped_once(
     plain = Text.from_markup(warnings[0]).plain
     assert plain.endswith(": bad [/x]")
     assert "\\" not in plain
+
+
+# ---------------------------------------------------------------------------
+# Marker holders: a second bakar process, holding the marker for real
+# ---------------------------------------------------------------------------
+
+_HOLDER_SCRIPT = """\
+import socket, sys
+from pathlib import Path
+from types import SimpleNamespace
+
+socket.gethostname = lambda: "this-host"
+from bakar.steps.lock_marker import lock_owner_marker
+
+cfg = SimpleNamespace(bsp_root=Path(sys.argv[1]), build_dir_name=sys.argv[2])
+log = SimpleNamespace(warn=lambda message: print(message, file=sys.stderr))
+print("ready", flush=True)
+with lock_owner_marker(cfg, log):
+    print("held", flush=True)
+    sys.stdin.readline()
+"""
+
+
+@contextlib.contextmanager
+def _second_holder(cfg: BuildConfig) -> Generator[subprocess.Popen[str]]:
+    """Another process entering :func:`lock_owner_marker`, which it leaves when its stdin is closed."""
+    child = subprocess.Popen(
+        [sys.executable, "-c", _HOLDER_SCRIPT, str(cfg.bsp_root), cfg.build_dir_name],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        assert _next_line(child) == "ready\n"
+        yield child
+    finally:
+        child.communicate(timeout=20)
+
+
+def _next_line(child: subprocess.Popen[str]) -> str:
+    assert child.stdout is not None
+    return child.stdout.readline()
+
+
+def test_second_holder_blocks_every_removal_before_a_lock_or_a_record_exists(
+    env: tuple[BuildConfig, Path, RunLogger],
+) -> None:
+    from bakar.commands._tree_removal import _clean_build_dir
+
+    cfg, build, _log = env
+    with _second_holder(cfg) as child:
+        assert _next_line(child) == "held\n"
+        assert not (build / "bitbake.lock").exists()
+        assert kas_lock.local_build_holder(cfg) == child.pid
+        verdict = kas_lock.removal_gate_verdict(cfg)
+        assert (verdict.kind, verdict.pid) == ("held-locally", child.pid)
+        assert str(child.pid) in verdict.label
+        with pytest.raises(typer.Exit):
+            _clean_build_dir(cfg)
+        assert lock_gate.lock_marker_path(cfg).exists()
+    assert kas_lock.local_build_holder(cfg) is None
+    assert list(build.iterdir()) == []
+
+
+def test_second_holder_blocks_the_marker_removal_of_a_shorter_command(
+    env: tuple[BuildConfig, Path, RunLogger],
+) -> None:
+    cfg, build, log = env
+    marker = lock_gate.lock_marker_path(cfg)
+    with _second_holder(cfg) as child:
+        assert _next_line(child) == "held\n"
+        with lock_owner_marker(cfg, log):
+            pass
+        assert marker.read_text() == "this-host"
+    assert list(build.iterdir()) == []  # the last holder removes it
+
+
+@pytest.mark.parametrize("stale_lock", [False, True])
+def test_second_holder_blocks_the_stale_clear(
+    env: tuple[BuildConfig, Path, RunLogger],
+    live_child: Callable[..., AbstractContextManager[subprocess.Popen[bytes]]],
+    stale_lock: bool,
+) -> None:
+    """A container bitbake's lock pid reads as dead on the host, so a dead pid proves nothing here."""
+    cfg, build, _log = env
+    (build / "bitbake.sock").write_text("")
+    if stale_lock:
+        (build / "bitbake.lock").write_text(f"{_dead_pid(live_child)}\n")
+    with _second_holder(cfg) as child:
+        assert _next_line(child) == "held\n"
+        outcome = kas_lock.clear_stale_bitbake_locks(cfg)
+        assert outcome.removed == []
+        assert outcome.refusal is None
+        assert (build / "bitbake.sock").exists()
+        assert (build / "bitbake.lock").exists() is stale_lock
+        assert lock_gate.lock_marker_path(cfg).exists()
+    kas_lock.clear_stale_bitbake_locks(cfg)
+    assert not (build / "bitbake.sock").exists()
+    assert not lock_gate.lock_marker_path(cfg).exists()
+
+
+def test_killed_holder_is_no_holder_and_the_next_one_sweeps_its_file(
+    env: tuple[BuildConfig, Path, RunLogger],
+) -> None:
+    cfg, build, log = env
+    holders = build / ".bakar-holders"
+    with _second_holder(cfg) as child:
+        assert _next_line(child) == "held\n"
+        child.kill()
+        child.wait()
+        assert len(list(holders.iterdir())) == 1
+        assert kas_lock.local_build_holder(cfg) is None
+    with lock_owner_marker(cfg, log):
+        assert [p.name.partition(".")[0] for p in holders.iterdir()] == [str(os.getpid())]
+    assert list(build.iterdir()) == []
+
+
+def test_own_hold_is_not_a_holder_and_a_nested_one_keeps_the_marker(
+    env: tuple[BuildConfig, Path, RunLogger],
+) -> None:
+    cfg, _build, log = env
+    marker = lock_gate.lock_marker_path(cfg)
+    with lock_owner_marker(cfg, log):
+        assert kas_lock.local_build_holder(cfg) is None
+        with lock_owner_marker(cfg, log):
+            pass
+        assert marker.exists()
+    assert not marker.exists()
+
+
+def test_a_new_holder_waits_for_the_removal_in_progress(env: tuple[BuildConfig, Path, RunLogger]) -> None:
+    """Between "no other holder" and the unlink, nobody may adopt the marker."""
+    cfg, build, _log = env
+    marker = lock_gate.lock_marker_path(cfg)
+    with contextlib.ExitStack() as stack:
+        with lock_marker.marker_guard(marker):
+            marker.write_text("this-host")
+            child = stack.enter_context(_second_holder(cfg))
+            assert child.stdout is not None
+            assert select.select([child.stdout], [], [], 0.5)[0] == []
+            assert not (build / ".bakar-holders").exists()
+            marker.unlink()
+        assert _next_line(child) == "held\n"
+        assert marker.read_text() == "this-host"
+
+
+def test_a_peer_hosts_holder_file_is_not_a_local_holder(env: tuple[BuildConfig, Path, RunLogger]) -> None:
+    cfg, build, _log = env
+    holders = build / ".bakar-holders"
+    holders.mkdir()
+    with (holders / "1.ab.other.host").open("w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        assert kas_lock.local_build_holder(cfg) is None
+
+
+def test_a_holder_file_that_cannot_be_probed_counts_while_its_pid_lives(
+    env: tuple[BuildConfig, Path, RunLogger],
+    monkeypatch: pytest.MonkeyPatch,
+    live_child: Callable[..., AbstractContextManager[subprocess.Popen[bytes]]],
+) -> None:
+    cfg, build, _log = env
+    holders = build / ".bakar-holders"
+    holders.mkdir()
+    monkeypatch.setattr(fcntl, "flock", _raise_oserror(errno.ENOLCK))
+    with live_child() as child:
+        (holders / f"{child.pid}.ab.this-host").write_text("")
+        assert kas_lock.local_build_holder(cfg) == child.pid
+    assert kas_lock.local_build_holder(cfg) is None
+
+
+def test_a_filesystem_without_locks_is_a_refusal_that_leaves_nothing(
+    env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, build, log = env
+    monkeypatch.setattr(fcntl, "flock", _raise_oserror(errno.ENOLCK))
+    with pytest.raises(LockMarkerFileError, match="nothing was published"), lock_owner_marker(cfg, log):
+        pass
+    assert list(build.iterdir()) == []

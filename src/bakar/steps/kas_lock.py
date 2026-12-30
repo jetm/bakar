@@ -236,7 +236,9 @@ def local_build_holder(cfg: BuildConfig) -> int | None:
 
     Non-mutating probe for destructive callers:
     :func:`lock_gate.lock_mutation_guard` never reports ``held-locally``, so
-    this layers an activity probe on top. It fails closed: a live launch
+    this layers an activity probe on top. It fails closed: another process
+    inside :func:`lock_marker.lock_owner_marker` is a holder whatever the lock
+    and the launch records say (a capture writes no record), a live launch
     record under ``cfg.runs_dir`` is a holder whether or not ``bitbake.lock``
     exists yet (kas writes the record before bitbake creates the lock), and a
     live bitbake pid in the lock is a holder unless the build is provably idle
@@ -250,6 +252,9 @@ def local_build_holder(cfg: BuildConfig) -> int | None:
     no live record, a warm idle cooker with no launch record, and a dead or
     reused pid with no record return None. Never removes or writes anything.
     """
+    holder = lock_marker.other_marker_holder(lock_gate.lock_marker_path(cfg))
+    if holder is not None:
+        return holder
     build_dir = cfg.bsp_root / cfg.build_dir_name
     lock = build_dir / "bitbake.lock"
     run_dirs = _run_dirs_newest_first(cfg)
@@ -323,6 +328,11 @@ def clear_stale_bitbake_locks(cfg: BuildConfig, *, remove: bool = True) -> lock_
        deletion on a shared filesystem); any leftover sockets are reported
        informationally via ``note``.
 
+    While another local process holds the marker (:func:`lock_marker.other_marker_holder`)
+    every row that would remove something removes nothing instead, without a
+    refusal: that process may be a container build whose lock pid reads as dead
+    on this host, and bitbake itself arbitrates between two clients.
+
     ``remove=False`` judges the same rows and removes nothing, for a run that
     must change nothing.
     """
@@ -330,9 +340,13 @@ def clear_stale_bitbake_locks(cfg: BuildConfig, *, remove: bool = True) -> lock_
     lock = build_dir / "bitbake.lock"
     sockets = [build_dir / "bitbake.sock", build_dir / "hashserve.sock"]
 
+    marker = lock_gate.lock_marker_path(cfg)
+
     def _remove_all() -> list[Path]:
         removed = []
-        for p in [lock, *sockets] if remove else []:
+        if not remove or lock_marker.other_marker_holder(marker) is not None:
+            return removed
+        for p in [lock, *sockets]:
             try:
                 if p.exists() or p.is_socket():
                     p.unlink(missing_ok=True)
@@ -345,11 +359,13 @@ def clear_stale_bitbake_locks(cfg: BuildConfig, *, remove: bool = True) -> lock_
     def _remove_own_marker() -> None:
         if not remove:
             return
-        marker = lock_gate.lock_marker_path(cfg)
-        try:
-            marker.unlink(missing_ok=True)
-        except OSError as exc:
-            raise lock_marker.LockMarkerFileError(marker, exc, "remove the marker") from exc
+        with lock_marker.marker_guard(marker):
+            if lock_marker.marker_holder_pids(marker):
+                return
+            try:
+                marker.unlink(missing_ok=True)
+            except OSError as exc:
+                raise lock_marker.LockMarkerFileError(marker, exc, "remove the marker") from exc
 
     owner = lock_gate.read_marker_owner(cfg)
     local_host = socket.gethostname()

@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fcntl
 import os
 import socket
 import tempfile
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import lock_gate
+from bakar import lock_gate, proc_tree
 from bakar.fmt import neutralize
 
 if TYPE_CHECKING:
@@ -304,6 +306,123 @@ def peer_lock_reason(exc: LockHeldByPeerError) -> str:
     return reason
 
 
+# One file per process that holds the marker, named ``<pid>.<token>.<host>`` and
+# locked for as long as it does. A file nobody has locked belongs to a dead process.
+_HOLDERS_DIRNAME = ".bakar-holders"
+
+
+@contextmanager
+def marker_guard(marker: Path) -> Generator[None]:
+    """Serialise this host's holder changes and marker removals for one build directory.
+
+    Without it a command could see no other holder, lose the CPU while a build
+    adopts the existing marker, and then remove it. The lock is on the build
+    directory itself, so there is no guard file to leave behind; the marker
+    already keeps other hosts out.
+    """
+    fd = -1
+    try:
+        fd = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError as exc:
+        if fd >= 0:
+            os.close(fd)
+        raise LockMarkerFileError(marker, exc) from exc
+    try:
+        yield
+    finally:
+        os.close(fd)
+
+
+@dataclass
+class _Holder:
+    """This process's own locked holder file."""
+
+    path: Path
+    fd: int
+
+    def withdraw(self) -> None:
+        """Unlock and remove the file, and the directory once it is empty. Safe to repeat."""
+        if self.fd >= 0:
+            os.close(self.fd)
+            self.fd = -1
+        with contextlib.suppress(OSError):
+            self.path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            self.path.parent.rmdir()
+
+
+def _publish_holder(marker: Path, local_host: str) -> _Holder:
+    """Create and lock this process's holder file. The caller holds :func:`marker_guard`.
+
+    Also removes files of dead holders on this host, which only the guard makes
+    safe: a file is briefly unlocked between its creation and its lock.
+    """
+    holders = marker.parent / _HOLDERS_DIRNAME
+    holder = _Holder(holders / f"{os.getpid()}.{os.urandom(4).hex()}.{local_host}", -1)
+    try:
+        holders.mkdir(exist_ok=True)
+        for path, pid in _local_holder_files(holders, local_host):
+            if not _holder_is_live(path, pid):
+                with contextlib.suppress(OSError):
+                    path.unlink(missing_ok=True)
+        holder.fd = os.open(holder.path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o666)
+        # Blocking: a prober may hold the shared lock for a moment.
+        fcntl.flock(holder.fd, fcntl.LOCK_EX)
+    except OSError as exc:
+        holder.withdraw()
+        raise LockMarkerFileError(marker, exc) from exc
+    return holder
+
+
+def _local_holder_files(holders: Path, local_host: str) -> list[tuple[Path, int]]:
+    """``(path, pid)`` of this host's holder files; a peer's pid means nothing here."""
+    try:
+        paths = sorted(holders.iterdir())
+    except OSError:
+        return []
+    found = []
+    for path in paths:
+        pid, _, rest = path.name.partition(".")
+        if pid.isdecimal() and rest.partition(".")[2] == local_host:
+            found.append((path, int(pid)))
+    return found
+
+
+def _holder_is_live(path: Path, pid: int) -> bool:
+    """True when ``path`` is locked, or cannot be probed while its ``pid`` is alive.
+
+    Probes with a shared lock, so two probes of a dead holder's file never read
+    each other as the holder.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return proc_tree.pid_alive(pid)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return proc_tree.pid_alive(pid)
+    finally:
+        os.close(fd)
+    return False
+
+
+def marker_holder_pids(marker: Path) -> list[int]:
+    """Pids of the live processes on this host inside :func:`lock_owner_marker`, this one included. Never writes."""
+    files = _local_holder_files(marker.parent / _HOLDERS_DIRNAME, socket.gethostname())
+    return [pid for path, pid in files if _holder_is_live(path, pid)]
+
+
+def other_marker_holder(marker: Path) -> int | None:
+    """Pid of a live marker holder on this host other than this process, else None."""
+    return next((pid for pid in marker_holder_pids(marker) if pid != os.getpid()), None)
+
+
 @contextmanager
 def lock_owner_marker(cfg: BuildConfig, log: RunLogger) -> Generator[None]:
     """Claim the TOPDIR's ownership marker for the duration of one bitbake launch.
@@ -318,13 +437,17 @@ def lock_owner_marker(cfg: BuildConfig, log: RunLogger) -> Generator[None]:
     attributed by the lock gate, and any refusal it returns raises: only a
     confirmed-local filesystem lets the launch overwrite it.
 
-    On exit: the marker is removed IFF ``bitbake.lock`` is absent at that
-    point (read fresh, never cached) AND the marker still reads exactly this
-    node's hostname - this is NEVER gated on the launch's return code or on
-    any exception. A marker a peer rewrote meanwhile, or one that cannot be
-    read, belongs to someone else and is left alone. If the lock is still
-    present (e.g. the launch was SIGKILLed and bitbake never got to clean
-    up), the marker is left in place so the next run's row-3 recovery in
+    For the whole body this process also keeps a locked holder file (see
+    :func:`marker_holder_pids`), published before the marker is claimed, so no
+    other command that ends meanwhile removes the marker.
+
+    On exit: the marker is removed IFF no other holder remains, ``bitbake.lock``
+    is absent at that point (read fresh, never cached) AND the marker still
+    reads exactly this node's hostname - this is NEVER gated on the launch's
+    return code or on any exception. A marker a peer rewrote meanwhile, or one
+    that cannot be read, belongs to someone else and is left alone. If the lock
+    is still present (e.g. the launch was SIGKILLed and bitbake never got to
+    clean up), the marker is left in place so the next run's row-3 recovery in
     :func:`clear_stale_bitbake_locks` can reclaim it.
     """
     marker = lock_gate.lock_marker_path(cfg)
@@ -333,14 +456,30 @@ def lock_owner_marker(cfg: BuildConfig, log: RunLogger) -> Generator[None]:
     except OSError as exc:
         raise LockMarkerFileError(marker, exc) from exc
     local_host = socket.gethostname()
-    if not _create_marker_exclusive(marker, local_host):
-        _claim_existing_marker(cfg, marker, local_host)
+    with marker_guard(marker):
+        holder = _publish_holder(marker, local_host)
+        try:
+            if not _create_marker_exclusive(marker, local_host):
+                _claim_existing_marker(cfg, marker, local_host)
+        except BaseException:
+            holder.withdraw()
+            raise
     try:
         yield
     finally:
-        lock = cfg.bsp_root / cfg.build_dir_name / "bitbake.lock"
-        if not lock.exists() and _marker_names_host(marker, local_host):
-            try:
+        _release_marker(marker, holder, local_host, log)
+
+
+def _release_marker(marker: Path, holder: _Holder, local_host: str, log: RunLogger) -> None:
+    """Withdraw ``holder``, then remove the marker when nothing else needs it. Never raises."""
+    lock = marker.parent / "bitbake.lock"
+    try:
+        with marker_guard(marker):
+            holder.withdraw()
+            if not marker_holder_pids(marker) and not lock.exists() and _marker_names_host(marker, local_host):
                 marker.unlink(missing_ok=True)
-            except OSError as exc:
-                log.warn(f"could not remove bitbake lock ownership marker {neutralize(marker)}: {neutralize(exc)}")
+    except (LockMarkerFileError, OSError) as exc:
+        holder.withdraw()
+        cause = exc.__cause__ if isinstance(exc, LockMarkerFileError) else exc
+        if not isinstance(cause, FileNotFoundError):  # the build directory itself is gone
+            log.warn(f"could not remove bitbake lock ownership marker {neutralize(marker)}: {neutralize(cause)}")
