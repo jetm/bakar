@@ -27,7 +27,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import ExitStack, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,6 +45,7 @@ from bakar import (
 )
 from bakar.config import BuildConfig
 from bakar.fmt import neutralize
+from bakar.kas_errors import KasConfigError
 from bakar.observability import RunLogger
 from bakar.output_mode import OutputMode
 from bakar.psi import PSI_DIMS, apply_autocalibration, read_psi_avg10
@@ -89,6 +90,7 @@ from bakar.steps.kas_pty import (
 from bakar.triage import write_error_report
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from typing import IO
 
     from bakar.config import BuildConfig
@@ -280,7 +282,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
     _record_build_paths(cfg, log)
     _record_build_config(cfg, log)
     cfg.measurements_dir.mkdir(parents=True, exist_ok=True)
-    kas_arg = step_yaml._build_kas_arg(cfg, kas_yaml, overlay_source, extra_overlays, log.warn)
+    kas_arg = _kas_arg_for_step(log, step, cfg, kas_yaml, overlay_source, extra_overlays, log.warn)
     if cfg.is_meta_avocado:
         n_overlays = len([kas_yaml, overlay_source, *(extra_overlays or [])])
         log.info(
@@ -555,7 +557,7 @@ def run_shell_live(ctx: KasBuildContext, command: str) -> int:
 
     _record_build_paths(cfg, log)
     _record_build_config(cfg, log)
-    kas_arg = step_yaml._build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays, log.warn)
+    kas_arg = _kas_arg_for_step(log, "kas_shell_live", cfg, kas_yaml, overlay_source, ctx.extra_overlays, log.warn)
     exe = "kas"
     cmd = [exe, "shell", kas_arg, "-c", command]
     # A live `bakar bitbake` is a real build; scope it like run_build (no-op when
@@ -678,6 +680,30 @@ _HOST_PREREQUISITE_ERRORS = (
 _HOST_PREREQUISITE_REASON = "host-prerequisite"
 
 
+@contextmanager
+def _preparing_step(log: RunLogger, step: str | None) -> Generator[None]:
+    """Fail ``step`` when preparing its kas run raises, then re-raise.
+
+    ``step`` is None when the caller records the failure itself.
+    """
+    try:
+        yield
+    except KasConfigError as exc:
+        if step is not None:
+            log.step_fail(step, reason="kas-config", exit_code=1, error=exc.summary)
+        raise
+    except _HOST_PREREQUISITE_ERRORS as exc:
+        if step is not None:
+            log.step_fail(step, reason=_HOST_PREREQUISITE_REASON, exit_code=1, error=str(exc))
+        raise
+
+
+def _kas_arg_for_step(log: RunLogger, step: str | None, *args: Any) -> str:
+    """``step_yaml._build_kas_arg(*args)``, failing ``step`` when it cannot prepare the configuration."""
+    with _preparing_step(log, step):
+        return step_yaml._build_kas_arg(*args)
+
+
 def _finish_step(log: RunLogger, step: str, rc: int) -> None:
     """Log a step's terminal event, deriving pass/fail from its exit code.
 
@@ -729,13 +755,14 @@ def run_shell(
             if lock_outcome.refusal is not None:
                 log.step_fail("kas_shell", reason=_lock_refusal_message(lock_outcome.refusal), exit_code=1)
                 return 1
-        kas_arg = step_yaml._build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
+        kas_arg = _kas_arg_for_step(log, "kas_shell", cfg, kas_yaml, overlay_source, ctx.extra_overlays)
         exe = "kas"
         cmd = [exe, "shell", kas_arg]
         if command is not None:
             cmd.extend(["-c", command])
         cmd.extend(args)
-        env = kas_env._build_env(cfg, eventlog_path=str(log.eventlog_path))
+        with _preparing_step(log, "kas_shell"):
+            env = kas_env._build_env(cfg, eventlog_path=str(log.eventlog_path))
         marker = lock_owner_marker(cfg, log) if take_lock_marker else nullcontext()
         with marker:
             proc = subprocess.Popen(cmd, cwd=cfg.bsp_root, env=env)
@@ -835,7 +862,8 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
     if lock_outcome.refusal is not None:
         return refused(_lock_refusal_message(lock_outcome.refusal))
 
-    kas_arg = step_yaml._build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
+    owned_step = step if emit else None
+    kas_arg = _kas_arg_for_step(log, owned_step, cfg, kas_yaml, overlay_source, ctx.extra_overlays)
     exe = "kas"
     cmd = [exe, "shell", kas_arg, "-c", command]
     try:
@@ -848,11 +876,12 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
             stderr_target: int | IO[bytes] = subprocess.STDOUT
             if stderr_path is not None:
                 stderr_target = stack.enter_context(stderr_path.open("wb"))
-            env = kas_env._build_env(
-                cfg,
-                python_executable=capture.python_executable,
-                eventlog_path=str(log.eventlog_path),
-            )
+            with _preparing_step(log, owned_step):
+                env = kas_env._build_env(
+                    cfg,
+                    python_executable=capture.python_executable,
+                    eventlog_path=str(log.eventlog_path),
+                )
             # Applied here rather than inside _build_env so an override reaches
             # only the caller that asked for it. SHELL is the motivating case:
             # kas hands a -c payload to $SHELL, so a bash-only payload needs it
@@ -963,11 +992,12 @@ def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
     subcommand, extra_args, step = invocation.subcommand, invocation.extra_args, invocation.step
     capture_to, timeout = invocation.capture_to, invocation.timeout
     log.step_start(step, subcommand=subcommand)
-    kas_arg = step_yaml._build_kas_arg(cfg, kas_yaml, overlay_source, ctx.extra_overlays)
+    kas_arg = _kas_arg_for_step(log, step, cfg, kas_yaml, overlay_source, ctx.extra_overlays)
     exe = "kas"
     cmd = [exe, subcommand, kas_arg, *extra_args]
     try:
-        env = kas_env._build_env(cfg, ensure_hashserv=False, eventlog_path=str(log.eventlog_path))
+        with _preparing_step(log, step):
+            env = kas_env._build_env(cfg, ensure_hashserv=False, eventlog_path=str(log.eventlog_path))
         if capture_to is not None:
             capture_to.parent.mkdir(parents=True, exist_ok=True)
             with capture_to.open("wb") as fh:

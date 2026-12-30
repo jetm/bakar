@@ -14,12 +14,14 @@ import pytest
 
 from bakar import launch_record, lock_gate
 from bakar.config import BuildConfig
+from bakar.kas_errors import KasConfigError
 from bakar.observability import RunLogger
 from bakar.steps import kas_build, kas_env
 from bakar.steps.kas_build import KasBuildContext, _PtyOutcome
 from bakar.steps.kas_pty import _build_fail_error
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 _ERROR_LINE = "ERROR: Nothing PROVIDES 'does-not-exist'"
@@ -274,3 +276,148 @@ def test_run_shell_live_pty_runtime_error_still_wrapper_crash(tmp_path: Path, mo
             kas_build.run_shell_live(_ctx(tmp_path, log), "bitbake -e")
         events_path = log.events_path
     assert [f["reason"] for f in _all_step_fails(events_path)] == ["wrapper-crash"]
+
+
+def _capture(tmp_path: Path, ctx: KasBuildContext, *, emit: bool = True) -> int:
+    capture = kas_build.ShellCapture(stdout_path=tmp_path / "out.log", step="my_capture", emit_events=emit)
+    return kas_build.run_shell_capture(ctx, "true", capture)
+
+
+# Each launcher with the step it must fail.
+_LAUNCHERS: dict[str, tuple[str, Callable[[Path, KasBuildContext], int]]] = {
+    "run_build": ("kas_build", lambda _tmp, ctx: kas_build.run_build(ctx)),
+    "run_shell_live": ("kas_shell_live", lambda _tmp, ctx: kas_build.run_shell_live(ctx, "true")),
+    "run_shell": ("kas_shell", lambda _tmp, ctx: kas_build.run_shell(ctx, [], "true")),
+    "run_shell_capture": ("my_capture", _capture),
+    "run_kas_subcommand": (
+        "my_subcommand",
+        lambda _tmp, ctx: kas_build.run_kas_subcommand(
+            ctx, kas_build.KasSubcommand(subcommand="dump", extra_args=[], step="my_subcommand")
+        ),
+    ),
+}
+
+
+def _open_the_gates(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *a, **kw: None)
+    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
+    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
+
+
+def _raise(exc: Exception) -> Callable[..., Any]:
+    def _raiser(*_args: Any, **_kwargs: Any) -> Any:
+        raise exc
+
+    return _raiser
+
+
+def _launch_raising(tmp_path: Path, call: Callable[[Path, KasBuildContext], int], exc: Exception) -> list[dict]:
+    with RunLogger(runs_dir=tmp_path / "runs") as log:
+        with pytest.raises(type(exc)) as raised:
+            call(tmp_path, _ctx(tmp_path, log))
+        events_path = log.events_path
+    assert raised.value is exc
+    return _all_step_fails(events_path)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _LAUNCHERS)
+def test_kas_config_error_fails_the_launcher_step_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    step, call = _LAUNCHERS[name]
+    exc = KasConfigError("kas dump failed (exit 2):\nERROR - broken", summary="kas dump failed (exit 2)")
+    _open_the_gates(monkeypatch)
+    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", _raise(exc))
+    fails = _launch_raising(tmp_path, call, exc)
+    assert [(f["step"], f["reason"], f["exit_code"], f["error"]) for f in fails] == [
+        (step, "kas-config", 1, "kas dump failed (exit 2)")
+    ]
+
+
+@pytest.mark.unit
+def test_kas_config_error_records_nothing_when_the_caller_owns_the_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exc = KasConfigError("broken")
+    _open_the_gates(monkeypatch)
+    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", _raise(exc))
+    assert _launch_raising(tmp_path, lambda tmp, ctx: _capture(tmp, ctx, emit=False), exc) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _LAUNCHERS)
+def test_other_runtime_error_is_not_recorded_as_kas_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    exc = RuntimeError("something else")
+    _open_the_gates(monkeypatch)
+    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", _raise(exc))
+    fails = _launch_raising(tmp_path, _LAUNCHERS[name][1], exc)
+    assert not any(f["reason"] == "kas-config" for f in fails)
+
+
+_UNRECORDED = ("run_shell", "run_shell_capture", "run_kas_subcommand")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _UNRECORDED)
+def test_kas_config_stage_records_buildtools_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    step, call = _LAUNCHERS[name]
+    exc = kas_env.BuildtoolsMissingError("no buildtools")
+    _open_the_gates(monkeypatch)
+    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", lambda *_a, **_kw: "kas.yml")
+    monkeypatch.setattr(kas_env, "_build_env", _raise(exc))
+    fails = _launch_raising(tmp_path, call, exc)
+    assert [(f["step"], f["reason"], f["exit_code"], f["error"]) for f in fails] == [
+        (step, "host-prerequisite", 1, "no buildtools")
+    ]
+
+
+@pytest.mark.unit
+def test_kas_config_stage_buildtools_missing_without_events(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    exc = kas_env.BuildtoolsMissingError("no buildtools")
+    _open_the_gates(monkeypatch)
+    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", lambda *_a, **_kw: "kas.yml")
+    monkeypatch.setattr(kas_env, "_build_env", _raise(exc))
+    assert _launch_raising(tmp_path, lambda tmp, ctx: _capture(tmp, ctx, emit=False), exc) == []
+
+
+@pytest.mark.unit
+def test_failing_kas_dump_keeps_url_credential_out_of_the_run_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_kas = bin_dir / "kas"
+    fake_kas.write_text("#!/bin/sh\necho 'fatal: https://user:s3cret@host/x.git' >&2\nexit 1\n", encoding="utf-8")
+    fake_kas.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    kas_dir = tmp_path / "sources" / "meta-avocado" / "kas" / "machine"
+    kas_dir.mkdir(parents=True)
+    kas_yaml = kas_dir / "qemux86-64.yml"
+    kas_yaml.write_text("header:\n  version: 16\n", encoding="utf-8")
+    cfg = BuildConfig(
+        workspace=tmp_path,
+        bsp_family="generic",
+        machine="generic",
+        distro="generic",
+        image="generic",
+        manifest="",
+        repo_url="",
+        repo_branch="",
+        kas_yaml_override=kas_yaml,
+    )
+    cfg.bsp_root.mkdir(parents=True, exist_ok=True)
+    overlay = tmp_path / "overlay.yml"
+    overlay.write_text("header:\n  version: 16\n", encoding="utf-8")
+
+    with pytest.raises(KasConfigError), RunLogger(runs_dir=tmp_path / "runs") as log:
+        ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
+        _LAUNCHERS["run_kas_subcommand"][1](tmp_path, ctx)
+
+    assert "s3cret" not in log.events_path.read_text()
+    assert "@host/x.git" in log.console_path.read_text()
+    assert not [p for p in log.run_dir.rglob("*") if p.is_file() and b"s3cret" in p.read_bytes()]
