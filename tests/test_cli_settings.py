@@ -279,6 +279,17 @@ def test_repair_is_limited_to_the_settings_command(runner: _CliRunner, home_conf
     assert "Invalid bakar config" in result.stderr
 
 
+def test_refused_value_in_old_config_is_not_written(runner: _CliRunner, home_config: Path) -> None:
+    home_config.write_text("[build]\nnproc = 4\n")
+
+    result = runner.invoke(app, ["settings", "set", "build.mold_mode", "typo"])
+
+    assert result.exit_code == 2, result.output
+    after = home_config.read_text()
+    assert "config_version = 4" in after
+    assert "mold_mode" not in after
+
+
 class _Answer:
     def __init__(self, answer: str) -> None:
         self._answer = answer
