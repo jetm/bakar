@@ -126,7 +126,7 @@ def _require_target_host(target: str) -> None:
     require_ssh_host(head.rsplit("@", 1)[-1], what="push target host")
 
 
-def _rsync_base(dl_dir: Path, target: str, key: Path, list_file: Path) -> list[str]:
+def _rsync_base(key: Path, list_file: Path) -> list[str]:
     return [
         "rsync",
         "--times",
@@ -145,13 +145,13 @@ def _endpoints(dl_dir: Path, target: str) -> list[str]:
 
 def build_push_argv(dl_dir: Path, target: str, key: Path, list_file: Path) -> list[str]:
     _require_target_host(target)
-    return [*_rsync_base(dl_dir, target, key, list_file), *_endpoints(dl_dir, target)]
+    return [*_rsync_base(key, list_file), *_endpoints(dl_dir, target)]
 
 
 def build_reconcile_argv(dl_dir: Path, target: str, key: Path, list_file: Path) -> list[str]:
     _require_target_host(target)
     return [
-        *_rsync_base(dl_dir, target, key, list_file),
+        *_rsync_base(key, list_file),
         "--dry-run",
         "-8",
         "--out-format=%n",

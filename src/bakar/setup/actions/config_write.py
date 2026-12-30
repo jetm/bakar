@@ -45,10 +45,6 @@ _CHECK_SETTINGS: dict[str, dict[str, int]] = {
     },
 }
 
-# All host knobs across every check; kept for tests that reference this dict
-# directly and for is_satisfied on a default instance.
-APPLIED_HOST_SETTINGS: dict[str, int] = {**_CHECK_SETTINGS["sysctl"]}
-
 _ALL_CHECKS = frozenset(_CHECK_SETTINGS)
 
 

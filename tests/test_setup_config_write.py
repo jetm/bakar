@@ -14,7 +14,7 @@ import tomllib
 import pytest
 
 from bakar.setup.actions.base import Action
-from bakar.setup.actions.config_write import APPLIED_HOST_SETTINGS, ConfigWriteAction
+from bakar.setup.actions.config_write import _CHECK_SETTINGS, ConfigWriteAction
 from bakar.user_config import set_setting
 from tests.conftest import make_host_profile
 
@@ -85,7 +85,7 @@ def test_apply_passes_through_the_global_config_path(monkeypatch, tmp_path) -> N
     config_path = tmp_path / "config.toml"
     ConfigWriteAction().apply(config_path)
 
-    assert seen_paths == [config_path] * len(APPLIED_HOST_SETTINGS)
+    assert seen_paths == [config_path] * len(_CHECK_SETTINGS["sysctl"])
 
 
 def test_apply_never_writes_a_workspace_bakar_toml(tmp_path, monkeypatch) -> None:
@@ -116,7 +116,7 @@ def test_is_satisfied_true_when_all_knobs_already_persisted(tmp_path, monkeypatc
 
     monkeypatch.setattr(
         "bakar.setup.actions.config_write.get_setting",
-        lambda key, path=None: APPLIED_HOST_SETTINGS[key],
+        lambda key, path=None: _CHECK_SETTINGS["sysctl"][key],
     )
     assert ConfigWriteAction().is_satisfied(make_host_profile()) is True
 
