@@ -10,10 +10,11 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
-from bakar import bsp_detect, build_layout, user_config_validate
+from bakar import bounded_probe, bsp_detect, build_layout, user_config_validate
 
 # ``ResolveRequest`` is needed at run time: tests/test_arity_boundaries.py reads
 # it from this module, next to the ``resolve`` that takes it.
@@ -304,8 +305,10 @@ def _resolve_branch(
     # qcom uses a fixed branch (no per-manifest inference), like generic/bbsetup.
     if bsp_family in ("generic", "bbsetup", "qcom"):
         return pick(repo_branch, "BAKAR_REPO_BRANCH", FallbackTiers(default=fd.d_branch))
+    # Inference reads the file name: a manifest may be given with a directory part.
+    name = Path(resolved_manifest).name
     if bsp_family == "ti":
-        inferred = infer_bsp_branch(resolved_manifest)
+        inferred = infer_bsp_branch(name)
         if inferred == "<unknown>":
             inferred = fd.d_branch
         return pick(repo_branch, "BAKAR_REPO_BRANCH", FallbackTiers(default=inferred))
@@ -313,7 +316,7 @@ def _resolve_branch(
     return pick(
         repo_branch,
         "BAKAR_REPO_BRANCH",
-        FallbackTiers(default=infer_repo_branch(resolved_manifest, fd.d_branch)),
+        FallbackTiers(default=infer_repo_branch(name, fd.d_branch)),
     )
 
 
@@ -341,6 +344,21 @@ def _configured_repo_url(
     if bsp_family != "qcom" and user_config is not None and user_config.nxp_repo_url:
         return user_config.nxp_repo_url, True
     return None, False
+
+
+@cache
+def _seed_marker_present(marker: Path) -> bool:
+    """Return whether the seed marker is a file, without hanging on a dead mount.
+
+    ``sstate_dir`` may sit on NFS, where an in-process ``stat`` against a dead
+    server never returns. A bounded child probes first, and only a mount that
+    answered is read here. Memoized, so a process pays the deadline once.
+    """
+    try:
+        states = bounded_probe.probe_statfs([marker], deadline_s=bounded_probe.CACHE_PROBE_DEADLINE_S)
+    except OSError, ValueError:  # the stat program cannot be spawned
+        return False
+    return states[marker][0] == "ready" and marker.is_file()
 
 
 def _sstate_mirror_fields(
@@ -371,7 +389,7 @@ def _sstate_mirror_fields(
     if not sstate_dir:
         return {"sstate_mirrors": None, "sstate_mirrors_source": None}
     seed_dir, _ = resolve_seed_for_workspace(workspace, sstate_dir)
-    if not (seed_dir / MARKER_NAME).is_file():
+    if not _seed_marker_present(seed_dir / MARKER_NAME):
         return {"sstate_mirrors": None, "sstate_mirrors_source": None}
     return {"sstate_mirrors": seed_mirror_line(seed_dir), "sstate_mirrors_source": "seed"}
 
@@ -499,10 +517,10 @@ def resolve(request: ResolveRequest) -> BuildConfig:
 
     # Thread preset branch into spec.repo_branch.  BSPSpec is frozen so we
     # create a replacement only when the caller left repo_branch unset.
-    if preset is not None and spec.repo_branch is None and preset.branch is not None:
-        from dataclasses import replace as _dc_replace
-
-        spec = _dc_replace(spec, repo_branch=preset.branch)
+    if preset is not None and spec.repo_branch is None:
+        # A one-release preset may declare its branch in the `branches` list.
+        preset_branch = preset.branches[0] if len(preset.branches) == 1 else preset.branch
+        spec = replace(spec, repo_branch=preset_branch)
 
     if workspace_config is None:
         # Lazy import keeps module load order flexible and avoids a hard

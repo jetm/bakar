@@ -20,9 +20,14 @@ and "nothing was read" call for opposite responses and a bare 0 conflates them.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from bakar.config_resolve import _sstate_mirror_fields
+import pytest
+
+from bakar import bounded_probe
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import _sstate_mirror_fields, resolve
+from bakar.preset_config import PresetEntry
 from bakar.sstate_seed import (
     MARKER_NAME,
     is_hash_prefix_dir,
@@ -37,7 +42,6 @@ from bakar.sstate_seed import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from click.testing import Result
 
 
@@ -510,3 +514,58 @@ def test_status_ignores_the_source_flag(tmp_path: Path, monkeypatch: pytest.Monk
     assert "seeding" not in result.output
     assert "no seed recorded" in result.output
     assert read_seed_marker(seed_dir) is None
+
+
+def test_unresponsive_sstate_mount_wires_no_seed_and_is_probed_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dead NFS sstate_dir must cost one bounded probe, never an in-process stat."""
+    workspace = tmp_path / "ws"
+    _oe_core(workspace, "scarthgap")
+    seed_dir = _populated_seed(tmp_path, workspace)
+    probed: list[list[Path]] = []
+
+    def _wedged(paths: list[Path], *, deadline_s: float) -> dict[Path, tuple[str, str]]:
+        probed.append(list(paths))
+        return dict.fromkeys(paths, ("unresponsive", ""))
+
+    monkeypatch.setattr(bounded_probe, "probe_statfs", _wedged)
+
+    first = _sstate_mirror_fields(None, str(tmp_path / "sstate"), workspace)
+    second = _sstate_mirror_fields(None, str(tmp_path / "sstate"), workspace)
+
+    assert first["sstate_mirrors"] is None
+    assert second == first
+    assert probed == [[seed_dir / MARKER_NAME]]
+
+
+def _resolve_isolated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, manifest: str | None = None, **request_fields: Any
+) -> str:
+    """Return the repo branch ``resolve`` picks, with no user vendors.toml or branch variable."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("BAKAR_REPO_BRANCH", raising=False)
+    monkeypatch.delenv("BAKAR_MANIFEST", raising=False)
+    request = ResolveRequest(workspace=tmp_path, spec=BSPSpec(manifest=manifest), **request_fields)
+    return resolve(request).repo_branch
+
+
+@pytest.mark.parametrize(
+    ("family", "manifest", "branch"),
+    [
+        ("nxp", "custom/imx-6.12.20-2.0.0.xml", "walnascar"),
+        ("ti", "configs/processor-sdk-walnascar-chromium-11.00.09.04-config_var01.txt", "walnascar_11.00.09.04_var01"),
+    ],
+)
+def test_manifest_with_a_directory_part_infers_the_branch_from_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str, manifest: str, branch: str
+) -> None:
+    assert _resolve_isolated(tmp_path, monkeypatch, manifest=manifest, bsp_family=family) == branch
+
+
+def test_one_release_manifests_list_keeps_its_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    preset = PresetEntry(name="one", family="nxp", manifests=["imx-6.6.52-2.2.0.xml"], branches=["my-branch"])
+
+    branch = _resolve_isolated(tmp_path, monkeypatch, manifest=preset.manifests[0], preset=preset)
+
+    assert branch == "my-branch"
