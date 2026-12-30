@@ -150,6 +150,7 @@ bakar settings unset defaults.nxp.machine
 
 - Boolean keys accept `true`/`false`/`1`/`0`.
 - Unknown keys are rejected immediately (before touching the file).
+- A value the config loader would refuse, such as a negative `build.stop_grace_seconds` or a relative `build.dl_mirror_paths` entry, is refused before the file is touched.
 - Writes are atomic; a crash mid-write leaves the existing config intact.
 - A write re-serializes the whole file, so comments, blank lines and quote style are not kept and sibling tables regroup under their parent. The first load of a file from before config version 4 rewrites it once. Put annotations in `examples/config.toml`, not in your config.
 - These settings are the lowest-priority layer in the resolution chain: CLI flags and `BAKAR_*` env vars override them. See [configuration.md](configuration.md).

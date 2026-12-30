@@ -164,3 +164,52 @@ def test_settings_error_quotes_input_verbatim(runner: _CliRunner, config_path: P
         assert result.exit_code == 2, result.output
         assert key in result.stderr
         assert result.stdout == ""
+
+
+_LOADER_REJECTS = [
+    ("build.stop_grace_seconds", "-1", "stop_grace_seconds"),
+    ("build.dl_mirror_paths", "rel/dir", "build.dl_mirror_paths"),
+    ("build.dl_mirror_paths", "/a/../b", "build.dl_mirror_paths"),
+    ("build.dl_mirror_paths", "  ", "build.dl_mirror_paths"),
+]
+
+
+@pytest.mark.parametrize(("key", "value", "named"), _LOADER_REJECTS)
+def test_set_value_rejected_by_loader_leaves_file_alone(
+    runner: _CliRunner, config_path: Path, key: str, value: str, named: str
+) -> None:
+    before = b'# keep me\n[defaults.nxp]\nmachine = "imx95-var-dart"\n'
+    config_path.write_bytes(before)
+
+    result = runner.invoke(app, ["settings", "set", key, "--", value])
+
+    assert result.exit_code == 2, result.output
+    assert named in result.stderr
+    assert result.stdout == ""
+    assert config_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(("key", "value", "named"), _LOADER_REJECTS)
+def test_apply_settings_value_rejected_by_loader_writes_neither(
+    tmp_path: Path, key: str, value: str, named: str
+) -> None:
+    path = tmp_path / "config.toml"
+    before = b'[defaults.nxp]\nmachine = "imx95-var-dart"\n'
+    path.write_bytes(before)
+
+    with pytest.raises(ValueError, match=named):
+        user_config.apply_settings({"defaults.ti.machine": "am62x-var-som", key: value}, path=path)
+
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("value", ["-1", "0", "0.5", "99999", "", " ", "rel/dir", "/a/../b", "/a"])
+def test_no_setting_is_written_that_is_rejected_by_loader(tmp_path: Path, value: str) -> None:
+    for key in user_config.SETTINGS_SCHEMA:
+        path = tmp_path / key / "config.toml"
+        try:
+            user_config.set_setting(key, value, path)
+        except ValueError:
+            assert not path.exists(), key
+            continue
+        user_config.load_user_config(path)

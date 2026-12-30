@@ -549,6 +549,15 @@ def _check_type(field: str, value: object, path: Path) -> None:
             raise ValueError(f"{path}: '{field}' must be a number, got {type(value).__name__}")
         if value <= 0:
             raise ValueError(f"{path}: '{field}' must be > 0, got {value}")
+    if field == "dl_mirror_paths" and isinstance(value, str):
+        entries = value.split()
+        if not entries:
+            raise ValueError(f"{path}: 'build.dl_mirror_paths' must list at least one absolute directory")
+        for entry in entries:
+            if not entry.startswith("/"):
+                raise ValueError(f"{path}: 'build.dl_mirror_paths' entry {entry!r} is not an absolute path")
+            if ".." in entry.split("/"):
+                raise ValueError(f"{path}: 'build.dl_mirror_paths' entry {entry!r} contains a '..' component")
 
 
 def _migrate_config(raw: dict[str, object], from_version: int) -> dict[str, object]:
@@ -644,17 +653,6 @@ def load_user_config(path: Path | None = None) -> UserConfig:
 
     values = walk_schema(data, path, USER_CONFIG_TABLES, top_level_extra=_TOP_LEVEL_EXTRA)
 
-    mirror_paths = values.get("dl_mirror_paths")
-    if mirror_paths is not None:
-        entries = str(mirror_paths).split()
-        if not entries:
-            raise ValueError(f"{path}: 'build.dl_mirror_paths' must list at least one absolute directory")
-        for entry in entries:
-            if not entry.startswith("/"):
-                raise ValueError(f"{path}: 'build.dl_mirror_paths' entry {entry!r} is not an absolute path")
-            if ".." in entry.split("/"):
-                raise ValueError(f"{path}: 'build.dl_mirror_paths' entry {entry!r} contains a '..' component")
-
     build_section = data.get("build", {})
     if isinstance(build_section, dict):
         dirs = build_section.get("buildtools_dirs")
@@ -710,14 +708,16 @@ def _persist_migrated(path: Path, data: dict[str, object]) -> None:
 class _SettingSpec:
     """Where a dotted setting key lives in the TOML tree and its declared type.
 
-    ``section`` is the table path (e.g. ``("defaults", "nxp")`` or ``("build",)``)
-    and ``key`` is the leaf key within that table. ``is_bool``, ``is_int``, and
+    ``section`` is the table path (e.g. ``("defaults", "nxp")`` or ``("build",)``),
+    ``key`` is the leaf key within that table, and ``field`` is the
+    :class:`UserConfig` field it loads into. ``is_bool``, ``is_int``, and
     ``is_float`` are derived from the field-type sets so the dotted-key registry
     shares one source of truth with :func:`load_user_config`.
     """
 
     section: tuple[str, ...]
     key: str
+    field: str
     is_bool: bool
     is_int: bool
     is_float: bool = False
@@ -747,6 +747,7 @@ def _build_settings_schema() -> dict[str, _SettingSpec]:
             schema[dotted] = _SettingSpec(
                 section=section,
                 key=key,
+                field=field,
                 is_bool=field in _BOOL_FIELDS,
                 is_int=field in _INT_FIELDS,
                 is_float=field in _PSI_FIELDS
@@ -826,6 +827,13 @@ def _coerce(spec: _SettingSpec, raw_value: str) -> str | bool | int | float:
     return raw_value
 
 
+def _checked_value(spec: _SettingSpec, raw_value: str, config_path: Path) -> str | bool | int | float:
+    """Coerce ``raw_value``, then apply the loader's own rules; ``config_path`` only names the file."""
+    value = _coerce(spec, raw_value)
+    _check_type(spec.field, value, config_path)
+    return value
+
+
 def _load_raw(path: Path) -> dict[str, object]:
     if not path.exists():
         return {}
@@ -887,8 +895,8 @@ def set_setting(key: str, raw_value: str, path: Path | None = None) -> None:
     preserves every other key already in the file.
     """
     spec = _require_known(key)
-    value = _coerce(spec, raw_value)
     config_path = _config_path(path)
+    value = _checked_value(spec, raw_value, config_path)
     data = _load_raw(config_path)
     table: dict[str, object] = data
     for part in spec.section:
@@ -950,13 +958,13 @@ def apply_settings(
     unset_keys = list(unsets)
     if not sets and not unset_keys:
         return
-    set_specs = [(spec := _require_known(key), _coerce(spec, raw)) for key, raw in sets.items()]
+    config_path = _config_path(path)
+    set_specs = [(spec := _require_known(key), _checked_value(spec, raw, config_path)) for key, raw in sets.items()]
     unset_specs = [_require_known(key) for key in unset_keys]
     overlap = sorted(set(sets) & set(unset_keys))
     if overlap:
         raise ValueError(f"setting key appears in both sets and unsets: {overlap[0]!r}")
 
-    config_path = _config_path(path)
     if not sets and not config_path.exists():
         return
     data = _load_raw(config_path)
