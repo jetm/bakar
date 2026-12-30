@@ -564,3 +564,68 @@ def test_recognized_only_file_warns_nothing(tmp_path: Path) -> None:
         "[layers]\nshow_hashes = true\n[host]\ninotify_instances = 5\n"
     )
     assert _warnings_for(path) == []
+
+
+@pytest.mark.parametrize(
+    ("dotted", "raw"),
+    [
+        ("build.mold_mode", "typo"),
+        ("build.pressure_max_cpu", "nan"),
+        ("build.pressure_max_io", "inf"),
+        ("build.disk_free_threshold_gb", "nan"),
+        ("host.mem_min_gb", "inf"),
+        ("build.worktree_build_dir", "out/{stem}-{worktree}"),
+        ("build.worktree_build_dir", ".."),
+        ("build.dl_dir", "downloads"),
+        ("build.sstate_dir", "~/sstate"),
+        ("build.ccache_dir", "cache/ccache"),
+    ],
+)
+def test_set_unusable_value_is_refused_and_writes_nothing(tmp_path: Path, dotted: str, raw: str) -> None:
+    config_file = tmp_path / "config.toml"
+
+    with pytest.raises(ValueError, match=re.escape(dotted.rpartition(".")[2])):
+        set_setting(dotted, raw, path=config_file)
+
+    assert not config_file.exists()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'mold_mode = "typo"',
+        "pressure_max_memory = inf",
+        "bb_hashserve = 8686",
+        "prserv_host = true",
+        'worktree_build_dir = "a/{stem}"',
+        'sstate_dir = "sstate"',
+    ],
+)
+def test_load_unusable_value_is_refused(tmp_path: Path, line: str) -> None:
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(f"[build]\n{line}\n")
+
+    with pytest.raises(ValueError, match=re.escape(str(config_file))):
+        load_user_config(config_file)
+
+
+@pytest.mark.parametrize(
+    ("dotted", "raw"),
+    [
+        ("build.mold_mode", "baseline-global"),
+        ("build.dl_dir", "/srv/downloads"),
+        ("build.sstate_dir", "${TOPDIR}/../sstate"),
+        ("build.ccache_dir", "~/ccache"),
+        ("build.worktree_build_dir", "build-{worktree}"),
+        # Empty counts as unset for the build, so it is not an unusable value.
+        ("build.dl_dir", ""),
+        ("build.mold_mode", ""),
+        ("build.worktree_build_dir", ""),
+    ],
+)
+def test_usable_value_is_not_refused_as_unusable_value(tmp_path: Path, dotted: str, raw: str) -> None:
+    config_file = tmp_path / "config.toml"
+
+    set_setting(dotted, raw, path=config_file)
+
+    load_user_config(config_file)

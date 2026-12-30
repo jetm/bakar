@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
-from bakar import bsp_detect, build_layout
+from bakar import bsp_detect, build_layout, user_config_validate
 
 # ``ResolveRequest`` is needed at run time: tests/test_arity_boundaries.py reads
 # it from this module, next to the ``resolve`` that takes it.
@@ -136,9 +136,6 @@ def pick_bool_tristate(
     return None
 
 
-_MOLD_MODES = ("list", "global", "baseline", "baseline-global")
-
-
 def _resolve_mold(
     *,
     user_config: UserConfig | None,
@@ -169,8 +166,8 @@ def _resolve_mold(
         user_val=user_config.mold if user_config is not None else False,
     )
     mode = (user_config.mold_mode if user_config is not None else None) or "list"
-    if mode not in _MOLD_MODES:
-        raise ValueError(f"[build] mold_mode must be one of {_MOLD_MODES}, got {mode!r}")
+    if mode not in user_config_validate._MOLD_MODES:
+        raise ValueError(f"[build] mold_mode must be one of {user_config_validate._MOLD_MODES}, got {mode!r}")
     extra_excluded = user_config.mold_extra_excluded_pn if user_config is not None else None
     return resolved, mode, extra_excluded
 

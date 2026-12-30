@@ -241,10 +241,10 @@ def test_relative_output_dir_receives_the_tarball(
     _assert_tarball_written(result, tmp_path / "out" / mirror_tarball_name(url))
 
 
-def test_relative_output_dl_dir_setting_receives_the_tarball(
+def test_relative_dl_dir_setting_is_refused(
     runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, user_config_file: Path
 ) -> None:
-    """A relative ``dl_dir`` setting is read against the caller's directory too."""
+    """A relative ``dl_dir`` setting stops the command instead of writing beside the caller."""
     url = _local_repo_url(tmp_path)
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -255,7 +255,9 @@ def test_relative_output_dl_dir_setting_receives_the_tarball(
 
     result = runner.invoke(app, ["mirror", url])
 
-    _assert_tarball_written(result, workspace / "downloads" / mirror_tarball_name(url))
+    assert result.exit_code == 2, result.output
+    assert "'dl_dir' must be an absolute path" in result.output
+    assert not (workspace / "downloads").exists()
 
 
 def test_relative_output_through_a_symlink_keeps_the_typed_path(

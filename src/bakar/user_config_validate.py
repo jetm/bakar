@@ -6,13 +6,13 @@ A leaf: :mod:`bakar.user_config` checks loaded values with it, and
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from bakar import release_workspace
 
 if TYPE_CHECKING:
     from pathlib import Path
-
 _STR_FIELDS = {
     "nxp_machine",
     "nxp_distro",
@@ -38,6 +38,8 @@ _STR_FIELDS = {
     "cluster_bind_host",
     "mold_mode",
     "mold_extra_excluded_pn",
+    "bb_hashserve",
+    "prserv_host",
     "workspaces_template",
     "dispatch_worktree_root",
     "dispatch_layer_repo_dir",
@@ -98,6 +100,11 @@ _HOST_FIELDS = {
     "host_swappiness_max",
     "host_mem_min_gb",
 }
+# [build] mold_mode values; config_resolve._resolve_mold reads the same tuple.
+_MOLD_MODES = ("list", "global", "baseline", "baseline-global")
+# Cache directories the build takes verbatim: a relative one would resolve
+# against whatever directory each tool happens to run in.
+_CACHE_DIR_FIELDS = {"dl_dir", "sstate_dir", "ccache_dir"}
 
 
 def _check_placeholders(label: str, value: str, allowed: frozenset[str]) -> None:
@@ -130,6 +137,29 @@ def _check_path_setting(field: str, value: str) -> None:
         raise ValueError(str(exc)) from None
 
 
+def _check_usable(field: str, value: object, path: Path) -> None:
+    """Raise ValueError for a well-typed value the build cannot use.
+
+    An empty string is left alone: the build reads it as unset.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{path}: '{field}' must be a finite number, got {value}")
+    if not isinstance(value, str) or not value:
+        return
+    if field == "mold_mode" and value not in _MOLD_MODES:
+        raise ValueError(f"{path}: '{field}' must be one of {_MOLD_MODES}, got {value!r}")
+    if field in _CACHE_DIR_FIELDS and not value.startswith(("/", "${")):
+        home = field == "ccache_dir" and (value == "~" or value.startswith("~/"))
+        if not home:
+            raise ValueError(f"{path}: '{field}' must be an absolute path or start with '${{', got {value!r}")
+    if field == "build_worktree_build_dir":
+        # Placeholders were checked first, so this sample render cannot fail.
+        try:
+            release_workspace.check_dir_name(f"'{field}' {value!r}", value.format(stem="stem", worktree="worktree"))
+        except release_workspace.ReleaseRoutingError as exc:
+            raise ValueError(f"{path}: {exc}") from None
+
+
 def _check_type(field: str, value: object, path: Path) -> None:
     if field in _STR_FIELDS and not isinstance(value, str):
         raise ValueError(f"{path}: '{field}' must be a string, got {type(value).__name__}")
@@ -144,6 +174,7 @@ def _check_type(field: str, value: object, path: Path) -> None:
             _check_path_setting(field, value)
         except ValueError as exc:
             raise ValueError(f"{path}: {exc}") from None
+    _check_usable(field, value, path)
     if (
         field == "dispatch_snapshot_untracked_cap_mb"
         and isinstance(value, int)
