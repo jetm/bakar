@@ -48,6 +48,15 @@ _SECRET_NAME_PARTS = (
 _ENDPOINT_NAMES = frozenset({"BB_HASHSERVE", "BB_HASHSERVE_UPSTREAM", "PRSERV_HOST", "BAKAR_SCCACHE_SCHEDULER_URL"})
 
 
+def strip_control(text: str) -> str:
+    """Remove the characters ``_CONTROL_RE`` names, without escaping markup.
+
+    For text a caller has already escaped, or escapes itself, where
+    :func:`neutralize` would escape it a second time.
+    """
+    return _CONTROL_RE.sub("", text)
+
+
 def neutralize(value: object) -> str:
     """Render an untrusted value safe to print through a markup-enabled Rich console.
 
@@ -60,7 +69,7 @@ def neutralize(value: object) -> str:
     # Deferred: bakar.steps.build_ui imports this module, and only the renderer may load rich.
     from rich.markup import escape
 
-    text = _CONTROL_RE.sub("", str(value))
+    text = strip_control(str(value))
     if len(text) > _NEUTRALIZE_LIMIT:
         keep = _NEUTRALIZE_LIMIT - len(_ELISION)
         head = keep // 2

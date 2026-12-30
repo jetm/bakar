@@ -3064,3 +3064,18 @@ def test_sccache_dist_doc_server_config_names_the_reset_dirs() -> None:
     assert re.findall(r'^cache_dir = "(.*)"$', doc, re.MULTILINE) == [str(toolchains)]
     assert re.findall(r'^build_dir = "(.*)"$', doc, re.MULTILINE) == [str(build)]
     assert f"sudo mkdir -p {toolchains} {build}/toolchains" in doc
+
+
+def test_full_reset_prints_no_control_characters_from_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A progress line naming a path drops its control characters and keeps its brackets."""
+    _full_env(tmp_path, monkeypatch)
+    build = tmp_path / "build-\x1b]0;x\x9b[red]"
+    build.mkdir()
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--dry-run", "--build-dir", str(build)])
+
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in result.output, repr(result.output)
+    assert "\x9b" not in result.output, repr(result.output)
+    progress = _flat(result.output.split("Dry run", 1)[0])
+    assert "build-]0;x[red]" in progress, progress

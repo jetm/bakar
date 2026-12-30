@@ -15,7 +15,7 @@ from bakar.commands._app import console
 from bakar.commands._tree_removal import _cache_inside_reason, _containment_reason, _unplaceable_reason
 from bakar.commands._workspace import _is_workspace_root
 from bakar.diagnostics import markup_safe
-from bakar.fmt import neutralize
+from bakar.fmt import neutralize, strip_control
 from bakar.sccache_cluster import SCCACHE_DIST_DIRS, is_build_process
 
 _PROC = Path("/proc")
@@ -23,7 +23,8 @@ _PROC = Path("/proc")
 
 def _log(msg: str) -> None:
     """Print one cold-reset progress line, mirroring the script's ``log`` output."""
-    console.print(f"cold-reset: {markup_safe(msg)}", highlight=False)
+    # Stripped first: a control character inside a tag would hide it from the escaping.
+    console.print(f"cold-reset: {markup_safe(strip_control(msg))}", highlight=False)
 
 
 def _bitbake_build_running() -> tuple[bool, str | None]:
