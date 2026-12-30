@@ -827,6 +827,23 @@ RELOCATED_UNIT_RUN_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.commands.status", "_unit_run"),
 ]
 
+RELOCATED_EVENTLOG_NORMALIZE_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.eventlog", "SCHEMA_VERSION"),
+    ("bakar.eventlog", "_BB_THREADS_ENV"),
+    ("bakar.eventlog", "_PARALLEL_MAKE_ENV"),
+    ("bakar.eventlog", "_FIRST_INT"),
+    ("bakar.eventlog", "_positive_int"),
+    ("bakar.eventlog", "_WANTED_VARIABLES"),
+    ("bakar.eventlog", "_dump_scalar"),
+    ("bakar.eventlog", "_keep_wanted_variables"),
+    ("bakar.eventlog", "_knob"),
+    ("bakar.eventlog", "_host_block"),
+    ("bakar.eventlog", "_NormalizeState"),
+    ("bakar.eventlog", "normalize"),
+    ("bakar.eventlog", "running_tasks"),
+    ("bakar.eventlog", "IncrementalEventLog"),
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -899,6 +916,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/feed_refresh.py",
     "src/bakar/feed_refresh_recipes.py",
     "src/bakar/commands/_feed_config.py",
+    "src/bakar/eventlog_normalize.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -1118,6 +1136,15 @@ def test_relocated_unit_run_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_UNIT_RUN_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_eventlog_normalize_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_EVENTLOG_NORMALIZE_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"

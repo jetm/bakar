@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import eventlog
+from bakar import eventlog_normalize
 from bakar.buildstats import BuildstatsRun, TaskStats
 from bakar.insights_timing import (
     CRITICAL_PATH_TOP_N,
@@ -755,7 +755,7 @@ def test_normalize_records_the_build_hosts_divisor_candidates(tmp_path: Path, mo
     monkeypatch.setenv("BAKAR_BB_NUMBER_THREADS", "12")
     monkeypatch.setenv("BAKAR_PARALLEL_MAKE", "-j 24")
 
-    artifact = eventlog.normalize(tmp_path / "no-such-event.log")
+    artifact = eventlog_normalize.normalize(tmp_path / "no-such-event.log")
 
     assert artifact["host"] == {"cpu_count": 48, "bb_number_threads": 12, "parallel_make": 24}
 
@@ -791,7 +791,7 @@ def test_normalize_prefers_the_builds_own_variable_dump_over_the_environment(
         encoding="utf-8",
     )
 
-    artifact = eventlog.normalize(log)
+    artifact = eventlog_normalize.normalize(log)
 
     assert artifact["host"]["bb_number_threads"] == 8
     assert artifact["host"]["parallel_make"] == 16
@@ -816,10 +816,10 @@ def test_normalize_retains_only_the_parallelism_knobs_from_the_variable_dump(
         "PARALLEL_MAKE": "-j 16",
     }
 
-    eventlog._keep_wanted_variables(dump, kept)
+    eventlog_normalize._keep_wanted_variables(dump, kept)
 
     assert kept == {"BB_NUMBER_THREADS": "8", "PARALLEL_MAKE": "-j 16"}
-    assert eventlog._host_block(kept)["bb_number_threads"] == 8
+    assert eventlog_normalize._host_block(kept)["bb_number_threads"] == 8
 
 
 def test_normalize_records_no_parallelism_when_the_environment_carries_none(
@@ -830,7 +830,7 @@ def test_normalize_records_no_parallelism_when_the_environment_carries_none(
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PARALLEL_MAKE", "-j auto")
 
-    artifact = eventlog.normalize(tmp_path / "no-such-event.log")
+    artifact = eventlog_normalize.normalize(tmp_path / "no-such-event.log")
 
     assert artifact["host"]["bb_number_threads"] is None
     assert artifact["host"]["parallel_make"] is None
@@ -1465,7 +1465,7 @@ def test_churn_columns_rank_task_types_in_the_measured_order(tmp_path: Path) -> 
 # ``_A5_DOT``, so the fixture joined at 76.9% and the gate refused it. The fix
 # was to the INPUT - the DOT now models every task the artifact says ran.
 #
-# The artifact's ``host`` block and ``eventlog.SCHEMA_VERSION`` bump are NOT
+# The artifact's ``host`` block and ``eventlog_normalize.SCHEMA_VERSION`` bump are NOT
 # covered here: A5 is about these two report sections for a given input, not
 # about the artifact's shape.
 

@@ -7,7 +7,7 @@ falls through to the real task). The normalized ``bitbake-events.json``
 artifact (see :mod:`bakar.eventlog`) records each setscene probe as an
 ordinary row in ``tasks`` - ``TaskSucceeded`` means the sstate object was
 found (hit), ``TaskFailedSilent`` means it was not (miss, per
-``eventlog.normalize``'s docstring: "mirrors bitbake's ``BBUIHelper``").
+``eventlog_normalize.normalize``'s docstring: "mirrors bitbake's ``BBUIHelper``").
 
 This module groups those rows by recipe and reports hits, misses, and a miss
 ratio, answering "what is blowing my sstate cache?" per-recipe rather than

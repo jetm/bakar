@@ -29,7 +29,7 @@ from rich.table import Table
 from rich.text import Text
 
 import bakar.commands._app as _state
-from bakar import hashserv, prserv
+from bakar import eventlog_normalize, hashserv, prserv
 from bakar.cache_render import (
     cache_backend_badge,
     ccache_doc,
@@ -56,7 +56,7 @@ from bakar.commands._run_roots import _run_started_epoch
 from bakar.commands.log import _resolve_run_dir
 from bakar.config import BSPSpec, BuildConfig, ResolveRequest
 from bakar.diagnostics import split_host_port
-from bakar.eventlog import IncrementalEventLog, running_from_rows
+from bakar.eventlog import running_from_rows
 from bakar.fmt import mask_endpoint
 from bakar.launch_record import is_build_running
 from bakar.observability import frontend_alive, last_record_at, run_ended_at
@@ -93,14 +93,14 @@ _KAS_TAIL_MAX_BYTES = 8 * 1024 * 1024
 # One incremental reader per monitored event log, so each refresh decodes only
 # the bytes appended since the last one. The reader resets itself when the file
 # shrinks, is replaced, or disappears.
-_EVENT_READERS: dict[Path, IncrementalEventLog] = {}
+_EVENT_READERS: dict[Path, eventlog_normalize.IncrementalEventLog] = {}
 
 
 def _progress_artifact(path: Path) -> dict[str, Any]:
     """Return the normalized event-log artifact for ``path``, read incrementally."""
     reader = _EVENT_READERS.get(path)
     if reader is None:
-        reader = _EVENT_READERS[path] = IncrementalEventLog(path)
+        reader = _EVENT_READERS[path] = eventlog_normalize.IncrementalEventLog(path)
     reader.poll()
     # Monitor only reads the artifact, so skip the per-refresh deep copy.
     return reader.normalized(detach=False)

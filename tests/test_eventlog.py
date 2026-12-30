@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from bakar import eventlog
+from bakar import eventlog, eventlog_normalize
 
 FIXTURE = Path(__file__).parent / "fixtures" / "bitbake_eventlog.json"
 
@@ -81,7 +81,7 @@ def _encode_event(obj: object) -> str:
 @pytest.mark.unit
 def test_normalize_decodes_task_fields() -> None:
     """TaskFailed/TaskStarted decode to recipe/task/logfile from the pickle."""
-    artifact = eventlog.normalize(FIXTURE)
+    artifact = eventlog_normalize.normalize(FIXTURE)
     tasks = {(t["recipe"], t["task"]): t for t in artifact["tasks"]}
 
     started = tasks[("busybox-1.36.1-r0", "do_compile")]
@@ -111,7 +111,7 @@ def test_normalize_captures_runqueue_total(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    build = eventlog.normalize(log)["build"]
+    build = eventlog_normalize.normalize(log)["build"]
     assert build["tasks_total"] == 120
     assert build["tasks_completed"] == 80
     assert build["tasks_active"] == 3
@@ -124,7 +124,7 @@ def test_normalize_does_not_import_bb() -> None:
     bb_before = {name for name in sys.modules if name == "bb" or name.startswith("bb.")}
     assert not bb_before, f"bb already imported before the call: {bb_before}"
 
-    eventlog.normalize(FIXTURE)
+    eventlog_normalize.normalize(FIXTURE)
 
     bb_after = {name for name in sys.modules if name == "bb" or name.startswith("bb.")}
     assert not bb_after, f"normalize() imported bb modules: {bb_after}"
@@ -133,7 +133,7 @@ def test_normalize_does_not_import_bb() -> None:
 @pytest.mark.unit
 def test_unknown_event_class_is_skipped() -> None:
     """The unrecognized class line contributes no task and raises nothing."""
-    artifact = eventlog.normalize(FIXTURE)
+    artifact = eventlog_normalize.normalize(FIXTURE)
 
     # The fixture's recognized task lines: busybox (started+succeeded merge to
     # one row), linux-imx (failed), zlib (failed_silent). The unknown class
@@ -146,7 +146,7 @@ def test_unknown_event_class_is_skipped() -> None:
 @pytest.mark.unit
 def test_allvariables_line_is_not_an_event() -> None:
     """The variable dump must not be parsed as a task or failure."""
-    artifact = eventlog.normalize(FIXTURE)
+    artifact = eventlog_normalize.normalize(FIXTURE)
 
     for task in artifact["tasks"]:
         assert task["recipe"] is not None
@@ -164,16 +164,16 @@ def test_truncated_trailing_line_is_tolerated() -> None:
     with pytest.raises(ValueError):
         json.loads(last_line)
 
-    artifact = eventlog.normalize(FIXTURE)
-    assert artifact["schema_version"] == eventlog.SCHEMA_VERSION
+    artifact = eventlog_normalize.normalize(FIXTURE)
+    assert artifact["schema_version"] == eventlog_normalize.SCHEMA_VERSION
     assert len(artifact["tasks"]) == 3
 
 
 @pytest.mark.unit
 def test_normalize_returns_schema_keys() -> None:
     """The artifact has exactly the contract's top-level keys."""
-    artifact = eventlog.normalize(FIXTURE)
-    assert artifact["schema_version"] == eventlog.SCHEMA_VERSION
+    artifact = eventlog_normalize.normalize(FIXTURE)
+    assert artifact["schema_version"] == eventlog_normalize.SCHEMA_VERSION
     assert set(artifact) == {"schema_version", "build", "host", "tasks", "setscene", "failures", "psi", "disk"}
 
 
@@ -182,10 +182,10 @@ def test_normalize_prunes_dead_schema_fields() -> None:
     """The pruned build.preset/build.release/setscene.per_recipe fields must
     stay gone, and SCHEMA_VERSION must reflect every later shape change - it is
     now 5, for the ``host`` block that records the build host's core count."""
-    artifact = eventlog.normalize(FIXTURE)
+    artifact = eventlog_normalize.normalize(FIXTURE)
 
-    assert eventlog.SCHEMA_VERSION == 5
-    assert artifact["schema_version"] == eventlog.SCHEMA_VERSION
+    assert eventlog_normalize.SCHEMA_VERSION == 5
+    assert artifact["schema_version"] == eventlog_normalize.SCHEMA_VERSION
     assert "preset" not in artifact["build"]
     assert "release" not in artifact["build"]
     assert "per_recipe" not in artifact["setscene"]
@@ -194,7 +194,7 @@ def test_normalize_prunes_dead_schema_fields() -> None:
 @pytest.mark.unit
 def test_failed_silent_in_tasks_but_not_failures() -> None:
     """TaskFailedSilent is recorded in tasks but excluded from failures."""
-    artifact = eventlog.normalize(FIXTURE)
+    artifact = eventlog_normalize.normalize(FIXTURE)
 
     silent = [t for t in artifact["tasks"] if t["outcome"] == "failed_silent"]
     assert len(silent) == 1
@@ -209,7 +209,7 @@ def test_failed_silent_in_tasks_but_not_failures() -> None:
 @pytest.mark.unit
 def test_omitted_optional_field_emitted_as_null() -> None:
     """An absent optional field surfaces as ``None``, never dropped."""
-    artifact = eventlog.normalize(FIXTURE)
+    artifact = eventlog_normalize.normalize(FIXTURE)
 
     # The failed task carries no TaskStarted line, so ``started`` is present
     # but null rather than missing from the row.
@@ -245,7 +245,7 @@ def test_metadata_event_classifies_cache_backend(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    artifact = eventlog.normalize(log)
+    artifact = eventlog_normalize.normalize(log)
     task = next(t for t in artifact["tasks"] if t["recipe"] == "busybox-1.36.1-r0")
     assert task["cache_backend"] == "sccache"
 
@@ -266,7 +266,7 @@ def test_task_without_metadata_event_has_null_cache_backend(tmp_path: Path) -> N
         encoding="utf-8",
     )
 
-    artifact = eventlog.normalize(log)
+    artifact = eventlog_normalize.normalize(log)
     task = next(t for t in artifact["tasks"] if t["recipe"] == "zlib-1.3-r0")
     assert "cache_backend" in task
     assert task["cache_backend"] is None
@@ -280,7 +280,7 @@ def test_non_utf8_log_does_not_raise(tmp_path: Path) -> None:
     good = FIXTURE.read_bytes().splitlines()[0]
     raw.write_bytes(good + b"\n" + b"\xff\xfe not utf-8 \x80\n")
 
-    artifact = eventlog.normalize(raw)
+    artifact = eventlog_normalize.normalize(raw)
 
     assert set(artifact) == {"schema_version", "build", "host", "tasks", "setscene", "failures", "psi", "disk"}
 
@@ -311,7 +311,7 @@ def test_running_tasks_reports_running(tmp_path: Path) -> None:
         ],
     )
 
-    running = eventlog.running_tasks(tmp_path)
+    running = eventlog_normalize.running_tasks(tmp_path)
 
     assert running == [eventlog.RunningTask(recipe="busybox-1.36.1-r0", task="do_compile", started_epoch=100.0)]
 
@@ -321,13 +321,13 @@ def test_running_tasks_excludes_completed(tmp_path: Path) -> None:
     """The committed fixture has no running task (busybox is succeeded)."""
     _write_eventlog(tmp_path, FIXTURE.read_text(encoding="utf-8").splitlines())
 
-    assert eventlog.running_tasks(tmp_path) == []
+    assert eventlog_normalize.running_tasks(tmp_path) == []
 
 
 @pytest.mark.unit
 def test_running_tasks_absent_log_returns_empty(tmp_path: Path) -> None:
     """A run dir with no event log yields ``[]`` without raising."""
-    assert eventlog.running_tasks(tmp_path) == []
+    assert eventlog_normalize.running_tasks(tmp_path) == []
 
 
 @pytest.mark.unit
@@ -335,7 +335,7 @@ def test_running_tasks_malformed_log_returns_empty(tmp_path: Path) -> None:
     """A truncated/non-UTF-8 event log yields ``[]`` without raising."""
     (tmp_path / "bitbake_eventlog.json").write_bytes(b"\xff\xfe not json {\x80 truncated")
 
-    assert eventlog.running_tasks(tmp_path) == []
+    assert eventlog_normalize.running_tasks(tmp_path) == []
 
 
 @pytest.mark.unit
@@ -348,9 +348,9 @@ def test_normalize_psi_disk_absent_when_no_records(tmp_path: Path) -> None:
         [_task_event("bb.build.TaskStarted", "busybox-1.36.1-r0", "do_compile", started=100.0)],
     )
 
-    artifact = eventlog.normalize(tmp_path / "bitbake_eventlog.json")
+    artifact = eventlog_normalize.normalize(tmp_path / "bitbake_eventlog.json")
 
-    assert artifact["schema_version"] == eventlog.SCHEMA_VERSION
+    assert artifact["schema_version"] == eventlog_normalize.SCHEMA_VERSION
     assert artifact["psi"] == {"samples": []}
     assert artifact["disk"] == {"samples": [], "full_events": []}
 
@@ -370,9 +370,9 @@ def test_normalize_captures_psi_event(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    artifact = eventlog.normalize(log)
+    artifact = eventlog_normalize.normalize(log)
 
-    assert artifact["schema_version"] == eventlog.SCHEMA_VERSION
+    assert artifact["schema_version"] == eventlog_normalize.SCHEMA_VERSION
     assert artifact["psi"]["samples"] == [{"time": 42.0, "cpu": 12.5, "io": 60.0, "memory": 3.0}]
     assert artifact["disk"] == {"samples": [], "full_events": []}
 
@@ -406,9 +406,9 @@ def test_normalize_captures_disk_usage_and_full_events(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    artifact = eventlog.normalize(log)
+    artifact = eventlog_normalize.normalize(log)
 
-    assert artifact["schema_version"] == eventlog.SCHEMA_VERSION
+    assert artifact["schema_version"] == eventlog_normalize.SCHEMA_VERSION
     assert artifact["disk"]["samples"] == [
         {"path": "/work/build", "used": 100, "free": 50, "total": 150},
     ]
@@ -440,12 +440,12 @@ def test_record_host_false_emits_a_null_host_block(tmp_path: Path, monkeypatch: 
     log = tmp_path / "bitbake_eventlog.json"
 
     monkeypatch.setattr("os.cpu_count", lambda: 999)
-    assert eventlog.normalize(log)["host"]["cpu_count"] == 999
-    assert eventlog.normalize(log, record_host=False)["host"] is None
+    assert eventlog_normalize.normalize(log)["host"]["cpu_count"] == 999
+    assert eventlog_normalize.normalize(log, record_host=False)["host"] is None
 
     # The value must not follow the analysing host on the declining path.
     monkeypatch.setattr("os.cpu_count", lambda: 4)
-    assert eventlog.normalize(log, record_host=False)["host"] is None
+    assert eventlog_normalize.normalize(log, record_host=False)["host"] is None
 
 
 @pytest.mark.unit
@@ -461,7 +461,7 @@ def test_record_host_false_keeps_the_key_present(tmp_path: Path) -> None:
         [_task_event("bb.build.TaskStarted", "busybox-1.36.1-r0", "do_compile", started=100.0)],
     )
 
-    artifact = eventlog.normalize(tmp_path / "bitbake_eventlog.json", record_host=False)
+    artifact = eventlog_normalize.normalize(tmp_path / "bitbake_eventlog.json", record_host=False)
 
     assert "host" in artifact
     assert set(artifact) == {"schema_version", "build", "host", "tasks", "setscene", "failures", "psi", "disk"}

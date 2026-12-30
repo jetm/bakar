@@ -59,7 +59,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 import typer
 from rich.markup import escape
 
-from bakar import buildstats, eventlog, native_ledger, task_timings
+from bakar import buildstats, eventlog_normalize, native_ledger, task_timings
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
@@ -161,7 +161,7 @@ def _load_artifact(log: RunLogger) -> dict:
             data = None
         if isinstance(data, dict):
             return data
-    return eventlog.normalize(log.eventlog_path, record_host=False)
+    return eventlog_normalize.normalize(log.eventlog_path, record_host=False)
 
 
 def _buildstats_source(tmpdir: Path, window: tuple[float, float] | None) -> Callable[[], buildstats.BuildstatsRun]:

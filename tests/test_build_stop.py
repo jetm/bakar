@@ -2492,7 +2492,7 @@ def test_default_tasks_reader_is_incremental_and_matches_running_tasks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The default wait reader never normalizes the whole log, yet agrees with running_tasks."""
-    from bakar import eventlog
+    from bakar import eventlog_normalize
     from tests.test_eventlog import _task_event
 
     path = tmp_path / "bitbake_eventlog.json"
@@ -2502,7 +2502,7 @@ def test_default_tasks_reader_is_incremental_and_matches_running_tasks(
     def _boom(*_a: Any, **_k: Any) -> None:
         raise AssertionError("full normalize called during a wait poll")
 
-    monkeypatch.setattr(eventlog, "normalize", _boom)
+    monkeypatch.setattr(eventlog_normalize, "normalize", _boom)
     read = build_stop._incremental_reader()
 
     got = read(tmp_path)
@@ -2513,7 +2513,7 @@ def test_default_tasks_reader_is_incremental_and_matches_running_tasks(
         fh.write(_task_event("bb.build.TaskStarted", "b-1.0-r0", "do_fetch", started=101.0) + "\n")
     got = read(tmp_path)
     monkeypatch.undo()
-    assert got == eventlog.running_tasks(tmp_path)
+    assert got == eventlog_normalize.running_tasks(tmp_path)
     assert [t.recipe for t in got] == ["b-1.0-r0"]
 
 

@@ -22,7 +22,7 @@ import pytest
 from rich.console import Console
 
 import bakar.commands.monitor as monitor_module
-import bakar.eventlog as eventlog_module
+import bakar.eventlog_normalize as eventlog_normalize_module
 from bakar.cli import app
 from bakar.diagnostics import BuildDaemonReport, CcacheReport, ClusterReport
 from bakar.probes import ClusterCapacity
@@ -114,8 +114,8 @@ def patched_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_module, "probe_cluster", lambda _url: _reachable_cluster())
     monkeypatch.setattr(monitor_module, "probe_build_daemon", _running_daemon)
     monkeypatch.setattr(monitor_module, "_progress_artifact", lambda _path: _synthetic_artifact())
-    # running_tasks re-reads the log via eventlog.normalize, so patch it there too.
-    monkeypatch.setattr(eventlog_module, "normalize", lambda _path: _synthetic_artifact())
+    # running_tasks re-reads the log via eventlog_normalize.normalize, so patch it there too.
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", lambda _path: _synthetic_artifact())
     # is_build_running shells out to /proc; force a deterministic "finished".
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
 
@@ -224,7 +224,7 @@ def test_progress_falls_back_before_runqueue_total_known(
     monkeypatch.setattr(monitor_module, "probe_cluster", lambda _url: _reachable_cluster())
     monkeypatch.setattr(monitor_module, "probe_build_daemon", _running_daemon)
     monkeypatch.setattr(monitor_module, "_progress_artifact", lambda _path: artifact)
-    monkeypatch.setattr(eventlog_module, "normalize", lambda _path: artifact)
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", lambda _path: artifact)
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
 
     result = runner.invoke(
@@ -309,7 +309,7 @@ def test_json_once_includes_cache_backend_for_classified_task(
     monkeypatch.setattr(monitor_module, "probe_cluster", lambda _url: _reachable_cluster())
     monkeypatch.setattr(monitor_module, "probe_build_daemon", _running_daemon)
     monkeypatch.setattr(monitor_module, "_progress_artifact", lambda _path: artifact)
-    monkeypatch.setattr(eventlog_module, "normalize", lambda _path: artifact)
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", lambda _path: artifact)
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
 
     result = runner.invoke(
@@ -340,7 +340,7 @@ def test_watch_ndjson_lines_include_cache_backend_for_classified_task(
     monkeypatch.setattr(monitor_module, "probe_cluster", lambda _url: _reachable_cluster())
     monkeypatch.setattr(monitor_module, "probe_build_daemon", _running_daemon)
     monkeypatch.setattr(monitor_module, "_progress_artifact", lambda _path: artifact)
-    monkeypatch.setattr(eventlog_module, "normalize", lambda _path: artifact)
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", lambda _path: artifact)
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
 
     result = runner.invoke(
@@ -420,7 +420,7 @@ def test_unreachable_cluster_does_not_crash_json(
     )
     monkeypatch.setattr(monitor_module, "probe_build_daemon", lambda: BuildDaemonReport(running=False))
     monkeypatch.setattr(monitor_module, "_progress_artifact", lambda _path: _synthetic_artifact())
-    monkeypatch.setattr(eventlog_module, "normalize", lambda _path: _synthetic_artifact())
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", lambda _path: _synthetic_artifact())
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
 
     result = runner.invoke(
@@ -617,7 +617,7 @@ def test_json_once_build_daemon_carries_per_language(
     monkeypatch.setattr(monitor_module, "probe_cluster", lambda _url: _reachable_cluster())
     monkeypatch.setattr(monitor_module, "probe_build_daemon", _running_daemon_with_langs)
     monkeypatch.setattr(monitor_module, "_progress_artifact", lambda _path: _synthetic_artifact())
-    monkeypatch.setattr(eventlog_module, "normalize", lambda _path: _synthetic_artifact())
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", lambda _path: _synthetic_artifact())
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
 
     result = runner.invoke(
@@ -668,7 +668,7 @@ def test_json_once_defaults_to_ccache_branch(
     monkeypatch.setattr(monitor_module, "probe_cluster", _must_not_probe_cluster)
     monkeypatch.setattr(monitor_module, "probe_ccache", lambda _dir: _available_ccache())
     monkeypatch.setattr(monitor_module, "_progress_artifact", lambda _path: _synthetic_artifact())
-    monkeypatch.setattr(eventlog_module, "normalize", lambda _path: _synthetic_artifact())
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", lambda _path: _synthetic_artifact())
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
 
     result = runner.invoke(
@@ -696,7 +696,7 @@ def test_json_once_ccache_unavailable_is_none(
         lambda _dir: CcacheReport(available=False, error="ccache binary not on PATH"),
     )
     monkeypatch.setattr(monitor_module, "_progress_artifact", lambda _path: _synthetic_artifact())
-    monkeypatch.setattr(eventlog_module, "normalize", lambda _path: _synthetic_artifact())
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", lambda _path: _synthetic_artifact())
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
 
     result = runner.invoke(
@@ -721,7 +721,7 @@ def test_progress_artifact_matches_full_normalize_over_growing_log(tmp_path: Pat
         written = log.read_text(encoding="utf-8").count("\n")
         with log.open("a", encoding="utf-8") as fh:
             fh.write("\n".join(lines[written:stop]) + "\n")
-        assert monitor_module._progress_artifact(log) == eventlog_module.normalize(log)
+        assert monitor_module._progress_artifact(log) == eventlog_normalize_module.normalize(log)
 
 
 def test_progress_artifact_does_not_call_full_normalize(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -731,7 +731,7 @@ def test_progress_artifact_does_not_call_full_normalize(tmp_path: Path, monkeypa
     def _boom(_path: Path) -> dict[str, Any]:
         raise AssertionError("monitor must not re-normalize the whole log")
 
-    monkeypatch.setattr(eventlog_module, "normalize", _boom)
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", _boom)
     monitor_module._progress_artifact(log)
     monitor_module._progress_artifact(log)
 

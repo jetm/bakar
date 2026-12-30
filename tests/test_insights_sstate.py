@@ -3,7 +3,7 @@
 Covers the hit/miss counting rules directly against synthetic artifact dicts
 (all-hits, mixed hit/miss, multi-recipe sort order, and the no-data signal),
 plus one smoke test that the real event-log fixture round-trips through
-:func:`bakar.eventlog.normalize` and :func:`bakar.insights_sstate.sstate_report`
+:func:`bakar.eventlog_normalize.normalize` and :func:`bakar.insights_sstate.sstate_report`
 without raising.
 """
 
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from bakar import eventlog
+from bakar import eventlog_normalize
 from bakar.insights_sstate import NO_DATA_MESSAGE, sstate_report
 
 pytestmark = pytest.mark.unit
@@ -97,7 +97,7 @@ def test_no_setscene_rows_yields_no_data_message_not_exception() -> None:
 
 @pytest.mark.unit
 def test_real_fixture_round_trips_through_normalize_without_raising() -> None:
-    artifact = eventlog.normalize(_FIXTURE)
+    artifact = eventlog_normalize.normalize(_FIXTURE)
 
     report = sstate_report(artifact)
 

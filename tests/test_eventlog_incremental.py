@@ -1,4 +1,4 @@
-"""Tests for :class:`bakar.eventlog.IncrementalEventLog`.
+"""Tests for :class:`bakar.eventlog_normalize.IncrementalEventLog`.
 
 The property test is the proof the incremental view cannot drift from the
 batch one: it cuts a recorded log at random byte offsets, appends it chunk by
@@ -16,8 +16,8 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from bakar import eventlog
-from bakar.eventlog import IncrementalEventLog
+from bakar import eventlog, eventlog_normalize
+from bakar.eventlog_normalize import IncrementalEventLog
 from tests.test_eventlog import _task_event
 
 FIXTURE = Path(__file__).parent / "fixtures" / "bitbake_eventlog.json"
@@ -47,7 +47,7 @@ def _expected(tmp_path: Path, data: bytes) -> tuple[dict, list]:
     ref = tmp_path / "ref" / "bitbake_eventlog.json"
     ref.parent.mkdir(exist_ok=True)
     ref.write_bytes(cut)
-    return eventlog.normalize(ref), eventlog.running_tasks(ref.parent)
+    return eventlog_normalize.normalize(ref), eventlog_normalize.running_tasks(ref.parent)
 
 
 @pytest.mark.unit
@@ -150,7 +150,7 @@ def test_missing_file_is_empty_then_recovers(tmp_path: Path) -> None:
     reader = IncrementalEventLog(path)
     reader.poll()
     assert reader.running_tasks() == []
-    assert reader.normalized() == eventlog.normalize(path)
+    assert reader.normalized() == eventlog_normalize.normalize(path)
     path.write_bytes(LOG)
     reader.poll()
     assert reader.normalized() == _expected(tmp_path, LOG)[0]
@@ -213,7 +213,7 @@ def test_skipped_lines_counts_lines_that_raise(tmp_path: Path, monkeypatch: pyte
     good = _task_event("bb.build.TaskStarted", "a-1-r0", "do_x", started=1.0).encode() + b"\n"
     path.write_bytes(good + good + good)
 
-    real = eventlog._NormalizeState.consume
+    real = eventlog_normalize._NormalizeState.consume
     calls = {"n": 0}
 
     def flaky(self, class_name, event):
@@ -222,7 +222,7 @@ def test_skipped_lines_counts_lines_that_raise(tmp_path: Path, monkeypatch: pyte
             raise TypeError("bad field")
         return real(self, class_name, event)
 
-    monkeypatch.setattr(eventlog._NormalizeState, "consume", flaky)
+    monkeypatch.setattr(eventlog_normalize._NormalizeState, "consume", flaky)
     reader = IncrementalEventLog(path)
     assert reader.skipped_lines == 0
     reader.poll()
@@ -241,7 +241,7 @@ def test_skipped_lines_resets_when_log_is_replaced(tmp_path: Path, monkeypatch: 
     def boom(self, class_name, event):
         raise TypeError("bad field")
 
-    monkeypatch.setattr(eventlog._NormalizeState, "consume", boom)
+    monkeypatch.setattr(eventlog_normalize._NormalizeState, "consume", boom)
     reader = IncrementalEventLog(path)
     reader.poll()
     assert reader.skipped_lines == 1
@@ -259,9 +259,9 @@ def test_normalize_raises_where_the_reader_skips(tmp_path: Path, monkeypatch: py
     def boom(self, class_name, event):
         raise TypeError("bad field")
 
-    monkeypatch.setattr(eventlog._NormalizeState, "consume", boom)
+    monkeypatch.setattr(eventlog_normalize._NormalizeState, "consume", boom)
     with pytest.raises(TypeError):
-        eventlog.normalize(path)
+        eventlog_normalize.normalize(path)
     reader = IncrementalEventLog(path)
     reader.poll()
     assert reader.skipped_lines == 1

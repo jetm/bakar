@@ -31,7 +31,7 @@ from rich.console import Console
 from rich.logging import RichHandler
 from rich.markup import escape
 
-from bakar import detach_records, eventlog
+from bakar import detach_records, eventlog_normalize
 from bakar.fmt import shown_value
 
 if TYPE_CHECKING:
@@ -411,7 +411,7 @@ class RunLogger:
         try:
             if not raw.is_file() or raw.stat().st_size == 0:
                 return
-            artifact = eventlog.normalize(raw)
+            artifact = eventlog_normalize.normalize(raw)
             artifact["build"]["run_id"] = self.run_id
             self.bitbake_events_path.write_text(json.dumps(artifact, default=str))
         except (OSError, ValueError) as exc:

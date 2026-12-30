@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import bakar.commands.insights as insights_module
-from bakar import eventlog
+from bakar import eventlog_normalize
 from bakar.cli import app
 from bakar.insights_natives import CauseGroup, NativesInputs, NativesReport, ReasonGroup
 
@@ -395,7 +395,7 @@ def test_insights_reads_the_host_block_the_build_host_recorded(
     """
     buildstats = nxp_workspace / "nxp" / "build" / "tmp" / "buildstats"
     _write_capture(buildstats / _capture_name(BUILD_STARTED), EXECUTED)
-    artifact = eventlog.normalize(insights_run_dir / "bitbake_eventlog.json")
+    artifact = eventlog_normalize.normalize(insights_run_dir / "bitbake_eventlog.json")
     artifact["host"] = {"cpu_count": 128, "bb_number_threads": 128, "parallel_make": 128}
     (insights_run_dir / "bitbake-events.json").write_text(json.dumps(artifact), encoding="utf-8")
     monkeypatch.setattr("os.cpu_count", lambda: 3)
@@ -416,7 +416,7 @@ def test_insights_withholds_the_floor_when_only_the_raw_log_survives(
 
     Preferring the persisted ``bitbake-events.json`` removed the false
     provenance from the PRIMARY path only. With no persisted artifact,
-    ``eventlog.normalize`` runs here and builds ``host.cpu_count`` from
+    ``eventlog_normalize.normalize`` runs here and builds ``host.cpu_count`` from
     ``os.cpu_count()`` on the ANALYSING machine, which the floor then labels
     "recorded at capture" - the same defect, one branch over. Patching
     ``os.cpu_count`` to a value no machine has is what tells the two apart: a
@@ -451,7 +451,7 @@ def test_insights_withholds_the_floor_for_a_pre_schema_5_artifact(
     """
     buildstats = nxp_workspace / "nxp" / "build" / "tmp" / "buildstats"
     _write_capture(buildstats / _capture_name(BUILD_STARTED), EXECUTED)
-    artifact = eventlog.normalize(insights_run_dir / "bitbake_eventlog.json")
+    artifact = eventlog_normalize.normalize(insights_run_dir / "bitbake_eventlog.json")
     artifact["host"] = None
     (insights_run_dir / "bitbake-events.json").write_text(json.dumps(artifact), encoding="utf-8")
 

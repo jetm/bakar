@@ -32,11 +32,8 @@ from rich.console import Console  # noqa: TC002
 from rich.markup import escape
 from rich.panel import Panel
 
-from bakar import launch_record, lock_gate, observability, proc_tree
-from bakar.eventlog import (
-    IncrementalEventLog,
-    RunningTask,
-)
+from bakar import eventlog_normalize, launch_record, lock_gate, observability, proc_tree
+from bakar.eventlog import RunningTask  # noqa: TC001
 from bakar.fmt import neutralize
 from bakar.observability import iter_run_events, write_stop_request
 
@@ -127,13 +124,13 @@ def _incremental_reader() -> Callable[[Path], list[RunningTask]]:
     replacing a full ``normalize`` of the event log on every poll. Its task list
     is selected the same way ``eventlog.running_tasks`` selects it.
     """
-    log: IncrementalEventLog | None = None
+    log: eventlog_normalize.IncrementalEventLog | None = None
     log_dir: Path | None = None
 
     def read(run_dir: Path) -> list[RunningTask]:
         nonlocal log, log_dir
         if log is None or log_dir != run_dir:
-            log = IncrementalEventLog(run_dir / "bitbake_eventlog.json")
+            log = eventlog_normalize.IncrementalEventLog(run_dir / "bitbake_eventlog.json")
             log_dir = run_dir
         try:
             log.poll()

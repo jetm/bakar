@@ -44,6 +44,8 @@ name = "foundation"
 paths = [
   "src/bakar/config.py",
   "src/bakar/observability.py",
+  # The event-log fold split out of eventlog.py; imports only eventlog.
+  "src/bakar/eventlog_normalize.py",
   "src/bakar/detach_records.py",
   "src/bakar/detach.py",
   "src/bakar/fork_race_signatures.py",

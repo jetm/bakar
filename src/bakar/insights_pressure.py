@@ -4,7 +4,7 @@ In production, ``psi_samples`` comes from bakar's own host-side sampler
 (``steps/kas_build.py``'s ``psi_loop``, persisted via
 ``RunLogger.persist_psi_samples`` to the ``psi-samples.json`` sibling file) -
 NOT from the normalized ``bitbake-events.json`` artifact's ``psi.samples``.
-``eventlog.normalize()`` also captures raw ``bb.event.PSIEvent`` records into
+``eventlog_normalize.normalize()`` also captures raw ``bb.event.PSIEvent`` records into
 ``psi.samples``, but that event class isn't defined anywhere in the vendored
 bitbake tree, so its real attribute shape can't be verified from this repo;
 do not feed it to :func:`pressure_report` without first confirming it carries

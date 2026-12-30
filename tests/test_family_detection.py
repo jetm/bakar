@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import bakar.commands.monitor as monitor_module
-import bakar.eventlog as eventlog_module
+import bakar.eventlog_normalize as eventlog_normalize_module
 from bakar.cli import app
 from bakar.commands._helpers import _bsp_from_cwd, _family_from_workspace_contents
 from bakar.diagnostics import CcacheReport
@@ -121,7 +121,7 @@ def test_monitor_resolves_qcom_workspace_run(
 
     monkeypatch.setenv("BAKAR_SCCACHE_DIST", "0")
     monkeypatch.setattr(monitor_module, "_progress_artifact", lambda _path: _synthetic_artifact())
-    monkeypatch.setattr(eventlog_module, "normalize", lambda _path: _synthetic_artifact())
+    monkeypatch.setattr(eventlog_normalize_module, "normalize", lambda _path: _synthetic_artifact())
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
     monkeypatch.setattr(
         monitor_module,
