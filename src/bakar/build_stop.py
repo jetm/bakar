@@ -244,8 +244,8 @@ class _KilledProc:
 
 
 def _short_cmd(cmdline: str, limit: int = 60) -> str:
-    """Trim ``cmdline`` to ``limit`` chars for a one-line audit note."""
-    trimmed = cmdline.strip()
+    """Trim ``cmdline``, its NUL separators shown as spaces, to ``limit`` chars for a one-line audit note."""
+    trimmed = cmdline.replace("\0", " ").strip()
     return trimmed if len(trimmed) <= limit else trimmed[: limit - 3] + "..."
 
 

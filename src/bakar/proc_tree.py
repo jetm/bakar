@@ -160,13 +160,31 @@ def _python_script(args: Sequence[str]) -> str:
     return ""
 
 
-def _runs_bitbake_server(cmdline: str) -> bool:
-    """True when an argv token is the ``bitbake-server`` program.
+def _split_cmdline(cmdline: str) -> list[str]:
+    """Return the arguments of a :func:`_proc_cmdline` string.
 
-    A lock, socket or log path alone is only a mention: ``tail -f`` on the
-    cooker log carries one too, and must be neither counted nor signalled.
+    One without a NUL has no argument boundaries to keep (a single argument, or
+    a process that overwrote its command line), so it is split on blanks.
     """
-    return any(token.rpartition("/")[2] == "bitbake-server" for token in cmdline.split())
+    return cmdline.split("\0") if "\0" in cmdline else cmdline.split()
+
+
+def _runs_bitbake_server(cmdline: str) -> bool:
+    """True when the program that runs is ``bitbake-server``.
+
+    The name in any other argument is only a mention: a ``grep`` for it in the
+    cooker log must be neither counted nor signalled.
+    """
+    return program_name(_split_cmdline(cmdline)) == "bitbake-server"
+
+
+def _is_server_of(cmdline: str, markers: Sequence[str]) -> bool:
+    """True when ``cmdline`` is a ``bitbake-server`` with one of ``markers`` as a whole argument.
+
+    Not a substring match: ``/mnt/ws/build/bitbake.lock`` contains the lock path
+    of ``/ws/build`` and belongs to another build.
+    """
+    return _runs_bitbake_server(cmdline) and not set(markers).isdisjoint(_split_cmdline(cmdline))
 
 
 @dataclass(frozen=True)
@@ -195,12 +213,12 @@ def _all_pids(proc_root: Path = _PROC_ROOT) -> list[int]:
 
 
 def _proc_cmdline(pid: int, proc_root: Path = _PROC_ROOT) -> str:
-    """Return ``pid``'s space-joined argv, or '' when unreadable (gone/EPERM)."""
+    """Return ``pid``'s NUL-joined argv, or '' when unreadable (gone/EPERM)."""
     try:
         raw = (proc_root / str(pid) / "cmdline").read_bytes()
     except OSError:
         return ""
-    return raw.replace(b"\x00", b" ").decode("utf-8", "replace")
+    return raw.removesuffix(b"\x00").decode("utf-8", "replace")
 
 
 def _proc_ppid(pid: int, proc_root: Path = _PROC_ROOT) -> int | None:
@@ -312,11 +330,7 @@ def _collect_build_pids(
 
     pids = view.pids_reader()
     cmdlines = {pid: view.cmdline_reader(pid) for pid in pids}
-    cooker = {
-        pid
-        for pid in pids
-        if _runs_bitbake_server(cmdlines[pid]) and any(marker in cmdlines[pid] for marker in markers)
-    }
+    cooker = {pid for pid in pids if _is_server_of(cmdlines[pid], markers)}
 
     seeds = set(cooker)
     if pgid is not None and pgid > 0:
@@ -372,7 +386,7 @@ def _discover_host_cookers(
     Unlike :func:`_collect_build_pids`, this takes no ``topdir`` up front - it
     walks every host PID looking for the three bare marker filenames
     (``bitbake.lock``, ``bitbake.sock``, ``bitbake-cookerdaemon.log``)
-    anywhere in the cmdline of a ``bitbake-server`` process, rather than a full
+    at the end of an argument of a ``bitbake-server`` process, rather than a full
     path under one known build dir. For each match the topdir is recovered by stripping the
     trailing marker filename off the matched path (``.../nxp/build/
     bitbake.lock`` -> ``.../nxp/build``).
@@ -407,7 +421,7 @@ def _discover_host_cookers(
             continue
         if not _runs_bitbake_server(cmdline):
             continue
-        for token in cmdline.split():
+        for token in _split_cmdline(cmdline):
             for marker in _COOKER_ARGV_FILES:
                 suffix = f"/{marker}"
                 if token.endswith(suffix):
@@ -519,4 +533,4 @@ def _bitbake_server_pid_verified(bb_pid: int, topdir: Path) -> bool:
     if not cmdline:
         return True
     markers = [str(topdir / name) for name in ("bitbake.lock", "bitbake.sock")]
-    return _runs_bitbake_server(cmdline) and any(marker in cmdline for marker in markers)
+    return _is_server_of(cmdline, markers)

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import proc_tree
+from bakar import build_stop, proc_tree
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -227,6 +227,89 @@ def _fake_proc(
         raise ProcessLookupError
 
     return _pids, _cmdline, _ppid, _pgid
+
+
+def _served_topdirs_and_cooker(
+    argv: list[str], topdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[set[Path], bool, bool]:
+    """Run ``argv`` as pid 77 of a fake /proc through every matcher.
+
+    Returns the topdirs the host scan finds, whether pid 77 is in ``topdir``'s
+    cooker set, and whether it verifies as the pid in ``topdir``'s lock. The
+    real ``_proc_cmdline`` reads the fake file, so argument boundaries survive
+    exactly as they do on a live host.
+    """
+    proc_root = topdir.parent / "fake-proc"
+    (proc_root / "77").mkdir(parents=True)
+    (proc_root / "77" / "cmdline").write_bytes(b"".join(os.fsencode(word) + b"\0" for word in argv))
+    read_cmdline = proc_tree._proc_cmdline
+
+    def _cmdline(pid: int) -> str:
+        return read_cmdline(pid, proc_root)
+
+    monkeypatch.setattr(proc_tree, "pid_alive", lambda _pid: True)
+    monkeypatch.setattr(proc_tree, "_proc_cmdline", _cmdline)
+    scoped = proc_tree._collect_build_pids(
+        topdir,
+        None,
+        proc_tree._ProcView(
+            self_pid=1000,
+            self_pgid=1000,
+            pids_reader=lambda: [77],
+            cmdline_reader=_cmdline,
+            ppid_reader=lambda _pid: 1,
+            pgid_reader=lambda pid: pid,
+        ),
+    )
+    assert scoped.all_pids == scoped.cooker
+    discovered = proc_tree._discover_host_cookers(pids_reader=lambda: [77], cmdline_reader=_cmdline)
+    return set(discovered), 77 in scoped.cooker, proc_tree._bitbake_server_pid_verified(77, topdir)
+
+
+def _server_argv(topdir: Path) -> list[str]:
+    """The argument vector bb.server.process execs for the server of ``topdir``."""
+    files = [str(topdir / name) for name in ("bitbake-cookerdaemon.log", "bitbake.lock", "bitbake.sock")]
+    return ["/usr/bin/python3", "/src/bitbake/bin/bitbake-server", "decafbad", "5", "6", *files, "0", "0", "None"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["grep", "bitbake-server"],
+        ["tail", "-f", "/src/bitbake/bin/bitbake-server"],
+        ["bash", "-c", "sleep 60", "bitbake-server"],
+        ["bash", "-c", "/src/bin/bitbake-server"],
+    ],
+    ids=["grep", "tail", "bash-c-argument", "bash-c-script"],
+)
+def test_server_mention_is_not_a_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: list[str]) -> None:
+    topdir = tmp_path / "build"
+    argv = [*words, str(topdir / "bitbake-cookerdaemon.log"), str(topdir / "bitbake.lock")]
+
+    assert _served_topdirs_and_cooker(argv, topdir, monkeypatch) == (set(), False, False)
+
+
+def test_server_under_a_path_with_a_space_is_a_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    topdir = tmp_path / "my work" / "build"
+    argv = _server_argv(topdir)
+    argv[0:2] = ["/opt/my tools/python3", "/opt/my tools/bin/bitbake-server"]
+
+    assert _served_topdirs_and_cooker(argv, topdir, monkeypatch) == ({topdir}, True, True)
+
+
+def test_server_of_a_path_with_the_same_suffix_is_not_this_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``<other>/<topdir>/bitbake.lock`` contains ``<topdir>/bitbake.lock`` but is another build's."""
+    topdir = tmp_path / "ws" / "build"
+    # The whole of topdir's path is the end of the other build's path.
+    other = tmp_path / "mnt" / topdir.relative_to("/")
+
+    assert _served_topdirs_and_cooker(_server_argv(other), topdir, monkeypatch) == ({other}, False, False)
+
+
+def test_short_cmd_shows_argument_boundaries_as_spaces() -> None:
+    assert build_stop._short_cmd("grep\0bitbake-server\0log") == "grep bitbake-server log"
 
 
 def test_collect_build_pids_matches_cooker_by_argv_path(tmp_path: Path) -> None:
