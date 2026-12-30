@@ -539,12 +539,12 @@ def _normalize_dispatch(
     - ``-f <path>.yml`` provided: promotes to ``kas_yaml`` and clears ``manifest``,
       then dispatches via :func:`_dispatch_from_yaml`.  This lets users write
       ``bakar inspect busybox -f meta-avocado/kas/machine/qemux86-64.yml`` and
-      have the YAML path flow correctly through to ``config.resolve()``.
+      have the YAML path flow correctly through to ``config_resolve.resolve()``.
     - ``-f <manifest.xml>`` or default: dispatches via :func:`_dispatch_bsp`.
 
     Returns the *normalized* ``kas_yaml`` and ``manifest`` values alongside
     ``family`` and ``bsp`` so the caller passes correct values to
-    ``_resolve_workspace()`` and ``config.resolve()``.
+    ``_resolve_workspace()`` and ``config_resolve.resolve()``.
     """
     from bakar.commands._app import console
 

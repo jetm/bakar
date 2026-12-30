@@ -39,7 +39,7 @@ class RunRoot:
 
     ``bsp_root`` is the directory that holds ``build_dir``, whose ``runs``
     subdirectory is where the run directories live.
-    ``resolve_workspace``/``resolve_family`` are the two :func:`bakar.config.resolve`
+    ``resolve_workspace``/``resolve_family`` are the two :func:`bakar.config_resolve.resolve`
     inputs that reproduce it: the nxp/ti/qcom roots pass the top-level
     workspace with their own family (``resolve()`` computes ``bsp_root =
     workspace / bsp_family`` for those), while the plain ``build/runs`` root
@@ -153,7 +153,7 @@ def enumerate_workspace_runs(path: Path, *, user_config: UserConfig | None = Non
     pre-resolved root instead of being probed for ``nxp``/``ti``/``build``/
     ``build-*``/``qcom`` subdirectories.
 
-    For each candidate root, :func:`bakar.config.resolve` is called directly
+    For each candidate root, :func:`bakar.config_resolve.resolve` is called directly
     - only the workspace path is a required input; ``workspace_config`` (the
     per-workspace ``.bakar.toml`` tier) is auto-loaded by ``resolve()``
     itself from each root's own ``resolve_workspace``, with no action needed

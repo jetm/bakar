@@ -204,7 +204,7 @@ def build(  # noqa: PLR0913 - keyword-only options; callers pass them by name
     """Build the :class:`SetupPlan` for ``profile``.
 
     ``cfg`` is resolved here when not supplied; ``user_config`` is forwarded to
-    ``config.resolve()`` and should be ``_app._USER_CONFIG`` from the CLI layer.
+    ``config_resolve.resolve()`` and should be ``_app._USER_CONFIG`` from the CLI layer.
 
     The git identity (``git_email`` / ``git_name``) is passed in by the command;
     when either is absent the ``git-global-config`` remediation is omitted.
