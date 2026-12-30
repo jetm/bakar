@@ -134,11 +134,16 @@ def _generate_cve_report(cfg: BuildConfig, log: RunLogger, request: _CveRequest,
     # while this function reported a report as produced. The run shares the
     # build's RunLogger, so it records under this step: as "kas_build" its
     # failure would read to triage as the build's own.
+    # The report run appends to the build's event log, where a failure of it would
+    # read as the build's own.
+    events_end = log.eventlog_path.stat().st_size if log.eventlog_path.is_file() else None
     try:
         rc = step_kas.run_build(
             replace(request.kas_ctx, target=_CVE_REPORT_TARGET, dry_run=False, step=_STEP_CVE_REPORT),
             extra_overlays=request.extra_overlays,
         )
+        if events_end is not None:
+            os.truncate(log.eventlog_path, events_end)
     except Exception as exc:  # noqa: BLE001 - no report failure may fail the finished build
         # The launcher records the failures it anticipates before they leave it.
         recorded = last_run_event(

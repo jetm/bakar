@@ -37,7 +37,7 @@ from bakar.commands._helpers import WorkspaceOption, _dispatch_bsp, _resolve_wor
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.config_resolve import resolve
 from bakar.fmt import neutralize
-from bakar.workspace import ManifestReadError, parse_manifest_pins
+from bakar.workspace import ManifestReadError, parse_manifest_pins, read_repo_manifest_include
 
 # ---------------------------------------------------------------------------
 # Pin-input detection
@@ -263,6 +263,8 @@ def changelog(
     # A manifest that was named or synced is the source; otherwise the workspace is pinned by a lockfile.
     has_manifest = manifest is not None or cfg.manifest_path.parent.is_dir()
     ref_manifest = cfg.manifest_path if has_manifest else None
+    if manifest is None and (synced := read_repo_manifest_include(bsp_root / ".repo")):
+        ref_manifest = bsp_root / ".repo" / "manifests" / synced
 
     # Resolve pins for both states
     from_pins_raw, from_is_manifest = _resolve_pins(from_state, bsp_root, ref_manifest)

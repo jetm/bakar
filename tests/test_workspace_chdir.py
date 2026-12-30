@@ -263,11 +263,11 @@ def test_no_command_module_declares_inline_workspace_option() -> None:
     declare ``typer.Option("--workspace"``."""
     commands_dir = Path(commands_pkg.__file__).parent
     offenders = []
-    for py in sorted(commands_dir.glob("*.py")):
+    for py in sorted(commands_dir.rglob("*.py")):
         if py.name in {"_workspace.py", "init.py"}:
             continue
         if 'typer.Option("--workspace"' in py.read_text():
-            offenders.append(py.name)
+            offenders.append(str(py.relative_to(commands_dir)))
     assert offenders == [], f"inline --workspace option must be migrated to WorkspaceOption: {offenders}"
 
 

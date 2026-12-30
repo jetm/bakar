@@ -64,6 +64,7 @@ def cfg(tmp_path: Path) -> SimpleNamespace:
 def log_stub(tmp_path: Path) -> SimpleNamespace:
     return SimpleNamespace(
         run_id="r0",
+        eventlog_path=tmp_path / "events.json",
         step_start=lambda *a, **k: None,
         step_ok=lambda *a, **k: None,
         step_fail=lambda *a, **k: None,

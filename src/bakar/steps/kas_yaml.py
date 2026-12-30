@@ -487,6 +487,8 @@ def _dump_summary(head: str, lines: list[str]) -> str:
     fatal = [line for line in lines if _FATAL_LINE.match(line)]
     other = [line for line in lines if not _FATAL_LINE.match(line)]
     # Two entries, so a long command shares the room with the fatal line instead of pushing it out.
+    # kas's long command line goes last, where the cut falls, so the reason below it survives.
+    other.sort(key=lambda line: 'Command "' in line)
     entries = [entry for entry in (log_text.one_line(" ".join(part)) for part in (fatal, other)) if entry]
     body = log_text.join_bounded(entries, limit=log_text.MAX_LINE_CHARS - len(head) - 1, sep=" ")
     return f"{head} {body}"

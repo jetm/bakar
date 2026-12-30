@@ -82,7 +82,11 @@ def diff(
         stacks.append(":".join(str(part) for part in (head, *extras)))
     # `kas diff` checks out every pin in its work directory: with the workspace
     # there, a read command would move the clones a build uses.
-    with tempfile.TemporaryDirectory(prefix="bakar-diff-") as work_dir, kas_env.naming_missing_kas():
+    with tempfile.TemporaryDirectory(prefix="bakar-diff-") as tmp, kas_env.naming_missing_kas():
+        # kas joins a repository's relative path to the work directory unchecked, so
+        # it sits deep enough for a `../` path to land inside the temporary one.
+        work_dir = os.path.join(tmp, *["work"] * 8)
+        os.makedirs(work_dir)
         proc = subprocess.run(
             ["kas", "diff", *stacks], cwd=ws, env={**os.environ, "KAS_WORK_DIR": work_dir}, check=False
         )

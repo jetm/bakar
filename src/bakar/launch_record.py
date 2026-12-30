@@ -19,6 +19,7 @@ import fcntl
 import json
 import os
 import socket
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 
 _PID_FILENAME = "build.pid"
 _META_FILENAME = "build.meta.json"
+_FRONTEND_FILENAME = "frontend.json"
 _PID_MAX = 2**31 - 1
 _HOST_MODE = "host"
 _UNKNOWN_MODE = "unknown"
@@ -326,6 +328,14 @@ def leader_identity_matches(record: LaunchRecord) -> bool | None:
     return None if start is None else start == record.leader_start
 
 
+def write_frontend_identity(run_dir: Path) -> None:
+    """Record this process as the run's front end; a failed write loses only the check."""
+    pid = os.getpid()
+    payload = {"pid": pid, "start": proc_tree.proc_start_ticks(pid), "boot_id": proc_tree.boot_id()}
+    with suppress(OSError):
+        atomic_write_text(run_dir / _FRONTEND_FILENAME, json.dumps(payload) + "\n")
+
+
 def frontend_identity_matches(run_dir: Path, pid: int) -> bool | None:
     """Whether the process ``pid`` is the front end that launched this run's build.
 
@@ -334,12 +344,20 @@ def frontend_identity_matches(run_dir: Path, pid: int) -> bool | None:
     nothing: no record holds an identity for ``pid``.
     """
     record = read_launch_record(run_dir)
-    if record.frontend_pid != pid or record.frontend_start is None or record.boot_id is None:
-        return None
+    recorded_pid, start, recorded_boot = record.frontend_pid, record.frontend_start, record.boot_id
+    if recorded_pid != pid or start is None or recorded_boot is None:
+        # No build child is running: the identity taken when the run started.
+        try:
+            obj = json.loads((run_dir / _FRONTEND_FILENAME).read_text())
+            recorded_pid, start, recorded_boot = obj["pid"], obj["start"], obj["boot_id"]
+        except OSError, ValueError, KeyError, TypeError:
+            return None
+        if recorded_pid != pid or start is None or recorded_boot is None:
+            return None
     boot = proc_tree.boot_id()
     if boot is None:
         return None
-    return record.boot_id == boot and proc_tree.proc_start_ticks(pid) == record.frontend_start
+    return recorded_boot == boot and proc_tree.proc_start_ticks(pid) == start
 
 
 def record_procs(run_dir: Path, pids: Iterable[int]) -> bool:

@@ -33,7 +33,7 @@ from rich.logging import RichHandler
 from rich.markup import escape
 from rich.text import Text
 
-from bakar import detach_records, eventlog_normalize, run_records
+from bakar import detach_records, eventlog_normalize, launch_record, run_records
 from bakar.fmt import shown_value
 
 # stderr for the same reason ``commands/_app.py`` uses it, and that module
@@ -244,6 +244,7 @@ class RunLogger:
         self._logger.addHandler(rich_h)
         self._logger.addHandler(file_h)
         self._snapshot_env()
+        launch_record.write_frontend_identity(self.run_dir)
         self._emit("run_start", run_id=self.run_id)
         try:
             registered = detach_records.register_current_run(self.run_id, self.run_dir, os.getpid())

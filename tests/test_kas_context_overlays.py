@@ -23,7 +23,7 @@ EXEMPT_FUNCTIONS = {"_make_kas_ctx"}
 
 def _context_calls_without_overlays() -> list[str]:
     offenders: list[str] = []
-    for path in sorted(COMMANDS_DIR.glob("*.py")):
+    for path in sorted(COMMANDS_DIR.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         parents: dict[ast.AST, ast.AST] = {}
         for node in ast.walk(tree):

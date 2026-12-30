@@ -8,11 +8,14 @@ so a test patches them here.
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import subprocess
+import tempfile
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from rich.markup import escape
@@ -28,7 +31,6 @@ from bakar.steps.lock_marker import LockHeldByPeerError, lock_owner_marker, peer
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from pathlib import Path
     from typing import IO
 
     from bakar.config import BuildConfig
@@ -406,20 +408,34 @@ def _run_kas_into(target: Path, cmd: list[str], cfg: BuildConfig, timeout: float
 
     A target that is no regular file (a pipe, a device), or that may not be
     written, is opened directly: the first cannot be replaced, and replacing the
-    second would get around its permissions.
+    second would get around its permissions. So is one whose directory takes no
+    sibling; a mount point takes the sibling's content instead of its name.
     """
-    if target.exists() and not (target.is_file() and os.access(target, os.W_OK)):
+    partial = None
+    if not target.exists() or (target.is_file() and os.access(target, os.W_OK)):
+        real = target.resolve()  # a linked target stays a link
+        with suppress(PermissionError):
+            fd, name = tempfile.mkstemp(dir=real.parent, prefix=".bakar-capture.", suffix=".tmp")
+            partial = Path(name)
+    if partial is None:
         with target.open("wb") as fh:
             return _run_kas_child(cmd, cfg, timeout, stdout=fh, env=env)
-    real = target.resolve()  # a linked target stays a link
-    partial = real.with_name(f".bakar-capture.{os.getpid()}.tmp")
     try:
-        with partial.open("wb") as fh:
+        with os.fdopen(fd, "wb") as fh:
             rc = _run_kas_child(cmd, cfg, timeout, stdout=fh, env=env)
         if rc == 0:
             if real.exists():
                 shutil.copymode(real, partial)
-            partial.replace(real)
+            else:
+                umask = os.umask(0)
+                os.umask(umask)
+                partial.chmod(0o666 & ~umask)
+            try:
+                partial.replace(real)
+            except OSError as exc:
+                if exc.errno != errno.EBUSY:
+                    raise
+                shutil.copyfile(partial, real)
         return rc
     finally:
         partial.unlink(missing_ok=True)
