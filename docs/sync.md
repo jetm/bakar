@@ -167,9 +167,9 @@ A run that moves nothing writes no record. With `--on`, the record lives on the 
 | `INVALID line <n> <reason>` | Malformed line: not four or five fields, a pin or head that is not 40 hexadecimal characters, an empty path, or an invalid branch name. |
 | `FAIL line <n> <detail>` | Missing clone, a path that is not the top of a clone, unreadable status, an unreadable `HEAD` (`cannot read HEAD`, checked only for a record with a pin field), recorded commit not in the clone, or a failed checkout, including one that would overwrite an ignored file the target commit tracks. Nothing is checked out. |
 
-It ends with `batch complete: <examined>/<total> repos, restored=<n> failed=<n>`. A missing record file prints `REFUSED revert record <path> not found`, and an unreadable one `REFUSED revert record <path> is not readable`. The running-build refusal above applies.
+It ends with `batch complete: <examined>/<total> repos, restored=<n> failed=<n>`, or with `batch incomplete:` and the same fields when the revert was refused, cut off or did not examine every record line. A missing record file prints `REFUSED revert record <path> not found`, and an unreadable one `REFUSED revert record <path> is not readable`. The running-build refusal above applies.
 
-A revert that runs for 3600 seconds is cut off. The lines printed before the limit stay, followed by `revert did not finish after 3600s and may still be running; check before re-running` directly before the completion line. With `--on HOST` it reads `revert did not finish after 3600s on HOST and may still be running there; check before re-running`. The command then exits 1. The completion line of a cut-off revert counts only the rows printed and shows 0 as the total, so it does not say how many record lines are left.
+A revert that runs for 3600 seconds is cut off. The lines printed before the limit stay, followed by `revert did not finish after 3600s and may still be running; check before re-running` directly before the closing line. With `--on HOST` it reads `revert did not finish after 3600s on HOST and may still be running there; check before re-running`. The command then exits 1. The closing line of a cut-off revert counts the rows printed against the record's line count; the total is 0 if the cut came before the record was counted.
 
 ### Exit codes and refused combinations
 

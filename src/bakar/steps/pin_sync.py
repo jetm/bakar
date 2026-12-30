@@ -522,6 +522,8 @@ if ! { exec 8<"$record"; } 2>/dev/null; then
     printf 'BAKAR_SYNC_REFUSED\t%s\n' "revert record $record is not readable"
     exit 3
 fi
+# Printed before any row, so a run cut off before its done line still knows the record's size.
+printf 'BAKAR_REVERT_TOTAL\t%s\n' "$total"
 lineno=0
 name="" path="" head="" branch="" pin="" rest=""
 while IFS=$'\t' read -r name path head branch pin rest <&8 || [ -n "$name$path$head" ]; do
@@ -580,6 +582,7 @@ def parse_revert(stdout: str, rc: int) -> RevertReport:
     refused: str | None = None
     rows: list[tuple[int, str, str]] = []
     done: tuple[int, int] | None = None
+    counted = 0
     timed_out: str | None = None
     for line in stdout.splitlines():
         fields = line.split("\t")
@@ -594,6 +597,11 @@ def parse_revert(stdout: str, rc: int) -> RevertReport:
             rows.append((number, fields[2], "\t".join(fields[3:])))
         elif tag == _TIMEOUT_TAG and len(fields) >= 2:
             timed_out = fields[1]
+        elif tag == "BAKAR_REVERT_TOTAL" and len(fields) >= 2:
+            try:
+                counted = int(fields[1])
+            except ValueError:
+                continue
         elif tag == "BAKAR_REVERT_DONE" and len(fields) >= 3:
             try:
                 done = (int(fields[1]), int(fields[2]))
@@ -601,7 +609,7 @@ def parse_revert(stdout: str, rc: int) -> RevertReport:
                 continue
     if refused is None and rc == EXIT_REFUSED:
         refused = "refused (exit 3)"
-    examined, total = done if done else (len(rows), 0)
+    examined, total = done if done else (len(rows), counted)
     complete = refused is None and timed_out is None and done is not None and done[0] == done[1]
     return RevertReport(
         refused=refused, rows=rows, examined=examined, total=total, complete=complete, timed_out=timed_out
@@ -622,5 +630,6 @@ def render_revert(report: RevertReport) -> list[str]:
         lines.append(f"{status} line {number} {detail}")
     if report.timed_out:
         lines.append(f"revert {report.timed_out}")
-    lines.append(f"batch complete: {report.examined}/{report.total} repos, restored={restored} failed={failed}")
+    state = "complete" if report.complete else "incomplete"
+    lines.append(f"batch {state}: {report.examined}/{report.total} repos, restored={restored} failed={failed}")
     return lines

@@ -876,8 +876,23 @@ def test_revert_timeout_keeps_the_finished_row_and_says_it_did_not_finish(monkey
     assert render_revert(report) == [
         "RESTORED line 1 on the recorded branch",
         "revert did not finish after 3600s and may still be running; check before re-running",
-        "batch complete: 1/0 repos, restored=1 failed=0",
+        "batch incomplete: 1/0 repos, restored=1 failed=0",
     ]
+
+
+def test_revert_batch_incomplete_counts_the_record_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = "BAKAR_REVERT_TOTAL\t3\n" + _CUT_REVERT
+    monkeypatch.setattr(pin_probe, "_run_local_bash", lambda script, *, timeout: (255, out, "", True))
+    rc, stdout, _ = run_local("true")
+    assert render_revert(parse_revert(stdout, rc))[-1] == "batch incomplete: 1/3 repos, restored=1 failed=0"
+
+
+def test_revert_batch_incomplete_total_is_printed_before_the_first_row(fx: _Fixture) -> None:
+    e = fx.entry("alpha")
+    old = _git(e.path, "rev-parse", "HEAD")
+    _, out, report = _revert(fx, [f"alpha\t{e.path}\t{old}\tmain", f"alpha\t{e.path}\t{old}\t-"])
+    assert out.index("BAKAR_REVERT_TOTAL\t2\n") < out.index("BAKAR_REVERT\t")
+    assert report.total == 2
 
 
 def test_revert_timeout_on_a_host_names_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
