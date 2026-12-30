@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from bakar.settings_edit import SETTINGS_SCHEMA
 from bakar.setup import features
 from bakar.setup.features import CATALOG, FEATURE_IDS, feature_by_id
-from bakar.user_config import SETTINGS_SCHEMA
 
 pytestmark = pytest.mark.unit
 

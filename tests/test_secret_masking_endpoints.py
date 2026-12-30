@@ -16,7 +16,7 @@ import questionary
 from rich.console import Console
 from typer.testing import CliRunner
 
-from bakar import central_service, diagnostics, fmt, user_config
+from bakar import central_service, diagnostics, fmt, settings_edit
 from bakar.commands import _init_checklist, _init_features, _init_probes, _init_requirements, monitor
 from bakar.commands import init as init_module
 from bakar.commands._app import app
@@ -348,7 +348,7 @@ def test_init_flags_hide_the_password_and_store_it_raw(init_env: SimpleNamespace
     assert set(init_env.probed) == {"cache.example"}
     if up:
         assert result.exit_code == 0, result.output
-        assert user_config.get_setting(_HASH) == _SECRET_HASH
+        assert settings_edit.get_setting(_HASH) == _SECRET_HASH
     else:
         assert result.exit_code == 1
         assert not _user_config().exists()
@@ -371,7 +371,7 @@ def test_init_refuses_an_endpoint_bitbake_cannot_parse(init_env: SimpleNamespace
 
 
 def test_checklist_asks_again_for_an_endpoint_bitbake_cannot_parse(init_env: SimpleNamespace) -> None:
-    user_config.set_setting(_HASH, _BARE_SECRET)
+    settings_edit.set_setting(_HASH, _BARE_SECRET)
     init_env.features = ["central-client"]
     init_env.texts = {
         _HASH_PROMPT: ["", _BARE_SECRET, "cache.example:8686"],
@@ -385,8 +385,8 @@ def test_checklist_asks_again_for_an_endpoint_bitbake_cannot_parse(init_env: Sim
     assert default == ""
     assert "hunter2" not in repr(init_env.prompts)
     assert "hunter2" not in result.output
-    assert user_config.get_setting(_HASH) == "cache.example:8686"
-    assert user_config.get_setting(_PR) == _PLAIN_PR
+    assert settings_edit.get_setting(_HASH) == "cache.example:8686"
+    assert settings_edit.get_setting(_PR) == _PLAIN_PR
 
 
 @pytest.mark.parametrize("cluster", [True, False])
@@ -443,7 +443,7 @@ def test_feature_config_action_describes_a_masked_value_and_writes_the_raw_one(t
     assert f"set {key} = ***@cache.example:8686" in action.describe()
     assert "hunter2" not in action.describe()
     action.apply()
-    assert user_config.get_setting(key, path) == _BARE_SECRET
+    assert settings_edit.get_setting(key, path) == _BARE_SECRET
 
 
 @pytest.mark.parametrize(
@@ -498,7 +498,7 @@ def test_init_accepts_a_real_credential_holding_asterisks(init_env: SimpleNamesp
     value = f"ws://{value}"
     result = _init(init_env, *_client_args(hashserve=value))
     assert result.exit_code == 0, result.output
-    assert user_config.get_setting(_HASH) == value
+    assert settings_edit.get_setting(_HASH) == value
 
 
 def test_init_refuses_a_bind_host_with_a_credential(init_env: SimpleNamespace) -> None:
@@ -527,13 +527,13 @@ def test_checklist_hides_the_password_and_prints_a_masked_replay_line(init_env: 
     assert f"{_HASH}=ws://***@cache.example:8686" in replay
     assert f"{_SCHEDULER}=***@cache.example:8686" in replay
     assert "Replace ***" in result.output
-    assert user_config.get_setting(_HASH) == _SECRET_HASH
-    assert user_config.get_setting(_SCHEDULER) == _BARE_SECRET
+    assert settings_edit.get_setting(_HASH) == _SECRET_HASH
+    assert settings_edit.get_setting(_SCHEDULER) == _BARE_SECRET
     assert set(init_env.probed) == {"cache.example"}
 
 
 def test_checklist_keeps_a_stored_password_on_enter(init_env: SimpleNamespace) -> None:
-    user_config.set_setting(_HASH, _SECRET_HASH)
+    settings_edit.set_setting(_HASH, _SECRET_HASH)
     init_env.features = ["central-client"]
     init_env.texts = {_PR_PROMPT: ["cache.example:8585"]}
     result = _init(init_env)
@@ -544,17 +544,17 @@ def test_checklist_keeps_a_stored_password_on_enter(init_env: SimpleNamespace) -
     assert default == ""
     assert "hunter2" not in repr(init_env.prompts)
     assert "hunter2" not in result.output
-    assert user_config.get_setting(_HASH) == _SECRET_HASH
+    assert settings_edit.get_setting(_HASH) == _SECRET_HASH
 
 
 def test_checklist_replaces_a_stored_password_with_a_typed_value(init_env: SimpleNamespace) -> None:
-    user_config.set_setting(_HASH, _SECRET_HASH)
+    settings_edit.set_setting(_HASH, _SECRET_HASH)
     init_env.features = ["central-client"]
     init_env.texts = {_HASH_PROMPT: ["new.example:1"], _PR_PROMPT: ["cache.example:8585"]}
     result = _init(init_env)
 
     assert result.exit_code == 0, result.output
-    assert user_config.get_setting(_HASH) == "new.example:1"
+    assert settings_edit.get_setting(_HASH) == "new.example:1"
 
 
 def test_checklist_masks_an_earlier_entry_when_values_are_reentered(init_env: SimpleNamespace) -> None:
@@ -581,7 +581,7 @@ def test_checklist_asks_again_for_a_masked_endpoint(init_env: SimpleNamespace) -
     assert result.exit_code == 0, result.output
     assert len([p for p in init_env.prompts if p[0].startswith(_HASH_PROMPT)]) == 2
     assert "hunter2" not in result.output
-    assert user_config.get_setting(_HASH) == _SECRET_HASH
+    assert settings_edit.get_setting(_HASH) == _SECRET_HASH
 
 
 def test_checklist_asks_again_for_a_bind_host_with_a_credential(init_env: SimpleNamespace) -> None:
@@ -591,4 +591,4 @@ def test_checklist_asks_again_for_a_bind_host_with_a_credential(init_env: Simple
 
     assert result.exit_code == 0, result.output
     assert "hunter2" not in result.output
-    assert user_config.get_setting(_HASH) == "10.0.0.1:8686"
+    assert settings_edit.get_setting(_HASH) == "10.0.0.1:8686"

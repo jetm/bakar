@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.probes import ClusterCapacity, ClusterReport
+from bakar.settings_edit import SETTINGS_SCHEMA, set_setting
 from bakar.steps.kas_build import _inject_literal_parallelism, _resolve_parallelism
 from bakar.steps.kas_env import _build_env
 from bakar.steps.kas_overlay import materialize_overlay
-from bakar.user_config import SETTINGS_SCHEMA, load_user_config, set_setting
+from bakar.user_config import load_user_config
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:

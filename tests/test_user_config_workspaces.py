@@ -6,12 +6,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.user_config import (
+from bakar.settings_edit import (
     SETTINGS_SCHEMA,
     get_setting,
-    load_user_config,
     set_setting,
 )
+from bakar.user_config import load_user_config
 
 if TYPE_CHECKING:
     from pathlib import Path

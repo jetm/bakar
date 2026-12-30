@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from bakar import workspace_config
-from bakar.user_config import SETTINGS_SCHEMA
+from bakar.settings_edit import SETTINGS_SCHEMA
 
 DOC = Path(__file__).resolve().parent.parent / "docs" / "config-reference.md"
 USER_HEADING = "## `~/.config/bakar/config.toml`"

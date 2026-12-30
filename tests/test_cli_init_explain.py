@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 from typer.testing import CliRunner
 
-from bakar import diagnostics, user_config
+from bakar import diagnostics, settings_edit
 from bakar.commands import init as init_module  # noqa: F401 - registers the command
 from bakar.commands._app import app
 from bakar.setup.features import FEATURE_IDS
@@ -70,7 +70,7 @@ def test_sstate_mirror_without_url_is_not_checked(env: SimpleNamespace) -> None:
 
 
 def test_sstate_mirror_unreachable_url_is_unmet(env: SimpleNamespace) -> None:  # noqa: F811
-    user_config.set_setting("build.sstate_mirror_url", "http://nobody.invalid/sstate")
+    settings_edit.set_setting("build.sstate_mirror_url", "http://nobody.invalid/sstate")
     env.overrides["sstate-mirror-reachable"] = diagnostics.CheckResult(
         "sstate-mirror-reachable",
         diagnostics.Severity.WARN,

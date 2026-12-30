@@ -8,7 +8,7 @@ import typer
 from rich.markup import escape
 
 from bakar.commands._app import app, console
-from bakar.user_config import (
+from bakar.settings_edit import (
     get_setting,
     list_settings,
     set_setting,

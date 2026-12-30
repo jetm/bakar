@@ -12,7 +12,7 @@ import pytest
 
 from bakar import daemon_log, task_timings
 from bakar.commands._cache_reset import _reset_workspace_from_cwd
-from bakar.user_config import _config_path
+from bakar.settings_edit import _config_path
 from tests.conftest import (
     PASSTHROUGH_ENV_ALLOWLIST,
     REAL_HOME,

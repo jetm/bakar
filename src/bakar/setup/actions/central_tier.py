@@ -28,8 +28,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from bakar import hashserv, prserv
+from bakar.settings_edit import apply_settings, get_setting
 from bakar.setup.actions.base import RunCommand
-from bakar.user_config import apply_settings, get_setting
 
 if TYPE_CHECKING:
     from pathlib import Path

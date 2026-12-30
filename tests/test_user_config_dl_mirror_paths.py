@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.user_config import SETTINGS_SCHEMA, load_user_config
+from bakar.settings_edit import SETTINGS_SCHEMA
+from bakar.user_config import load_user_config
 
 if TYPE_CHECKING:
     from pathlib import Path

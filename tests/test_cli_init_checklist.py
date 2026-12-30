@@ -17,7 +17,7 @@ import questionary
 import typer
 from typer.testing import CliRunner
 
-from bakar import diagnostics, user_config
+from bakar import diagnostics, settings_edit
 from bakar.commands import _init_checklist, _init_features, _init_probes, _init_requirements
 from bakar.commands import init as init_module
 from bakar.commands._app import app
@@ -176,19 +176,19 @@ def test_hard_unmet_feature_is_a_disabled_choice(env: SimpleNamespace) -> None:
 
 def test_enabled_feature_with_failing_requirement_is_kept(env: SimpleNamespace) -> None:
     _init_ws(env.ws)
-    user_config.set_setting("build.ccache", "true")
+    settings_edit.set_setting("build.ccache", "true")
     env.which_missing.add("ccache")
     result = _run(env.ws)
     assert result.exit_code == 0, result.output
     assert _choice(env, "ccache").disabled
     assert "unset build.ccache" not in result.output
     assert "--disable" not in result.output
-    assert user_config.get_setting("build.ccache") is True
+    assert settings_edit.get_setting("build.ccache") is True
 
 
 def test_ccache_from_config_is_checked(env: SimpleNamespace) -> None:
     _init_ws(env.ws)
-    user_config.set_setting("build.ccache", "true")
+    settings_edit.set_setting("build.ccache", "true")
     result = _run(env.ws)
     assert result.exit_code == 0, result.output
     assert _choice(env, "ccache").checked
@@ -199,7 +199,7 @@ def test_cache_push_soft_warning_before_plan(env: SimpleNamespace) -> None:
     key = Path.home() / ".ssh" / "bakar-cache-push"
     key.parent.mkdir(parents=True, exist_ok=True)
     key.write_text("k")
-    user_config.set_setting("build.dl_dir", str(Path.home() / "dl"))
+    settings_edit.set_setting("build.dl_dir", str(Path.home() / "dl"))
     _fail_check(env, "cache-push-service", "the cache-push unit is inactive")
     env.extra_checked = ["cache-push"]
     env.texts["Cache push target (user@host:/path)"] = "u@h:/srv"
@@ -218,8 +218,8 @@ def test_remote_dispatch_prompts_host_and_skips_blank_optional(env: SimpleNamesp
     assert result.exit_code == 0, result.output
     assert "Remote host" in env.prompts
     assert "dispatch.snapshot_untracked_cap_mb" not in result.output
-    assert user_config.get_setting("dispatch.snapshot_untracked_cap_mb") is None
-    assert user_config.get_setting("workspaces.template") == "/ws/{release}"
+    assert settings_edit.get_setting("dispatch.snapshot_untracked_cap_mb") is None
+    assert settings_edit.get_setting("workspaces.template") == "/ws/{release}"
     assert "--feature remote-dispatch" in result.output
     assert "--set remote-dispatch.host=builder" in result.output
 
@@ -256,7 +256,7 @@ def test_single_confirmation_only(env: SimpleNamespace, monkeypatch: pytest.Monk
     result = _run(env.ws)
     assert result.exit_code == 0, result.output
     assert env.prompts.count(APPLY) == 1
-    assert user_config.get_setting("build.ccache") is True
+    assert settings_edit.get_setting("build.ccache") is True
 
 
 def test_unreachable_mirror_offers_reenter_or_drop(env: SimpleNamespace) -> None:
@@ -270,7 +270,7 @@ def test_unreachable_mirror_offers_reenter_or_drop(env: SimpleNamespace) -> None
     assert result.output.count("http://127.0.0.1:1 is unreachable") >= 2
     assert env.prompts.count("sstate mirror URL") == 2
     assert env.selects == []
-    assert user_config.get_setting("build.sstate_mirror_url") is None
+    assert settings_edit.get_setting("build.sstate_mirror_url") is None
 
 
 def test_replay_line_lists_features_and_masked_set_values(env: SimpleNamespace) -> None:

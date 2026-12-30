@@ -13,9 +13,9 @@ import tomllib
 
 import pytest
 
+from bakar.settings_edit import set_setting
 from bakar.setup.actions.base import Action
 from bakar.setup.actions.config_write import _CHECK_SETTINGS, ConfigWriteAction
-from bakar.user_config import set_setting
 from tests.conftest import make_host_profile
 
 

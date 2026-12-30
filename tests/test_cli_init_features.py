@@ -14,7 +14,7 @@ from types import MappingProxyType, SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
-from bakar import diagnostics, user_config
+from bakar import diagnostics, settings_edit
 from bakar.commands import _init_features, _init_probes, _init_requirements
 from bakar.commands import init as init_module  # noqa: F401 - registers the command
 from bakar.commands._app import app
@@ -146,12 +146,12 @@ def test_stray_set_key_exits_1(env: SimpleNamespace) -> None:
 
 def test_disable_ccache_removes_ccache_keys(env: SimpleNamespace) -> None:
     _init_ws(env.ws)
-    user_config.set_setting("build.ccache", "true")
-    user_config.set_setting("build.ccache_dir", "/var/cache/cc")
+    settings_edit.set_setting("build.ccache", "true")
+    settings_edit.set_setting("build.ccache_dir", "/var/cache/cc")
     result = _run("-w", str(env.ws), "--disable", "ccache")
     assert result.exit_code == 0, result.output
-    assert user_config.get_setting("build.ccache") is None
-    assert user_config.get_setting("build.ccache_dir") is None
+    assert settings_edit.get_setting("build.ccache") is None
+    assert settings_edit.get_setting("build.ccache_dir") is None
 
 
 def test_feature_on_fresh_directory_without_family_exits_1(env: SimpleNamespace) -> None:
@@ -180,7 +180,7 @@ def test_family_and_feature_scaffold_then_write_ccache(env: SimpleNamespace) -> 
     result = _run("-w", str(env.ws), "--family", "generic", "--feature", "ccache")
     assert result.exit_code == 0, result.output
     assert (env.ws / ".bakar.toml").is_file()
-    assert user_config.get_setting("build.ccache") is True
+    assert settings_edit.get_setting("build.ccache") is True
 
 
 def test_privileged_plan_without_yes_exits_1_before_the_script_runner(env: SimpleNamespace) -> None:
@@ -222,24 +222,24 @@ def test_cache_push_inactive_service_warns_with_guide_and_applies(env: SimpleNam
     ssh = Path.home() / ".ssh"
     ssh.mkdir(parents=True, exist_ok=True)
     (ssh / "bakar-cache-push").write_text("key")
-    user_config.set_setting("build.dl_dir", "/srv/downloads")
+    settings_edit.set_setting("build.dl_dir", "/srv/downloads")
     _fail_check(env, "cache-push-service", "avocado cache push unit is inactive")
     result = _run("-w", str(env.ws), "--feature", "cache-push", "--set", "build.cache_push_target=host:/srv/cache")
     assert result.exit_code == 0, result.output
     assert "inactive" in result.output
     assert "docs/features/cache-push.md" in result.output
-    assert user_config.get_setting("build.cache_push_target") == "host:/srv/cache"
+    assert settings_edit.get_setting("build.cache_push_target") == "host:/srv/cache"
 
 
 def test_unreachable_mirror_only_warns_when_sstate_mirror_is_already_enabled(env: SimpleNamespace) -> None:
     _init_ws(env.ws)
-    user_config.set_setting("build.sstate_mirror_url", "http://127.0.0.1:1")
+    settings_edit.set_setting("build.sstate_mirror_url", "http://127.0.0.1:1")
     _fail_check(env, "sstate-mirror-reachable", "http://127.0.0.1:1 is unreachable")
     result = _run("-w", str(env.ws), "--feature", "ccache")
     assert result.exit_code == 0, result.output
     assert "warning" in result.output
     assert "unreachable" in result.output
-    assert user_config.get_setting("build.ccache") is True
+    assert settings_edit.get_setting("build.ccache") is True
 
 
 def test_remote_dispatch_without_host_names_the_input(env: SimpleNamespace) -> None:
@@ -278,9 +278,9 @@ def test_central_node_plans_database_bootstrap_unit_enable_and_cluster_keys(env:
     assert all("createdb" in " ".join(op.argv) for op in env.unprivileged)
     assert len(env.privileged) == 1
     assert env.privileged[0][0].argv[-1] == "avocado-prserv.service"
-    assert user_config.get_setting("build.bb_hashserve") == "10.0.0.1:8686"
-    assert user_config.get_setting("build.prserv_host") == "10.0.0.1:8585"
-    assert user_config.get_setting("build.cluster") is True
+    assert settings_edit.get_setting("build.bb_hashserve") == "10.0.0.1:8686"
+    assert settings_edit.get_setting("build.prserv_host") == "10.0.0.1:8585"
+    assert settings_edit.get_setting("build.cluster") is True
 
 
 def test_central_node_without_bind_host_exits_1(env: SimpleNamespace) -> None:
@@ -294,13 +294,13 @@ def test_disable_reports_workspace_key_still_in_effect_and_leaves_file_alone(env
     _init_ws(env.ws)
     marker = env.ws / ".bakar.toml"
     marker.write_text(marker.read_text() + "\n[build]\nccache = true\n")
-    user_config.set_setting("build.ccache", "true")
+    settings_edit.set_setting("build.ccache", "true")
     before = hashlib.sha256(marker.read_bytes()).hexdigest()
     result = _run("-w", str(env.ws), "--disable", "ccache")
     assert result.exit_code == 0, result.output
     assert "still in effect" in result.output
     assert "build.ccache" in result.output
-    assert user_config.get_setting("build.ccache") is None
+    assert settings_edit.get_setting("build.ccache") is None
     assert hashlib.sha256(marker.read_bytes()).hexdigest() == before
 
 
@@ -316,7 +316,7 @@ def test_url_credentials_never_appear_in_output(env: SimpleNamespace) -> None:
     assert result.exit_code == 0, result.output
     assert "u:p" not in result.output
     assert "http://***@h" in result.output
-    assert user_config.get_setting("build.sstate_mirror_url") == "http://u:p@h"
+    assert settings_edit.get_setting("build.sstate_mirror_url") == "http://u:p@h"
 
 
 @pytest.mark.unit
@@ -331,13 +331,13 @@ def test_set_without_a_feature_is_refused_not_dropped(env: SimpleNamespace) -> N
 @pytest.mark.unit
 def test_set_on_an_already_enabled_feature_is_gated_like_an_added_one(env: SimpleNamespace) -> None:
     _init_ws(env.ws)
-    user_config.set_setting("build.sstate_mirror_url", "http://good.example/sstate")
+    settings_edit.set_setting("build.sstate_mirror_url", "http://good.example/sstate")
     _fail_check(env, "sstate-mirror-reachable", "http://127.0.0.1:1 is unreachable")
     result = _run(
         "-w", str(env.ws), "--feature", "sstate-mirror", "--set", "build.sstate_mirror_url=http://127.0.0.1:1"
     )
     assert result.exit_code == 1
-    assert user_config.get_setting("build.sstate_mirror_url") == "http://good.example/sstate"
+    assert settings_edit.get_setting("build.sstate_mirror_url") == "http://good.example/sstate"
     assert env.apply_calls == []
 
 

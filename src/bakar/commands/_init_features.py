@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import typer
 
-from bakar import diagnostics, hashserv, prserv, user_config
+from bakar import diagnostics, hashserv, prserv, settings_edit
 from bakar.commands import _init_probes, _init_requirements
 from bakar.commands._app import console
 from bakar.fmt import mask_endpoint, mask_url_userinfo
@@ -142,7 +142,7 @@ def _all_catalog_keys() -> list[str]:
 
 
 def _read_raw_config() -> dict[str, object]:
-    return {key: user_config.get_setting(key) for key in _all_catalog_keys()}
+    return {key: settings_edit.get_setting(key) for key in _all_catalog_keys()}
 
 
 def _parse_sets(items: Sequence[str]) -> dict[str, str]:

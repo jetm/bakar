@@ -93,7 +93,7 @@ def apply_autocalibration(
     changed). Delegates the write to :func:`bakar.user_config.set_setting` so the
     atomic-write and schema validation are shared with the ``settings`` command.
     """
-    from bakar.user_config import set_setting
+    from bakar.settings_edit import set_setting
 
     plan = plan_autocalibration(peaks, current)
     for dim, value in plan.items():

@@ -54,6 +54,10 @@ paths = [
   "src/bakar/fork_race_signatures.py",
   "src/bakar/kas_errors.py",
   "src/bakar/user_config.py",
+  # Split out of user_config.py. user_config_validate imports only
+  # release_workspace; settings_edit imports user_config and user_config_validate.
+  "src/bakar/user_config_validate.py",
+  "src/bakar/settings_edit.py",
   "src/bakar/vendor_config.py",
   "src/bakar/bsp_detect.py",
   # Split out of bsp_detect.py. worktree imports only gitutil and bsp_detect

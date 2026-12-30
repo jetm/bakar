@@ -1,4 +1,4 @@
-"""Unit tests for the settings CRUD functions in bakar.user_config."""
+"""Unit tests for the settings CRUD functions in bakar.settings_edit."""
 
 from __future__ import annotations
 
@@ -6,14 +6,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.user_config import (
+from bakar.settings_edit import (
     SETTINGS_SCHEMA,
     get_setting,
     list_settings,
-    load_user_config,
     set_setting,
     unset_setting,
 )
+from bakar.user_config import load_user_config
 
 if TYPE_CHECKING:
     from pathlib import Path

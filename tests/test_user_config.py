@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.user_config import SETTINGS_SCHEMA, UserConfig, load_user_config, set_setting
+from bakar.settings_edit import SETTINGS_SCHEMA, set_setting
+from bakar.user_config import UserConfig, load_user_config
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -415,7 +416,7 @@ def test_set_host_mem_min_gb_non_positive_raises(tmp_path: Path) -> None:
 
 
 def test_buildtools_dirs_accumulate_across_releases(tmp_path: Path) -> None:
-    from bakar.user_config import set_buildtools_dir_for_release
+    from bakar.settings_edit import set_buildtools_dir_for_release
 
     config_file = tmp_path / "config.toml"
     assert load_user_config(config_file).buildtools_dirs is None

@@ -869,6 +869,41 @@ RELOCATED_RUN_RECORDS_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.observability", "run_error_failure"),
 ]
 
+# Names that moved off ``bakar.user_config`` into the validation and edit
+# modules, so a stale patch raises.
+RELOCATED_SETTINGS_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.user_config", name)
+    for name in (
+        "_STR_FIELDS",
+        "_BOOL_FIELDS",
+        "_INT_FIELDS",
+        "_TEMPLATE_PLACEHOLDERS",
+        "_PARALLELISM_FIELDS",
+        "_PSI_FIELDS",
+        "_SCOPE_FRACTION_FIELDS",
+        "_SCOPE_WEIGHT_FIELDS",
+        "_HOST_FIELDS",
+        "_check_placeholders",
+        "_check_path_setting",
+        "_check_type",
+        "_SettingSpec",
+        "_build_settings_schema",
+        "SETTINGS_SCHEMA",
+        "_TRUE_LITERALS",
+        "_FALSE_LITERALS",
+        "_config_path",
+        "_require_known",
+        "_coerce",
+        "_checked_value",
+        "get_setting",
+        "set_setting",
+        "unset_setting",
+        "apply_settings",
+        "set_buildtools_dir_for_release",
+        "list_settings",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -943,6 +978,8 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/commands/_feed_config.py",
     "src/bakar/eventlog_normalize.py",
     "src/bakar/run_records.py",
+    "src/bakar/user_config_validate.py",
+    "src/bakar/settings_edit.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -1180,6 +1217,15 @@ def test_relocated_run_records_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_RUN_RECORDS_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_settings_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_SETTINGS_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"

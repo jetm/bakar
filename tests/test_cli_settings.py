@@ -1,9 +1,9 @@
 """Tests for the ``bakar settings`` sub-app driven through Typer ``CliRunner``.
 
-The CRUD functions in ``bakar.user_config`` resolve the live config path via
+The CRUD functions in ``bakar.settings_edit`` resolve the live config path via
 ``_config_path(None)``, which defaults to ``~/.config/bakar/config.toml``. The
 sub-app calls them with no path argument, so monkeypatching
-``bakar.user_config._config_path`` to return a tmp path isolates every test
+``bakar.settings_edit._config_path`` to return a tmp path isolates every test
 from the real config file.
 
 ``commands/settings.py`` writes the ``get`` and ``list`` payload (the
@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 import bakar.commands.settings  # noqa: F401 - registers the settings sub-app on `app`
+import bakar.settings_edit as settings_edit
 import bakar.user_config as user_config
 from bakar.cli import app
 
@@ -41,7 +42,7 @@ def config_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     The path does not exist on disk yet; ``set`` creates it on first write.
     """
     path = tmp_path / "config.toml"
-    monkeypatch.setattr(user_config, "_config_path", lambda p: path if p is None else p)
+    monkeypatch.setattr(settings_edit, "_config_path", lambda p: path if p is None else p)
     return path
 
 
@@ -92,9 +93,9 @@ def test_list_with_no_config_file_shows_every_key_as_unset(runner: _CliRunner, c
     result = runner.invoke(app, ["settings", "list"])
     assert result.exit_code == 0, result.output
     # Every recognized key is listed, and each line carries the unset marker.
-    for key in user_config.SETTINGS_SCHEMA:
+    for key in settings_edit.SETTINGS_SCHEMA:
         assert key in result.output
-    assert result.output.count("(unset)") == len(user_config.SETTINGS_SCHEMA)
+    assert result.output.count("(unset)") == len(settings_edit.SETTINGS_SCHEMA)
 
 
 def test_unset_removes_a_key(runner: _CliRunner, config_path: Path) -> None:
@@ -143,7 +144,7 @@ def test_settings_list_payload_on_stdout(runner: _CliRunner, config_path: Path) 
     lines = result.stdout.splitlines()
     assert "defaults.nxp.machine = 'imx95-var-dart'" in lines
     assert "defaults.ti.machine = (unset)" in lines
-    assert len(lines) == len(user_config.SETTINGS_SCHEMA)
+    assert len(lines) == len(settings_edit.SETTINGS_SCHEMA)
     assert result.stderr == ""
 
 
@@ -198,17 +199,17 @@ def test_apply_settings_value_rejected_by_loader_writes_neither(
     path.write_bytes(before)
 
     with pytest.raises(ValueError, match=named):
-        user_config.apply_settings({"defaults.ti.machine": "am62x-var-som", key: value}, path=path)
+        settings_edit.apply_settings({"defaults.ti.machine": "am62x-var-som", key: value}, path=path)
 
     assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("value", ["-1", "0", "0.5", "99999", "", " ", "rel/dir", "/a/../b", "/a"])
 def test_no_setting_is_written_that_is_rejected_by_loader(tmp_path: Path, value: str) -> None:
-    for key in user_config.SETTINGS_SCHEMA:
+    for key in settings_edit.SETTINGS_SCHEMA:
         path = tmp_path / key / "config.toml"
         try:
-            user_config.set_setting(key, value, path)
+            settings_edit.set_setting(key, value, path)
         except ValueError:
             assert not path.exists(), key
             continue

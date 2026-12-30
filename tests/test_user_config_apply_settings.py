@@ -1,4 +1,4 @@
-"""Unit tests for bakar.user_config.apply_settings."""
+"""Unit tests for bakar.settings_edit.apply_settings."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.user_config import apply_settings, set_setting
+from bakar.settings_edit import apply_settings, set_setting
 
 if TYPE_CHECKING:
     from pathlib import Path

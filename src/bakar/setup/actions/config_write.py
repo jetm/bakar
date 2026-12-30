@@ -6,7 +6,7 @@ it records the applied target values into the
 ``bakar doctor`` verifies the machine against what setup applied. This action
 owns that persist step.
 
-It writes ONLY the global config via :func:`user_config.set_setting` (path
+It writes ONLY the global config via :func:`settings_edit.set_setting` (path
 default); it never touches a workspace ``.bakar.toml``. The dotted keys are the
 section-relative spelling - ``host.inotify_instances``, not the field-name
 ``host.host_inotify_instances`` - because ``[host]`` is already the section and
@@ -21,12 +21,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from bakar.settings_edit import get_setting, set_setting
 from bakar.setup.actions.sysctl import (
     RECOMMENDED_INOTIFY_INSTANCES,
     RECOMMENDED_INOTIFY_WATCHES,
     RECOMMENDED_SWAPPINESS,
 )
-from bakar.user_config import get_setting, set_setting
 
 if TYPE_CHECKING:
     from pathlib import Path

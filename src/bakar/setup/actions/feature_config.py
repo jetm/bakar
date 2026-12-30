@@ -2,7 +2,7 @@
 
 ``bakar setup init`` turns the user's feature choices into config changes
 (keys to set, keys to drop). This action carries them and applies them through
-:func:`user_config.apply_settings` so the whole change lands in one write or not
+:func:`settings_edit.apply_settings` so the whole change lands in one write or not
 at all.
 
 It has no shell ``operations()``: the runner calls :meth:`apply` after every
@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from bakar.fmt import mask_endpoint, mask_url_userinfo
-from bakar.user_config import apply_settings
+from bakar.settings_edit import apply_settings
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence

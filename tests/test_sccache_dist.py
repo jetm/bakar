@@ -21,14 +21,13 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bakar.settings_edit import SETTINGS_SCHEMA
 from bakar.user_config import (
-    _BOOL_FIELDS,
     _BUILD_KEYS,
-    _STR_FIELDS,
-    SETTINGS_SCHEMA,
     UserConfig,
     load_user_config,
 )
+from bakar.user_config_validate import _BOOL_FIELDS, _STR_FIELDS
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from bakar import config, diagnostics, user_config
+from bakar import config, diagnostics, settings_edit, user_config
 from bakar.setup.actions.feature_config import shown_setting
 from bakar.setup.features import Feature, Requirement, feature_by_id
 
@@ -79,7 +79,7 @@ def proposed_config(
         copy = Path(tmp) / "config.toml"
         if real.is_file():
             shutil.copyfile(real, copy)
-        user_config.apply_settings(sets, list(unsets), path=copy)
+        settings_edit.apply_settings(sets, list(unsets), path=copy)
         loaded = user_config.load_user_config(copy)
     cfg = config.resolve(config.ResolveRequest(workspace=workspace, user_config=loaded))
 

@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bakar.buildtools import detect_buildtools, resolve_buildtools_dir
+from bakar.settings_edit import set_buildtools_dir_for_release, set_setting
 from bakar.setup.actions.base import RunCommand, WriteFile
-from bakar.user_config import set_buildtools_dir_for_release, set_setting
 
 if TYPE_CHECKING:
     from bakar.setup.profile import HostProfile
