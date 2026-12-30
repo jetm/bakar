@@ -100,7 +100,11 @@ def _ls_untracked(checkout: Path, env: dict[str, str] | None = None) -> list[str
 
 
 def snapshot_untracked_paths(checkout: Path) -> list[str]:
-    """Return the paths a snapshot of ``checkout`` would carry that git calls untracked."""
+    """Return the paths a snapshot of ``checkout`` would carry that git calls untracked.
+
+    A path removed from the index and ignored is not listed, although the snapshot
+    takes it; :func:`snapshot_plan_paths` adds it.
+    """
     return _ls_untracked(checkout)
 
 
@@ -353,8 +357,11 @@ def snapshot_commit(checkout: Path, *, cap_mb: int, held_back: Collection[str] =
     """Return ``(commit, is_snapshot)`` for delivering ``checkout``.
 
     A clean checkout yields HEAD. A dirty one yields a snapshot commit holding
-    every tracked change and every untracked non-ignored file, refused when a
-    file whose content it changes against HEAD, staged or not, looks like key
+    every tracked change and every untracked non-ignored file. A file HEAD holds
+    that was removed from the index and is still on disk goes in with its current
+    content, ignored or not. Submodules and nested repositories go in as commit
+    ids only. The snapshot is refused when a file whose content it changes
+    against HEAD, staged or not, or a file removed from the index looks like key
     material, or when the files it adds together exceed ``cap_mb`` MiB.
     ``held_back`` untracked paths are left out of the snapshot and out of those
     checks.

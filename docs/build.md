@@ -51,7 +51,7 @@ bakar build -m imx8mp-var-dart    # machine override in bbsetup workspace
 | `--target` | `-t` | kas target override (`kas build --target <TARGET>`, e.g. `avocado-complete`); unset builds the YAML's own target. Pair with `SDKMACHINE=<arch>` for SDK targets. |
 | `--manifest` | `-f` | Manifest filename (NXP `.xml` or TI `.txt`) |
 | `--branch` | `-b` | Branch override (inferred from manifest when omitted) |
-| `--skip-sync` | | Skip repo/layertool sync step. On a TI workspace it cannot be combined with `--clean` (exit 2, nothing removed): the clean removes the build configuration that only the sync writes back |
+| `--skip-sync` | | Skip repo/layertool sync step. On a TI workspace it cannot be combined with `--clean` (exit 2, nothing removed): the clean removes the build configuration that only the sync writes back. An NXP manifest build with it is refused (exit 2) when the requested manifest is missing or cannot be read, because no sync will fetch another one: run `bakar sync` or drop the flag. See [doctor.md](doctor.md) |
 | `--keep-going` | `-k` | Pass `-k` to bitbake: continue building other targets when one fails |
 | `--dry-run` | `-n` | Preview the build and exit. A manifest or preset build runs no sync and no setup and prints what a real build would run. Nothing is written to the workspace or a shared cache, no run record is kept (so no run id is printed), and the pre-flight checks run read-only; see [doctor.md](doctor.md#dry-run). The `env.` lines of the preview show credentials as `***`: the user name and password of a URL, a `;pswd=` URL parameter, the text after `Authorization:`, and the whole value of `BB_GIT_SHALLOW_FETCH_EXTRA_OPTIONS` or of a variable whose name contains `PASSWORD`, `PASSWD`, `PASSPHRASE`, `TOKEN`, `SECRET` or `CREDENTIAL`. With `--on` it previews a meta-avocado dispatch and creates nothing; see [Remote dry run](#remote-dry-run) |
 | `--dry-run-script` | | Write a runnable bash script to PATH instead of building; use `-` for stdout. Distinct from `--dry-run`: this produces an executable script, not a preview. The script of a manifest build has a sync step, whatever state the checkouts are in; the script of a kas file build, or of one with `--skip-sync`, has none. A bitbake-setup workspace keeps the step. A Qualcomm build script is refused (exit 2). A value with a credential (the ones `--dry-run` shows as `***`) is not written: the script takes it from the variable of the same name, a comment above the exports names the variables, and the script stops when one is not set. A repo URL with a credential in the NXP `repo init` line is taken from `BAKAR_REPO_URL`. That line carries the configured URL, also where `bakar build` would keep a checkout's other origin; see [Repo URL changes](sync.md#repo-url-changes). An SSH login without a password, as in `ssh://git@host`, `ssh+git://git@host`, `sftp://git@host` or a `git://` or `gitsm://` URL with `;protocol=ssh`, stays in the script. |
@@ -780,6 +780,11 @@ Every check runs before the first remote write:
    Untracked files that are not ignored ride in the snapshot, with one
    exception: an untracked kas file the named stack does not include is held
    back (see "Held-back kas files" below).
+   A file that HEAD holds, that you removed from the index (`git rm --cached`)
+   and that is still on disk rides too, with its current content, even when it
+   is ignored, because the snapshot starts from HEAD. A submodule or nested
+   repository travels as its commit id only: the files of a populated one are
+   not delivered, and the dispatch warns and names it.
    Every file whose content the snapshot changes against HEAD is checked before
    the snapshot is made, whether untracked, staged, marked with `git add -N`,
    renamed, or tracked and edited, also when `skip-worktree` or
@@ -1138,7 +1143,9 @@ untracked still rides: only kas configurations outside the stack are held back.
 - **Deliver a held-back file** by naming it in the stack, for example
   `bakar build base.yml:my-overlay.yml --on pc3`.
 - **Keep any other file out** with `.gitignore` or the checkout's exclude file
-  (`.git/info/exclude`); ignored files are never delivered.
+  (`.git/info/exclude`); an ignored file that HEAD does not hold is never
+  delivered. Ignoring does not keep out a file HEAD holds, also after
+  `git rm --cached` (see step 5 above).
 - **The plan names what was held back.** The dispatch plan (and `--dry-run`)
   prints `untracked kas files the stack does not include, not delivered:`
   followed by up to 20 paths and `and N more` when there are more. A query
@@ -1301,9 +1308,9 @@ git -C "$ws/meta-avocado" worktree list
 git -C "$ws/meta-avocado" for-each-ref refs/bakar/
 ls "$ws/.bakar/worktrees" "$ws/.bakar/pins"
 
-# A delivered worktree (git refuses if it has changes) and its lock file
+# A delivered worktree (git refuses if it has changes) and its bookkeeping files
 git -C "$ws/meta-avocado" worktree remove "$ws/.bakar/worktrees/$name/meta-avocado" && rmdir "$ws/.bakar/worktrees/$name"
-rm "$ws/.bakar/worktrees/.$name.lock"
+rm -f "$ws/.bakar/worktrees/.$name.lock" "$ws/.bakar/worktrees/.$name.pending" "$ws/.bakar/worktrees/.$name.build.lock"
 
 # Its refs, one per delivered commit
 git -C "$ws/meta-avocado" for-each-ref --format='%(refname)' "refs/bakar/$name/" |
@@ -1318,8 +1325,47 @@ rm -rf "$ws/.bakar/pins/meta-raspberrypi/6295d0b1d51d"
 ```
 
 Remove a worktree before its refs: the worktree's HEAD also keeps its commit
-reachable. Objects of deleted refs stay until you run `git gc` in
-`$ws/meta-avocado` yourself, because dispatch disables automatic gc on push.
+reachable. Objects of deleted refs stay until you collect them yourself,
+because dispatch disables automatic gc on push. A plain `git gc` keeps an
+unreachable object for two weeks, so a file that must not stay on the host, such
+as a leaked key, needs `--prune=now`. Run it only while nothing is being
+dispatched to that repository:
+
+```bash
+git -C "$ws/meta-avocado" gc --prune=now
+```
+
+A layer repository delivery (see
+[Layer-repository builds](#layer-repository-builds)) has its own bare
+repository and worktrees, so the commands above do not reach it. The paths below
+are the defaults; `[dispatch] layer_repo_dir` and `worktree_root` move them.
+
+```bash
+ws=/home/tiamarin/repos/work/peridio-wrynose
+layer=meta-example
+name=my-branch
+repo="$ws/.bakar/layers/$layer.git"
+root="$ws/.bakar/worktrees/$layer"
+
+# What dispatch has added
+git -C "$repo" worktree list
+git -C "$repo" for-each-ref refs/bakar/
+
+# A delivered worktree and its bookkeeping files
+git -C "$repo" worktree remove "$root/$name/$layer" && rmdir "$root/$name"
+rm -f "$root/.$name.lock" "$root/.$name.pending" "$root/.$name.build.lock"
+
+# Its refs, then their objects
+git -C "$repo" for-each-ref --format='%(refname)' "refs/bakar/$name/" |
+    xargs -r -n1 git -C "$repo" update-ref -d
+git -C "$repo" gc --prune=now
+
+# Its build directories, one per kas file stem
+ls -d "$ws"/build-*-"$layer-$name"
+```
+
+Remove the listed build directories as above, after checking that no
+`bitbake.lock` in them is held.
 
 ## Feed-ready builds (`--feed-recipe`)
 
