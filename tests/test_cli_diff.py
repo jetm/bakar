@@ -86,6 +86,31 @@ def test_nxp_renders_changed_and_unchanged_rows(
     assert "unchanged" in result.output
 
 
+@pytest.mark.parametrize(
+    "new_body",
+    [None, '<manifest><project path="poky" revision="'],
+    ids=["missing", "truncated"],
+)
+def test_unreadable_manifest_is_named_and_exits_2(
+    runner: _CliRunner, nxp_workspace: Path, tmp_path: Path, new_body: str | None
+) -> None:
+    """A manifest that cannot be read exits 2 and renders no layer rows."""
+    old = tmp_path / "old.xml"
+    old.write_text(f'<manifest><project name="poky" path="poky" revision="{"a" * 40}"/></manifest>')
+    new = tmp_path / "new[x].xml"
+    if new_body is not None:
+        new.write_text(new_body)
+
+    result = runner.invoke(app, ["diff", str(old), str(new), "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 2, result.output
+    assert isinstance(result.exception, SystemExit), result.exception
+    output = result.output.replace("\n", "")
+    assert "cannot read manifest" in output
+    assert "new[x].xml" in output
+    assert "changed" not in output
+
+
 @pytest.mark.unit
 def test_byo_invokes_kas_diff_with_both_configs(
     runner: _CliRunner, ti_workspace: Path, monkeypatch: pytest.MonkeyPatch

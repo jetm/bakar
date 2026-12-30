@@ -19,7 +19,9 @@ from bakar.commands._helpers import (
     split_kas_yaml_arg,
 )
 from bakar.config import BSPSpec, ResolveRequest
+from bakar.fmt import neutralize
 from bakar.manifest_diff import diff_manifests
+from bakar.workspace import ManifestReadError
 
 
 def _kas_name(part: str) -> str:
@@ -69,7 +71,11 @@ def diff(
     )
 
     if old.suffix == ".xml" and new.suffix == ".xml":
-        diffs = diff_manifests(old, new, checkout_root=cfg.bsp_root / "sources")
+        try:
+            diffs = diff_manifests(old, new, checkout_root=cfg.bsp_root / "sources")
+        except ManifestReadError as exc:
+            console.print(neutralize(exc), highlight=False)
+            raise typer.Exit(code=2) from exc
         for d in diffs:
             old_col = d.old_sha[:8] if d.old_sha is not None else "-"
             new_col = d.new_sha[:8] if d.new_sha is not None else "-"
