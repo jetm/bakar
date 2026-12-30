@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import re
 import shlex
-import tempfile
-from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -23,10 +21,15 @@ from bakar.commands._helpers import (
     failed_capture_tail,
     resolve_query_target,
 )
+from bakar.commands._query_context import (
+    KasYamlArgument,
+    MachineOption,
+    ManifestOption,
+    on_option,
+    query_context,
+)
 from bakar.fmt import neutralize
-from bakar.observability import RunLogger
 from bakar.sigdiff_parse import _extract_dep_diff, _recipe_from_task
-from bakar.steps.kas_build import KasBuildContext
 from bakar.steps.kas_shell import ShellCapture, run_shell_capture
 
 # ---------------------------------------------------------------------------
@@ -142,34 +145,15 @@ def diffsigs(
         str,
         typer.Argument(help="Task name to inspect (e.g. do_compile, do_fetch)."),
     ],
-    kas_yaml: Annotated[
-        str | None,
-        typer.Argument(
-            help="Optional kas YAML (BYO/bbsetup); supports colon-overlay syntax: machine.yml:overlay.yml; "
-            "resolves the workspace next to it.",
-        ),
-    ] = None,
-    manifest: Annotated[
-        str | None,
-        typer.Option("--manifest", "-f", help="Manifest filename used to dispatch BSP family"),
-    ] = None,
-    machine: Annotated[
-        str | None,
-        typer.Option("--machine", "-m", help="Override the target machine"),
-    ] = None,
+    kas_yaml: KasYamlArgument = None,
+    manifest: ManifestOption = None,
+    machine: MachineOption = None,
     workspace: WorkspaceOption = None,
     raw: Annotated[
         bool,
         typer.Option("--raw", help="Print the full unprocessed bitbake-diffsigs output including kas startup lines"),
     ] = False,
-    on: Annotated[
-        str | None,
-        typer.Option(
-            "--on",
-            help="Run diffsigs on this host (ssh alias or user@ip) in the release workspace the kas file "
-            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
-        ),
-    ] = None,
+    on: Annotated[str | None, on_option("Run diffsigs on this host")] = None,
 ) -> None:
     """Show why a task missed sstate and rebuilt.
 
@@ -193,12 +177,11 @@ def diffsigs(
             workspace=workspace,
         )
     target = resolve_query_target(kas_yaml, manifest, workspace, machine=machine)
-    cfg = target.cfg
 
     # diffsigs is not a build: an ephemeral run dir keeps it from leaving a bogus
     # build/runs/<ts>/ entry that `report`/`triage` would surface.
-    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
+    with query_context(target) as kas_ctx:
+        log = kas_ctx.log
 
         # Step 1: generate sigdata by running bitbake with the printdiff signature handler.
         printdiff_out = log.run_dir / "diffsigs-printdiff.log"

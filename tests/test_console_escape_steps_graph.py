@@ -120,7 +120,9 @@ def test_diffsigs_report_header_is_printed_verbatim(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(diffsigs_cmd, "console", con)
     target = SimpleNamespace(cfg=SimpleNamespace(kas_yaml="k.yml"), overlay_source=None, extra_overlays=[])
     monkeypatch.setattr(diffsigs_cmd, "resolve_query_target", lambda *a, **k: target)
-    monkeypatch.setattr(diffsigs_cmd, "KasBuildContext", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "bakar.commands._query_context.KasBuildContext", lambda cfg, log, *a, **k: SimpleNamespace(log=log)
+    )
     monkeypatch.setattr(diffsigs_cmd, "run_shell_capture", lambda *a, **k: 0)
 
     diffsigs_cmd.diffsigs(LONG_TOKEN, LONG_TOKEN, None, None, None, None, True, None)

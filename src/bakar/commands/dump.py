@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from typing import Annotated
 
@@ -13,10 +12,9 @@ from bakar.commands._helpers import (
     WorkspaceOption,
     resolve_query_target,
 )
+from bakar.commands._query_context import ManifestOption, on_option, query_context
 from bakar.fmt import neutralize
-from bakar.observability import RunLogger
 from bakar.steps import kas_env, kas_shell
-from bakar.steps.kas_build import KasBuildContext
 
 
 @app.command("dump")
@@ -27,10 +25,7 @@ def dump(
             help="Optional kas YAML (BYO); supports colon-overlay syntax: machine.yml:overlay.yml.",
         ),
     ] = None,
-    manifest: Annotated[
-        str | None,
-        typer.Option("--manifest", "-f", help="Manifest filename used to dispatch BSP family"),
-    ] = None,
+    manifest: ManifestOption = None,
     workspace: WorkspaceOption = None,
     output: Annotated[
         Path | None,
@@ -40,14 +35,7 @@ def dump(
             help="Write the resolved YAML to this path instead of stdout.",
         ),
     ] = None,
-    on: Annotated[
-        str | None,
-        typer.Option(
-            "--on",
-            help="Run the dump on this host (ssh alias or user@ip) in the release workspace the kas file "
-            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
-        ),
-    ] = None,
+    on: Annotated[str | None, on_option("Run the dump on this host")] = None,
 ) -> None:
     """Flatten the build kas YAML plus tuning overlay into a single resolved YAML.
 
@@ -76,11 +64,9 @@ def dump(
             ),
         )
     target = resolve_query_target(kas_yaml, manifest, workspace)
-    cfg = target.cfg
     # dump is not a build: use an ephemeral run dir so it does not leave a
     # bogus build/runs/<ts>/ entry that `report`/`triage` would surface.
-    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
+    with query_context(target) as kas_ctx:
         try:
             rc = kas_shell.run_kas_subcommand(
                 kas_ctx,
