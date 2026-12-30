@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
 
+from bakar import user_config
 from bakar.settings_edit import (
     SETTINGS_SCHEMA,
+    apply_settings,
     get_setting,
     list_settings,
+    set_buildtools_dir_for_release,
     set_setting,
     unset_setting,
 )
 from bakar.user_config import load_user_config
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
@@ -352,3 +360,114 @@ def test_set_setting_drops_comments_and_blank_lines_but_keeps_values(tmp_path: P
     assert get_setting("defaults.nxp.machine", config_file) == "imx8mp-var-dart"
     assert get_setting("build.stall_abort_secs", config_file) == 900
     assert get_setting("build.scheduler", config_file) == "speed"
+
+
+def test_concurrent_sets_keep_every_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Writers that all start from the same file each keep their own key (U2)."""
+    config_file = tmp_path / "config.toml"
+    values = {
+        "defaults.nxp.machine": "imx8mp-var-dart",
+        "defaults.ti.machine": "am62x-var-som",
+        "build.scheduler": "speed",
+        "build.dl_dir": "/data/dl",
+    }
+    real_load = user_config._load_raw
+
+    def slow_load(path: Path) -> dict[str, object]:
+        data = real_load(path)
+        # Hold the read-to-write window open so unlocked writers must overlap.
+        time.sleep(0.1)
+        return data
+
+    monkeypatch.setattr(user_config, "_load_raw", slow_load)
+    start = threading.Barrier(len(values))
+
+    def write(item: tuple[str, str]) -> None:
+        start.wait(timeout=10)
+        set_setting(*item, config_file)
+
+    with ThreadPoolExecutor(len(values)) as pool:
+        list(pool.map(write, values.items()))
+
+    monkeypatch.undo()
+    assert {key: get_setting(key, config_file) for key in values} == values
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda path: set_setting("build.scheduler", "speed", path),
+        lambda path: unset_setting("build.dl_dir", path),
+        lambda path: apply_settings({"build.scheduler": "speed"}, ("build.dl_dir",), path),
+        lambda path: set_buildtools_dir_for_release("wrynose", "/bt", path),
+        load_user_config,
+    ],
+    ids=["set", "unset", "apply", "buildtools", "migration"],
+)
+def test_concurrent_writer_waits_for_the_lock(tmp_path: Path, write: Callable[[Path], object]) -> None:
+    """Every read-modify-write waits for the holder and then keeps the holder's change."""
+    config_file = tmp_path / "config.toml"
+    config_file.write_text('[build]\ndl_dir = "/data/dl"\n')
+
+    with ThreadPoolExecutor(1) as pool:
+        with user_config.settings_lock(config_file):
+            pending = pool.submit(write, config_file)
+            with pytest.raises(TimeoutError):
+                pending.result(timeout=0.3)
+            data = user_config._load_raw(config_file)
+            data["defaults"] = {"ti": {"machine": "am62x-var-som"}}
+            user_config._dump_raw(config_file, data)
+        pending.result(timeout=10)
+
+    assert get_setting("defaults.ti.machine", config_file) == "am62x-var-som"
+
+
+def test_lock_is_shared_through_a_symlinked_config(tmp_path: Path) -> None:
+    """The link and its target name one file, so they take one lock."""
+    target = tmp_path / "dotfiles" / "config.toml"
+    target.parent.mkdir()
+    target.write_text("config_version = 4\n")
+    link = tmp_path / "config.toml"
+    link.symlink_to(target)
+
+    with ThreadPoolExecutor(1) as pool:
+        with user_config.settings_lock(link):
+            pending = pool.submit(set_setting, "build.scheduler", "speed", target)
+            with pytest.raises(TimeoutError):
+                pending.result(timeout=0.3)
+        pending.result(timeout=10)
+
+    assert link.is_symlink()
+    assert get_setting("build.scheduler", link) == "speed"
+
+
+def test_new_config_is_private_and_existing_mode_is_kept(tmp_path: Path) -> None:
+    """A created config.toml is 0600 whatever the umask; a rewrite keeps the user's mode (U1)."""
+    config_file = tmp_path / "config.toml"
+    old_umask = os.umask(0o022)
+    try:
+        set_setting("build.dl_mirror_url", "http://user:secret@hub.example", config_file)
+        assert config_file.stat().st_mode & 0o777 == 0o600
+
+        config_file.chmod(0o644)
+        set_setting("build.scheduler", "speed", config_file)
+        assert config_file.stat().st_mode & 0o777 == 0o644
+    finally:
+        os.umask(old_umask)
+
+
+def test_failed_write_keeps_the_config_and_leaves_no_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config_file = tmp_path / "config.toml"
+    set_setting("build.scheduler", "speed", config_file)
+    before = config_file.read_bytes()
+    files = set(tmp_path.iterdir())
+
+    def fail(*_args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(user_config.tomli_w, "dump", fail)
+    with pytest.raises(OSError, match="disk full"):
+        set_setting("build.scheduler", "completion", config_file)
+
+    assert config_file.read_bytes() == before
+    assert set(tmp_path.iterdir()) == files

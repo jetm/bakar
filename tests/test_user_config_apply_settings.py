@@ -97,4 +97,4 @@ def test_stale_temp_file_never_decides_the_final_mode(tmp_path: Path) -> None:
     stale.chmod(0o644)
     apply_settings({"build.sccache_dist": "true"}, [], cfg)
     assert cfg.stat().st_mode & 0o777 == 0o600
-    assert not stale.exists()
+    assert "leftover" not in cfg.read_text()

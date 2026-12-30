@@ -178,16 +178,17 @@ def set_setting(key: str, raw_value: str, path: Path | None = None) -> None:
     spec = _require_known(key)
     config_path = _config_path(path)
     value = _checked_value(spec, raw_value, config_path)
-    data = user_config._load_raw(config_path)
-    table: dict[str, object] = data
-    for part in spec.section:
-        existing = table.get(part)
-        if not isinstance(existing, dict):
-            existing = {}
-            table[part] = existing
-        table = existing
-    table[spec.key] = value
-    user_config._dump_raw(config_path, data)
+    with user_config.settings_lock(config_path):
+        data = user_config._load_raw(config_path)
+        table: dict[str, object] = data
+        for part in spec.section:
+            existing = table.get(part)
+            if not isinstance(existing, dict):
+                existing = {}
+                table[part] = existing
+            table = existing
+        table[spec.key] = value
+        user_config._dump_raw(config_path, data)
 
 
 def unset_setting(key: str, path: Path | None = None) -> None:
@@ -201,28 +202,29 @@ def unset_setting(key: str, path: Path | None = None) -> None:
     config_path = _config_path(path)
     if not config_path.exists():
         return
-    data = user_config._load_raw(config_path)
+    with user_config.settings_lock(config_path):
+        data = user_config._load_raw(config_path)
 
-    # Walk to the leaf table, recording the chain so emptied tables can be
-    # pruned bottom-up after the removal.
-    chain: list[tuple[dict[str, object], str]] = []
-    table: object = data
-    for part in spec.section:
-        if not isinstance(table, dict) or not isinstance(table.get(part), dict):
+        # Walk to the leaf table, recording the chain so emptied tables can be
+        # pruned bottom-up after the removal.
+        chain: list[tuple[dict[str, object], str]] = []
+        table: object = data
+        for part in spec.section:
+            if not isinstance(table, dict) or not isinstance(table.get(part), dict):
+                return
+            chain.append((table, part))
+            table = table[part]
+
+        if not isinstance(table, dict) or spec.key not in table:
             return
-        chain.append((table, part))
-        table = table[part]
+        del table[spec.key]
 
-    if not isinstance(table, dict) or spec.key not in table:
-        return
-    del table[spec.key]
+        for parent, part in reversed(chain):
+            child = parent.get(part)
+            if isinstance(child, dict) and not child:
+                del parent[part]
 
-    for parent, part in reversed(chain):
-        child = parent.get(part)
-        if isinstance(child, dict) and not child:
-            del parent[part]
-
-    user_config._dump_raw(config_path, data)
+        user_config._dump_raw(config_path, data)
 
 
 def apply_settings(
@@ -248,35 +250,36 @@ def apply_settings(
 
     if not sets and not config_path.exists():
         return
-    data = user_config._load_raw(config_path)
+    with user_config.settings_lock(config_path):
+        data = user_config._load_raw(config_path)
 
-    for spec, value in set_specs:
-        table: dict[str, object] = data
-        for part in spec.section:
-            existing = table.get(part)
-            if not isinstance(existing, dict):
-                existing = {}
-                table[part] = existing
-            table = existing
-        table[spec.key] = value
+        for spec, value in set_specs:
+            table: dict[str, object] = data
+            for part in spec.section:
+                existing = table.get(part)
+                if not isinstance(existing, dict):
+                    existing = {}
+                    table[part] = existing
+                table = existing
+            table[spec.key] = value
 
-    for spec in unset_specs:
-        chain: list[tuple[dict[str, object], str]] = []
-        node: object = data
-        for part in spec.section:
-            if not isinstance(node, dict) or not isinstance(node.get(part), dict):
-                break
-            chain.append((node, part))
-            node = node[part]
-        else:
-            if isinstance(node, dict) and spec.key in node:
-                del node[spec.key]
-                for parent, part in reversed(chain):
-                    child = parent.get(part)
-                    if isinstance(child, dict) and not child:
-                        del parent[part]
+        for spec in unset_specs:
+            chain: list[tuple[dict[str, object], str]] = []
+            node: object = data
+            for part in spec.section:
+                if not isinstance(node, dict) or not isinstance(node.get(part), dict):
+                    break
+                chain.append((node, part))
+                node = node[part]
+            else:
+                if isinstance(node, dict) and spec.key in node:
+                    del node[spec.key]
+                    for parent, part in reversed(chain):
+                        child = parent.get(part)
+                        if isinstance(child, dict) and not child:
+                            del parent[part]
 
-    user_config._dump_raw(config_path, data)
+        user_config._dump_raw(config_path, data)
 
 
 def set_buildtools_dir_for_release(release_key: str, value: str, path: Path | None = None) -> None:
@@ -287,17 +290,18 @@ def set_buildtools_dir_for_release(release_key: str, value: str, path: Path | No
     whole table if pointed at it).
     """
     config_path = _config_path(path)
-    data = user_config._load_raw(config_path)
-    build = data.get("build")
-    if not isinstance(build, dict):
-        build = {}
-        data["build"] = build
-    dirs = build.get("buildtools_dirs")
-    if not isinstance(dirs, dict):
-        dirs = {}
-        build["buildtools_dirs"] = dirs
-    dirs[release_key] = value
-    user_config._dump_raw(config_path, data)
+    with user_config.settings_lock(config_path):
+        data = user_config._load_raw(config_path)
+        build = data.get("build")
+        if not isinstance(build, dict):
+            build = {}
+            data["build"] = build
+        dirs = build.get("buildtools_dirs")
+        if not isinstance(dirs, dict):
+            dirs = {}
+            build["buildtools_dirs"] = dirs
+        dirs[release_key] = value
+        user_config._dump_raw(config_path, data)
 
 
 def list_settings(path: Path | None = None) -> dict[str, str | bool | int | float | None]:

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import fcntl
 import os
+import tempfile
 import tomllib
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -448,9 +451,9 @@ def load_user_config(path: Path | None = None) -> UserConfig:
     if not path.exists():
         return UserConfig()
 
+    loaded = path.read_bytes()
     try:
-        with path.open("rb") as f:
-            data = tomllib.load(f)
+        data = tomllib.loads(loaded.decode())
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path}: invalid TOML: {exc}") from exc
 
@@ -499,24 +502,51 @@ def load_user_config(path: Path | None = None) -> UserConfig:
         # refuse it as too new while the real error stays unfixed. A dispatch copy
         # never persists: the host's own bakar reads the same file and must go on
         # understanding it.
-        _persist_migrated(path, data)
+        _persist_migrated(path, data, loaded)
     return config
 
 
-def _persist_migrated(path: Path, data: dict[str, object]) -> None:
+def _persist_migrated(path: Path, data: dict[str, object], loaded: bytes) -> None:
     """Write a migrated config back to ``path``, best effort.
 
     The migrated data is already loaded in memory, so a config the user cannot
     write (a read-only directory, a full disk) must not stop every command. It
-    warns and migrates again on the next load.
+    warns and migrates again on the next load. ``loaded`` is the content the
+    migration started from: a file another process changed since then is left
+    alone, because writing ``data`` would undo that change.
     """
     try:
-        _dump_raw(path, data)
+        with settings_lock(path):
+            if path.read_bytes() == loaded:
+                _dump_raw(path, data)
     except OSError as exc:
         warnings.warn(
             f"{path}: could not write the migrated config ({exc}); it will be migrated again on the next load",
             stacklevel=2,
         )
+
+
+@contextmanager
+def settings_lock(path: Path) -> Generator[None]:
+    """Hold the exclusive lock that every read-modify-write of ``path`` takes.
+
+    Read with :func:`_load_raw` and write with :func:`_dump_raw` inside the body.
+    The lock does not nest: a second ``settings_lock`` on the same file inside
+    the body, including one taken by a ``settings_edit`` writer or by a
+    migrating :func:`load_user_config`, waits forever.
+    """
+    # Lock the file a symlink points at, as _dump_raw writes it.
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # A sidecar, never the config itself: the config is replaced by rename, which
+    # would leave the lock on the old inode. It is never removed, because a waiter
+    # may already hold it open.
+    fd = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def _load_raw(path: Path) -> dict[str, object]:
@@ -534,17 +564,14 @@ def _dump_raw(path: Path, data: dict[str, object]) -> None:
     # Atomic write (tmp + replace): a crash mid-dump would otherwise leave a
     # truncated config.toml that breaks every command on the next load. Mirrors
     # the tmp+replace pattern used for config writes in kas.py.
-    tmp = path.with_name(path.name + ".tmp")
-    # Keep the file's mode: it can hold credentialed mirror URLs, so the temp
-    # file is created with the final mode rather than chmod'd after the write
-    # (a stale temp from a crash is removed first, since O_CREAT keeps its mode).
-    tmp.unlink(missing_ok=True)
-    mode = (path.stat().st_mode & 0o7777) if path.exists() else 0o666
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    # The file can hold credentialed mirror URLs: mkstemp creates it 0600, which
+    # a new config keeps, and an existing config's mode is set before the write.
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
     try:
-        if path.exists():
-            os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as f:
+            if path.exists():
+                os.fchmod(fd, path.stat().st_mode & 0o7777)
             tomli_w.dump(data, f)
         tmp.replace(path)
     except BaseException:
