@@ -364,19 +364,27 @@ def triage(
             )
         )
 
+    unit_dir: Path | None = None
     if effective_run_id is not None and detach_records.is_unit_name(effective_run_id):
         unit = effective_run_id
-        unit_run_id, _unit_dir = _run_roots._unit_run(unit)
+        unit_run_id, unit_dir = _run_roots._unit_run(unit)
         if unit_run_id is None:
             console.print(f"[red]Unit {markup_safe(unit)} has no registered run yet[/]", soft_wrap=True)
             raise typer.Exit(code=1)
         print(f"bakar triage: unit {unit} -> latest registered run {unit_run_id}", file=sys.stderr)
         effective_run_id = unit_run_id
 
-    registered = _registered_run_dir(effective_run_id)
-    if registered is not None and kas_yaml is None and workspace is None and _find_workspace_from_cwd() is None:
-        # Outside any workspace the registry is the only source; skip workspace
-        # discovery, which would end with "Not inside a BSP workspace".
+    # Two releases can share a run id, so a unit's own recorded directory wins
+    # over any lookup by id.
+    if unit_dir is not None and not unit_dir.is_dir():
+        unit_dir = None
+    registered = unit_dir or _registered_run_dir(effective_run_id)
+    if registered is not None and (
+        unit_dir is not None or (kas_yaml is None and workspace is None and _find_workspace_from_cwd() is None)
+    ):
+        # With the unit's directory, or outside any workspace, the registry is the
+        # only source; skip workspace discovery, which outside one would end with
+        # "Not inside a BSP workspace".
         runs_dirs: list[tuple[Path, RunFamily]] = []
         report_root = translation_workspace = registered_run_root(registered)
         not_found_label = ""

@@ -167,6 +167,47 @@ def test_unit_handle_resolves_to_its_latest_run(_env: Path) -> None:
     assert UNIT in result.stderr
 
 
+def _run_with_step(root: Path, step: str) -> Path:
+    """A run dir under ``root`` with id ``RUN_ID`` that failed at ``step``."""
+    run = root / "build" / "runs" / RUN_ID
+    run.mkdir(parents=True)
+    (run / "events.jsonl").write_text(
+        f'{{"event": "step_fail", "step": "{step}", "reason": "boom", "ts": "2026-05-29T12:00:00Z"}}\n'
+    )
+    (run / "kas.log").write_text("")
+    return run
+
+
+@pytest.mark.parametrize("inside_workspace", [False, True])
+def test_unit_handle_reads_its_registered_dir_when_run_ids_collide(
+    _env: Path, monkeypatch: pytest.MonkeyPatch, inside_workspace: bool
+) -> None:
+    # Sorts before UNIT, so a lookup by run id alone lands on this unit's run.
+    other_unit = "bakar-detach-20261019-120000-000def"
+    mine = _run_with_step(_env / "release-a", "mine-step")
+    other = _run_with_step(_env / "ws" / "nxp", "other-step")
+    assert detach_records.append_registration(other_unit, RUN_ID, other, 1)
+    assert detach_records.append_registration(UNIT, RUN_ID, mine, 1)
+    if inside_workspace:
+        (_env / "ws" / ".bakar.toml").write_text("")
+        monkeypatch.chdir(_env / "ws")
+    result = runner.invoke(app, ["triage", UNIT, "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["failing_step"] == "mine-step"
+
+
+def test_unit_handle_with_a_missing_registered_dir_falls_back_to_the_workspace(
+    _env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run_with_step(_env / "ws" / "nxp", "local-step")
+    assert detach_records.append_registration(UNIT, RUN_ID, _env / "gone" / "build" / "runs" / RUN_ID, 1)
+    (_env / "ws" / ".bakar.toml").write_text("")
+    monkeypatch.chdir(_env / "ws")
+    result = runner.invoke(app, ["triage", UNIT, "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["failing_step"] == "local-step"
+
+
 def test_unit_handle_without_a_registered_run_is_not_found(_env: Path) -> None:
     result = runner.invoke(app, ["triage", UNIT])
     assert result.exit_code == 1
