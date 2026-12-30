@@ -314,7 +314,11 @@ def test_a_missing_shared_repository_is_left_out_of_the_overlay_for_kas_to_clone
 
 
 def test_a_missing_dependency_clone_is_refused_before_any_build_and_says_there_is_no_clone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launched: list[Any], kas_calls: KasRecorder
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    launched: list[Any],
+    kas_calls: KasRecorder,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     world = _world(tmp_path)
     shutil.rmtree(world.clone)
@@ -324,12 +328,14 @@ def test_a_missing_dependency_clone_is_refused_before_any_build_and_says_there_i
     # The pinned commit is read from the workspace's clone and bakar never fetches into a shared one,
     # so an absent clone stops the build, saying so, instead of cloning in its place or advising a fetch
     # that cannot run.
-    with pytest.raises(RuntimeError) as refusal:
-        _build(world, monkeypatch, launched, kas_calls)
+    built = _build(world, monkeypatch, launched, kas_calls)
 
-    assert world.pin in str(refusal.value)
-    assert f"no meta-avocado clone at {world.clone}" in str(refusal.value)
-    assert "fetch" not in str(refusal.value)
+    captured = capsys.readouterr()
+    refusal = captured.out + captured.err
+    assert built.rc == 1
+    assert world.pin in refusal
+    assert f"no meta-avocado clone at {world.clone}" in refusal
+    assert "fetch" not in refusal
     assert launched == []
     assert not world.clone.exists()
     assert {clone: _state(clone) for clone in others} == before

@@ -19,9 +19,11 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from bakar import fmt, kas_errors, log_text
 from bakar.bsp_detect import LayerRepo, layer_repo_of
 from bakar.config import GENERATED_BUILD_YAML, _overlay_dir, layer_reuse_applies
 from bakar.kas import KasGenOptions, write_yaml
+from bakar.kas_errors import KasConfigError
 from bakar.kas_read import KasYamlError, read_kas_yaml
 from bakar.kas_wrapper import (
     layer_pin_text,
@@ -125,7 +127,7 @@ def _write_meta_avocado_wrapper(cfg: BuildConfig, kas_yaml: Path) -> Path:
                     is_sibling_repo = True
                     break
     if repo_dir is None:
-        raise RuntimeError(f"kas YAML {kas_yaml} is not inside a meta-avocado repository")
+        raise KasConfigError(f"kas YAML {kas_yaml} is not inside a meta-avocado repository")
     repo_name = repo_dir.name
     yaml_in_repo = abs_yaml.relative_to(repo_dir)
     wrapper = cfg.bsp_root / "avocado-wrapper.yml"
@@ -206,7 +208,7 @@ def _repo_policy(kas_yaml: Path) -> str:
     try:
         policy = parse_repo_policy(os.environ.get(REPO_POLICY_ENV))
     except ReleaseRoutingError as exc:
-        raise RuntimeError(str(exc)) from exc
+        raise KasConfigError(str(exc)) from exc
     if policy != REPO_POLICY_REUSE:
         return REPO_POLICY_KAS
     if meta_avocado_checkout(kas_yaml) is None:
@@ -264,7 +266,7 @@ def _write_reuse_overlay(
     """
     checkout = meta_avocado_checkout(kas_yaml)
     if checkout is None:  # pragma: no cover - _repo_policy already fell back
-        raise RuntimeError(f"kas YAML {kas_yaml} is not inside a meta-avocado checkout")
+        raise KasConfigError(f"kas YAML {kas_yaml} is not inside a meta-avocado checkout")
     try:
         # wrap_parent puts the probe's wrapper beside the build's own, so the
         # overlays' string includes resolve as they will in the real dump.
@@ -276,7 +278,13 @@ def _write_reuse_overlay(
         )
         states = repo_reuse.classify(merged.get("repos") or {}, cfg.workspace, pair_core_with_bitbake=True)
     except ReleaseRoutingError as exc:
-        raise RuntimeError(str(exc)) from exc
+        message = str(exc)
+        # Masked before join_bounded shortens it: a cut inside a password drops the ``@`` the mask needs.
+        shown = fmt.mask_url_userinfo(log_text.one_line(message))
+        _, failed, cause = shown.partition(" failed: ")
+        # The default summary would cut the cause off behind a long kas path.
+        summary = log_text.join_bounded([f"kas file {kas_yaml.name}", cause if failed else shown])
+        raise KasConfigError(message, summary=summary) from exc
 
     def refusal(states: list[repo_reuse.RepoState]) -> str:
         # -w names this build's workspace: bare `bakar sync <kas>` resolves the
@@ -301,17 +309,17 @@ def _apply_reuse_states(
     relative to ``cfg.bsp_root``.
     """
     if repo_reuse.blocking(states):
-        raise RuntimeError(refusal(states))
+        raise KasConfigError(refusal(states), whole=True)
     # Still under the workspace lock _build_kas_arg holds.
     for st in states:
         if st.name == "openembedded-core" and st.state == "side" and st.paired_bitbake is not None:
             try:
                 repo_reuse.ensure_core_bitbake_link(st)
             except repo_reuse.RepoReuseError as exc:
-                raise RuntimeError(str(exc)) from exc
+                raise KasConfigError(str(exc)) from exc
             except OSError as exc:
                 # EACCES, or a concurrent build creating the same link (EEXIST).
-                raise RuntimeError(
+                raise KasConfigError(
                     f"cannot link openembedded-core's side checkout to the workspace's bitbake clone: "
                     f"{repo_reuse.printable(exc)}"
                 ) from exc
@@ -350,7 +358,7 @@ def _classify_layer(
             wrap_parent=cfg.bsp_root,
         )
     except ReleaseRoutingError as exc:
-        raise RuntimeError(str(exc)) from exc
+        raise KasConfigError(str(exc)) from exc
     repos = {name: entry for name, entry in (merged.get("repos") or {}).items() if name != "meta-avocado"}
     repos["meta-avocado"] = {**layer.dependency, "path": "meta-avocado"}
     states = repo_reuse.classify(repos, cfg.workspace, pair_core_with_bitbake=True)
@@ -374,7 +382,7 @@ def _layer_reuse_entry(kas_yaml: Path) -> LayerRepo | None:
     the caller set explicitly); under any other value the existing flow runs
     unchanged, so an explicit ``kas`` policy is honoured. A policy value that
     does not parse is left to the existing flow, which refuses it. Raises
-    ``RuntimeError`` for an entry that is recognisably a layer entry but
+    ``KasConfigError`` for an entry that is recognisably a layer entry but
     ambiguous or unreadable, since the build must not fall back to the kas
     policy for it.
     """
@@ -383,7 +391,7 @@ def _layer_reuse_entry(kas_yaml: Path) -> LayerRepo | None:
     try:
         return layer_repo_of(kas_yaml)
     except ReleaseRoutingError as exc:
-        raise RuntimeError(str(exc)) from exc
+        raise KasConfigError(str(exc)) from exc
 
 
 def _dump_layer_entry(cfg: BuildConfig, layer: LayerRepo, overlay_rel: Path, extra_overlay_rels: list[Path]) -> Path:
@@ -476,6 +484,18 @@ def _strip_branch_from_dump(dump_path: Path) -> None:
         )
 
 
+def _kas_dump_error(command: str, result: subprocess.CompletedProcess[str]) -> KasConfigError:
+    """The error for a failed ``command``: all of kas's standard error, summarised by its cause."""
+    # Cleaned and masked before error_line cuts a long line, which could leave part of a password.
+    lines = [fmt.mask_url_userinfo(log_text.clean_text(line)) for line in result.stderr.splitlines()]
+    text = "\n".join(lines)
+    head = f"{command} failed (exit {result.returncode}, phase: {kas_errors.classify(text)}):"
+    cause = next((found for line in lines if (found := log_text.error_line(line))), None)
+    if cause is None:
+        cause = next((line for line in reversed(lines) if line.strip()), "")
+    return KasConfigError(f"{head}\n{text}", summary=f"{head} {cause}")
+
+
 def _run_kas_dump(
     cfg: BuildConfig,
     wrapper: Path,
@@ -539,9 +559,9 @@ def _run_kas_dump(
             dump.write_text(retry.stdout, encoding="utf-8")
             _strip_branch_from_dump(dump)
             return dump
-        raise RuntimeError(f"kas dump --skip repos_checkout failed (exit {retry.returncode}):\n{retry.stderr}")
+        raise _kas_dump_error("kas dump --skip repos_checkout", retry)
 
-    raise RuntimeError(f"kas dump failed (exit {result.returncode}):\n{result.stderr}")
+    raise _kas_dump_error("kas dump", result)
 
 
 def _resolve_user_yaml(cfg: BuildConfig, kas_yaml: Path) -> Path:
@@ -568,7 +588,7 @@ def _resolve_user_yaml(cfg: BuildConfig, kas_yaml: Path) -> Path:
             for parent in [abs_path, *abs_path.parents]:
                 if parent.name == "meta-avocado":
                     return Path("meta-avocado") / abs_path.relative_to(parent)
-        raise RuntimeError(
+        raise KasConfigError(
             f"kas YAML {abs_path} is outside bsp_root {cfg.bsp_root}; "
             f"copy it under {cfg.bsp_root}/ (e.g. as {cfg.bsp_root}/my-build.yml) and re-run."
         ) from exc
