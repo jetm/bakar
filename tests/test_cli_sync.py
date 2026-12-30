@@ -17,15 +17,22 @@ sync.py is skipped, avoiding the need to patch setup_env too).
 from __future__ import annotations
 
 import subprocess
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+import typer
 
 from bakar.bsp_model import get_model
 from bakar.commands import app
-from bakar.commands._build_flavors import _preview_sync_and_setup, _sync_and_setup
+from bakar.commands._build_flavors import (
+    _preview_sync_and_setup,
+    _refuse_manifest_without_sync,
+    _sync_and_setup,
+)
+from bakar.commands.sync import _print_dry_run
 from bakar.config import DEFAULT_QCOM_REPO_URL, DEFAULT_REPO_URL, BSPSpec, ResolveRequest, resolve
 from bakar.diagnostics import Severity, Status, check_manifest_consistency, run_all
 from bakar.user_config import UserConfig
@@ -370,8 +377,6 @@ def test_sync_dry_run_masks_repo_url_credentials(
     shown: str,
 ) -> None:
     """The preview prints the ``repo init`` URL without its user name and password."""
-    from dataclasses import replace
-
     monkeypatch.chdir(fake_workspace)
     monkeypatch.setenv("BAKAR_REPO_URL", url)
     # A manifest mismatch forces a re-init, so the preview contains ``repo init``.
@@ -396,8 +401,6 @@ def test_sync_dry_run_nxp_previews_repo_init_only_without_a_repo_dir(
     initialized: bool,
 ) -> None:
     """The real sync runs ``repo init`` when ``.repo/`` is missing, so the preview lists it."""
-    from dataclasses import replace
-
     monkeypatch.chdir(fake_workspace)
     monkeypatch.setenv("NPROC", "4")
     if initialized:
@@ -591,8 +594,6 @@ def test_sync_ctx_sets_only_the_flag_passed(
 )
 def test_sync_skip_label_follows_family(monkeypatch: pytest.MonkeyPatch, family: str, expected: str) -> None:
     """A skipped sync step is labelled repo_sync for nxp, ti_layertool for ti; qcom never skips."""
-    from dataclasses import replace
-
     from bakar.commands.sync import _run_sync_body
 
     synced = replace(
@@ -1643,3 +1644,119 @@ def test_sync_dry_run_ti_previews_what_the_real_sync_runs(
         assert " -r" not in result.stderr
     else:
         assert result.stderr.splitlines() == ["command: (already synced)"]
+
+
+_TRUNCATED_MANIFEST = '<manifest><project path="sources/meta-imx" revision="'
+
+
+def _truncate_manifest(cfg: BuildConfig) -> None:
+    cfg.manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.manifest_path.write_text(_TRUNCATED_MANIFEST)
+
+
+def _commit_manifest(cfg: BuildConfig) -> None:
+    """Make the manifest as it now is the committed one, as a broken upstream manifest is."""
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-q", "-m", "manifest"]):
+        subprocess.run(["git", "-C", str(cfg.manifest_path.parent), *args], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("family", ["nxp", "qcom"])
+def test_manifest_read_error_blocks_the_doctor_check(tmp_path: Path, family: str) -> None:
+    cfg = _repo_checkout(tmp_path, family, None)
+    _truncate_manifest(cfg)
+
+    result = check_manifest_consistency(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
+    assert result.message.startswith(f"cannot read manifest {cfg.manifest_path}: ")
+    hint = result.fix_hint or ""
+    assert f"git -C {cfg.bsp_root / '.repo' / 'manifests'} checkout -- {cfg.manifest}" in hint
+    assert f"repo init -b {cfg.repo_branch} -m {cfg.manifest}` in {cfg.bsp_root}" in hint
+    assert not any(word in hint.lower() for word in ("delete", "remove", "rm "))
+
+
+@pytest.mark.parametrize("switch", ["url", "branch"])
+def test_manifest_read_error_does_not_block_a_switch_to_another_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, switch: str
+) -> None:
+    if switch == "url":
+        monkeypatch.setenv("BAKAR_REPO_URL", _NEW)
+    cfg = _repo_checkout(tmp_path, "nxp", _FORK)
+    if switch == "branch":
+        cfg = replace(cfg, repo_branch="another-branch")
+    _truncate_manifest(cfg)
+    _commit_manifest(cfg)
+
+    result = check_manifest_consistency(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.INFO)
+    assert f"cannot read manifest {cfg.manifest_path}: " in result.message
+
+    # Broken only in the checkout: ``repo init`` would not replace it.
+    cfg.manifest_path.write_text(_TRUNCATED_MANIFEST + "x")
+
+    assert check_manifest_consistency(cfg).severity is Severity.BLOCK
+
+
+def test_skip_sync_refuses_an_unreadable_manifest(tmp_path: Path) -> None:
+    cfg = _repo_checkout(tmp_path, "nxp", None)
+    _refuse_manifest_without_sync(cfg)
+    _truncate_manifest(cfg)
+
+    with pytest.raises(typer.Exit) as exit_info:
+        _refuse_manifest_without_sync(cfg)
+
+    assert exit_info.value.exit_code == 2
+
+
+def test_manifest_read_error_does_not_block_a_build_from_a_kas_yaml(tmp_path: Path) -> None:
+    cfg = replace(_repo_checkout(tmp_path, "nxp", None), kas_yaml_override=tmp_path / "my.yml")
+    _truncate_manifest(cfg)
+
+    result = check_manifest_consistency(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.INFO)
+
+
+def test_sync_dry_run_refuses_what_a_real_sync_would_block(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cfg = _repo_checkout(tmp_path, "nxp", None)
+    _truncate_manifest(cfg)
+
+    with pytest.raises(typer.Exit) as exit_info:
+        _print_dry_run(cfg, "nxp")
+
+    assert exit_info.value.exit_code == 2
+    assert "(already synced)" not in capsys.readouterr().err
+
+
+def test_manifest_read_error_blocks_when_the_check_crashes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(_cfg: BuildConfig) -> None:
+        raise RuntimeError("boom")
+
+    cfg = _repo_checkout(tmp_path, "nxp", None)
+    monkeypatch.setattr("bakar.workspace.detect", _boom)
+
+    (result,) = run_all(cfg, get_model("nxp"), only={"manifest"})
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
+
+
+def test_manifest_read_error_stops_sync_before_the_sync_step(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_calls: list[list[str]]
+) -> None:
+    # Another manifest is tracked, so without the block sync would re-init and delete build/conf.
+    cfg = _repo_checkout(tmp_path, "nxp", None, manifest="older.xml")
+    _truncate_manifest(cfg)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".bakar.toml").write_text("")
+
+    def _only_the_manifest_check(cfg: BuildConfig, bsp: Any, **kwargs: Any) -> list[CheckResult]:
+        return run_all(cfg, bsp, only={"manifest"}, on_check=kwargs["on_check"])
+
+    with patch("bakar.commands._helpers.run_all", _only_the_manifest_check):
+        result = runner.invoke(app, ["sync", "--manifest", _NXP_MANIFEST])
+
+    assert result.exit_code == 2, result.output
+    assert repo_calls == []
+    assert cfg.bblayers_conf.is_file()

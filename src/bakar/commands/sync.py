@@ -57,6 +57,9 @@ def _print_dry_run(cfg, family) -> None:
     """
     cfg = _keep_default_origin(cfg)
     state = detect(cfg)
+    if state.manifest_blocks_sync:
+        console.print(f"[red]a real sync would be blocked:[/] {neutralize(state.manifest_error)}", highlight=False)
+        raise typer.Exit(code=2)
     if not state.needs_repo_sync:
         command = "(already synced)"
     elif family == "ti":

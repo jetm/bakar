@@ -709,7 +709,20 @@ def check_manifest_consistency(cfg: BuildConfig) -> CheckResult:
     state = detect(cfg)
     if not state.repo_initialized:
         return _skip("manifest", Severity.INFO, ".repo/ missing (first run)")
+    # A build from the user's own kas YAML neither syncs nor reads the manifest.
+    error = state.manifest_error
+    if error is not None and state.manifest_blocks_sync and cfg.kas_yaml_override is None:
+        # Never advise deleting .repo: it holds every layer's git data.
+        restore = f"git -C {shlex.quote(str(cfg.bsp_root / '.repo' / 'manifests'))} checkout -- "
+        init = f"repo init -b {shlex.quote(cfg.repo_branch)} -m {shlex.quote(cfg.manifest)}"
+        hint = (
+            f"Restore the file with `{restore}{shlex.quote(cfg.manifest)}`. "
+            f"If the committed manifest itself is broken, run `{init}` in {shlex.quote(str(cfg.bsp_root))}."
+        )
+        return _fail("manifest", Severity.BLOCK, error, fix_hint=hint)
     issues: list[str] = []
+    if state.manifest_error is not None:
+        issues.append(state.manifest_error)
     if state.manifest_mismatch:
         issues.append(f"manifest tracked={state.repo_manifest_include!r} requested={cfg.manifest!r}")
     if state.branch_mismatch:
@@ -4275,7 +4288,7 @@ _CHECK_METADATA: tuple[tuple[CheckFunc, str, Severity], ...] = (
     (check_scheduler_value, "scheduler", Severity.WARN),
     (check_central_endpoints, "central-endpoints", Severity.WARN),
     # NXP and Qualcomm (BspModel.doctor_extras)
-    (check_manifest_consistency, "manifest", Severity.INFO),
+    (check_manifest_consistency, "manifest", Severity.BLOCK),
     # NXP-only (BspModel.doctor_extras)
     (check_forks_linux_imx, "forks-linux-imx", Severity.INFO),
     (check_git_object_cache, "git-cache", Severity.INFO),
