@@ -30,6 +30,7 @@ from typing import Any
 from rich.console import Console
 from rich.logging import RichHandler
 from rich.markup import escape
+from rich.text import Text
 
 from bakar import detach_records, eventlog_normalize, run_records
 from bakar.fmt import shown_value
@@ -38,7 +39,21 @@ from bakar.fmt import shown_value
 # carries the full rationale: stdout is reserved for machine-readable payloads,
 # so everything a human reads goes here. A RunLogger's output is diagnostics by
 # definition, so it never belongs on stdout.
-console = Console(stderr=True)
+#
+# No emoji codes: step names and reasons hold text such as ``mc:key:task``.
+console = Console(stderr=True, emoji=False)
+
+
+class _MarkupHandler(RichHandler):
+    """Log handler that reads markup but keeps ``:name:`` codes as written."""
+
+    def render_message(self, record: logging.LogRecord, message: str) -> Text:
+        # The base method calls Text.from_markup with emoji replacement on,
+        # whatever the console says.
+        text = self.highlighter(Text.from_markup(message, emoji=False))
+        text.highlight_words(self.KEYWORDS or (), "logging.keyword")
+        return text
+
 
 # Run ids start with a UTC timestamp so they share one clock with the remote
 # dispatch fence (rendered with `date -u`) and no comparison shifts by the
@@ -205,7 +220,7 @@ class RunLogger:
         self._logger = logging.getLogger(f"bakar.run.{self.run_id}")
         self._logger.setLevel(logging.DEBUG)
         self._logger.handlers.clear()
-        rich_h = RichHandler(console=self.console, show_time=False, show_path=False, markup=True)
+        rich_h = _MarkupHandler(console=self.console, show_time=False, show_path=False)
         rich_h.setLevel(logging.INFO)
         file_h = logging.FileHandler(self.console_path)
         file_h.setLevel(logging.DEBUG)

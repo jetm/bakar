@@ -55,7 +55,7 @@ def _plain_render_console() -> Console | None:
         # module carries the full rationale: stdout is reserved for
         # machine-readable payloads, so everything a human reads goes here.
         # A RunLogger render console is diagnostics by definition.
-        return Console(no_color=True, force_terminal=False, stderr=True)
+        return Console(no_color=True, force_terminal=False, stderr=True, emoji=False)
     return None
 
 

@@ -68,7 +68,7 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], 
     from bakar.worktree import meta_avocado_checkout, meta_avocado_worktree
 
     def refuse(message: str) -> int:
-        console.print(Text.from_markup(message, style="red"), soft_wrap=True)
+        console.print(Text.from_markup(message, style="red", emoji=False), soft_wrap=True)
         return 2
 
     typed = _typed_kas_arg(kas_arg, command)
