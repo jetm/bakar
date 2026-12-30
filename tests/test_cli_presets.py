@@ -189,7 +189,7 @@ def test_add_no_tty_exits_nonzero(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     import bakar.commands.presets as presets_mod
 
     # Guard against a TTY-detection regression writing the real user config.
-    monkeypatch.setattr(presets_mod, "_CONFIG_PATH", tmp_path / "config.toml")
+    monkeypatch.setattr(presets_mod, "user_config_path", lambda: tmp_path / "config.toml")
 
     # CliRunner uses a non-TTY stdin by default (mix_stderr=False, no isatty).
     result = runner.invoke(app, ["presets", "add"])
@@ -203,7 +203,7 @@ def test_add_nxp_writes_presets_entry(tmp_path: Path, monkeypatch: pytest.Monkey
     config_path = tmp_path / "config.toml"
 
     # Patch the config path used by add_preset.
-    monkeypatch.setattr(presets_mod, "_CONFIG_PATH", config_path)
+    monkeypatch.setattr(presets_mod, "user_config_path", lambda: config_path)
 
     # Bypass the TTY guard.
     monkeypatch.setattr(presets_mod, "_is_tty", lambda: True)
@@ -240,7 +240,7 @@ def test_add_bbsetup_prompts_kas_yaml(tmp_path: Path, monkeypatch: pytest.Monkey
     import bakar.commands.presets as presets_mod
 
     config_path = tmp_path / "config.toml"
-    monkeypatch.setattr(presets_mod, "_CONFIG_PATH", config_path)
+    monkeypatch.setattr(presets_mod, "user_config_path", lambda: config_path)
     monkeypatch.setattr(presets_mod, "_is_tty", lambda: True)
 
     # Order: family, name, kas_yaml path, machine, image.
@@ -280,7 +280,7 @@ def test_remove_existing_preset_removes_it(tmp_path: Path, monkeypatch: pytest.M
             {"name": "delete-me", "family": "ti"},
         ],
     )
-    monkeypatch.setattr(presets_mod, "_CONFIG_PATH", config_path)
+    monkeypatch.setattr(presets_mod, "user_config_path", lambda: config_path)
 
     result = runner.invoke(app, ["presets", "remove", "delete-me"])
     assert result.exit_code == 0, result.output
@@ -295,12 +295,28 @@ def test_remove_existing_preset_removes_it(tmp_path: Path, monkeypatch: pytest.M
     assert "keep-me" in names
 
 
+def test_remove_resolves_config_under_home_at_call_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOME set after import decides which config.toml remove edits."""
+    import tomllib
+
+    config_dir = tmp_path / ".config" / "bakar"
+    config_dir.mkdir(parents=True)
+    config_path = _write_config(config_dir, [{"name": "delete-me", "family": "generic", "kas_yaml": "a.yml"}])
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    result = runner.invoke(app, ["presets", "remove", "delete-me"])
+
+    assert result.exit_code == 0, result.output
+    with config_path.open("rb") as f:
+        assert tomllib.load(f)["presets"] == []
+
+
 def test_remove_unknown_preset_exits_nonzero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """remove a preset name not in config.toml exits non-zero and names the preset."""
     import bakar.commands.presets as presets_mod
 
     config_path = _write_config(tmp_path, [{"name": "existing", "family": "nxp"}])
-    monkeypatch.setattr(presets_mod, "_CONFIG_PATH", config_path)
+    monkeypatch.setattr(presets_mod, "user_config_path", lambda: config_path)
 
     result = runner.invoke(app, ["presets", "remove", "does-not-exist"])
     assert result.exit_code != 0
@@ -323,7 +339,7 @@ def test_add_appends_to_existing_config(tmp_path: Path, monkeypatch: pytest.Monk
     with config_path.open("wb") as _f:
         tomli_w.dump(existing, _f)
 
-    monkeypatch.setattr(presets_mod, "_CONFIG_PATH", config_path)
+    monkeypatch.setattr(presets_mod, "user_config_path", lambda: config_path)
     monkeypatch.setattr(presets_mod, "_is_tty", lambda: True)
 
     _patch_questionary(monkeypatch, ["generic", "second-preset", "kas-second.yml", "qemux86-64", "avocado-os"])

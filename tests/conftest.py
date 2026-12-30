@@ -384,7 +384,6 @@ def home_constants(home: Path) -> list[tuple[str, str, Path]]:
         ("bakar.sccache_server", "_STATE_DIR", state),
         ("bakar.task_timings", "TIMINGS_DIR", home / ".local/state/bakar/task-timings"),
         ("bakar.task_timings", "DEFAULT_TIMINGS_PATH", home / ".local/state/bakar/task-timings.json"),
-        ("bakar.commands.presets", "_CONFIG_PATH", home / ".config" / "bakar" / "config.toml"),
         ("bakar.steps.bitbake_override", "DEFAULT_OVERRIDE_REPO", home / "repos" / "personal" / "yocto" / "bitbake"),
         ("bakar.setup.actions.tools", "DEFAULT_BUILDTOOLS_DIR", buildtools),
         ("bakar.setup.plan", "DEFAULT_BUILDTOOLS_DIR", buildtools),

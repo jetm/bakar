@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import cast
 
 import questionary
@@ -13,9 +12,7 @@ from rich.markup import escape
 from bakar.commands._app import app, console
 from bakar.commands._prompts import _ask
 from bakar.preset_config import load_presets
-from bakar.user_config import _dump_raw, _load_raw
-
-_CONFIG_PATH = Path.home() / ".config" / "bakar" / "config.toml"
+from bakar.user_config import _dump_raw, _load_raw, user_config_path
 
 presets_app = typer.Typer(help="Manage named build presets.", no_args_is_help=True)
 
@@ -108,7 +105,7 @@ def add_preset() -> None:
         preset_dict["machine"] = _ask(questionary.text("Machine (e.g. qemux86-64):"))
         preset_dict["image"] = _ask(questionary.text("Image (e.g. avocado-os):"))
 
-    config_path = _CONFIG_PATH
+    config_path = user_config_path()
     raw: dict[str, object] = _load_raw(config_path)
     presets_list = cast("list[dict[str, object]]", raw.setdefault("presets", []))
     existing_names = {d.get("name") for d in presets_list}
@@ -124,7 +121,7 @@ def add_preset() -> None:
 @presets_app.command("remove")
 def remove_preset(name: str = typer.Argument(..., help="Preset name to remove.")) -> None:
     """Remove a named preset from config.toml."""
-    config_path = _CONFIG_PATH
+    config_path = user_config_path()
     raw: dict[str, object] = _load_raw(config_path)
     original = cast("list[dict[str, object]]", raw.get("presets", []))
     new_list = [d for d in original if d.get("name") != name]
