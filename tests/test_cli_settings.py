@@ -26,6 +26,7 @@ import bakar.commands.settings  # noqa: F401 - registers the settings sub-app on
 import bakar.settings_edit as settings_edit
 import bakar.user_config as user_config
 from bakar.cli import app
+from bakar.commands import _app
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -214,3 +215,40 @@ def test_no_setting_is_written_that_is_rejected_by_loader(tmp_path: Path, value:
             assert not path.exists(), key
             continue
         user_config.load_user_config(path)
+
+
+@pytest.fixture
+def home_config(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The config file in the per-test home, which the startup loaders and ``settings`` both read."""
+    monkeypatch.setattr(_app, "_PRESETS", None)
+    path = user_config.user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+_BAD_FILES = [
+    ("[build]\nstop_grace_seconds = -1\n", "Invalid bakar config"),
+    ('[build]\nstop_grace_seconds = -1\n[[presets]]\nrelease = "x"\n', "Invalid presets config"),
+]
+
+
+@pytest.mark.parametrize(("content", "warning"), _BAD_FILES)
+def test_repair_unset_removes_the_refused_value(
+    runner: _CliRunner, home_config: Path, content: str, warning: str
+) -> None:
+    home_config.write_text(content)
+
+    result = runner.invoke(app, ["settings", "unset", "build.stop_grace_seconds"])
+
+    assert result.exit_code == 0, result.output
+    assert warning in result.stderr
+    assert "stop_grace_seconds" not in home_config.read_text()
+
+
+def test_repair_is_limited_to_the_settings_command(runner: _CliRunner, home_config: Path) -> None:
+    home_config.write_text("[build]\nstop_grace_seconds = -1\n")
+
+    result = runner.invoke(app, ["ps"])
+
+    assert result.exit_code == 2, result.output
+    assert "Invalid bakar config" in result.stderr

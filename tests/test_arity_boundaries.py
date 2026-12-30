@@ -59,8 +59,9 @@ class Case(NamedTuple):
 # ``--on`` and ``--revert``. A drop here is a removed user-facing CLI option,
 # not a refactor.
 REPACKED: list[Case] = [
-    # 10 after the --host and --container options were deliberately removed.
-    Case("bakar.commands._app", "_main", "_main_impl", "_GlobalOptions", 10, "opts"),
+    # 10 options after --host and --container were deliberately removed, plus the
+    # ``typer.Context`` that tells the loaders which command was invoked.
+    Case("bakar.commands._app", "_main", "_main_impl", "_GlobalOptions", 11, "opts"),
     Case("bakar.commands.clean_cache", "clean_cache", "_clean_cache_impl", "_CleanCacheCtx", 10, "ctx"),
     Case("bakar.commands.getvar", "getvar", "_getvar_impl", "_GetvarCtx", 11, "ctx"),
     Case("bakar.commands.sync", "sync", "_sync_impl", "_SyncCtx", 13, "ctx"),

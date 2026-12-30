@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ def _isolated_globals(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _call(**flags: Any) -> None:
     kwargs: dict[str, Any] = {
+        "ctx": SimpleNamespace(invoked_subcommand=None),
         "version": False,
         "hide_doctor_report": False,
         "no_scope": False,

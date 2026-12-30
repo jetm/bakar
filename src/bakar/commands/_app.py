@@ -6,7 +6,7 @@ import sys
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, TextIO
+from typing import Annotated, TextIO
 
 import typer
 from rich.console import Console
@@ -14,11 +14,8 @@ from rich.markup import escape
 
 from bakar import detach_records, version_string
 from bakar.preset_config import PresetEntry, load_presets
-from bakar.user_config import load_user_config
+from bakar.user_config import UserConfig, load_user_config
 from bakar.vendor_config import load_vendors
-
-if TYPE_CHECKING:
-    from bakar.user_config import UserConfig
 
 app = typer.Typer(
     help="BSP build orchestrator for NXP, TI, Qualcomm, bitbake-setup and kas YAML workspaces.",
@@ -104,6 +101,8 @@ class _GlobalOptions:
     mold_global: bool
     plain: bool
     rich_output: bool
+    # The invoked command is ``settings``, which must run on a file the loaders refuse.
+    settings_command: bool = False
 
 
 # The options of the latest callback invocation.
@@ -182,14 +181,32 @@ def _main_impl(opts: _GlobalOptions) -> None:
             "(or --mold-global --mold-baseline for the global bfd baseline)[/]"
         )
         raise typer.Exit(code=2)
-    _USER_CONFIG = _load_user_config_safe()
+    try:
+        _USER_CONFIG = _load_user_config_safe()
+    except typer.Exit as exc:
+        _continue_with_defaults(opts, exc)
+        _USER_CONFIG = UserConfig()
     _GLOBAL_OPTIONS = opts
     _get_vendors()
-    _load_presets_safe()
+    try:
+        _load_presets_safe()
+    except typer.Exit as exc:
+        _continue_with_defaults(opts, exc)
+
+
+def _continue_with_defaults(opts: _GlobalOptions, exc: typer.Exit) -> None:
+    """Let ``settings`` run past a load failure; re-raise it for every other command.
+
+    The loader has already printed what is wrong.
+    """
+    if not opts.settings_command:
+        raise exc
+    console.print("[yellow]warning:[/] continuing with defaults so that `bakar settings` can repair the file")
 
 
 @app.callback()
 def _main(
+    ctx: typer.Context,
     version: Annotated[
         bool,
         typer.Option("--version", callback=_version, is_eager=True, help="Show version"),
@@ -260,5 +277,6 @@ def _main(
             mold_global=mold_global,
             plain=plain,
             rich_output=rich_output,
+            settings_command=ctx.invoked_subcommand == "settings",
         )
     )
