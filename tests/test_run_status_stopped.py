@@ -10,7 +10,7 @@ import pytest
 
 import bakar.commands.status as status_cmd
 import bakar.commands.wait as wait_cmd
-from bakar import observability
+from bakar import run_records
 from tests.test_run_status import _run_dir, _terminal, env  # noqa: F401
 
 pytestmark = pytest.mark.unit
@@ -38,7 +38,7 @@ def _failure(run: Path) -> dict[str, str | None] | None:
 
 def test_stop_request_reports_stopped(env: Path) -> None:  # noqa: F811
     run = _failed_run(env, reason="exit_code=2", error=ERROR_TEXT)
-    assert observability.write_stop_request(run)
+    assert run_records.write_stop_request(run)
     rec = status_cmd.compute_status(run.name)
     assert rec is not None
     assert (rec.state, rec.exit_code) == ("failed", 2)
@@ -57,7 +57,7 @@ def test_reason_only_step(env: Path) -> None:  # noqa: F811
 
 def test_structured_task_failure_beats_stop_request(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     run = _failed_run(env, reason="exit_code=2")
-    observability.write_stop_request(run)
+    run_records.write_stop_request(run)
     monkeypatch.setattr(
         status_cmd, "_read_structured_failures", lambda _rd: [{"recipe": "busybox", "task": "do_compile"}]
     )
@@ -69,7 +69,7 @@ def test_structured_task_failure_beats_stop_request(env: Path, monkeypatch: pyte
 def test_stop_request_on_zero_exit_stays_succeeded(env: Path) -> None:  # noqa: F811
     run = _run_dir(env)
     _terminal(run, 0)
-    observability.write_stop_request(run)
+    run_records.write_stop_request(run)
     rec = status_cmd.compute_status(run.name)
     assert rec is not None
     assert (rec.state, rec.failure) == ("succeeded", None)
@@ -77,7 +77,7 @@ def test_stop_request_on_zero_exit_stays_succeeded(env: Path) -> None:  # noqa: 
 
 def test_wait_exits_one_for_stopped_run(env: Path) -> None:  # noqa: F811
     run = _failed_run(env, reason="exit_code=2")
-    observability.write_stop_request(run)
+    run_records.write_stop_request(run)
     code, rec = wait_cmd.run_wait(
         run.name,
         timeout=5,

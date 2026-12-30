@@ -32,8 +32,8 @@ from bakar.commands._run_roots import (
 from bakar.config import layer_reuse_applies, meta_avocado_build_dir_name, worktree_build_template
 from bakar.diagnostics import markup_safe
 from bakar.log_text import excerpt_line
-from bakar.observability import STOPPED_STEP, last_build_config, last_run_event
 from bakar.release_workspace import ReleaseRoutingError
+from bakar.run_records import STOPPED_STEP, last_build_config, last_run_event
 from bakar.triage import analyse, is_build_failure_event, read_failure_log, terminal_run_error
 from bakar.user_config import load_user_config
 

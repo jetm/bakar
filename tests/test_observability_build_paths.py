@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from bakar.commands.status import _event_failure, _terminal_exit_code
-from bakar.observability import RunLogger, iter_run_events, last_build_paths
+from bakar.observability import RunLogger
+from bakar.run_records import iter_run_events, last_build_paths
 
 
 def _write_events(run_dir: Path, *records: dict[str, object]) -> None:

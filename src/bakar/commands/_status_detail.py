@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from bakar import host_snapshot, log_text, observability
+from bakar import host_snapshot, log_text, run_records
 
 _MAX_RUNNING = 16
 _SHOWN_RUNNING = 5
@@ -90,7 +90,7 @@ def build_detail(
     if run_dir is None:
         host = measure(None, None)
     else:
-        tmpdir, sstate = observability.last_build_paths(run_dir)
+        tmpdir, sstate = run_records.last_build_paths(run_dir)
         build_dir = run_dir.parent.parent
         host = measure(tmpdir if tmpdir is not None else build_dir, sstate)
         # The recorded TMPDIR may not exist yet early in a first build; the run's

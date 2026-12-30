@@ -59,9 +59,9 @@ from bakar.diagnostics import split_host_port
 from bakar.eventlog import running_from_rows
 from bakar.fmt import mask_endpoint
 from bakar.launch_record import is_build_running
-from bakar.observability import frontend_alive, last_record_at, run_ended_at
 from bakar.output_mode import OutputMode, resolve_output_mode
 from bakar.probes import probe_build_daemon, probe_ccache, probe_cluster
+from bakar.run_records import frontend_alive, last_record_at, run_ended_at
 from bakar.steps.build_ui import SEVERITY_PASSTHROUGH
 from bakar.steps.build_ui_phase import _fmt_stall
 from bakar.steps.build_ui_render import _task_style

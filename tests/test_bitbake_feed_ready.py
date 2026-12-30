@@ -96,7 +96,7 @@ def test_without_selection_command_and_result_are_unchanged(nxp_workspace: Path)
 def _terminal(run_id: str, workspace: Path) -> tuple[dict, int | None]:
     """The run's terminal event and the exit code ``bakar wait`` reads from it."""
     from bakar.commands.status import _terminal_exit_code
-    from bakar.observability import last_run_event
+    from bakar.run_records import last_run_event
 
     runs = [p for p in workspace.rglob(run_id) if (p / "events.jsonl").is_file()]
     assert len(runs) == 1

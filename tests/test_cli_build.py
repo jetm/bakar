@@ -21,7 +21,7 @@ import typer
 
 import bakar.commands._app as _state
 import bakar.steps.kas_build as step_kas
-from bakar import feed_ops, launch_record, lock_gate, observability, sbom_publish
+from bakar import feed_ops, launch_record, lock_gate, run_records, sbom_publish
 from bakar.cli import app
 from bakar.commands import _build_flavors as flavors_cmd
 from bakar.commands import build as build_cmd
@@ -1540,7 +1540,7 @@ def _stub_build(monkeypatch: pytest.MonkeyPatch, rc: int, *, stop: bool) -> None
 
     def build(_cfg: object, log: RunLogger, _ctx: object) -> None:
         if stop:
-            assert observability.write_stop_request(log.run_dir)
+            assert run_records.write_stop_request(log.run_dir)
         raise typer.Exit(rc)
 
     monkeypatch.setattr(flavors_cmd, "_run_manifest_build", build)

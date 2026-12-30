@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import observability, proc_tree
+from bakar import proc_tree, run_records
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_env, kas_pty
@@ -119,7 +119,7 @@ def test_record_survives_stop_only_while_the_build_lives(
         def wait(self) -> int:
             if requested:
                 (run_dir,) = (run_dirs[0].parent).iterdir()
-                assert observability.write_stop_request(run_dir)
+                assert run_records.write_stop_request(run_dir)
             return super().wait()
 
     run(lambda *_a, **_kw: _StoppedProc([-9]))

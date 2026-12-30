@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 
 import bakar.commands.status as status_cmd
 from bakar.commands._app import app
-from bakar.observability import frontend_alive
+from bakar.run_records import frontend_alive
 
 if TYPE_CHECKING:
     from pathlib import Path

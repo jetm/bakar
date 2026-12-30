@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING
 import pytest
 import typer
 
-from bakar.observability import RunLogger, last_run_event
+from bakar.observability import RunLogger
 from bakar.report import _duration_s
+from bakar.run_records import last_run_event
 
 if TYPE_CHECKING:
     from pathlib import Path

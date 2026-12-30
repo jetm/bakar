@@ -8,7 +8,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from bakar.observability import RunLogger, iter_run_events, last_build_paths
+from bakar.observability import RunLogger
+from bakar.run_records import iter_run_events, last_build_paths
 from bakar.steps import kas_build, kas_pty, kas_shell
 from bakar.steps.kas_build import _record_build_paths
 

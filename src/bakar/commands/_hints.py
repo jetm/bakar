@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from bakar.commands._app import console
-from bakar.observability import STOPPED_STEP
+from bakar.run_records import STOPPED_STEP
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping

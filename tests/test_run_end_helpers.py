@@ -1,4 +1,4 @@
-"""Run-end timestamp helpers and the front-end liveness helpers in observability."""
+"""Run-end timestamp helpers and the front-end liveness helpers in run_records."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import os
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from bakar import observability
-from bakar.observability import frontend_alive, frontend_pid, last_record_at, run_ended_at
+from bakar import run_records
+from bakar.run_records import frontend_alive, frontend_pid, last_record_at, run_ended_at
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -90,7 +90,7 @@ def test_frontend_pid_comes_from_the_last_hyphen_segment() -> None:
 
 
 def test_frontend_alive_is_false_without_bakar_in_the_cmdline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    real_read = observability.Path.read_bytes
+    real_read = run_records.Path.read_bytes
     other = os.getpid() + 1
     cmdlines = {other: b"/usr/bin/sleep\x00600\x00"}
 
@@ -103,7 +103,7 @@ def test_frontend_alive_is_false_without_bakar_in_the_cmdline(tmp_path: Path, mo
                 raise FileNotFoundError from None
         return real_read(self)
 
-    monkeypatch.setattr(observability.Path, "read_bytes", fake_read)
+    monkeypatch.setattr(run_records.Path, "read_bytes", fake_read)
     run_dir = tmp_path / f"20261019-120001-{other}"
     assert frontend_alive(run_dir) is False
     cmdlines[other] = b"/usr/bin/python\x00bakar\x00build\x00"

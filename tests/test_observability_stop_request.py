@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import observability
-from bakar.observability import (
+from bakar import run_records
+from bakar.observability import RunLogger
+from bakar.run_records import (
     STOP_REQUEST_FILENAME,
-    RunLogger,
     iter_run_events,
     read_stop_request,
     step_fail_text,
@@ -103,5 +103,5 @@ def test_step_fail_text(rec: dict, expected: str | None) -> None:
 
 @pytest.mark.unit
 def test_constants() -> None:
-    assert observability.STOPPED_STEP == "stopped"
-    assert observability.STOPPED_ERROR == "stopped by bakar stop"
+    assert run_records.STOPPED_STEP == "stopped"
+    assert run_records.STOPPED_ERROR == "stopped by bakar stop"

@@ -28,7 +28,8 @@ from bakar.bsp_detect import machine_from_yaml
 from bakar.cli import app
 from bakar.commands import _build_flavors, _post_build
 from bakar.config import ResolveRequest, resolve
-from bakar.observability import RunLogger, last_build_config
+from bakar.observability import RunLogger
+from bakar.run_records import last_build_config
 from bakar.steps import kas_artifacts, kas_build, kas_env, kas_pty
 from bakar.steps.build_ui import BuildUIState
 from bakar.steps.kas_build import KasBuildContext, _record_build_config

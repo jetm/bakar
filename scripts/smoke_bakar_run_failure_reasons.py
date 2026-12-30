@@ -110,7 +110,7 @@ RUN_END_FAILED: dict[str, object] = {"ts": "2026-10-19T12:00:06Z", "event": "run
 def write_stop_request(env: dict[str, str], run_dir: Path, *, force: bool = False) -> None:
     out = py(
         env,
-        "import sys; from pathlib import Path; from bakar import observability as o;"
+        "import sys; from pathlib import Path; from bakar import run_records as o;"
         "print(o.write_stop_request(Path(sys.argv[1]), force=sys.argv[2] == '1'))",
         str(run_dir),
         "1" if force else "0",

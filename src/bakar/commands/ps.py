@@ -27,7 +27,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import detach_records, observability, proc_tree, run_discovery
+from bakar import detach_records, proc_tree, run_discovery, run_records
 from bakar.commands._app import app, console
 from bakar.commands._run_roots import _run_started_epoch
 from bakar.fmt import fmt_duration
@@ -72,7 +72,7 @@ def _recorded_identity(run_dir: Path | None, family: str, machine: str) -> tuple
     """
     if run_dir is not None:
         try:
-            record = observability.last_build_config(run_dir)
+            record = run_records.last_build_config(run_dir)
         except OSError:
             record = None
         if record is not None:

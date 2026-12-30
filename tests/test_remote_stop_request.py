@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import detach_records, observability
+from bakar import detach_records, run_records
 from bakar.steps.dispatch_stop import build_stop_units_script
 
 if TYPE_CHECKING:
@@ -103,9 +103,9 @@ def test_every_registered_run_gets_a_record_before_the_kill(host: dict[str, Path
     result = _run(host)
     assert result.returncode == 0, result.stderr
     for d in (a, b):
-        rec = observability.read_stop_request(d)
+        rec = run_records.read_stop_request(d)
         assert rec is not None
-        assert rec["by"] == observability.STOP_REQUEST_BY
+        assert rec["by"] == run_records.STOP_REQUEST_BY
         assert rec["force"] is False
         assert rec["requested_at"].endswith("Z")
     assert (host["fake"] / "seen.log").read_text().split() == ["present", "present"]
@@ -121,9 +121,9 @@ def test_runs_that_already_ended_are_not_marked(host: dict[str, Path]) -> None:
     _register(host, ended_ok, ended_err, live)
     result = _run(host)
     assert result.returncode == 0, result.stderr
-    assert observability.read_stop_request(ended_ok) is None
-    assert observability.read_stop_request(ended_err) is None
-    assert observability.read_stop_request(live) is not None
+    assert run_records.read_stop_request(ended_ok) is None
+    assert run_records.read_stop_request(ended_err) is None
+    assert run_records.read_stop_request(live) is not None
     assert any("kill" in c for c in _calls(host))
 
 
@@ -132,7 +132,7 @@ def test_forced_script_records_force_true_before_the_hard_stop(host: dict[str, P
     _register(host, a)
     result = _run(host, force=True)
     assert result.returncode == 0, result.stderr
-    rec = observability.read_stop_request(a)
+    rec = run_records.read_stop_request(a)
     assert rec is not None
     assert rec["force"] is True
     assert (host["fake"] / "seen.log").read_text().split() == ["present"]
@@ -171,7 +171,7 @@ def test_hostile_registry_value_is_not_executed(host: dict[str, Path]) -> None:
     result = _run(host)
     assert result.returncode == 0, result.stderr
     assert not marker.exists()
-    assert observability.read_stop_request(hostile) is None
+    assert run_records.read_stop_request(hostile) is None
     assert any("kill" in c for c in _calls(host))
 
 
@@ -180,4 +180,4 @@ def test_run_directory_with_a_space(host: dict[str, Path]) -> None:
     _register(host, d)
     result = _run(host)
     assert result.returncode == 0, result.stderr
-    assert observability.read_stop_request(d) is not None
+    assert run_records.read_stop_request(d) is not None

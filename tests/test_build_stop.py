@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from rich.console import Console
 
-from bakar import build_stop, launch_record, lock_gate, observability, proc_tree, report, triage
+from bakar import build_stop, launch_record, lock_gate, proc_tree, report, run_records, triage
 from bakar.commands import triage as commands_triage
 from tests.conftest import make_build_config
 
@@ -965,8 +965,8 @@ def test_truncated_final_line_skipped_not_fatal(tmp_path: Path) -> None:
     run_dir = _make_run_dir(tmp_path)
     _write_interrupted_events(run_dir)
 
-    stats = observability.RunEventStats()
-    records = list(observability.iter_run_events(run_dir / "events.jsonl", stats=stats))
+    stats = run_records.RunEventStats()
+    records = list(run_records.iter_run_events(run_dir / "events.jsonl", stats=stats))
 
     assert stats.skipped == 1
     assert [rec["event"] for rec in records] == [
@@ -1016,8 +1016,8 @@ def test_wholly_corrupt_log_distinguishable_from_empty(tmp_path: Path) -> None:
     corrupt_dir = _make_run_dir(tmp_path, "20260618-130000")
     (corrupt_dir / "events.jsonl").write_text('{"event": "step_st\nnot json at all\n[1, 2, 3]\n')
 
-    corrupt_stats = observability.RunEventStats()
-    corrupt_events = list(observability.iter_run_events(corrupt_dir / "events.jsonl", stats=corrupt_stats))
+    corrupt_stats = run_records.RunEventStats()
+    corrupt_events = list(run_records.iter_run_events(corrupt_dir / "events.jsonl", stats=corrupt_stats))
     assert corrupt_events == []
     assert corrupt_stats.skipped == 3
     assert build_stop._interrupted_step(corrupt_dir) is None
@@ -1025,13 +1025,13 @@ def test_wholly_corrupt_log_distinguishable_from_empty(tmp_path: Path) -> None:
     empty_dir = _make_run_dir(tmp_path, "20260618-140000")
     (empty_dir / "events.jsonl").write_text("")
 
-    empty_stats = observability.RunEventStats()
-    assert list(observability.iter_run_events(empty_dir / "events.jsonl", stats=empty_stats)) == []
+    empty_stats = run_records.RunEventStats()
+    assert list(run_records.iter_run_events(empty_dir / "events.jsonl", stats=empty_stats)) == []
     assert empty_stats.skipped == 0
 
     absent_dir = _make_run_dir(tmp_path, "20260618-150000")
-    absent_stats = observability.RunEventStats()
-    assert list(observability.iter_run_events(absent_dir / "events.jsonl", stats=absent_stats)) == []
+    absent_stats = run_records.RunEventStats()
+    assert list(run_records.iter_run_events(absent_dir / "events.jsonl", stats=absent_stats)) == []
     assert absent_stats.skipped == 0
 
 
@@ -1069,7 +1069,7 @@ def test_check_unclean_stop_leaves_a_run_whose_front_end_is_alive_alone(
     """The build process is gone but bakar is still storing results: no report, no marker."""
     monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
     run_dir = _interrupted_run(tmp_path)
-    monkeypatch.setattr(observability, "frontend_alive", lambda rd: rd == run_dir)
+    monkeypatch.setattr(run_records, "frontend_alive", lambda rd: rd == run_dir)
 
     assert _unclean_stop_output(tmp_path).strip() == ""
     assert not (run_dir / "unclean-stop-reported").exists()
@@ -1086,7 +1086,7 @@ def test_check_unclean_stop_leaves_a_run_that_removed_its_record_alone(
         launch_record.remove_pid(rd)
         return False
 
-    monkeypatch.setattr(observability, "frontend_alive", finish)
+    monkeypatch.setattr(run_records, "frontend_alive", finish)
 
     assert _unclean_stop_output(tmp_path).strip() == ""
     assert not (run_dir / "unclean-stop-reported").exists()
@@ -1349,7 +1349,7 @@ def test_check_unclean_stop_does_not_take_itself_for_the_old_front_end(
     monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 9999999, False))
     run_dir = _make_run_dir(tmp_path, f"20260618-120000-{os.getpid()}")
     launch_record.write_pid(run_dir, 9999999)
-    monkeypatch.setattr(observability, "frontend_alive", lambda _rd: True)
+    monkeypatch.setattr(run_records, "frontend_alive", lambda _rd: True)
 
     assert "previous build interrupted uncleanly" in _unclean_stop_output(tmp_path)
 
@@ -1840,7 +1840,7 @@ def test_stop_run_does_not_signal_a_group_whose_leader_has_exited(
     run_dir = _make_run_dir(tmp_path)
     launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     if requested:
-        observability.write_stop_request(run_dir, force=False)
+        run_records.write_stop_request(run_dir, force=False)
     (run_dir.parent.parent / "bitbake.lock").write_text("x")
     monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, False))
     monkeypatch.setattr(launch_record, "_leader_matches", lambda _pgid, _leader: None)
@@ -1877,7 +1877,7 @@ def test_survives_stop_waits_for_a_server_that_is_shutting_down(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gone_after: float, survives: bool
 ) -> None:
     run_dir = _make_run_dir(tmp_path)
-    observability.write_stop_request(run_dir, force=False)
+    run_records.write_stop_request(run_dir, force=False)
     now = _fake_clock(monkeypatch)
     monkeypatch.setattr(proc_tree, "_host_build_alive", lambda _pgid, _rd: now[0] < gone_after)
 
@@ -1894,7 +1894,7 @@ def test_survives_stop_is_false_without_a_stop_request(tmp_path: Path, monkeypat
 
 def test_check_unclean_stop_passes_over_a_stopped_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run_dir = _interrupted_run(tmp_path)
-    observability.write_stop_request(run_dir, force=False)
+    run_records.write_stop_request(run_dir, force=False)
 
     assert _unclean_stop_output(tmp_path).strip() == ""
     assert (run_dir / "unclean-stop-reported").exists()
@@ -1908,7 +1908,7 @@ def test_check_unclean_stop_reports_a_stopped_run_with_a_living_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_dir = _interrupted_run(tmp_path)
-    observability.write_stop_request(run_dir, force=False)
+    run_records.write_stop_request(run_dir, force=False)
     _fake_survivors(monkeypatch, {99})
 
     assert "previous build interrupted uncleanly" in _unclean_stop_output(tmp_path)
@@ -2788,12 +2788,12 @@ def test_predates_stop_is_false_only_for_a_later_sessions_cooker(
     run_dir = tmp_path / "build" / "runs" / "20260101-000000-1"
     run_dir.mkdir(parents=True)
     build_stop.launch_record.write_launch_record(run_dir, pgid=2**30, mode="host")
-    assert build_stop.observability.write_stop_request(run_dir)
+    assert build_stop.run_records.write_stop_request(run_dir)
     found = build_stop.proc_tree._ScopedProcs(cooker=frozenset({4242}), all_pids=frozenset({4242}))
     monkeypatch.setattr(build_stop.proc_tree, "_collect_build_pids", lambda *_a, **_k: found)
     monkeypatch.setattr(build_stop.proc_tree, "_proc_started", lambda *_a: started)
 
-    assert build_stop.predates_stop(run_dir, build_stop.observability.read_stop_request(run_dir) or {}) is signalled
+    assert build_stop.predates_stop(run_dir, build_stop.run_records.read_stop_request(run_dir) or {}) is signalled
 
 
 def test_stop_run_predates_stop_refusal_signals_nothing_and_keeps_the_record(
@@ -2803,7 +2803,7 @@ def test_stop_run_predates_stop_refusal_signals_nothing_and_keeps_the_record(
     run_dir = tmp_path / "build" / "runs" / "20260101-000000-1"
     run_dir.mkdir(parents=True)
     build_stop.launch_record.write_launch_record(run_dir, pgid=2**30, mode="host")
-    assert build_stop.observability.write_stop_request(run_dir)
+    assert build_stop.run_records.write_stop_request(run_dir)
     found = build_stop.proc_tree._ScopedProcs(cooker=frozenset({4242}), all_pids=frozenset({4242}))
     monkeypatch.setattr(build_stop.proc_tree, "_collect_build_pids", lambda *_a, **_k: found)
     monkeypatch.setattr(build_stop.proc_tree, "_proc_started", lambda *_a: 4e9)

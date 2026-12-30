@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.observability import RunLogger, iter_run_events, last_build_config
+from bakar.observability import RunLogger
+from bakar.run_records import iter_run_events, last_build_config
 
 if TYPE_CHECKING:
     from pathlib import Path

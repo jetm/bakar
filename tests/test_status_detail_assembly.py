@@ -191,7 +191,7 @@ def test_host_fallback_uses_runs_parent(tmp_path):
 
 
 def test_host_uses_recorded_paths(tmp_path, monkeypatch):
-    monkeypatch.setattr(sd.observability, "last_build_paths", lambda rd: (Path("/t"), Path("/s")))
+    monkeypatch.setattr(sd.run_records, "last_build_paths", lambda rd: (Path("/t"), Path("/s")))
     # The fake keeps its call log as a function attribute.
     _measure.calls.clear()  # ty: ignore[missing-attribute]
     _detail(tmp_path, progress=_running())
@@ -310,7 +310,7 @@ def test_detail_lines_failed_says_how_many_more(tmp_path):
 
 def test_host_build_falls_back_to_build_dir_when_recorded_tmpdir_missing(tmp_path, monkeypatch):
     missing = tmp_path / "not-yet" / "tmp"
-    monkeypatch.setattr(sd.observability, "last_build_paths", lambda rd: (missing, None))
+    monkeypatch.setattr(sd.run_records, "last_build_paths", lambda rd: (missing, None))
     calls = []
 
     def measure(build, sstate, **_kw):

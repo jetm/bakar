@@ -844,6 +844,31 @@ RELOCATED_EVENTLOG_NORMALIZE_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.eventlog", "IncrementalEventLog"),
 ]
 
+RELOCATED_RUN_RECORDS_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.observability", "_utc_now_iso"),
+    ("bakar.observability", "RunEventStats"),
+    ("bakar.observability", "iter_run_events"),
+    ("bakar.observability", "last_run_event"),
+    ("bakar.observability", "_recorded_path"),
+    ("bakar.observability", "last_build_paths"),
+    ("bakar.observability", "last_build_config"),
+    ("bakar.observability", "last_feed_ready"),
+    ("bakar.observability", "STOP_REQUEST_FILENAME"),
+    ("bakar.observability", "STOP_REQUEST_BY"),
+    ("bakar.observability", "STOPPED_STEP"),
+    ("bakar.observability", "STOPPED_ERROR"),
+    ("bakar.observability", "write_stop_request"),
+    ("bakar.observability", "read_stop_request"),
+    ("bakar.observability", "terminal_exit_code"),
+    ("bakar.observability", "_record_epoch"),
+    ("bakar.observability", "run_ended_at"),
+    ("bakar.observability", "last_record_at"),
+    ("bakar.observability", "frontend_pid"),
+    ("bakar.observability", "frontend_alive"),
+    ("bakar.observability", "step_fail_text"),
+    ("bakar.observability", "run_error_failure"),
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -917,6 +942,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/feed_refresh_recipes.py",
     "src/bakar/commands/_feed_config.py",
     "src/bakar/eventlog_normalize.py",
+    "src/bakar/run_records.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -1145,6 +1171,15 @@ def test_relocated_eventlog_normalize_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_EVENTLOG_NORMALIZE_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_run_records_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_RUN_RECORDS_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"

@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rich.console import Console
 
-from bakar import build_scope, build_stop, launch_record, lock_gate, observability
+from bakar import build_scope, build_stop, launch_record, lock_gate, run_records
 from bakar.commands.build import _BuildCtx, _run_manifest_build
 from bakar.config import (
     DEFAULT_QCOM_MANIFEST,
@@ -589,7 +589,7 @@ def test_qcom_build_finished_survives_stop_decides_the_record(
 
     def lines() -> Iterator[str]:
         if stop_requested:
-            assert observability.write_stop_request(tmp_path, force=False)
+            assert run_records.write_stop_request(tmp_path, force=False)
         yield "NOTE: Executing Tasks\n"
 
     monkeypatch.setattr(qcom_build_step.subprocess, "Popen", _PopenRecorder(output_lines=lines()))

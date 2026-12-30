@@ -18,7 +18,7 @@ import pytest
 
 from bakar import triage
 from bakar.cli import app
-from bakar.observability import last_run_event
+from bakar.run_records import last_run_event
 from bakar.triage import (
     FAILURE_LOG_TAIL_LINES,
     _match_suggestions,

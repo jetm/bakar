@@ -17,7 +17,7 @@ from typing import Annotated, Any
 
 import typer
 
-from bakar import detach_records, observability
+from bakar import detach_records, run_records
 from bakar.commands import _hints, _remote_query, _run_roots
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, _find_workspace_from_cwd
@@ -26,10 +26,10 @@ from bakar.commands._status_detail import build_detail, detail_lines
 from bakar.commands.monitor import _build_progress
 from bakar.commands.triage import _read_structured_failures, _resolve_triage_dirs
 from bakar.launch_record import is_build_running
-from bakar.observability import frontend_alive as _frontend_alive
-from bakar.observability import frontend_pid as _frontend_pid  # noqa: F401 - tests reach it as status._frontend_pid
-from bakar.observability import iter_run_events
-from bakar.observability import terminal_exit_code as _terminal_exit_code
+from bakar.run_records import frontend_alive as _frontend_alive
+from bakar.run_records import frontend_pid as _frontend_pid  # noqa: F401 - tests reach it as status._frontend_pid
+from bakar.run_records import iter_run_events
+from bakar.run_records import terminal_exit_code as _terminal_exit_code
 
 _IS_ACTIVE_TIMEOUT = 5
 
@@ -101,8 +101,8 @@ def _failure(run_dir: Path | None) -> dict[str, str | None] | None:
     if failures:
         first = failures[0]
         return {"recipe": first.get("recipe"), "task": first.get("task"), "step": None, "error": None}
-    if observability.read_stop_request(run_dir) is not None:
-        return {"recipe": None, "task": None, "step": observability.STOPPED_STEP, "error": observability.STOPPED_ERROR}
+    if run_records.read_stop_request(run_dir) is not None:
+        return {"recipe": None, "task": None, "step": run_records.STOPPED_STEP, "error": run_records.STOPPED_ERROR}
     return _event_failure(run_dir)
 
 
@@ -125,11 +125,11 @@ def _event_failure(run_dir: Path) -> dict[str, str | None] | None:
                 "recipe": None,
                 "task": None,
                 "step": step,
-                "error": observability.step_fail_text(rec),
+                "error": run_records.step_fail_text(rec),
             }
         if event == "run_error":
             run_error = rec
-    if run_error is not None and (pair := observability.run_error_failure(run_error)) is not None:
+    if run_error is not None and (pair := run_records.run_error_failure(run_error)) is not None:
         step, error = pair
         return {"recipe": None, "task": None, "step": step, "error": error}
     return None

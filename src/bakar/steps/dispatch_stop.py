@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from rich.markup import escape
 
-from bakar import observability
+from bakar import run_records
 from bakar.ssh_host import require_ssh_host
 from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh
 
@@ -213,8 +213,8 @@ def _stop_request_lines(*, force: bool) -> list[str]:
     every expansion is quoted. Nothing here aborts the loop or changes the exit
     status: a unit with no registry or no registered run is stopped as before.
     """
-    filename = shlex.quote(observability.STOP_REQUEST_FILENAME)
-    by = shlex.quote(observability.STOP_REQUEST_BY)
+    filename = shlex.quote(run_records.STOP_REQUEST_FILENAME)
+    by = shlex.quote(run_records.STOP_REQUEST_BY)
     force_word = "true" if force else "false"
     # One bounded shell per run: a mount that stopped answering blocks the test,
     # the write and the rename as much as the read, and the signal comes after.

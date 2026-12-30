@@ -9,7 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 import bakar.commands.status as status_cmd
-from bakar import observability
+from bakar import run_records
 from bakar.commands._app import app
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ def _build(env: Path, *events: dict[str, object], stopped: bool = False) -> Path
     (run / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
     (run / "kas.log").write_text("NOTE: nothing\n")
     if stopped:
-        assert observability.write_stop_request(run)
+        assert run_records.write_stop_request(run)
     return run
 
 

@@ -41,6 +41,7 @@ from bakar import (
     feed_refresh_recipes,
     layers,
     observability,
+    run_records,
 )
 from bakar.commands import _feed_config
 from bakar.commands import _feed_refresh as refresh
@@ -156,7 +157,7 @@ def describe_build(
     run_dir = deps.run_dir_for_run(run_id)
     if run_dir is None:
         raise DescribeError(f"no run {run_id} is registered on this host")
-    config = observability.last_build_config(run_dir) or {}
+    config = run_records.last_build_config(run_dir) or {}
     family = config.get("family")
     if family in VENDOR_FAMILIES:
         raise DescribeError(
@@ -165,7 +166,7 @@ def describe_build(
     state, exit_code = _run_state(run_dir)
     recorded_machine = config.get("machine")
     machine = recorded_machine if isinstance(recorded_machine, str) else ""
-    tmpdir, _sstate = observability.last_build_paths(run_dir)
+    tmpdir, _sstate = run_records.last_build_paths(run_dir)
     if state != "succeeded":
         return _document(
             run_id,
@@ -180,7 +181,7 @@ def describe_build(
     if tmpdir is None:
         raise DescribeError(f"run {run_id} recorded no build output location, so there is nothing to describe")
     recorded = _require_dispatch_env(run_dir, run_id)
-    ready = observability.last_feed_ready(run_dir)
+    ready = run_records.last_feed_ready(run_dir)
     if ready is not None:
         _require_feed_ready(run_id, recipes, ready, recorded["BAKAR_DISPATCH_KAS"].split(":")[0])
     live, live_reason = _liveness(run_dir, deps)
@@ -372,7 +373,7 @@ def _document(
 
 
 def _run_state(run_dir: Path) -> tuple[str, int | None]:
-    rec = observability.last_run_event(run_dir / "events.jsonl", lambda r: r.get("event") in ("run_end", "run_error"))
+    rec = run_records.last_run_event(run_dir / "events.jsonl", lambda r: r.get("event") in ("run_end", "run_error"))
     if rec is None:
         return "running", None
     code = rec.get("exit_code")

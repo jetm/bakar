@@ -46,6 +46,9 @@ paths = [
   "src/bakar/observability.py",
   # The event-log fold split out of eventlog.py; imports only eventlog.
   "src/bakar/eventlog_normalize.py",
+  # Run-record readers and control files split out of observability.py;
+  # imports nothing from bakar.
+  "src/bakar/run_records.py",
   "src/bakar/detach_records.py",
   "src/bakar/detach.py",
   "src/bakar/fork_race_signatures.py",

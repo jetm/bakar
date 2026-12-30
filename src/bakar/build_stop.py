@@ -32,10 +32,10 @@ from rich.console import Console  # noqa: TC002
 from rich.markup import escape
 from rich.panel import Panel
 
-from bakar import eventlog_normalize, launch_record, lock_gate, observability, proc_tree
+from bakar import eventlog_normalize, launch_record, lock_gate, proc_tree, run_records
 from bakar.eventlog import RunningTask  # noqa: TC001
 from bakar.fmt import neutralize
-from bakar.observability import iter_run_events, write_stop_request
+from bakar.run_records import iter_run_events, write_stop_request
 
 if TYPE_CHECKING:
     import subprocess
@@ -535,7 +535,7 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                     if (
                         pgid is not None
                         and pgid > 0
-                        and observability.read_stop_request(run_dir) is not None
+                        and run_records.read_stop_request(run_dir) is not None
                         and proc_tree._pgid_alive(pgid)
                     ):
                         lock_gate._say(
@@ -547,7 +547,7 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                     lock_gate._say("no running build" + ("; cleaned stale lock/socket" if removed else ""))
                     stopped = True
                     return True
-                request = observability.read_stop_request(run_dir)
+                request = run_records.read_stop_request(run_dir)
                 if request is not None and not predates_stop(run_dir, request):
                     lock_gate._say(
                         "the bitbake processes of this build directory started after this run was stopped; "
@@ -671,7 +671,7 @@ def survives_stop(pgid: int | None, run_dir: Path) -> bool:
     server is still shutting down when its client has ended, so it gets two
     seconds before the answer is True.
     """
-    if observability.read_stop_request(run_dir) is None:
+    if run_records.read_stop_request(run_dir) is None:
         return False
     deadline = time.monotonic() + _SURVIVOR_GRACE_SECONDS
     while True:
@@ -786,7 +786,7 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
             # longer remove the record, so this order leaves no window.
             # A run id ends in its front end's pid. Our own is not that run's: in a
             # container every bakar can be pid 1.
-            front_end = not run_dir.name.endswith(f"-{os.getpid()}") and observability.frontend_alive(run_dir)
+            front_end = not run_dir.name.endswith(f"-{os.getpid()}") and run_records.frontend_alive(run_dir)
             if front_end or not (run_dir / launch_record._PID_FILENAME).exists():
                 continue
             # A record naming this host settles it: the lock cleanup that runs before
@@ -796,7 +796,7 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
             # A stopped build that left nothing behind was not interrupted, although
             # its record stayed. The mark keeps a later build's cooker, which has the
             # same paths, from making it count again.
-            if observability.read_stop_request(run_dir) is not None and not proc_tree._host_build_alive(
+            if run_records.read_stop_request(run_dir) is not None and not proc_tree._host_build_alive(
                 None if recycled else pgid, run_dir
             ):
                 with contextlib.suppress(OSError):

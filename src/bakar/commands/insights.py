@@ -81,7 +81,8 @@ from bakar.insights_natives import NativesInputs, NativesReport, natives_report
 from bakar.insights_pressure import pressure_report
 from bakar.insights_sstate import sstate_report
 from bakar.insights_timing import correlation_window, timing_report
-from bakar.observability import RunLogger, last_build_config
+from bakar.observability import RunLogger
+from bakar.run_records import last_build_config
 from bakar.steps import kas_build
 
 if TYPE_CHECKING:

@@ -19,7 +19,7 @@ from typing import Literal
 
 from bakar.fork_race_signatures import FORK_RACE_SUGGESTION, scan
 from bakar.log_text import clean_text, excerpt_line
-from bakar.observability import (
+from bakar.run_records import (
     STOPPED_ERROR,
     STOPPED_STEP,
     last_run_event,

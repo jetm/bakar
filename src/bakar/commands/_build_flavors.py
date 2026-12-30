@@ -26,7 +26,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import bounded_probe, feed_ops, lock_gate, observability
+from bakar import bounded_probe, feed_ops, lock_gate, run_records
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
 from bakar.commands._feed_ready_build import verify_narrowing
@@ -693,6 +693,6 @@ def _run_single_preset_release(
         rc = 1
     else:
         rc = 0
-    if run_dir is not None and observability.read_stop_request(run_dir) is not None:
+    if run_dir is not None and run_records.read_stop_request(run_dir) is not None:
         raise _ReleaseStoppedError(rc)
     return rc

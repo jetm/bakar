@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import observability
+from bakar import run_records
 from bakar.cli import app
 from bakar.triage import analyse
 
@@ -47,7 +47,7 @@ def _make_run(
             json.dumps({"step": "kas_build", "kas_log_tail": [], "recipe_errors": [], "suggestions": []})
         )
     if stopped:
-        assert observability.write_stop_request(run)
+        assert run_records.write_stop_request(run)
     return run
 
 
@@ -71,8 +71,8 @@ def test_stop_request_with_failing_event_is_stopped(tmp_path: Path, error_report
         tmp_path, _step_fail(reason="exit_code=2", error=ERROR_LINE), error_report=error_report, stopped=True
     )
     report = analyse(run, tmp_path)
-    assert report.failing_step == observability.STOPPED_STEP == "stopped"
-    assert report.fail_reason == observability.STOPPED_ERROR == "stopped by bakar stop"
+    assert report.failing_step == run_records.STOPPED_STEP == "stopped"
+    assert report.fail_reason == run_records.STOPPED_ERROR == "stopped by bakar stop"
 
 
 @pytest.mark.parametrize("error_report", [False, True])

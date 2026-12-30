@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bakar.layers import collect_layer_hashes
-from bakar.observability import last_run_event, terminal_exit_code
+from bakar.run_records import last_run_event, terminal_exit_code
 from bakar.task_rollup import FamilyStat, compute_task_rollup
 
 if TYPE_CHECKING:

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import observability
+from bakar import run_records
 from bakar.cli import app
 from bakar.commands._app import console
 
@@ -38,7 +38,7 @@ def _make_run(tmp_path: Path, reason: str, *, stopped: bool = False) -> Path:
     (run / "events.jsonl").write_text(json.dumps(rec) + "\n")
     (run / "kas.log").write_text("NOTE: nothing\n")
     if stopped:
-        assert observability.write_stop_request(run)
+        assert run_records.write_stop_request(run)
     return run
 
 

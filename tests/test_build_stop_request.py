@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import build_stop, launch_record, lock_gate, observability, proc_tree
+from bakar import build_stop, launch_record, lock_gate, proc_tree, run_records
 from tests.test_build_stop import _make_run_dir
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ def _watch_killpg(monkeypatch: pytest.MonkeyPatch, run_dir: Path) -> list[tuple[
     calls: list[tuple[int, int, dict | None]] = []
 
     def fake_killpg(pgid: int, sig: int) -> None:
-        calls.append((pgid, sig, observability.read_stop_request(run_dir)))
+        calls.append((pgid, sig, run_records.read_stop_request(run_dir)))
 
     monkeypatch.setattr(build_stop.os, "killpg", fake_killpg)
     return calls
@@ -67,8 +67,8 @@ def test_no_live_build_leaves_no_record(tmp_path: Path, monkeypatch: pytest.Monk
     assert build_stop.stop_run(run_dir) is True
 
     assert calls == []
-    assert observability.read_stop_request(run_dir) is None
-    assert not (run_dir / observability.STOP_REQUEST_FILENAME).exists()
+    assert run_records.read_stop_request(run_dir) is None
+    assert not (run_dir / run_records.STOP_REQUEST_FILENAME).exists()
 
 
 def test_gone_wrapper_with_lingering_cooker_leaves_no_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -84,7 +84,7 @@ def test_gone_wrapper_with_lingering_cooker_leaves_no_record(tmp_path: Path, mon
     assert build_stop.stop_run(run_dir, force=True) is True
 
     assert escalated == [True]
-    assert observability.read_stop_request(run_dir) is None
+    assert run_records.read_stop_request(run_dir) is None
 
 
 def test_lock_guard_refusal_leaves_no_record_and_no_signal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,7 +97,7 @@ def test_lock_guard_refusal_leaves_no_record_and_no_signal(tmp_path: Path, monke
     assert build_stop.stop_run(run_dir, cfg=object()) is False  # ty: ignore[invalid-argument-type]
 
     assert calls == []
-    assert observability.read_stop_request(run_dir) is None
+    assert run_records.read_stop_request(run_dir) is None
 
 
 def test_failed_write_does_not_change_result_or_skip_signal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,4 +108,4 @@ def test_failed_write_does_not_change_result_or_skip_signal(tmp_path: Path, monk
     assert build_stop.stop_run(run_dir) is True
 
     assert [(p, s) for p, s, _ in calls] == [(4242, signal.SIGINT)]
-    assert observability.read_stop_request(run_dir) is None
+    assert run_records.read_stop_request(run_dir) is None
