@@ -29,7 +29,10 @@ from rich.console import Console
 
 from bakar import build_stop, launch_record, lock_gate, proc_tree, report, run_records, triage
 from bakar.commands import triage as commands_triage
+from bakar.observability import RunLogger
+from bakar.steps.kas_shell import ShellCapture, run_shell_capture
 from tests.conftest import make_build_config
+from tests.test_kas_build_helpers import _capture_ctx, _FakeCaptureProc, _stub_capture_launch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -3164,3 +3167,38 @@ def test_identity_of_a_reused_group_number_is_no_living_process_of_a_stopped_run
     run_records.write_stop_request(run_dir, force=False)
 
     assert _unclean_stop_output(tmp_path).strip() == ""
+
+
+@pytest.mark.parametrize("during", ["ladder", "reap"])
+def test_capture_timeout_abort_ends_the_command_after_the_reap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, during: str
+) -> None:
+    cfg = make_build_config(workspace=tmp_path)
+    cfg.bsp_root.mkdir(parents=True, exist_ok=True)
+    cfg.bitbake_bin_path.mkdir(parents=True, exist_ok=True)
+
+    class Proc(_FakeCaptureProc):
+        def wait(self, timeout: float | None = None) -> int:
+            if during == "reap" and self.wait_timeouts:
+                _interrupt_self()
+            return super().wait(timeout)
+
+    proc = Proc(rc=-9, timeouts=1)
+    _stub_capture_launch(monkeypatch, proc)
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: True)
+    calls = _record_killpg(monkeypatch)
+    monkeypatch.setattr(build_stop.time, "sleep", _interrupt_self if during == "ladder" else lambda _s: None)
+    # The real ladder, so that its own SIGINT protection is nested in the branch's.
+    monkeypatch.setattr(build_stop, "escalate_process_tree", lambda _pid, _run_dir: build_stop._escalate_host(4242))
+    before = signal.getsignal(signal.SIGINT)
+
+    with RunLogger(runs_dir=cfg.runs_dir) as log:
+        capture = ShellCapture(stdout_path=log.run_dir / "out.log", timeout=900.0, isolate_process_group=True)
+        with pytest.raises(KeyboardInterrupt):
+            run_shell_capture(_capture_ctx(cfg, log), "bitbake -g x", capture)
+        events = log.events_path.read_text(encoding="utf-8")
+
+    assert calls == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+    assert proc.wait_timeouts == [900.0, 5.0]
+    assert "no exit after" in events
+    assert signal.getsignal(signal.SIGINT) is before

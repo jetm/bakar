@@ -249,22 +249,37 @@ def _short_cmd(cmdline: str, limit: int = 60) -> str:
     return trimmed if len(trimmed) <= limit else trimmed[: limit - 3] + "..."
 
 
+class IgnoredSigint:
+    """The SIGINT handler of one :func:`sigint_ignored` block: ``seen`` says a Ctrl-C came."""
+
+    seen = False
+
+    def __call__(self, _signum: int, _frame: object) -> None:
+        self.seen = True
+
+
 @contextlib.contextmanager
-def sigint_ignored() -> Generator[None]:
+def sigint_ignored() -> Generator[IgnoredSigint]:
     """Ignore SIGINT for the duration of the block, in the main thread only.
+
+    Yields the record of an ignored SIGINT, for a caller that must still end
+    afterwards. A nested block hands its record on to the enclosing one.
 
     ``signal.signal`` raises ``ValueError`` in any other thread, so the block
     runs unprotected there.
     """
+    record = IgnoredSigint()
     previous = None
     if threading.current_thread() is threading.main_thread():
-        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        previous = signal.signal(signal.SIGINT, record)
     try:
-        yield
+        yield record
     finally:
         # None also stands for a handler that was not installed from Python.
         if previous is not None:
             signal.signal(signal.SIGINT, previous)
+            if record.seen and isinstance(previous, IgnoredSigint):
+                previous.seen = True
 
 
 @sigint_ignored()

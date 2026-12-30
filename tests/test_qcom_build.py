@@ -477,7 +477,7 @@ def test_qcom_build_ends_the_group_when_the_stream_is_abandoned(
 
     def fake_escalate(leader_pid: int, run_dir: Path) -> list:
         # A further Ctrl-C must not be able to cancel the kill.
-        ignored = signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+        ignored = isinstance(signal.getsignal(signal.SIGINT), build_stop.IgnoredSigint)
         ended.append((leader_pid, run_dir, (tmp_path / "build.pid").exists(), ignored))
         return []
 

@@ -232,6 +232,8 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
     :exc:`subprocess.TimeoutExpired` when it fires; a Ctrl-C during the wait
     raises :exc:`KeyboardInterrupt` instead. Both escalate the child the same
     way before re-raising, via :func:`bakar.build_stop.escalate_process_tree`.
+    A Ctrl-C during that escalation does not cancel it; after the reap,
+    :exc:`KeyboardInterrupt` is raised even when a timeout started it.
     It defaults to None - unbounded - because a deadline
     chosen for one caller is wrong for the other seven, several of which wrap
     a full build or a stress-parse loop. Raising rather than returning a
@@ -331,12 +333,16 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
                     raise
                 reason = "interrupted" if interrupted else f"no exit after {timeout:.0f}s"
                 log.warn(f"{step}: {reason}; escalating the capture's process tree")
-                build_stop.escalate_process_tree(proc.pid, log.run_dir)
-                # Reap so the killed child does not linger as a zombie holding
-                # the redirected file descriptors open.
-                with suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=_CAPTURE_REAP_TIMEOUT_S)
+                with build_stop.sigint_ignored() as ignored:
+                    build_stop.escalate_process_tree(proc.pid, log.run_dir)
+                    # Reap so the killed child does not linger as a zombie holding
+                    # the redirected file descriptors open.
+                    with suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=_CAPTURE_REAP_TIMEOUT_S)
                 step_fail(reason, exit_code=proc.returncode)
+                if ignored.seen:
+                    # A Ctrl-C meanwhile asked to end the command, and a caller may go on after a timeout.
+                    raise KeyboardInterrupt from exc
                 raise
     except LockHeldByPeerError as exc:
         return refused(peer_lock_reason(exc))
