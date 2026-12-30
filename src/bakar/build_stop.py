@@ -511,17 +511,15 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
 
     record = launch_record.read_launch_record(run_dir)
     if record.mode == "host":
-        pgid: int | None = None
-        stopped = False
+        # Until the first look below succeeds, an interrupt must still find the group.
+        pgid = record.pgid
         try:
             live, pgid, cmdline_ok = launch_record.is_build_running(run_dir)
             wrapper_live = bool(live and cmdline_ok and pgid is not None)
             if not wrapper_live:
-                if pgid is not None and pgid > 0 and launch_record._leader_matches(pgid, record.leader) is False:
-                    # The number now belongs to an unrelated process: drop it so
-                    # no signal, wait or final check below can reach that group.
-                    lock_gate._say(f"recorded PGID {pgid} now belongs to another process - not signalling it")
-                    pgid = None
+                # A number that is not this build's any more must not reach a
+                # signal, a wait or a final check below.
+                pgid = _own_group(record, pgid)
                 # The wrapper is gone, but a wedged detached cooker (killpg can
                 # not see it) or bitbake-server may still hold the build. Scan
                 # by argv; if nothing runs, this is an idempotent clean-tree
@@ -530,14 +528,9 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                 if not proc_tree._collect_build_pids(topdir, None).cooker and not proc_tree._bitbake_server_alive(
                     run_dir
                 ):
-                    # A stopped build's group can outlive its leader. The number
-                    # may also be reused by now, so it is reported, not signalled.
-                    if (
-                        pgid is not None
-                        and pgid > 0
-                        and run_records.read_stop_request(run_dir) is not None
-                        and proc_tree._pgid_alive(pgid)
-                    ):
+                    # A build's group can outlive its leader. The number may
+                    # also be reused by now, so it is reported, not signalled.
+                    if pgid is not None and proc_tree._pgid_alive(pgid):
                         lock_gate._say(
                             f"processes of process group {pgid} may still be running; bakar does not signal "
                             f"a group whose leader has exited - list them with: pgrep -a -g {pgid}"
@@ -545,7 +538,6 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                         return False
                     removed = lock_gate._report_stale_cleanup(run_dir, cfg)
                     lock_gate._say("no running build" + ("; cleaned stale lock/socket" if removed else ""))
-                    stopped = True
                     return True
                 request = run_records.read_stop_request(run_dir)
                 if request is not None and not predates_stop(run_dir, request):
@@ -563,33 +555,37 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
             # failed write leaves the run reading as an ordinary failure.
             if wrapper_live:
                 write_stop_request(run_dir, force=force)
+            # From here on ``target`` is signalled and waited for, and ``pgid``
+            # only looked at: a group without its leader is never signalled.
+            target = pgid if wrapper_live else None
             if not force:
-                if pgid is not None and pgid > 0:
+                if target is not None:
                     try:
-                        os.killpg(pgid, signal.SIGINT)
+                        os.killpg(target, signal.SIGINT)
                     except ProcessLookupError:
                         # The group is already gone; a detached cooker may not be.
                         pass
                     except PermissionError:
-                        lock_gate._say(f"could not signal process group {pgid}: permission denied")
+                        lock_gate._say(f"could not signal process group {target}: permission denied")
                     else:
-                        lock_gate._say(f"Sent SIGINT to build PGID {pgid}...")
+                        lock_gate._say(f"Sent SIGINT to build PGID {target}...")
                 bb_pid = proc_tree._read_bitbake_server_pid(run_dir)
                 if bb_pid is not None and proc_tree._bitbake_server_pid_verified(bb_pid, run_dir.parent.parent):
                     proc_tree._kill_pid(bb_pid, signal.SIGINT)
                 _graceful_wait(
                     ctx=_WaitCtx(
-                        liveness=lambda: _ALIVE if proc_tree._host_build_alive(pgid, run_dir) else _DEAD,
-                        escalate=lambda: _escalate_host(pgid, run_dir),
-                        target_desc=f"PGID {pgid}" if pgid else "detached cooker",
+                        liveness=lambda: _ALIVE if proc_tree._host_build_alive(target, run_dir) else _DEAD,
+                        escalate=lambda: _escalate_host(target, run_dir),
+                        target_desc=f"PGID {target}" if target else "detached cooker",
                         run_dir=run_dir,
                         grace_seconds=grace_seconds,
                     )
                 )
             else:
-                label = f"PGID {pgid}" if pgid else "detached cooker"
+                label = f"PGID {target}" if target else "detached cooker"
                 lock_gate._say(f"Force-stopping build ({label}) - SIGTERM -> SIGKILL...")
-                _escalate_host(pgid, run_dir)
+                _escalate_host(target, run_dir)
+            _outlives_grace(pgid, run_dir)
             lock_gate._report_stale_cleanup(run_dir, cfg)
             reasons = lock_gate._verify_clean(run_dir, pgid, cfg=cfg)
             if reasons:
@@ -602,11 +598,10 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                 )
                 return False
             lock_gate._say("stopped")
-            stopped = True
             return True
         finally:
             # An incomplete or interrupted stop keeps the record, so it can be repeated.
-            if stopped or not proc_tree._host_build_alive(pgid, run_dir):
+            if not proc_tree._host_build_alive(pgid, run_dir):
                 launch_record.remove_pid(run_dir)
 
     # Any other recorded mode (a legacy pidfile, or a sidecar naming the removed
@@ -618,8 +613,23 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
     lock_gate._say(
         "cannot target build: unknown launch mode (an older bakar, maybe a container build); stop it manually"
     )
-    launch_record.remove_pid(run_dir)
+    if not proc_tree._host_build_alive(record.pgid, run_dir):
+        launch_record.remove_pid(run_dir)
     return False
+
+
+def _own_group(record: launch_record.LaunchRecord, pgid: int | None) -> int | None:
+    """Return ``pgid``, or None when it is unusable or proven to be another process's number now."""
+    if pgid is None or pgid <= 0:
+        return None
+    if (
+        launch_record._leader_matches(pgid, record.leader) is not False
+        and launch_record.leader_identity_matches(record) is not False
+    ):
+        return pgid
+    if proc_tree._pgid_alive(pgid):
+        lock_gate._say(f"recorded PGID {pgid} now belongs to another process - not signalling it")
+    return None
 
 
 def _stop_unrecorded_run(run_dir: Path, cfg: BuildConfig | None) -> bool:
@@ -663,22 +673,32 @@ def predates_stop(run_dir: Path, request: dict) -> bool:
     return not starts or any(started <= asked + 1 for started in starts)
 
 
-def survives_stop(pgid: int | None, run_dir: Path) -> bool:
-    """True when a stop was requested for the run and a process of its build lives on.
+def _outlives_grace(pgid: int | None, run_dir: Path) -> bool:
+    """True when a process of the build is still there after ``_SURVIVOR_GRACE_SECONDS``.
 
-    Without a stop request the answer is False at once: an idle bitbake server
-    after a normal build is no reason to keep the launch record. With one, a
-    server is still shutting down when its client has ended, so it gets two
-    seconds before the answer is True.
+    A server whose client ended, and a process just killed, take a moment to go away.
     """
-    if run_records.read_stop_request(run_dir) is None:
-        return False
     deadline = time.monotonic() + _SURVIVOR_GRACE_SECONDS
     while True:
         alive = proc_tree._host_build_alive(pgid, run_dir)
         if not alive or time.monotonic() >= deadline:
             return alive
         time.sleep(_SURVIVOR_POLL_SECONDS)
+
+
+@sigint_ignored()
+def survives_stop(pgid: int | None, run_dir: Path) -> bool:
+    """True when a stop was requested for the run and a process of its build lives on.
+
+    Without a stop request the answer is False at once: an idle bitbake server
+    after a normal build is no reason to keep the launch record. With one, a
+    server is still shutting down when its client has ended, so it gets two
+    seconds before the answer is True. A Ctrl-C meanwhile is ignored: the
+    launchers ask during their cleanup, and it would skip the rest of that.
+    """
+    if run_records.read_stop_request(run_dir) is None:
+        return False
+    return _outlives_grace(pgid, run_dir)
 
 
 def _interrupted_step(run_dir: Path) -> str | None:

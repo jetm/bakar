@@ -635,7 +635,7 @@ def test_stop_build_liveness_stays_alive_while_bitbake_server_pid_lives(
 
     monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
+    _fake_clock(monkeypatch)
     monkeypatch.setattr(proc_tree, "_bitbake_server_pid_verified", lambda _pid, _topdir: True)
     _record_killpg(monkeypatch)
     # stop_build's initial SIGINT to bb_pid uses the real os.kill; bb_pid here
@@ -777,6 +777,7 @@ def test_stop_build_legacy_run_targets_nothing(
     launch_record.write_pid(run_dir, 4242)  # legacy: no build.meta.json
 
     monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     calls = _record_killpg(monkeypatch)
 
     assert build_stop.stop_build(tmp_path) is False
@@ -785,6 +786,20 @@ def test_stop_build_legacy_run_targets_nothing(
     assert "stopped" not in capsys.readouterr().out
     assert not (run_dir / "build.pid").exists()
     assert not (run_dir / "build.meta.json").exists()
+
+
+def test_stop_run_keeps_a_record_of_unknown_mode_while_its_group_lives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    launch_record.write_pid(run_dir, 4242)
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: True)
+    calls = _record_killpg(monkeypatch)
+
+    assert build_stop.stop_run(run_dir) is False
+
+    assert calls == []
+    assert (run_dir / "build.pid").exists()
 
 
 def test_removed_mode_record_reads_as_unknown_and_stop_does_not_raise(
@@ -802,6 +817,7 @@ def test_removed_mode_record_reads_as_unknown_and_stop_does_not_raise(
         json.dumps({"pgid": 4242, "mode": "container", "runtime": "docker", "container_label": "bakar.run_id=x"}) + "\n"
     )
     launch_record.write_pid(run_dir, 4242)
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
     calls = _record_killpg(monkeypatch)
 
     assert launch_record.read_launch_record(run_dir).mode == "unknown"
@@ -1751,7 +1767,7 @@ def _stop_with_survivor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pids: s
     launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
     monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
+    _fake_clock(monkeypatch)
     monkeypatch.setattr(build_stop, "_graceful_wait", lambda **_kw: "escalated")
     _fake_survivors(monkeypatch, pids)
     _record_killpg(monkeypatch)
@@ -1834,7 +1850,7 @@ def test_stop_run_reports_a_group_it_may_not_signal(
 
 
 @pytest.mark.parametrize("requested", [True, False])
-def test_stop_run_does_not_signal_a_group_whose_leader_has_exited(
+def test_stop_run_names_a_leaderless_group_and_keeps_its_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], requested: bool
 ) -> None:
     run_dir = _make_run_dir(tmp_path)
@@ -1848,16 +1864,16 @@ def test_stop_run_does_not_signal_a_group_whose_leader_has_exited(
     _fake_survivors(monkeypatch, set())
     calls = _record_killpg(monkeypatch)
 
-    assert build_stop.stop_run(run_dir) is not requested
+    assert build_stop.stop_run(run_dir) is False
 
     assert calls == []
-    assert _record_present(run_dir) is requested
-    assert (run_dir.parent.parent / "bitbake.lock").exists() is requested
+    assert _record_present(run_dir)
+    assert (run_dir.parent.parent / "bitbake.lock").exists()
     message = (
         "processes of process group 4242 may still be running; bakar does not signal a group whose "
         "leader has exited - list them with: pgrep -a -g 4242"
     )
-    assert (message in capsys.readouterr().err.replace("\n", "")) is requested
+    assert message in capsys.readouterr().err.replace("\n", "")
 
 
 def _fake_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
@@ -1890,6 +1906,52 @@ def test_survives_stop_is_false_without_a_stop_request(tmp_path: Path, monkeypat
     monkeypatch.setattr(proc_tree, "_host_build_alive", lambda _pgid, _rd: pytest.fail("looked at processes"))
 
     assert build_stop.survives_stop(4242, run_dir) is False
+
+
+def test_survives_stop_is_not_cancelled_by_an_interrupt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its callers decide about the launch record in their cleanup, which an interrupt would skip."""
+    run_dir = _make_run_dir(tmp_path)
+    run_records.write_stop_request(run_dir, force=False)
+    looks = iter([True, True, False])
+    monkeypatch.setattr(proc_tree, "_host_build_alive", lambda _pgid, _rd: next(looks))
+    monkeypatch.setattr(build_stop.time, "sleep", _interrupt_self)
+
+    assert build_stop.survives_stop(None, run_dir) is False
+
+
+def test_stop_run_waits_for_a_killed_process_to_go_before_it_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
+    _no_build_processes(monkeypatch)
+    now = _fake_clock(monkeypatch)
+    # The kill's own grace is 5 s: the group is still there 1 s after the SIGKILL.
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: now[0] < 6.0)
+    _record_killpg(monkeypatch)
+
+    assert build_stop.stop_run(run_dir, force=True) is True
+
+    assert now[0] < 7.5
+    assert not (run_dir / "build.pid").exists()
+
+
+def test_stop_run_interrupted_at_its_first_look_keeps_the_record_of_a_live_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+
+    def interrupted(_run_dir: Path) -> tuple[bool, int | None, bool]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(launch_record, "is_build_running", interrupted)
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: True)
+
+    with pytest.raises(KeyboardInterrupt):
+        build_stop.stop_run(run_dir)
+    assert _record_present(run_dir)
 
 
 def test_check_unclean_stop_passes_over_a_stopped_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2533,6 +2595,7 @@ def _graceful_host_stop(
     (run_dir.parent.parent / "bitbake.lock").write_text(lock_text)
     monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(build_stop, "_graceful_wait", lambda **_kw: "drained")
+    monkeypatch.setattr(proc_tree, "_host_build_alive", lambda _pgid, _rd: False)
     monkeypatch.setattr(lock_gate, "_report_stale_cleanup", lambda *_a, **_k: [])
     monkeypatch.setattr(lock_gate, "_verify_clean", lambda *_a, **_k: [])
     _record_killpg(monkeypatch)
@@ -2576,6 +2639,7 @@ def test_graceful_stop_verifies_the_lock_pid_against_this_builds_topdir(
     (run_dir.parent.parent / "bitbake.lock").write_text("777\n")
     monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
     monkeypatch.setattr(build_stop, "_graceful_wait", lambda **_kw: "drained")
+    monkeypatch.setattr(proc_tree, "_host_build_alive", lambda _pgid, _rd: False)
     monkeypatch.setattr(lock_gate, "_report_stale_cleanup", lambda *_a, **_k: [])
     monkeypatch.setattr(lock_gate, "_verify_clean", lambda *_a, **_k: [])
     _record_killpg(monkeypatch)
@@ -2736,19 +2800,57 @@ def test_stop_run_never_signals_a_group_recycled_by_a_hash_server(
     assert not (run_dir / "build.pid").exists()
 
 
+@pytest.mark.parametrize("force", [False, True])
 @pytest.mark.parametrize("raw", [None, b""])
-def test_stop_run_keeps_the_group_of_a_dead_leader(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: bytes | None
+def test_stop_run_never_signals_a_leaderless_group_beside_a_cooker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    raw: bytes | None,
+    force: bool,
 ) -> None:
-    """The kernel does not reuse a group id while members remain, so they are still this build's."""
+    """The cooker is stopped; the group is named and keeps the record."""
     run_dir = _bitbake_run(tmp_path)
     _fake_cmdline(monkeypatch, 4242, raw)
     host = _FakeHost(monkeypatch, cooker=True)
+    _fake_clock(monkeypatch)
+
+    assert build_stop.stop_run(run_dir, force=force) is False
+
+    assert host.group_signals == []
+    assert host.pid_signals == [(777, signal.SIGTERM if force else signal.SIGINT)]
+    assert "process group 4242 still alive" in capsys.readouterr().err
+    assert _record_present(run_dir)
+
+
+def test_stop_run_waits_for_a_leaderless_group_that_ends_with_its_cooker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _bitbake_run(tmp_path)
+    _fake_cmdline(monkeypatch, 4242, None)
+    host = _FakeHost(monkeypatch, cooker=True)
+    now = _fake_clock(monkeypatch)
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: now[0] < 1.0)
 
     assert build_stop.stop_run(run_dir) is True
 
-    assert host.group_signals == [(4242, signal.SIGINT)]
-    assert host.pid_signals == [(777, signal.SIGINT)]
+    assert host.group_signals == []
+    assert not (run_dir / "build.pid").exists()
+
+
+def test_stop_run_drops_a_record_of_another_boot_although_its_number_is_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _bitbake_run(tmp_path)
+    meta = json.loads((run_dir / "build.meta.json").read_text())
+    (run_dir / "build.meta.json").write_text(json.dumps(meta | {"boot_id": "earlier", "leader_start": 1}))
+    _fake_cmdline(monkeypatch, 4242, _argv_bytes(("bitbake", "img")))
+    host = _FakeHost(monkeypatch, cooker=False)
+
+    assert build_stop.stop_run(run_dir) is True
+
+    assert host.group_signals == []
+    assert not (run_dir / "build.pid").exists()
 
 
 def test_stop_run_stops_the_cooker_when_the_group_is_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

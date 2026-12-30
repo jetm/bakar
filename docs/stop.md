@@ -289,15 +289,19 @@ directly:
 
    Before signalling, it verifies the recorded PGID still belongs to the kind of
    process the record names, kas or bitbake (`/proc/<pgid>/cmdline`). When the
-   leader is dead *and* no detached cooker survives, `bakar stop` clears any stale
+   leader is dead *and* neither a detached cooker nor its process group survives, `bakar stop` clears any stale
    `bitbake.lock` / `bitbake.sock` and exits 0 (an idempotent clean-tree no-op).
    A leader that is gone while a detached cooker still holds the build is
    escalated against directly, except when the run holds a stop request and the
    cooker and server started after it: they belong to a later session, `bakar
-   stop` says so, signals nothing and exits 1. A run that holds a stop request, has neither a
-   cooker nor a bitbake server, and whose process group still has members is not
-   signalled, because the number of a group whose leader has exited may have been
-   reused. `bakar stop` then keeps the record, exits 1 and prints
+   stop` says so, signals nothing and exits 1.
+
+   A process group whose leader has exited is never signalled, because its number
+   may have been reused. When a cooker or bitbake server is stopped and the group
+   still has members afterwards, `bakar stop` names the group under
+   `stop incomplete`, keeps the record and exits 1. When there is no cooker or
+   server but the group has members, it keeps the record, leaves the lock files,
+   exits 1 and prints
    `processes of process group <pgid> may still be running; bakar does not signal
    a group whose leader has exited - list them with: pgrep -a -g <pgid>`.
 
@@ -346,14 +350,16 @@ action is auditable. Once the tree is gone, the stale `bitbake.lock` / `bitbake.
 are removed - but only after confirming no live process still holds them, so a lock
 is never yanked out from under a running cooker.
 
-`bakar stop` reports success only after **verifying** the cleanup: zero remaining
+After the last signal `bakar stop` gives the processes up to two seconds to go away.
+It reports success only after **verifying** the cleanup: zero remaining
 cooker/worker processes, a dead process group and bitbake-server PID, and both
 `bitbake.lock` and `bitbake.sock` gone. If anything
 survives (for example a process it lacks permission to kill), it prints
 `stop incomplete` with the specific remainders and exits 1.
 
 The run keeps its launch record while one of its processes lives, after an
-incomplete or an interrupted stop, so `bakar stop` can be run again. Run it
+incomplete or an interrupted stop, so `bakar stop` can be run again. The same
+holds for a record that `bakar stop` cannot target. Run it
 from the workspace with the kas file or manifest of the build, without `--run`:
 a bare `bakar stop` does not find a `build-<name>` run whose leader has exited,
 and `--run` accepts live runs only. Do this only while no other build runs in
