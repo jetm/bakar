@@ -678,8 +678,43 @@ def test_manifest_read_error_is_recorded_only_with_sources_and_does_not_need_a_s
     assert state.needs_setup_env == readable.needs_setup_env
 
 
-def test_manifest_read_error_is_not_reported_for_a_missing_manifest(tmp_path: Path) -> None:
+def test_manifest_read_error_is_reported_for_a_missing_manifest(tmp_path: Path) -> None:
     cfg = _synced_nxp(tmp_path, listed=None)
     cfg.manifest_path.unlink()
 
+    state = detect(cfg)
+
+    assert state.manifest_error == f"cannot read manifest {cfg.manifest_path}: not a file"
+    assert state.manifest_blocks_sync
+
+
+def test_missing_manifest_is_not_reported_before_the_sources_are_there(tmp_path: Path) -> None:
+    cfg = _synced_nxp(tmp_path, listed=None)
+    cfg.manifest_path.unlink()
+    (tmp_path / "nxp" / "sources" / "poky" / "oe-init-build-env").unlink()
+
     assert detect(cfg).manifest_error is None
+
+
+# Python raises LookupError for the first and ValueError for the second.
+@pytest.mark.parametrize("encoding", ["no-such-encoding", "shift_jis"])
+def test_repo_manifest_include_in_an_odd_encoding_is_a_broken_repo(tmp_path: Path, encoding: str) -> None:
+    cfg = _synced_nxp(tmp_path, listed=None)
+    (tmp_path / "nxp" / ".repo" / "manifest.xml").write_text(
+        f'<?xml version="1.0" encoding="{encoding}"?><manifest><include name="{_NXP}"/></manifest>'
+    )
+
+    state = detect(cfg)
+
+    assert state.repo_broken
+    assert state.needs_full_reinit
+
+
+@pytest.mark.parametrize("declaration", ['<!ENTITY e "x">', '<!ENTITY e SYSTEM "file:///etc/passwd">'])
+def test_manifest_with_a_forbidden_declaration_is_reported_in_words(tmp_path: Path, declaration: str) -> None:
+    cfg = _synced_nxp(tmp_path, listed=None)
+    cfg.manifest_path.write_text(f"<!DOCTYPE manifest [{declaration}]><manifest/>")
+
+    assert detect(cfg).manifest_error == (
+        f"cannot read manifest {cfg.manifest_path}: it uses XML entities or external references, which are not allowed"
+    )

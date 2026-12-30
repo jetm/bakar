@@ -430,6 +430,8 @@ def _qcom_repo(workspace: Path, *, manifest: str = _QCOM_MANIFEST, populated: bo
     (root / ".repo" / "manifests.git").mkdir(parents=True)
     (root / ".repo" / "manifest.xml").write_text(f'<manifest><include name="{manifest}"/></manifest>\n')
     (root / ".repo" / "manifests.git" / "config").write_text("\tmerge = refs/heads/qcom-linux-scarthgap\n")
+    (root / ".repo" / "manifests").mkdir()
+    (root / ".repo" / "manifests" / manifest).write_text("<manifest/>\n")
     if populated:
         (root / "layers" / "poky").mkdir(parents=True)
         (root / "layers" / "poky" / "oe-init-build-env").write_text("")
@@ -1310,6 +1312,8 @@ def _repo_checkout(workspace: Path, family: str, origin: str | None, *, manifest
     marker.parent.mkdir(parents=True)
     marker.write_text("")
     cfg = _resolved(workspace, family)
+    cfg.manifest_path.parent.mkdir(parents=True)
+    cfg.manifest_path.write_text("<manifest/>\n")
     cfg.bblayers_conf.parent.mkdir(parents=True)
     cfg.bblayers_conf.write_text("")
     return cfg
@@ -1554,7 +1558,6 @@ def test_doctor_manifest_check_skips_a_never_synced_qualcomm_workspace(tmp_path:
 def test_doctor_manifest_check_of_a_synced_qualcomm_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Layers sit in ``layers/``; an unselected project without a checkout is no issue."""
     cfg = _repo_checkout(tmp_path, "qcom", DEFAULT_QCOM_REPO_URL + ".git")
-    cfg.manifest_path.parent.mkdir(parents=True)
     cfg.manifest_path.write_text(
         f'<manifest><include name="base.xml"/><project path="layers/poky" revision="{"a" * 40}"/>'
         f'<project path="layers/optional" revision="{"a" * 40}"/></manifest>'
@@ -1609,7 +1612,6 @@ def test_repo_url_explicit_follows_the_source_not_the_value(
 def test_doctor_manifest_check_reports_missing_projects(tmp_path: Path) -> None:
     cfg = _repo_checkout(tmp_path, "nxp", DEFAULT_REPO_URL)
     assert check_manifest_consistency(cfg).status is Status.PASS
-    cfg.manifest_path.parent.mkdir(parents=True)
     cfg.manifest_path.write_text(f'<manifest><project path="sources/meta-imx" revision="{"a" * 40}"/></manifest>')
 
     result = check_manifest_consistency(cfg)
@@ -1703,12 +1705,48 @@ def test_manifest_read_error_does_not_block_a_switch_to_another_source(
     assert check_manifest_consistency(cfg).severity is Severity.BLOCK
 
 
+@pytest.mark.parametrize("family", ["nxp", "qcom"])
+def test_deleted_manifest_blocks_the_doctor_check_and_the_dry_run(tmp_path: Path, family: str) -> None:
+    # A checkout by hand from a fork: the built-in default URL is no change of source.
+    cfg = _repo_checkout(tmp_path, family, _FORK)
+    _commit_manifest(cfg)
+    assert check_manifest_consistency(cfg).severity is Severity.INFO
+    cfg.manifest_path.unlink()
+
+    result = check_manifest_consistency(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
+    assert result.message.startswith(f"cannot read manifest {cfg.manifest_path}: ")
+    with pytest.raises(typer.Exit) as exit_info:
+        _print_dry_run(cfg, family)
+    assert exit_info.value.exit_code == 2
+
+
+@pytest.mark.parametrize("switch", ["url", "branch", "manifest"])
+def test_deleted_manifest_does_not_block_a_switch_that_can_bring_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, switch: str
+) -> None:
+    if switch == "url":
+        monkeypatch.setenv("BAKAR_REPO_URL", _NEW)
+    cfg = _repo_checkout(tmp_path, "nxp", _FORK, manifest="older.xml" if switch == "manifest" else None)
+    if switch == "branch":
+        cfg = replace(cfg, repo_branch="another-branch")
+    _commit_manifest(cfg)
+    cfg.manifest_path.unlink()
+
+    assert detect(cfg).manifest_error is None
+    assert detect(cfg).needs_full_reinit
+    assert check_manifest_consistency(cfg).severity is Severity.INFO
+
+
 @pytest.mark.parametrize("damage", ["truncated", "missing"])
 def test_skip_sync_blocks_a_manifest_no_sync_will_replace(tmp_path: Path, damage: str) -> None:
     cfg = replace(_repo_checkout(tmp_path, "nxp", None), skip_sync=True, repo_branch="another-branch")
     if damage == "truncated":
         _truncate_manifest(cfg)
         _commit_manifest(cfg)
+    else:
+        cfg.manifest_path.unlink()
 
     result = check_manifest_consistency(cfg)
 
