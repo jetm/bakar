@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
 
 def read_lock_pid(lock_path: Path) -> int | None:
@@ -129,6 +129,35 @@ _COOKER_ARGV_FILES = ("bitbake.lock", "bitbake.sock", "bitbake-cookerdaemon.log"
 
 
 _PROC_ROOT = Path("/proc")
+
+
+# Python options whose value is the next word, which is then not the script.
+PYTHON_VALUE_OPTIONS = ("-W", "-X", "--check-hash-based-pycs")
+
+
+def program_name(argv: Sequence[str]) -> str:
+    """Return the basename of the program *argv* runs, ``""`` for an empty argv.
+
+    The program is argument zero, or the script when a Python interpreter runs
+    one. A path in any other argument (an editor, git) does not count.
+    """
+    if not argv:
+        return ""
+    program = argv[0].rsplit("/", 1)[-1]
+    if program.startswith("python"):
+        program = _python_script(argv[1:]).rsplit("/", 1)[-1]
+    return program
+
+
+def _python_script(args: Sequence[str]) -> str:
+    """Return the first word of an interpreter's *args* that is no option or option value."""
+    words = iter(args)
+    for word in words:
+        if word in PYTHON_VALUE_OPTIONS:
+            next(words, None)
+        elif not word.startswith("-"):
+            return word
+    return ""
 
 
 def _runs_bitbake_server(cmdline: str) -> bool:

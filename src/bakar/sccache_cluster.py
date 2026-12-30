@@ -23,6 +23,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from bakar.proc_tree import PYTHON_VALUE_OPTIONS, program_name
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -40,9 +42,6 @@ SCCACHE_DIST_DIRS = (Path("/var/cache/sccache-dist/toolchains"), Path("/var/cach
 
 _BUILD_PROGRAMS = ("bitbake", "bitbake-worker", "bitbake-server")
 _MARKER = "bakar-build:"
-
-# Python options whose value is the next word, which is then not the script.
-_PYTHON_VALUE_OPTIONS = ("-W", "-X", "--check-hash-based-pycs")
 
 # The rule of ``is_build_process`` in bash, for a node that need not have bakar.
 # No backslash and no single quote: fish reads both differently inside single quotes.
@@ -342,30 +341,14 @@ def is_build_process(argv: Sequence[bytes]) -> bool:
     BitBake path in any other argument (an editor, git) does not count.
     ``_SCAN`` holds the same rule for a secondary node.
     """
-    if not argv:
-        return False
-    program = argv[0].rsplit(b"/", 1)[-1]
-    if program.startswith(b"python"):
-        program = _python_script(argv[1:]).rsplit(b"/", 1)[-1]
-    return program.decode(errors="replace") in _BUILD_PROGRAMS
-
-
-def _python_script(args: Sequence[bytes]) -> bytes:
-    """Return the first word of an interpreter's *args* that is no option or option value."""
-    words = iter(args)
-    for word in words:
-        if word.decode(errors="replace") in _PYTHON_VALUE_OPTIONS:
-            next(words, None)
-        elif not word.startswith(b"-"):
-            return word
-    return b""
+    return program_name([word.decode(errors="replace") for word in argv]) in _BUILD_PROGRAMS
 
 
 def _scan_script(proc: str) -> str:
     return _SCAN.format(
         proc=proc,
         programs=" | ".join(_BUILD_PROGRAMS),
-        value_options=" | ".join(_PYTHON_VALUE_OPTIONS),
+        value_options=" | ".join(PYTHON_VALUE_OPTIONS),
     )
 
 
