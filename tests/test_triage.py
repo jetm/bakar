@@ -775,3 +775,47 @@ def test_a_version_that_went_backwards_is_explained_from_the_log_of_its_task(tmp
     # The failed task recorded the lower version, so a second build passes without a newer version.
     assert "build again" in hint
     assert "a second run that passes does not make their versions newer" in hint
+
+
+@pytest.mark.unit
+def test_mutation_gap_triage_report_is_frozen(tmp_path: Path) -> None:
+    report = analyse(tmp_path, tmp_path)
+
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        # Negative test: assigning to a read-only attribute is the assertion.
+        report.failing_step = "other"  # ty: ignore[invalid-assignment]
+
+
+@pytest.mark.unit
+def test_mutation_gap_repeated_recipe_error_is_listed_once(tmp_path: Path) -> None:
+    log = tmp_path / "kas.log"
+    log.write_text("ERROR: foo-1.0-r0 do_compile: first\nERROR: foo-1.0-r0 do_compile: second\n")
+
+    assert [e.excerpt for e in _scan_recipe_errors(log)] == ["first"]
+
+
+@pytest.mark.unit
+def test_mutation_gap_recipe_excerpt_of_120_chars_is_not_truncated(tmp_path: Path) -> None:
+    log = tmp_path / "kas.log"
+    log.write_text(f"ERROR: foo-1.0-r0 do_compile: {'x' * 120}\n")
+
+    assert _scan_recipe_errors(log)[0].excerpt == "x" * 120
+
+
+@pytest.mark.unit
+def test_mutation_gap_failure_log_keeps_ten_early_errors(tmp_path: Path) -> None:
+    errors = [f"error: distinct failure {chr(ord('a') + i)}" for i in range(12)]
+    cleanup = [f"cleanup step {i}" for i in range(100)]
+    log = tmp_path / "log.do_compile"
+    log.write_text("\n".join(errors + cleanup) + "\n")
+
+    result = read_failure_log(str(log), tmp_path)
+
+    assert [line for line in result.tail if line.startswith("error:")] == errors[-10:]
+
+
+@pytest.mark.unit
+def test_mutation_gap_error_report_is_indented_by_two(tmp_path: Path) -> None:
+    triage.write_error_report(tmp_path, SimpleNamespace(machine="m", distro="d", bsp_family="generic"), 1)
+
+    assert (tmp_path / "error-report.json").read_text().startswith('{\n  "step": ')
