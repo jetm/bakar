@@ -12,7 +12,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import detach_records
+from bakar import detach_records, run_discovery
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
@@ -24,6 +24,7 @@ from bakar.config import BSPSpec, ResolveRequest
 from bakar.config_resolve import resolve
 from bakar.output_mode import silence_stdout as _silence_stdout
 from bakar.output_mode import stdout_reader_gone
+from bakar.release_workspace import ReleaseRoutingError
 
 _LOG_FILES: dict[str, str] = {
     "kas": "kas.log",
@@ -232,12 +233,37 @@ def log_cmd(
             user_config=_state._USER_CONFIG,
         )
     )
-    runs_dir = cfg.runs_dir
+    try:
+        runs_dir = cfg.runs_dir
+    except ReleaseRoutingError as exc:
+        # stderr and no Rich: stdout carries the log, and the path stays as typed.
+        print(f"bakar log: no build directory for this kas file: {exc}", file=sys.stderr)
+        _follow_run_dir(_find_workspace_run(ws, run), which, lines, follow)
+        return
     if not runs_dir.is_dir():
         console.print("[red]no runs yet[/]; start one with `bakar build`")
         raise typer.Exit(code=1)
 
     _follow_run_dir(_resolve_run_dir(runs_dir, run), which, lines, follow)
+
+
+def _find_workspace_run(ws: Path, run: str | None) -> Path:
+    """Return the one run named ``run`` in any build directory of ``ws``.
+
+    Used when the kas file gives no build directory. Raises typer.Exit(code=1)
+    without ``run``, since "latest" has no directory to be read from, and when
+    the id matches no run or more than one.
+    """
+    if run is None:
+        print("bakar log: name the run to follow with --run <id>", file=sys.stderr)
+        raise typer.Exit(code=1)
+    scan = run_discovery.enumerate_workspace_runs(ws, user_config=_state._USER_CONFIG)
+    matches = [c.run_dir for c in scan.candidates if c.run_dir.name == run]
+    if len(matches) != 1:
+        count = "more than one run" if matches else "no run"
+        print(f"bakar log: {count} matching {run!r} in this workspace", file=sys.stderr)
+        raise typer.Exit(code=1)
+    return matches[0]
 
 
 def _follow_run_dir(run_dir: Path, which: str, lines: int = _DEFAULT_LINES, follow: bool = True) -> None:

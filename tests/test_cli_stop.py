@@ -2126,3 +2126,96 @@ def test_named_kas_file_outside_a_workspace_never_searches_the_host(
     result = runner.invoke(app, ["stop", str(kas)])
 
     assert result.exit_code == 2, result.output
+
+
+_AMBIGUOUS_RUN = "20260101-000000-1"
+
+
+@pytest.fixture
+def ambiguous_layer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
+    """A layer file with two url-less repos, and a ``-w`` workspace holding meta-avocado.
+
+    The meta-avocado directory is what makes ``bsp_root`` route the file
+    strictly. Returns ``(kas_yaml, workspace, run_dir)``; the brackets in the
+    checkout name catch a refusal escaped twice or printed as markup.
+    """
+    monkeypatch.delenv("BAKAR_REPO_POLICY", raising=False)
+    checkout = tmp_path / "co[red]"
+    (checkout / "kas").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True, capture_output=True)
+    kas = checkout / "kas" / "m.yml"
+    kas.write_text(
+        "header:\n  version: 16\nrepos:\n  meta-a:\n    path: .\n  meta-b:\n    path: .\n"
+        "  meta-avocado:\n    url: https://example.invalid/meta-avocado.git\n    branch: main\n"
+    )
+    ws = tmp_path / "ws"
+    (ws / "meta-avocado").mkdir(parents=True)
+    run_dir = ws / "build-m" / "build" / "runs" / _AMBIGUOUS_RUN
+    run_dir.mkdir(parents=True)
+    (run_dir / "kas.log").write_text("ambiguous run output\n")
+    monkeypatch.chdir(ws)
+    return kas, ws, run_dir
+
+
+def _forbid_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(*_a: object, **_kw: object) -> bool:
+        raise AssertionError("nothing may be signalled when the kas file names no build directory")
+
+    monkeypatch.setattr(stop_cmd.build_stop, "stop_build", _boom)
+    monkeypatch.setattr(stop_cmd.build_stop, "stop_run", _boom)
+
+
+def _unwrapped(text: str) -> str:
+    return _plain(text).replace("\n", "")
+
+
+def test_stop_ambiguous_layer_file_signals_nothing_and_asks_for_a_run_id(
+    runner: _CliRunner, ambiguous_layer: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kas, ws, _run_dir = ambiguous_layer
+    _forbid_stop(monkeypatch)
+
+    result = runner.invoke(app, ["stop", str(kas), "-w", str(ws)])
+
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert str(kas) in _unwrapped(result.output)
+    assert "--run" in result.output
+
+
+def test_stop_run_with_ambiguous_layer_file_searches_the_workspace(
+    runner: _CliRunner, ambiguous_layer: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kas, ws, _run_dir = ambiguous_layer
+    _forbid_stop(monkeypatch)
+
+    result = runner.invoke(app, ["stop", str(kas), "-w", str(ws), "--run", _AMBIGUOUS_RUN])
+
+    assert result.exit_code == 1, result.output
+    assert "not currently live" in result.output
+
+
+def test_log_run_with_ambiguous_layer_file_prints_the_workspace_run(
+    runner: _CliRunner, ambiguous_layer: tuple[Path, Path, Path]
+) -> None:
+    kas, ws, _run_dir = ambiguous_layer
+
+    result = runner.invoke(app, ["log", str(kas), "-w", str(ws), "--run", _AMBIGUOUS_RUN, "--no-follow"])
+
+    assert result.exit_code == 0, result.output
+    assert "ambiguous run output" in result.output
+    assert str(kas) in _unwrapped(result.output)
+
+
+@pytest.mark.parametrize(("args", "wanted"), [([], "--run"), (["--run", "20990101-000000-9"], "no run matching")])
+def test_log_ambiguous_layer_file_without_a_matching_run_exits_cleanly(
+    runner: _CliRunner, ambiguous_layer: tuple[Path, Path, Path], args: list[str], wanted: str
+) -> None:
+    kas, ws, _run_dir = ambiguous_layer
+
+    result = runner.invoke(app, ["log", str(kas), "-w", str(ws), "--no-follow", *args])
+
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert wanted in result.output
+    assert "ambiguous run output" not in result.output

@@ -26,6 +26,7 @@ from bakar.commands.ps import _recorded_identity
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.config_resolve import resolve
 from bakar.fmt import fmt_duration, neutralize
+from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import dispatch_stop, lock_marker
 
 if TYPE_CHECKING:
@@ -266,6 +267,25 @@ def _resolve_stop_config(ws: Path, family: BspFamily, kas_yaml: Path | None, man
     )
 
 
+def _named_kas_config(ws: Path, family: BspFamily, kas_yaml: Path, manifest: str | None) -> BuildConfig | None:
+    """The configuration of a named kas file, or None when the file gives no build directory.
+
+    A layer file that cannot be routed has no ``bsp_root``; the reason is
+    printed here.
+    """
+    cfg = _resolve_stop_config(ws, family, kas_yaml, manifest)
+    try:
+        _ = cfg.bsp_root
+    except ReleaseRoutingError as exc:
+        console.print(
+            f"[yellow]no build directory for this kas file[/]: {escape(str(exc))}",
+            soft_wrap=True,
+            highlight=False,
+        )
+        return None
+    return cfg
+
+
 @app.command("stop")
 def stop(
     kas_yaml: Annotated[
@@ -475,8 +495,8 @@ def stop(
 
     if run_id is not None:
         scope, scope_desc = ws, "in this workspace"
-        if kas_yaml is not None:
-            scope = _resolve_stop_config(ws, family, kas_yaml, manifest).runs_dir.absolute()
+        if kas_yaml is not None and (named := _named_kas_config(ws, family, kas_yaml, manifest)) is not None:
+            scope = named.runs_dir.absolute()
             scope_desc = f"in the build directory of {escape(kas_yaml.name)}"
         scan = run_discovery.enumerate_workspace_runs(scope, user_config=_state._USER_CONFIG)
         skipped = scan.skipped
@@ -499,7 +519,10 @@ def stop(
 
     if kas_yaml is not None:
         # A named kas file picks its build directory, whatever else is live.
-        cfg = _resolve_stop_config(ws, family, kas_yaml, manifest)
+        cfg = _named_kas_config(ws, family, kas_yaml, manifest)
+        if cfg is None:
+            console.print("name the run to stop:  bakar stop --run <id>", highlight=False)
+            raise typer.Exit(code=1)
         grace_seconds = timeout if timeout is not None else cfg.stop_grace_seconds
         if not build_stop.stop_build(cfg.bsp_root, cfg, force=force, grace_seconds=grace_seconds):
             raise typer.Exit(code=1)
