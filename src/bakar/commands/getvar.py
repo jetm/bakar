@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import shlex
-import tempfile
 from dataclasses import dataclass
 
 # Runtime, not TYPE_CHECKING-guarded: ``_GetvarCtx`` annotates a field with
@@ -25,6 +24,7 @@ from rich.markup import escape
 
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, resolve_query_target
+from bakar.commands._query_context import MachineOption, ManifestOption, on_option, query_context
 from bakar.commands._query_on import run_query_on
 from bakar.inspect_parse import extract_var_history
 from bakar.kas_errors import classify
@@ -100,27 +100,14 @@ def getvar(
             help="Show where the variable was set across the include chain (uses bitbake -e).",
         ),
     ] = False,
-    manifest: Annotated[
-        str | None,
-        typer.Option("--manifest", "-f", help="Manifest filename used to dispatch BSP family"),
-    ] = None,
-    machine: Annotated[
-        str | None,
-        typer.Option("--machine", "-m", help="Override the target machine"),
-    ] = None,
+    manifest: ManifestOption = None,
+    machine: MachineOption = None,
     workspace: WorkspaceOption = None,
     output_json: Annotated[
         bool,
         typer.Option("--json", help="Emit a JSON document with keys var, recipe, value/history."),
     ] = False,
-    on: Annotated[
-        str | None,
-        typer.Option(
-            "--on",
-            help="Run the query on this host (ssh alias or user@ip) in the release workspace the kas file "
-            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
-        ),
-    ] = None,
+    on: Annotated[str | None, on_option("Run the query on this host")] = None,
 ) -> None:
     """Resolve a BitBake variable through kas.
 
@@ -212,16 +199,11 @@ def _getvar_impl(ctx: _GetvarCtx) -> None:
         console.print(f"[red]{escape(_lock_refusal_message(lock_outcome.refusal))}[/]")
         raise typer.Exit(1)
 
-    # getvar is not a build: an ephemeral run dir keeps it out of the build
-    # directory's runs/, so `report`, `triage` and `feed refresh --from` never
-    # see it as the newest run. Its log files are discarded with the dir.
-    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
-
+    with query_context(target) as kas_ctx:
         if ctx.history:
-            _run_history(kas_ctx, log, var, ctx.recipe, ctx.output_json)
+            _run_history(kas_ctx, kas_ctx.log, var, ctx.recipe, ctx.output_json)
         else:
-            _run_getvar(kas_ctx, log, var, ctx.recipe, ctx.unexpanded, ctx.output_json, flag)
+            _run_getvar(kas_ctx, kas_ctx.log, var, ctx.recipe, ctx.unexpanded, ctx.output_json, flag)
 
 
 def _normalize_flag_query(var: str, flag: str | None) -> tuple[str, str | None]:

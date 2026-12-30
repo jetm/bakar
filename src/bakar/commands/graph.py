@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import json
 import shlex
-import tempfile
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -44,11 +43,10 @@ from rich.markup import escape
 
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, failed_capture_tail, resolve_query_target
+from bakar.commands._query_context import KasYamlArgument, MachineOption, ManifestOption, on_option, query_context
 from bakar.fmt import neutralize
 from bakar.graph_analyze import UnparsableGraphError, analyze, top_runtime_packages
 from bakar.inspect_parse import parse_getvar_value
-from bakar.observability import RunLogger
-from bakar.steps.kas_build import KasBuildContext
 from bakar.steps.kas_shell import ShellCapture, run_shell_capture
 
 if TYPE_CHECKING:
@@ -126,21 +124,9 @@ def graph(
         str,
         typer.Argument(help="Recipe name to analyze (e.g. busybox, core-image-minimal)."),
     ],
-    kas_yaml: Annotated[
-        str | None,
-        typer.Argument(
-            help="Optional kas YAML (BYO/bbsetup); supports colon-overlay syntax: machine.yml:overlay.yml; "
-            "resolves the workspace next to it.",
-        ),
-    ] = None,
-    manifest: Annotated[
-        str | None,
-        typer.Option("--manifest", "-f", help="Manifest filename used to dispatch BSP family"),
-    ] = None,
-    machine: Annotated[
-        str | None,
-        typer.Option("--machine", "-m", help="Override the target machine"),
-    ] = None,
+    kas_yaml: KasYamlArgument = None,
+    manifest: ManifestOption = None,
+    machine: MachineOption = None,
     workspace: WorkspaceOption = None,
     output_format: Annotated[
         GraphFormat,
@@ -150,14 +136,7 @@ def graph(
         int | None,
         typer.Option("--depth", help="Bound transitive dependency expansion to N levels."),
     ] = None,
-    on: Annotated[
-        str | None,
-        typer.Option(
-            "--on",
-            help="Run the graph on this host (ssh alias or user@ip) in the release workspace the kas file "
-            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
-        ),
-    ] = None,
+    on: Annotated[str | None, on_option("Run the graph on this host")] = None,
 ) -> None:
     """Analyze a recipe's BitBake dependency graph.
 
@@ -184,10 +163,8 @@ def graph(
     target = resolve_query_target(kas_yaml, manifest, workspace, machine=machine)
     cfg = target.cfg
 
-    # graph is not a build: an ephemeral run dir keeps it from leaving a bogus
-    # build/runs/<ts>/ entry that `report`/`triage` would surface.
-    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
+    with query_context(target) as kas_ctx:
+        log = kas_ctx.log
 
         # --- Step 1: resolve ${TOPDIR} for this recipe ---
         topdir_out = log.run_dir / "graph-topdir.log"
