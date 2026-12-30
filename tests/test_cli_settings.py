@@ -78,6 +78,28 @@ def test_set_bool_key_with_bad_value_exits_nonzero(runner: _CliRunner, config_pa
     assert not config_path.exists()
 
 
+def test_list_with_invalid_toml_exits_2_without_a_traceback(runner: _CliRunner, config_path: Path) -> None:
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("[build\n")
+
+    result = runner.invoke(app, ["settings", "list"])
+
+    assert result.exit_code == 2, result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+@pytest.mark.parametrize("argv", [["set", "build.nproc", "8"], ["unset", "build.nproc"]])
+def test_a_config_from_a_newer_bakar_is_not_rewritten(runner: _CliRunner, config_path: Path, argv: list[str]) -> None:
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("config_version = 999\n[build]\nnproc = 4\n")
+    before = config_path.read_text()
+
+    result = runner.invoke(app, ["settings", *argv])
+
+    assert result.exit_code == 2, result.output
+    assert config_path.read_text() == before
+
+
 def test_list_shows_set_and_unset_keys(runner: _CliRunner, config_path: Path) -> None:
     set_result = runner.invoke(app, ["settings", "set", "defaults.nxp.machine", "imx95-var-dart"])
     assert set_result.exit_code == 0, set_result.output

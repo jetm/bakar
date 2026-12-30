@@ -413,7 +413,8 @@ def test_packed_config_has_no_userinfo(
 ) -> None:
     """No packed file holds the password, whatever name the user's git gives the remote."""
     url = f"https://user:{_SECRET}@host.example/repo.git"
-    _rewrite_url(monkeypatch, url, _local_repo_url(tmp_path), **{"clone.defaultRemoteName": remote})
+    extra = {"clone.defaultRemoteName": remote, "remote.aaa.fetch": "+refs/pull/*/head:refs/remotes/aaa/*"}
+    _rewrite_url(monkeypatch, url, _local_repo_url(tmp_path), **extra)
     out = tmp_path / "out"
 
     result = runner.invoke(app, ["mirror", url, "--output-dir", str(out)])

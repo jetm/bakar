@@ -184,11 +184,14 @@ def _pack_mirror(git_url: str, clone_dir: Path, partial: Path) -> None:
     _run(["git", "clone", "--bare", "--mirror", git_url, str(clone_dir)], "git clone failed")
 
     # git records the URL in the clone's config, which is packed. The remote's name
-    # is read back because the user's clone.defaultRemoteName can change it.
+    # is read back because the user's clone.defaultRemoteName can change it, and from
+    # the clone's own config: `git remote` also lists remotes set in the global one.
     clean_url = _without_userinfo(git_url)
     if clean_url != git_url:
         failure = "removing the credentials from the clone failed"
-        remote = _run(["git", "-C", str(clone_dir), "remote"], failure).strip()
+        listing = ["git", "-C", str(clone_dir), "config", "--local", "--name-only", "--get-regexp"]
+        url_key = _run([*listing, r"^remote\..*\.url$"], failure).splitlines()[0]
+        remote = url_key.removeprefix("remote.").removesuffix(".url")
         _run(["git", "-C", str(clone_dir), "remote", "set-url", remote, clean_url], failure)
 
     mtime = _run(

@@ -32,7 +32,12 @@ def _write_failed(exc: OSError) -> typer.Exit:
 @settings_app.command("list")
 def list() -> None:
     """Print every recognized setting key with its current value or an unset marker."""
-    for key, value in list_settings().items():
+    try:
+        values = list_settings()
+    except ValueError as exc:
+        console.print(f"[red]{escape(str(exc))}[/]")
+        raise typer.Exit(code=2) from exc
+    for key, value in values.items():
         if value is None:
             typer.echo(f"{key} = {_UNSET_MARKER}")
         else:

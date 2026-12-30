@@ -164,6 +164,22 @@ def _checked_value(spec: _SettingSpec, raw_value: str, config_path: Path) -> str
     return value
 
 
+def _load_for_write(config_path: Path) -> dict[str, object]:
+    """Load the file for a rewrite, refusing one a newer bakar wrote.
+
+    ``settings`` runs past a config the loader refuses so it can be repaired, but
+    this version's keys and values do not belong in a newer schema.
+    """
+    data = user_config._load_raw(config_path)
+    version = data.get("config_version", 0)
+    if isinstance(version, int) and version > user_config.CURRENT_CONFIG_VERSION:
+        raise ValueError(
+            f"{config_path}: config_version {version} is newer than this bakar supports "
+            f"(max {user_config.CURRENT_CONFIG_VERSION}); upgrade bakar to change it"
+        )
+    return data
+
+
 def get_setting(key: str, path: Path | None = None) -> str | bool | int | float | None:
     """Return the current value of a recognized dotted ``key``.
 
@@ -195,7 +211,7 @@ def set_setting(key: str, raw_value: str, path: Path | None = None) -> None:
     config_path = _config_path(path)
     value = _checked_value(spec, raw_value, config_path)
     with user_config.settings_lock(config_path):
-        data = user_config._load_raw(config_path)
+        data = _load_for_write(config_path)
         table: dict[str, object] = data
         for part in spec.section:
             existing = table.get(part)
@@ -219,7 +235,7 @@ def unset_setting(key: str, path: Path | None = None) -> None:
     if not config_path.exists():
         return
     with user_config.settings_lock(config_path):
-        data = user_config._load_raw(config_path)
+        data = _load_for_write(config_path)
 
         # Walk to the leaf table, recording the chain so emptied tables can be
         # pruned bottom-up after the removal.
@@ -267,7 +283,7 @@ def apply_settings(
     if not sets and not config_path.exists():
         return
     with user_config.settings_lock(config_path):
-        data = user_config._load_raw(config_path)
+        data = _load_for_write(config_path)
 
         for spec, value in set_specs:
             table: dict[str, object] = data
@@ -307,7 +323,7 @@ def set_buildtools_dir_for_release(release_key: str, value: str, path: Path | No
     """
     config_path = _config_path(path)
     with user_config.settings_lock(config_path):
-        data = user_config._load_raw(config_path)
+        data = _load_for_write(config_path)
         build = data.get("build")
         if not isinstance(build, dict):
             build = {}
