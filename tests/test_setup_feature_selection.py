@@ -75,36 +75,34 @@ def test_off_never_unsets_key_a_selected_feature_writes() -> None:
 
 @pytest.mark.unit
 def test_node_plus_client_is_an_error() -> None:
-    errors, _ = validate_selection({"central-node", "central-client"}, set())
+    errors, _ = validate_selection({"central-node", "central-client"})
     assert len(errors) == 1
     assert "choose one" in errors[0]
 
 
 @pytest.mark.unit
 def test_unknown_id_error_lists_valid_ids() -> None:
-    errors, _ = validate_selection({"bogus"}, set())
+    errors, _ = validate_selection({"bogus"})
     assert len(errors) == 1
     assert "bogus" in errors[0] and "ccache" in errors[0]
 
 
 @pytest.mark.unit
 def test_requires_satisfied_by_the_selection() -> None:
-    errors, _ = validate_selection({"remote-dispatch"}, set())
+    errors, _ = validate_selection({"remote-dispatch"})
     assert any("release-workspaces" in e for e in errors)
-    assert validate_selection({"remote-dispatch", "release-workspaces"}, set())[0] == []
-    # An enabled feature kept in the selection satisfies it; selection is enabled minus removals.
-    assert validate_selection({"remote-dispatch", "release-workspaces"}, {"release-workspaces"})[0] == []
+    assert validate_selection({"remote-dispatch", "release-workspaces"})[0] == []
 
 
 @pytest.mark.unit
 def test_removing_a_required_feature_in_the_same_run_is_refused() -> None:
-    errors, _ = validate_selection({"remote-dispatch"}, {"remote-dispatch", "release-workspaces"})
+    errors, _ = validate_selection({"remote-dispatch"})
     assert any("remote-dispatch requires release-workspaces" in e for e in errors)
 
 
 @pytest.mark.unit
 def test_feed_plus_remote_dispatch_warns() -> None:
-    errors, warnings = validate_selection({"feed", "remote-dispatch", "release-workspaces"}, set())
+    errors, warnings = validate_selection({"feed", "remote-dispatch", "release-workspaces"})
     assert errors == []
     assert len(warnings) == 1
     assert "feed" in warnings[0]
@@ -112,7 +110,7 @@ def test_feed_plus_remote_dispatch_warns() -> None:
 
 @pytest.mark.unit
 def test_hashserv_with_central_warns() -> None:
-    _, warnings = validate_selection({"hashserv", "central-client"}, set())
+    _, warnings = validate_selection({"hashserv", "central-client"})
     assert len(warnings) == 1
 
 
