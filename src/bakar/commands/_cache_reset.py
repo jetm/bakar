@@ -213,7 +213,7 @@ def _run_full_reset(
         _cache_reset_guards._log(f"wiping local build dir {b} ...")
         if b in emptied_links:
             return _cache_reset_wipe._empty_linked_build_dir(b, protected)
-        return 0 if _remove_tree_report(b, f"Removing {b.name}/") else 1
+        return 0 if _remove_tree_report(b, f"Removing {neutralize(b.name)}/") else 1
 
     def _wipe_cache_dir(c: Path) -> int:
         _cache_reset_guards._log(f"wiping sccache client disk cache {neutralize(c)} ...")

@@ -176,7 +176,7 @@ def _sweep_dead_trash(*parents: Path) -> None:
             m = _TRASH_RE.match(entry.name)
             if m is None or pid_alive(int(m.group(1))):
                 continue
-            if not _remove_tree_report(entry, f"Sweeping {entry.name}/"):
+            if not _remove_tree_report(entry, f"Sweeping {neutralize(entry.name)}/"):
                 console.print(f"[yellow]stale trash remains at {neutralize(entry)}[/]", highlight=False)
 
 
@@ -360,7 +360,7 @@ def _clean_build_dir(cfg: BuildConfig, *, gated: bool = False) -> None:
     _sweep_dead_trash(build_dir.parent, tmpdir.parent)
     items: list[tuple[Path, str]] = []
     if os.path.lexists(build_dir):
-        items.append((build_dir, f"Removing {build_dir.name}/"))
+        items.append((build_dir, f"Removing {neutralize(build_dir.name)}/"))
     # The build directory moves aside before it is deleted, so a build
     # published during the delete finds none of the old tree.
     if items:

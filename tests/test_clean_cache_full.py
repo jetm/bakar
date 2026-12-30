@@ -27,10 +27,12 @@ from typer.testing import CliRunner
 import bakar.commands._cache_reset_cluster as cache_reset_cluster
 import bakar.commands._cache_reset_guards as cache_reset_guards
 import bakar.commands._cache_reset_wipe as cache_reset_wipe
+from bakar import fsremove
 from bakar.cli import app
 from bakar.commands._app import console
 from bakar.commands._cache_reset_wipe import _empty_dir_in_place
-from bakar.commands._tree_removal import _cache_inside_reason
+from bakar.commands._tree_removal import _cache_inside_reason, _clean_build_dir
+from bakar.config import BuildConfig
 from bakar.sccache_cluster import (
     SCCACHE_DIST_DIRS,
     _parse_dist_status_servers,
@@ -3079,3 +3081,82 @@ def test_full_reset_prints_no_control_characters_from_paths(tmp_path: Path, monk
     assert "\x9b" not in result.output, repr(result.output)
     progress = _flat(result.output.split("Dry run", 1)[0])
     assert "build-]0;x[red]" in progress, progress
+
+
+_EVIL = "x\x1b]0;t[red]"
+
+
+def _record_rmtree(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    descriptions: list[str] = []
+    real_rmtree = fsremove.parallel_rmtree
+
+    def _recording(root, description="Removing"):
+        descriptions.append(description)
+        return real_rmtree(root, description=description)
+
+    monkeypatch.setattr("bakar.fsremove.parallel_rmtree", _recording)
+    return descriptions
+
+
+def test_full_reset_build_dir_description_is_neutralized(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _full_env(tmp_path, monkeypatch)
+    build = tmp_path / f"build-{_EVIL}"
+    build.mkdir()
+    descriptions = _record_rmtree(monkeypatch)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert "Removing build-x]0;t\\[red]/" in descriptions, descriptions
+
+
+def test_sweep_and_clean_build_dir_descriptions_are_neutralized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The qcom layout names its build directory after the distro.
+    cfg = BuildConfig(
+        workspace=tmp_path,
+        bsp_family="qcom",
+        machine="qcs6490-rb3gen2-vision-kit",
+        distro=_EVIL,
+        image="core-image-minimal",
+        manifest="",
+        repo_url="",
+        repo_branch="scarthgap",
+    )
+    (cfg.bsp_root / cfg.build_dir_name).mkdir(parents=True)
+    (cfg.bsp_root / f".bakar-trash-999999999-{_EVIL}").mkdir()
+    descriptions = _record_rmtree(monkeypatch)
+    monkeypatch.setattr("bakar.proc_tree.pid_alive", lambda _pid: False)
+
+    _clean_build_dir(cfg, gated=True)
+
+    assert descriptions == [
+        "Sweeping .bakar-trash-999999999-x]0;t\\[red]/",
+        "Removing build-x]0;t\\[red]/",
+    ], descriptions
+
+
+def test_clean_cache_missing_dir_prints_are_neutralized(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    missing = tmp_path / _EVIL
+
+    result = runner.invoke(app, ["clean-cache", "--sstate-dir", str(missing), "--ccache-dir", str(missing), "-n"])
+
+    assert result.exit_code == 2, result.output
+    assert "\x1b" not in result.output, repr(result.output)
+    assert _flat(result.output).count("x]0;t[red]") == 2, result.output
+
+
+def test_clean_cache_found_dir_prints_are_neutralized(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cache = tmp_path / _EVIL
+    cache.mkdir()
+    monkeypatch.setattr("bakar.commands.clean_cache.shutil.which", lambda _name: "/usr/bin/ccache")
+    monkeypatch.setattr("bakar.commands._cache_prune._ccache_size_kib", lambda _dir: None)
+
+    result = runner.invoke(app, ["clean-cache", "--sstate-dir", str(cache), "--ccache-dir", str(cache), "-n"])
+
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in result.output, repr(result.output)
+    assert _flat(result.output).count("x]0;t[red]") == 2, result.output

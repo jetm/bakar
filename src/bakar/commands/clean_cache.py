@@ -225,7 +225,7 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
                 "'sstate_dir = \"/path\"' under \\[build] in ~/.config/bakar/config.toml"
             )
         elif not sstate_effective.is_dir():
-            console.print(f"[red]SSTATE_DIR does not exist:[/] {sstate_effective}")
+            console.print(f"[red]SSTATE_DIR does not exist:[/] {neutralize(sstate_effective)}")
         else:
             ws = _cache_reset_guards._reset_workspace_from_cwd()
             reason = _cache_reset_guards._refused_wipe_target(
@@ -240,7 +240,7 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
                 )
                 raise typer.Exit(code=2)
             use_atime = _cache_prune._atime_tracked(sstate_effective)
-            console.print(f"SSTATE_DIR : {sstate_effective}")
+            console.print(f"SSTATE_DIR : {neutralize(sstate_effective)}")
             if use_atime:
                 time_label = "atime (last read)"
             else:
@@ -287,13 +287,13 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
                 "\\[build] ccache_shared / ccache_dir set); skipping. Pass --ccache-dir to target one."
             )
         elif not ccache_effective.is_dir():
-            console.print(f"[yellow]ccache:[/] {ccache_effective} absent; skipping.")
+            console.print(f"[yellow]ccache:[/] {neutralize(ccache_effective)} absent; skipping.")
         elif shutil.which("ccache") is None:
             console.print("[yellow]ccache:[/] binary not on PATH; skipping.")
         else:
             ccache_before = _cache_prune._ccache_size_kib(ccache_effective)
             size_note = f" ({_fmt_size(ccache_before * 1024)})" if ccache_before is not None else ""
-            console.print(f"ccache     : {ccache_effective}{size_note}")
+            console.print(f"ccache     : {neutralize(ccache_effective)}{size_note}")
             ccache_ok = True
 
     if not sstate_ok and not ccache_ok:
