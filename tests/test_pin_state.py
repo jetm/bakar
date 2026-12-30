@@ -338,3 +338,54 @@ def test_git_head_returns_none_when_git_probe_times_out(tmp_path: Path) -> None:
 
     with patch("bakar.gitutil.subprocess.run", side_effect=subprocess.TimeoutExpired(cmd=["git"], timeout=5)):
         assert _git_head(checkout) is None
+
+
+# ---------------------------------------------------------------------------
+# Skips and splits that the cases above leave open
+# ---------------------------------------------------------------------------
+
+
+def _checkout(path: Path) -> Path:
+    (path / ".git").mkdir(parents=True)
+    return path
+
+
+def test_mutation_gap_empty_commit_is_not_a_pin(tmp_path: Path) -> None:
+    lock = tmp_path / "kas.lock"
+    _write_lockfile(lock, {"poky": _SHA_A, "meta-empty": ""})
+
+    assert parse_kas_lockfile(lock) == {"poky": _SHA_A}
+
+
+def test_mutation_gap_sources_checkout_wins_over_layers(tmp_path: Path) -> None:
+    _checkout(tmp_path / "sources" / "poky")
+    _checkout(tmp_path / "layers" / "poky")
+
+    with patch("bakar.pin_state._git_head", lambda entry: _SHA_A if entry.parent.name == "sources" else _SHA_B):
+        assert read_pins("bbsetup", workspace=tmp_path) == {"poky": _SHA_A}
+
+
+def test_mutation_gap_directory_without_git_is_not_probed(tmp_path: Path) -> None:
+    (tmp_path / "sources" / "plain").mkdir(parents=True)
+
+    # A probe inside a plain directory would answer for an enclosing repository.
+    with patch("bakar.pin_state._git_head", return_value=_SHA_A):
+        assert read_pins("bbsetup", workspace=tmp_path) == {}
+
+
+def test_mutation_gap_unreadable_root_is_skipped(tmp_path: Path) -> None:
+    _checkout(tmp_path / "sources" / "hidden")
+    _checkout(tmp_path / "layers" / "poky")
+    real_iterdir = Path.iterdir
+
+    def iterdir(self: Path):
+        if self == tmp_path / "sources":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_iterdir(self)
+
+    with patch.object(Path, "iterdir", iterdir), patch("bakar.pin_state._git_head", return_value=_SHA_A):
+        assert read_pins("bbsetup", workspace=tmp_path) == {"poky": _SHA_A}
+
+
+def test_mutation_gap_only_the_first_path_component_is_stripped() -> None:
+    assert pin_state._strip_path_prefix("sources/vendor/meta-x") == "vendor/meta-x"
