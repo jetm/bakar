@@ -117,11 +117,12 @@ def _replace_preset_option(args: list[str], replacement: list[str]) -> list[str]
 def _preset_as_kas_file(preset: PresetEntry | None, request: _OnRequest) -> _OnRequest:
     """Name a bbsetup or generic preset by its kas file, since the host need not define the preset.
 
-    The preset's machine, distro and image become options unless the command line
-    or a forwarded variable gives one: both outrank a preset, and an option would
-    outrank the variable on the host. A manifest preset has no kas file, and one
-    not defined here may be defined on the host, so both are forwarded by name.
-    Exits 2 for a multi-release preset.
+    The preset's distro and image become options unless the command line or a
+    forwarded variable gives one: both outrank a preset, and an option would
+    outrank the variable on the host. Its machine is not sent, because a local kas
+    file build never takes it, so the host builds the machine a local run builds.
+    A manifest preset has no kas file, and one not defined here may be defined on
+    the host, so both are forwarded by name. Exits 2 for a multi-release preset.
     """
     from bakar.preset_config import _is_multi_release
 
@@ -141,8 +142,6 @@ def _preset_as_kas_file(preset: PresetEntry | None, request: _OnRequest) -> _OnR
         kas_yaml = preset.kas_yaml or preset.kas_yamls[0]
         replacement.append(kas_yaml)
     image = request.image
-    if preset.machine and not (request.machine or os.environ.get("BAKAR_MACHINE") or os.environ.get("KAS_MACHINE")):
-        replacement += ["--machine", preset.machine]
     if preset.distro and not (request.distro or os.environ.get("BAKAR_DISTRO")):
         replacement += ["--distro", preset.distro]
     # The host refuses --image with --feed-recipe, which owns the target.

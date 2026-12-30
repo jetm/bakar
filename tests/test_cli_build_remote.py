@@ -1215,7 +1215,7 @@ def test_preset_named_as_kas_file_in_the_layer_dispatch_command(
     request = layer[0][0][1]
     remote = avocado_argv.build_remote_argv(request.local_args, request.kas_arg, "kas/x.yml")
     assert sorted(remote) == sorted(
-        ["build", "kas/x.yml", "--machine", "pm", "--image", "pi", "--distro", "mine"],
+        ["build", "kas/x.yml", "--image", "pi", "--distro", "mine"],
     )
 
 
@@ -1298,8 +1298,42 @@ def test_preset_with_an_explicit_kas_file_dispatches_that_file(
     result = _invoke_on(runner, monkeypatch, str(generic_yaml), "--preset", "gen")
 
     assert result.exit_code == 0, result.output
+    assert sorted(rd.strip_dispatch_options(mirror[0][0][1].local_args)) == sorted(["build", str(generic_yaml)])
+
+
+def test_preset_machine_is_not_sent_when_the_kas_file_names_another(
+    runner: _CliRunner,
+    workspace: Path,
+    generic_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A local kas file build never takes the preset's machine, so the host must not either.
+    generic_yaml.write_text("header:\n  version: 14\nmachine: kas-machine\n")
+    _user_config(monkeypatch)
+    _use_preset(monkeypatch, "gen", "generic", kas_yaml=str(generic_yaml), machine="preset-machine")
+    mirror = _record(monkeypatch, rd, "dispatch_remote_build")
+
+    result = _invoke_on(runner, monkeypatch, "--preset", "gen")
+
+    assert result.exit_code == 0, result.output
+    assert sorted(rd.strip_dispatch_options(mirror[0][0][1].local_args)) == sorted(["build", str(generic_yaml)])
+
+
+def test_preset_typed_machine_is_forwarded(
+    runner: _CliRunner,
+    workspace: Path,
+    generic_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _user_config(monkeypatch)
+    _use_preset(monkeypatch, "gen", "generic", kas_yaml=str(generic_yaml), machine="preset-machine")
+    mirror = _record(monkeypatch, rd, "dispatch_remote_build")
+
+    result = _invoke_on(runner, monkeypatch, "--preset", "gen", "--machine", "typed-machine")
+
+    assert result.exit_code == 0, result.output
     assert sorted(rd.strip_dispatch_options(mirror[0][0][1].local_args)) == sorted(
-        ["build", str(generic_yaml), "--machine", "pm"]
+        ["build", str(generic_yaml), "--machine", "typed-machine"]
     )
 
 
