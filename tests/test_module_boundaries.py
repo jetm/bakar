@@ -221,7 +221,7 @@ RELOCATED_STOP_SYMBOLS: list[tuple[str, str]] = [
         "subprocess",
         "read_lock_pid",
         "_read_bitbake_server_pid",
-        "_pid_alive",
+        "pid_alive",
         "_bitbake_server_alive",
         "_pgid_alive",
         "_ScopedProcs",

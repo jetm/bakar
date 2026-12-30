@@ -57,7 +57,7 @@ def test_read_bitbake_server_pid_unparseable_lock_returns_none(tmp_path: Path) -
 
 
 def test_pid_alive_true_for_current_process() -> None:
-    assert proc_tree._pid_alive(os.getpid()) is True
+    assert proc_tree.pid_alive(os.getpid()) is True
 
 
 def test_pid_alive_false_for_reaped_process() -> None:
@@ -65,7 +65,7 @@ def test_pid_alive_false_for_reaped_process() -> None:
     proc = subprocess.Popen(["true"])
     proc.wait()
 
-    assert proc_tree._pid_alive(proc.pid) is False
+    assert proc_tree.pid_alive(proc.pid) is False
 
 
 def test_bitbake_server_alive_true_when_lock_pid_is_alive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -95,7 +95,7 @@ def test_bitbake_server_pid_verified_true_when_cmdline_references_this_builds_lo
     topdir = tmp_path
     lock_path = topdir / "bitbake.lock"
     sock_path = topdir / "bitbake.sock"
-    monkeypatch.setattr(proc_tree, "_pid_alive", lambda _pid: True)
+    monkeypatch.setattr(proc_tree, "pid_alive", lambda _pid: True)
     monkeypatch.setattr(
         proc_tree,
         "_proc_cmdline",
@@ -111,7 +111,7 @@ def test_bitbake_server_pid_verified_false_for_an_unrelated_process(
 ) -> None:
     """A live, but non-matching, cmdline is positive evidence the PID is not
     this build's own bitbake-server."""
-    monkeypatch.setattr(proc_tree, "_pid_alive", lambda _pid: True)
+    monkeypatch.setattr(proc_tree, "pid_alive", lambda _pid: True)
     monkeypatch.setattr(proc_tree, "_proc_cmdline", lambda _pid: "/usr/bin/some-unrelated-daemon")
 
     assert proc_tree._bitbake_server_pid_verified(999999, tmp_path) is False
@@ -125,7 +125,7 @@ def test_bitbake_server_pid_verified_false_for_a_different_builds_lock_path(
     the bare basename - a cmdline naming another build's bitbake.lock is a
     live bitbake-server, just not this one's, and must not verify."""
     other_topdir = tmp_path / "some-other-build"
-    monkeypatch.setattr(proc_tree, "_pid_alive", lambda _pid: True)
+    monkeypatch.setattr(proc_tree, "pid_alive", lambda _pid: True)
     monkeypatch.setattr(
         proc_tree,
         "_proc_cmdline",
@@ -142,7 +142,7 @@ def test_bitbake_server_pid_verified_false_when_pid_no_longer_exists(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proc_tree, "_pid_alive", lambda _pid: False)
+    monkeypatch.setattr(proc_tree, "pid_alive", lambda _pid: False)
 
     assert proc_tree._bitbake_server_pid_verified(999999, tmp_path) is False
 
@@ -154,7 +154,7 @@ def test_bitbake_server_pid_verified_true_when_cmdline_is_unreadable(
     """An unreadable cmdline (hidepid, a different uid) is NOT evidence the PID
     is stale - it is unverifiable, and this function must not conflate the
     two or a hardened /proc silently disables the whole escalation layer."""
-    monkeypatch.setattr(proc_tree, "_pid_alive", lambda _pid: True)
+    monkeypatch.setattr(proc_tree, "pid_alive", lambda _pid: True)
     monkeypatch.setattr(proc_tree, "_proc_cmdline", lambda _pid: "")
 
     assert proc_tree._bitbake_server_pid_verified(999999, tmp_path) is True
@@ -486,7 +486,7 @@ def test_read_lock_pid_rejects_pid_beyond_pid_max(tmp_path: Path) -> None:
 
 
 def test_pid_and_pgid_alive_treat_overflow_as_dead() -> None:
-    assert proc_tree._pid_alive(99999999999) is False
+    assert proc_tree.pid_alive(99999999999) is False
     assert proc_tree._pgid_alive(99999999999) is False
 
 

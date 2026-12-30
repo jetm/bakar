@@ -71,18 +71,6 @@ def _read_bitbake_server_pid(run_dir: Path) -> int | None:
     return read_lock_pid(run_dir.parent.parent / "bitbake.lock")
 
 
-def _pid_alive(pid: int) -> bool:
-    """Return True while process ``pid`` still exists (single-PID, not group)."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError, OverflowError:
-        return False
-    except OSError:
-        # EPERM: still alive, just owned by someone else.
-        return True
-    return True
-
-
 def pid_alive(pid: object) -> bool:
     """Return True while ``pid`` names a live process; send no signal for a bad value.
 
@@ -113,7 +101,7 @@ def _bitbake_server_alive(run_dir: Path) -> bool:
     workspace whose real cooker has, in fact, already exited.
     """
     pid = _read_bitbake_server_pid(run_dir)
-    return pid is not None and _pid_alive(pid) and _bitbake_server_pid_verified(pid, run_dir.parent.parent)
+    return pid is not None and pid_alive(pid) and _bitbake_server_pid_verified(pid, run_dir.parent.parent)
 
 
 def _pgid_alive(pgid: int) -> bool:
@@ -439,7 +427,7 @@ def _bitbake_server_pid_verified(bb_pid: int, topdir: Path) -> bool:
     residual recycled-PID risk this function otherwise closes, rather than
     trade a rare bad kill for a permanently stuck lock.
     """
-    if not _pid_alive(bb_pid):
+    if not pid_alive(bb_pid):
         return False
     cmdline = _proc_cmdline(bb_pid)
     if not cmdline:
