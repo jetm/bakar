@@ -231,7 +231,7 @@ def _empty_lock_starter_pid(cfg: BuildConfig, run_dirs: list[Path]) -> int | Non
     if started is None or time.time() - started > _EMPTY_LOCK_RECENT_RUN_S:
         return None
     starter = _run_id_pid(run_dir)
-    if starter is None or not proc_tree._pid_alive(starter):
+    if starter is None or not proc_tree.pid_alive(starter):
         return None
     return starter
 

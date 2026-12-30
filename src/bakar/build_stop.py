@@ -337,14 +337,14 @@ def _escalate_host(pgid: int | None, run_dir: Path | None = None) -> list[_Kille
         lock_gate._say(f"  SIGKILL process group {pgid}")
     if (
         bb_pid is not None
-        and proc_tree._pid_alive(bb_pid)
+        and proc_tree.pid_alive(bb_pid)
         and topdir is not None
         and proc_tree._bitbake_server_pid_verified(bb_pid, topdir)
         and proc_tree._kill_pid(bb_pid, signal.SIGKILL)
     ):
         lock_gate._say(f"  SIGKILL bitbake-server pid {bb_pid}")
     for pid in scoped_pids:
-        if proc_tree._pid_alive(pid):
+        if proc_tree.pid_alive(pid):
             cmdline = proc_tree._proc_cmdline(pid)
             if proc_tree._kill_pid(pid, signal.SIGKILL):
                 killed.append(_KilledProc(pid, "SIGKILL", cmdline))
