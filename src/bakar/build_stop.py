@@ -600,7 +600,8 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                 for reason in reasons:
                     lock_gate._say(f"  - {reason}")
                 lock_gate._say(
-                    "to try again, run `bakar stop` with the kas file or manifest the build was started with"
+                    "to try again, and only while no other build runs in the workspace (bakar stop takes a running "
+                    "build first): run `bakar stop` there with the build's kas file or manifest, without --run"
                 )
                 return False
             lock_gate._say("stopped")
@@ -647,7 +648,8 @@ def predates_stop(run_dir: Path, request: dict) -> bool:
 
     A record can outlive its build, and a later ``bakar shell`` or query starts
     a cooker under the same paths that no record names. True when there is no
-    such process, or a start time or the request's time cannot be read.
+    such process, when no start time can be read, or when the request's time
+    cannot. A process without a readable start time is otherwise left out.
     """
     pids = set(proc_tree._collect_build_pids(run_dir.parent.parent, None).cooker)
     if proc_tree._bitbake_server_alive(run_dir):

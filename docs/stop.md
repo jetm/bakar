@@ -352,7 +352,12 @@ survives (for example a process it lacks permission to kill), it prints
 `stop incomplete` with the specific remainders and exits 1.
 
 The run keeps its launch record while one of its processes lives, after an
-incomplete or an interrupted stop, so `bakar stop` can be run again.
+incomplete or an interrupted stop, so `bakar stop` can be run again. Run it
+from the workspace with the kas file or manifest of the build, without `--run`:
+a bare `bakar stop` does not find a `build-<name>` run whose leader has exited,
+and `--run` accepts live runs only. Do this only while no other build runs in
+the workspace, because `bakar stop` takes a running build first, whatever file
+you name.
 
 ## Why graceful matters
 

@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar stop --on` returned while bitbake was still running on the host and held the build lock. It now returns when the build is gone, and exits 1 when part of it survives
 - The stop commands printed for an interrupted, lost or refused dispatch now name the build's own unit
 - A meta-avocado or layer repository dispatch with `--on` pushed a private key or another file that looks like key material to the build host when it had been staged but never committed. It is now refused like an untracked one, and the size cap counts staged files too. Upgrading does not remove what was already delivered: rotate such a key, then delete the delivered ref, worktree and objects on the host by hand ([Manual cleanup](docs/build.md#manual-cleanup)). Other workspaces are mirrored to the host with `rsync`, which still copies every file it does not exclude, key files included
-- A second Ctrl-C while `bakar stop` ends a build no longer leaves the build running, and an incomplete stop can be repeated: run `bakar stop` again with the kas file or manifest the build was started with. When all that is left is a process group whose leader has exited, `bakar stop` does not signal it; it names the group and how to list its processes
+- A second Ctrl-C while `bakar stop` ends a build no longer leaves the build running, and an incomplete stop can be repeated: run `bakar stop` again from the workspace with the kas file or manifest of the build, without `--run`. Do this only while no other build runs in that workspace, because `bakar stop` takes a running build first. When all that is left is a process group whose leader has exited, `bakar stop` does not signal it; it names the group and how to list its processes
 - `bakar settings set` refuses values that made every later command fail
 - `bakar mirror` works with a relative output directory and never leaves a partial tarball under the final name
 - `bakar diff` reads relative kas file names from the directory you run it in (from the workspace with `-w`) and exits 2 for a missing file
@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar monitor` shows the port of an adopted hash server
 - The `sccache-dist` check at build start no longer blames the access token when it could not read the statistics, and the build continues
 - `bakar gen-kas` accepts a manifest whose default remote is not declared
+- **BREAKING**: a manifest that declares an XML entity is now refused with an error that names the file; replace the entity with its value
 - An interrupted dispatch no longer leaves an unreadable marker on the host, which made later dispatches refuse the delivered worktree
 
 ## [0.47.0] - 2026-12-24
