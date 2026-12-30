@@ -22,6 +22,7 @@ import pytest
 from bakar import workspace
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.config_resolve import resolve
+from bakar.steps.repo import _manifest_shas
 from bakar.workspace import (
     ManifestReadError,
     _detect_nxp,
@@ -161,6 +162,30 @@ def test_read_repo_manifest_include_returns_none_without_include_element(
     (repo_dir / "manifest.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<manifest></manifest>\n')
 
     assert read_repo_manifest_include(repo_dir) is None
+
+
+_ODD_ENCODINGS = [
+    pytest.param("no-such-codec", id="unknown-encoding"),
+    pytest.param("utf-32", id="multi-byte-encoding"),
+]
+
+
+@pytest.mark.parametrize("encoding", _ODD_ENCODINGS)
+def test_read_repo_manifest_include_odd_encoding_returns_none(tmp_path: Path, encoding: str) -> None:
+    (tmp_path / "manifest.xml").write_text(f'<?xml version="1.0" encoding="{encoding}"?><manifest/>')
+
+    assert read_repo_manifest_include(tmp_path) is None
+
+
+@pytest.mark.parametrize("encoding", _ODD_ENCODINGS)
+def test_manifest_shas_odd_encoding_keeps_the_other_files(tmp_path: Path, encoding: str) -> None:
+    """An undecodable manifest contributes nothing and does not stop the read."""
+    (tmp_path / "manifest.xml").write_text(f'<manifest><project revision="{"a" * 40}"/></manifest>')
+    local = tmp_path / "local_manifests"
+    local.mkdir()
+    (local / "odd.xml").write_text(f'<?xml version="1.0" encoding="{encoding}"?><manifest/>')
+
+    assert _manifest_shas(tmp_path) == ["a" * 40]
 
 
 # ---------------------------------------------------------------------------

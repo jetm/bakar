@@ -8,7 +8,6 @@ import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
-from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
 from bakar.fmt import mask_url_userinfo, neutralize
@@ -77,7 +76,9 @@ def _manifest_shas(repo_dir: Path) -> list[str]:
         seen.add(path)
         try:
             tree = ET.parse(str(path)).getroot()
-        except OSError, ET.ParseError, DefusedXmlException:
+        # LookupError and ValueError: an encoding the XML declaration names and Python lacks.
+        # DefusedXmlException is a ValueError.
+        except OSError, ET.ParseError, LookupError, ValueError:
             continue
         for element in tree.iter():
             revision = element.get("revision", "")
