@@ -190,6 +190,14 @@ def test_parse_manifest_handles_default_without_remote(tmp_path: Path) -> None:
     assert "meta-foo" in result
 
 
+def test_parse_manifest_undeclared_default_remote_still_gives_repos(tmp_path: Path) -> None:
+    """A <default remote=> naming no declared <remote> must not raise."""
+    manifest = tmp_path / "manifest.xml"
+    manifest.write_text(_MANIFEST_TWO_PROJECTS.replace('<default remote="origin"', '<default remote="x"'))
+    result = parse_manifest(manifest, bblayers_map=None)
+    assert dict(result) == {"meta-bar": {"path": "sources/meta-bar"}, "meta-foo": {"path": "sources/meta-foo"}}
+
+
 def test_parse_manifest_omits_layers_when_repo_has_empty_set(tmp_path: Path) -> None:
     """A repo present in the bblayers_map with an empty layer set gets no 'layers' key."""
     manifest = tmp_path / "manifest.xml"

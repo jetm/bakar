@@ -134,16 +134,7 @@ def parse_manifest(manifest_path: Path, bblayers_map: dict[str, set[str]] | None
     or ``var-host-docker-containers`` are skipped entirely.
     """
     doc = xml.dom.minidom.parse(str(manifest_path))
-    remotes = doc.getElementsByTagName("remote")
-    defaults = doc.getElementsByTagName("default")
     projects = doc.getElementsByTagName("project")
-
-    rems = {rem.getAttribute("name"): rem.getAttribute("fetch") for rem in remotes}
-    def_remote_name = defaults[0].getAttribute("remote") if defaults else ""
-    # Not actually emitted today (Pattern 2: kas uses existing checkouts),
-    # but computed here in case a future caller needs it.
-    _def_remote = rems[def_remote_name] if def_remote_name else ""
-    _def_rev = defaults[0].getAttribute("revision") if defaults else ""
 
     data: OrderedDict[str, dict[str, Any]] = OrderedDict()
     for proj in projects:
