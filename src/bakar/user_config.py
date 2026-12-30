@@ -613,6 +613,11 @@ def _migrate_config(raw: dict[str, object], from_version: int) -> dict[str, obje
     return raw
 
 
+def user_config_path() -> Path:
+    """Return ``~/.config/bakar/config.toml`` under the current ``HOME``."""
+    return Path.home() / ".config" / "bakar" / "config.toml"
+
+
 def load_user_config(path: Path | None = None) -> UserConfig:
     """Load ``~/.config/bakar/config.toml`` into a :class:`UserConfig`.
 
@@ -628,7 +633,7 @@ def load_user_config(path: Path | None = None) -> UserConfig:
     version. A config already at the current version is loaded unchanged.
     """
     if path is None:
-        path = Path.home() / ".config" / "bakar" / "config.toml"
+        path = user_config_path()
 
     if not path.exists():
         return UserConfig()
@@ -765,7 +770,7 @@ _FALSE_LITERALS = {"false", "0"}
 
 def _config_path(path: Path | None) -> Path:
     if path is None:
-        return Path.home() / ".config" / "bakar" / "config.toml"
+        return user_config_path()
     return path
 
 

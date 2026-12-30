@@ -5,6 +5,7 @@ import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bakar.user_config import user_config_path
 from bakar.vendor_config import load_vendor_presets
 
 # Keys dropped with kas-container support; leftovers warn and are ignored.
@@ -141,7 +142,7 @@ def load_presets(config_path: Path | None = None, vendors_path: Path | None = No
     errors raw.
     """
     if config_path is None:
-        config_path = Path.home() / ".config" / "bakar" / "config.toml"
+        config_path = user_config_path()
 
     user_dicts: list[dict] = []
     if config_path.exists():

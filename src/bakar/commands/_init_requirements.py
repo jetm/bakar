@@ -56,10 +56,6 @@ def build_config_field(key: str) -> str | None:
     return field_name
 
 
-def _default_user_config_path() -> Path:
-    return Path.home() / ".config" / "bakar" / "config.toml"
-
-
 def _shown(key: str, value: object) -> str:
     return repr(shown_setting(key, value) if isinstance(value, str) else value)
 
@@ -78,7 +74,7 @@ def proposed_config(
     set key whose resolved value differs from the proposed one (an
     environment variable or the workspace ``.bakar.toml`` overrides it).
     """
-    real = user_config_path if user_config_path is not None else _default_user_config_path()
+    real = user_config_path if user_config_path is not None else user_config.user_config_path()
     with tempfile.TemporaryDirectory(prefix="bakar-init-") as tmp:
         copy = Path(tmp) / "config.toml"
         if real.is_file():
