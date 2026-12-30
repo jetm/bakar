@@ -29,11 +29,8 @@ def test_changelog_lockfile_failure_prints_markup_shaped_text(monkeypatch: pytes
     monkeypatch.setattr(changelog, "console", con)
     lock = tmp_path / "lock.yml"
     lock.write_text("x\n")
-    calls = iter([None])
 
     def _parse(path: Path) -> dict[str, str]:
-        if next(calls, "again") is None:
-            return {}
         raise ValueError(HOSTILE)
 
     monkeypatch.setattr(changelog.pin_state, "parse_kas_lockfile", _parse)

@@ -60,17 +60,27 @@ def is_kas_lockfile_name(name: str) -> bool:
 
 
 def _first_line(exc: Exception) -> str:
+    # A YAML parser error opens with its context ("while parsing a flow node"); the fault is in problem.
+    if isinstance(exc, yaml.MarkedYAMLError) and exc.problem:
+        where = f" (line {exc.problem_mark.line + 1})" if exc.problem_mark else ""
+        return exc.problem.splitlines()[0] + where
     lines = str(exc).splitlines()
     return lines[0] if lines else type(exc).__name__
 
 
-def _pins_from_repos(repos: object) -> dict[str, str]:
+def _pins_from_repos(repos: object, *, lockfile: str) -> dict[str, str]:
     pins: dict[str, str] = {}
     if isinstance(repos, dict):
         for name, entry in repos.items():
             if isinstance(entry, dict):
                 commit = entry.get("commit")
                 if isinstance(commit, str) and commit:
+                    # Pins become git arguments, where a leading "-" is an option.
+                    if commit.startswith("-"):
+                        raise ValueError(
+                            f"kas lockfile {lockfile}: the commit of {name!r} is {commit!r}; "
+                            "a commit cannot begin with '-'"
+                        )
                     pins[name] = commit
     return pins
 
@@ -87,8 +97,9 @@ def parse_kas_lockfile_text(text: str, *, name: str) -> dict[str, str]:
     Repos without a ``commit`` field are skipped.
 
     Raises:
-        ValueError: when the text is not valid JSON/YAML or holds no mapping
-            of repositories in a supported place.
+        ValueError: when the text is not valid JSON/YAML, holds no mapping
+            of repositories in a supported place, or a commit begins with
+            ``-``.
     """
     yaml_only = PurePath(name).suffix in (".yml", ".yaml")
     if yaml_only:
@@ -115,7 +126,7 @@ def parse_kas_lockfile_text(text: str, *, name: str) -> dict[str, str]:
             "expected {'overrides': {'repos': {<name>: {'commit': <sha>}}}}"
         )
 
-    return {**_pins_from_repos(legacy_repos), **_pins_from_repos(override_repos)}
+    return {**_pins_from_repos(legacy_repos, lockfile=name), **_pins_from_repos(override_repos, lockfile=name)}
 
 
 def parse_kas_lockfile(path: Path) -> dict[str, str]:
@@ -125,7 +136,8 @@ def parse_kas_lockfile(path: Path) -> dict[str, str]:
     or JSON; see :func:`parse_kas_lockfile_text` for the accepted shapes.
 
     Raises:
-        ValueError: when the file cannot be read or holds no pins mapping.
+        ValueError: when the file cannot be read, holds no pins mapping, or
+            pins a commit that begins with ``-``.
     """
     try:
         text = path.read_text()

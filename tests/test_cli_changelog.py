@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -280,11 +281,10 @@ def test_changelog_xml_not_parsed_as_lockfile(runner: CliRunner, tmp_path: Path)
     _write_manifest(from_xml, [("sources/poky", _SHA_A)])
     _write_manifest(to_xml, [("sources/poky", _SHA_B)])
 
-    from bakar.commands.changelog import _is_kas_lockfile, _is_manifest_xml
+    from bakar.commands.changelog import _read_pins_from_file
 
-    assert _is_manifest_xml(from_xml) is True
-    # An XML file must NOT be detected as a kas lockfile
-    assert _is_kas_lockfile(from_xml) is False
+    # The second value says the file was read as a manifest, not a kas lockfile
+    assert _read_pins_from_file(from_xml) == ({"sources/poky": _SHA_A}, True)
 
 
 # ---------------------------------------------------------------------------
@@ -454,14 +454,14 @@ def _kas_yaml_lock(repos: dict[str, str]) -> str:
     return f"header:\n  version: 14\noverrides:\n  repos:\n{body}"
 
 
-def _invoke_changelog(runner: CliRunner, tmp_path: Path, from_arg: Path, to_arg: Path) -> Result:
+def _invoke_changelog(runner: CliRunner, tmp_path: Path, from_arg: Path | str, to_arg: Path, *extra: str) -> Result:
     with (
         patch("bakar.commands.changelog._dispatch_bsp", return_value=("bbsetup", None)),
         patch("bakar.commands.changelog._resolve_workspace", return_value=tmp_path),
         patch("bakar.commands.changelog.resolve") as mock_resolve,
     ):
         mock_resolve.return_value.bsp_root = tmp_path
-        return runner.invoke(app, ["changelog", str(from_arg), str(to_arg), "-w", str(tmp_path)])
+        return runner.invoke(app, ["changelog", str(from_arg), str(to_arg), "-w", str(tmp_path), *extra])
 
 
 def test_changelog_reads_the_yaml_lockfile_kas_writes(runner: CliRunner, tmp_path: Path) -> None:
@@ -505,16 +505,13 @@ def test_changelog_rejects_a_plain_kas_yaml_file(runner: CliRunner, tmp_path: Pa
     assert "overrides.repos" in result.output
 
 
-def test_is_kas_lockfile_detects_the_yaml_form(tmp_path: Path) -> None:
-    from bakar.commands.changelog import _is_kas_lockfile
+def test_yaml_lockfile_is_not_read_as_a_manifest(tmp_path: Path) -> None:
+    from bakar.commands.changelog import _read_pins_from_file
 
     lock = tmp_path / "x.lock.yml"
     lock.write_text(_kas_yaml_lock({"poky": _SHA_A}))
-    xml = tmp_path / "m.xml"
-    _write_manifest(xml, [("sources/poky", _SHA_A)])
 
-    assert _is_kas_lockfile(lock) is True
-    assert _is_kas_lockfile(xml) is False
+    assert _read_pins_from_file(lock) == ({"poky": _SHA_A}, False)
 
 
 # ---------------------------------------------------------------------------
@@ -577,3 +574,186 @@ def test_git_ref_reader_skips_an_unparsable_lockfile(tmp_path: Path) -> None:
     pins, _ = _read_pins_from_git_ref("HEAD", tmp_path)
 
     assert pins == {"poky": _SHA_B}
+
+
+def test_git_ref_reader_skips_an_unparsable_manifest(tmp_path: Path) -> None:
+    from bakar.commands.changelog import _read_pins_from_git_ref
+
+    manifests = tmp_path / ".repo" / "manifests"
+    _make_git_repo(manifests)
+    good = f'<manifest><project path="sources/poky" revision="{_SHA_B}"/></manifest>'
+    _commit_files(manifests, {"a.xml": _TRUNCATED_XML, "b.xml": good})
+
+    assert _read_pins_from_git_ref("HEAD", tmp_path) == ({"sources/poky": _SHA_B}, True)
+
+
+# ---------------------------------------------------------------------------
+# Option-like lockfile values never reach git
+# ---------------------------------------------------------------------------
+
+
+def _flat(result: Result) -> str:
+    """Return the output without the line breaks Rich inserts in long paths."""
+    return result.output.replace("\n", "")
+
+
+def _tree(root: Path) -> set[Path]:
+    return {p for p in root.rglob("*") if ".git" not in p.parts}
+
+
+def test_option_injection_from_a_file_is_refused(runner: CliRunner, tmp_path: Path) -> None:
+    sha = _make_git_repo(tmp_path / "sources" / "poky")
+    old = tmp_path / "old.lock.yml"
+    new = tmp_path / "new.lock.yml"
+    old.write_text(_kas_yaml_lock({"poky": f'"--output={tmp_path}/x"'}))
+    new.write_text(_kas_yaml_lock({"poky": sha}))
+    before = _tree(tmp_path)
+
+    result = _invoke_changelog(runner, tmp_path, old, new)
+
+    assert _tree(tmp_path) == before
+    assert result.exit_code == 2, result.output
+    assert "old.lock.yml" in _flat(result)
+    assert "poky" in _flat(result)
+    assert "--output=" in _flat(result)
+
+
+def test_option_injection_from_a_git_ref_is_refused(runner: CliRunner, tmp_path: Path) -> None:
+    _make_git_repo(tmp_path)
+    sha = _make_git_repo(tmp_path / "sources" / "poky")
+    _commit_files(tmp_path, {"my.lock.yml": _kas_yaml_lock({"poky": f'"--output={tmp_path}/x"'})})
+    new = tmp_path / "new.lock"
+    _write_lockfile(new, {"poky": sha})
+    before = _tree(tmp_path)
+
+    result = _invoke_changelog(runner, tmp_path, "HEAD", new)
+
+    assert _tree(tmp_path) == before
+    assert result.exit_code == 2, result.output
+    assert "my.lock.yml" in _flat(result)
+    assert "--output=" in _flat(result)
+
+
+def test_option_injection_git_log_treats_the_range_as_a_revision(tmp_path: Path) -> None:
+    """The git call is safe on its own, whatever produced the value."""
+    from bakar.commands.changelog import _git_log_oneline
+
+    checkout = tmp_path / "poky"
+    sha = _make_git_repo(checkout)
+    before = _tree(tmp_path)
+
+    assert _git_log_oneline(checkout, f"--output={tmp_path}/x", sha) == []
+    assert _tree(tmp_path) == before
+
+
+def test_option_injection_check_still_loads_a_tag(runner: CliRunner, tmp_path: Path) -> None:
+    checkout = tmp_path / "sources" / "poky"
+    _make_git_repo(checkout)
+    subprocess.run(["git", "-C", str(checkout), "tag", "v1.0"], capture_output=True, check=True)
+    _commit_files(checkout, {"file2": "y"})
+    subprocess.run(["git", "-C", str(checkout), "tag", "v1.1"], capture_output=True, check=True)
+    old = tmp_path / "old.lock.yml"
+    new = tmp_path / "new.lock.yml"
+    old.write_text(_kas_yaml_lock({"poky": "v1.0"}))
+    new.write_text(_kas_yaml_lock({"poky": "v1.1"}))
+
+    result = _invoke_changelog(runner, tmp_path, old, new)
+
+    assert result.exit_code == 0, result.output
+    assert "v1.0..v1.1" in result.output
+    assert " lock\n" in result.output  # the subject _commit_files gives the commit
+
+
+@pytest.mark.parametrize("fmt", ["text", "md"])
+def test_changelog_prints_a_markup_shaped_commit_literally(runner: CliRunner, tmp_path: Path, fmt: str) -> None:
+    old = tmp_path / "old.lock.yml"
+    new = tmp_path / "new.lock.yml"
+    old.write_text(_kas_yaml_lock({"poky": '"[/x]"', "gone": '"[/g]"'}))
+    new.write_text(_kas_yaml_lock({"poky": '"[/y]"', "fresh": '"[/f]"'}))
+
+    result = _invoke_changelog(runner, tmp_path, old, new, "--format", fmt)
+
+    assert result.exit_code == 0, result.output
+    assert "[/x]..[/y]" in result.output
+    assert "[/g]" in result.output
+    assert "[/f]" in result.output
+
+
+# ---------------------------------------------------------------------------
+# An input that cannot be read is reported with the parser's reason
+# ---------------------------------------------------------------------------
+
+_TRUNCATED_XML = '<manifest>\n  <project path="sources/poky"'
+
+
+def test_parse_reason_for_broken_yaml(runner: CliRunner, tmp_path: Path) -> None:
+    broken = tmp_path / "broken.lock.yml"
+    broken.write_text("overrides: [\n")
+    other = tmp_path / "old.lock.yml"
+    other.write_text(_kas_yaml_lock({"poky": _SHA_A}))
+
+    result = _invoke_changelog(runner, tmp_path, broken, other)
+
+    assert result.exit_code == 2, result.output
+    # Whitespace-normalized: Rich wraps the message at the console width.
+    text = " ".join(result.output.split())
+    assert "Cannot determine pin format for:" in text
+    assert "broken.lock.yml" in _flat(result)
+    assert "expected the node content" in text
+    assert "overrides.repos" in text
+
+
+def test_parse_reason_for_a_truncated_manifest(runner: CliRunner, tmp_path: Path) -> None:
+    broken = tmp_path / "broken.xml"
+    broken.write_text(_TRUNCATED_XML)
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
+
+    result = _invoke_changelog(runner, tmp_path, broken, other)
+
+    assert result.exit_code == 2, result.output
+    assert "broken.xml" in _flat(result)
+    assert "unclosed token" in " ".join(result.output.split())
+
+
+def test_parse_reason_for_a_missing_manifest(runner: CliRunner, tmp_path: Path) -> None:
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
+
+    result = _invoke_changelog(runner, tmp_path, tmp_path / "absent.xml", other)
+
+    assert result.exit_code == 2, result.output
+    assert "absent.xml" in _flat(result)
+    assert "not a file" in " ".join(result.output.split())
+
+
+def test_parse_reason_for_a_truncated_manifest_at_a_ref(runner: CliRunner, tmp_path: Path) -> None:
+    manifests = tmp_path / ".repo" / "manifests"
+    _make_git_repo(manifests)
+    _commit_files(manifests, {"imx.xml": _TRUNCATED_XML})
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
+
+    result = _invoke_changelog(runner, tmp_path, "HEAD", other)
+
+    assert result.exit_code == 2, result.output
+    text = " ".join(result.output.split())
+    assert "cannot read manifest HEAD:imx.xml: unclosed token" in text
+    assert tempfile.gettempdir() not in text
+    assert "No manifest XML or kas lockfile found" not in text
+
+
+def test_parse_reason_for_undecodable_text_at_a_ref(runner: CliRunner, tmp_path: Path) -> None:
+    _make_git_repo(tmp_path)
+    (tmp_path / "bad.lock.yml").write_bytes(b"\xff\xfe\xfa")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "bad.lock.yml"], capture_output=True, check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "bad"], capture_output=True, check=True)
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
+
+    result = _invoke_changelog(runner, tmp_path, "HEAD", other)
+
+    assert result.exit_code == 2, result.output
+    text = " ".join(result.output.split())
+    assert "bad.lock.yml" in text
+    assert "can't decode" in text

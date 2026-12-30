@@ -35,7 +35,8 @@ from bakar import pin_state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, _dispatch_bsp, _resolve_workspace
 from bakar.config import BSPSpec, ResolveRequest, resolve
-from bakar.workspace import parse_manifest_pins
+from bakar.fmt import neutralize
+from bakar.workspace import ManifestReadError, parse_manifest_pins
 
 # ---------------------------------------------------------------------------
 # Pin-input detection
@@ -45,17 +46,6 @@ from bakar.workspace import parse_manifest_pins
 def _is_manifest_xml(path: Path) -> bool:
     """Return True when *path* has a ``.xml`` extension."""
     return path.suffix.lower() == ".xml"
-
-
-def _is_kas_lockfile(path: Path) -> bool:
-    """Return True when *path* is a file whose content parses as a kas lockfile."""
-    if not path.is_file():
-        return False
-    try:
-        pin_state.parse_kas_lockfile(path)
-    except ValueError:
-        return False
-    return True
 
 
 # Pin-key normalization now lives in pin_state so drift and changelog share one
@@ -69,20 +59,18 @@ def _read_pins_from_file(path: Path) -> tuple[dict[str, str], bool]:
     Raises :exc:`typer.Exit` (code 2) on any parse failure.
     """
     if _is_manifest_xml(path):
-        raw_list = parse_manifest_pins(path)
-        if not raw_list and not path.is_file():
-            console.print(f"[red]File not found:[/] {path}")
-            raise typer.Exit(code=2)
-        return dict(raw_list), True
-
-    if _is_kas_lockfile(path):
         try:
-            return pin_state.parse_kas_lockfile(path), False
-        except ValueError as exc:
-            console.print(f"[red]Cannot read kas lockfile:[/] {escape(str(exc))}")
+            return dict(parse_manifest_pins(path)), True
+        except ManifestReadError as exc:
+            console.print(f"[red]Error:[/] {neutralize(exc)}", highlight=False)
             raise typer.Exit(code=2) from None
 
-    console.print(f"[red]Cannot determine pin format for:[/] {path}")
+    try:
+        return pin_state.parse_kas_lockfile(path), False
+    except ValueError as exc:
+        console.print(
+            f"[red]Cannot determine pin format for:[/] {neutralize(path)}: {neutralize(exc)}", highlight=False
+        )
     console.print(
         "Expected a .xml manifest or a kas lockfile (the YAML or JSON file kas lock writes, "
         "with a commit per repository under overrides.repos, or JSON with a top-level repos key)."
@@ -94,7 +82,8 @@ def _read_pins_from_git_ref(ref: str, bsp_root: Path) -> tuple[dict[str, str], b
     """Return ``(pins, is_manifest)`` by reading a manifest or lockfile at a git ref.
 
     Searches common paths under *bsp_root* for a manifest XML or kas lockfile
-    tracked in git. Falls back to an empty dict (no pins) rather than raising.
+    tracked in git. A candidate that does not parse is skipped; when none
+    works, prints the last parse failure and raises :exc:`typer.Exit` (code 2).
 
     Strategy:
     1. Try ``git show <ref>:.repo/manifests/<last-manifest-xml>`` for NXP/TI.
@@ -142,6 +131,7 @@ def _read_pins_from_git_ref(ref: str, bsp_root: Path) -> tuple[dict[str, str], b
         # "./" keeps the path relative to bsp_root when it is a repository subdirectory.
         candidates.extend((bsp_root, f"./{n}", False) for n in ordered)
 
+    last_reason: str | None = None
     for git_cwd, git_path, is_manifest in candidates:
         try:
             out = subprocess.run(
@@ -151,6 +141,9 @@ def _read_pins_from_git_ref(ref: str, bsp_root: Path) -> tuple[dict[str, str], b
                 check=False,
             )
         except OSError:
+            continue
+        except UnicodeDecodeError as exc:
+            last_reason = f"cannot read {git_path}: {exc}"
             continue
         if out.returncode != 0:
             continue
@@ -163,6 +156,10 @@ def _read_pins_from_git_ref(ref: str, bsp_root: Path) -> tuple[dict[str, str], b
                 tmp_path = Path(tmp.name)
             try:
                 pins = dict(parse_manifest_pins(tmp_path))
+            except ManifestReadError as exc:
+                # Name the file the user knows, not the temporary copy.
+                last_reason = str(exc).replace(str(tmp_path), f"{ref}:{git_path}")
+                continue
             finally:
                 tmp_path.unlink(missing_ok=True)
             if pins:
@@ -170,11 +167,15 @@ def _read_pins_from_git_ref(ref: str, bsp_root: Path) -> tuple[dict[str, str], b
         else:
             try:
                 return pin_state.parse_kas_lockfile_text(content, name=git_path), False
-            except ValueError:
+            except ValueError as exc:
+                last_reason = str(exc)
                 continue
 
-    console.print(f"[red]Cannot read pins from git ref:[/] {ref!r}")
-    console.print("No manifest XML or kas lockfile found at that ref under the workspace.")
+    console.print(f"[red]Cannot read pins from git ref:[/] {neutralize(repr(ref))}", highlight=False)
+    if last_reason is not None:
+        console.print(neutralize(last_reason), highlight=False)
+    else:
+        console.print("No manifest XML or kas lockfile found at that ref under the workspace.")
     raise typer.Exit(code=2)
 
 
@@ -209,7 +210,8 @@ def _git_log_oneline(checkout: Path, from_sha: str, to_sha: str, *, max_lines: i
         return []
     try:
         out = subprocess.run(
-            ["git", "-C", str(checkout), "log", "--oneline", f"{from_sha}..{to_sha}"],
+            # --end-of-options: a revision string must never be parsed as a git option.
+            ["git", "-C", str(checkout), "log", "--oneline", "--end-of-options", f"{from_sha}..{to_sha}"],
             capture_output=True,
             text=True,
             check=False,
@@ -335,13 +337,13 @@ def _render_text(
         console.print("Added:")
         for name in added:
             sha = to_pins[name]
-            console.print(f"  + {escape(name)} ({sha[:8]})")
+            console.print(f"  + {escape(name)} ({escape(sha[:8])})")
 
     if removed:
         console.print("Removed:")
         for name in removed:
             sha = from_pins[name]
-            console.print(f"  - {escape(name)} ({sha[:8]})")
+            console.print(f"  - {escape(name)} ({escape(sha[:8])})")
 
     if modified:
         console.print("Modified:")
@@ -351,7 +353,7 @@ def _render_text(
             checkout = find_checkout(name)
             count = pin_state.commit_distance(checkout, old_sha, new_sha) if checkout else None
             count_str = f" ({count} commit{'s' if count != 1 else ''})" if count is not None else ""
-            console.print(f"  ~ {escape(name)}: {old_sha[:8]}..{new_sha[:8]}{count_str}")
+            console.print(f"  ~ {escape(name)}: {escape(f'{old_sha[:8]}..{new_sha[:8]}')}{count_str}")
             if checkout:
                 lines = _git_log_oneline(checkout, old_sha, new_sha)
                 for line in lines:
@@ -372,7 +374,7 @@ def _render_markdown(
     find_checkout: Callable[[str], Path | None],
 ) -> None:
     """Render markdown output with a heading naming from/to states."""
-    console.print(f"## Changelog: {from_state} -> {to_state}")
+    console.print(f"## Changelog: {escape(from_state)} -> {escape(to_state)}")
     console.print("")
 
     if added:
@@ -380,7 +382,7 @@ def _render_markdown(
         console.print("")
         for name in added:
             sha = to_pins[name]
-            console.print(f"- **{escape(name)}** ({sha[:8]})")
+            console.print(f"- **{escape(name)}** ({escape(sha[:8])})")
         console.print("")
 
     if removed:
@@ -388,7 +390,7 @@ def _render_markdown(
         console.print("")
         for name in removed:
             sha = from_pins[name]
-            console.print(f"- **{escape(name)}** ({sha[:8]})")
+            console.print(f"- **{escape(name)}** ({escape(sha[:8])})")
         console.print("")
 
     if modified:
@@ -400,7 +402,7 @@ def _render_markdown(
             checkout = find_checkout(name)
             count = pin_state.commit_distance(checkout, old_sha, new_sha) if checkout else None
             count_str = f" ({count} commit{'s' if count != 1 else ''})" if count is not None else ""
-            console.print(f"- **{escape(name)}**: `{old_sha[:8]}..{new_sha[:8]}`{count_str}")
+            console.print(f"- **{escape(name)}**: `{escape(f'{old_sha[:8]}..{new_sha[:8]}')}`{count_str}")
             if checkout:
                 lines = _git_log_oneline(checkout, old_sha, new_sha)
                 if lines:
