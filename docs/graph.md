@@ -179,8 +179,8 @@ bakar graph busybox my-project.yml --on pc2 --format json | jq .blast_radius
   lock until it ends.
 - **Exit codes.** An argument refusal, a failed preflight, or an unreachable
   host (ssh error or timeout, which names the host) exits 2. A refusal while
-  delivering the snapshot (for example uncommitted key material or new files over
-  the size cap, a failed workspace check, blocked pins) exits 1 and
+  delivering the snapshot (for example uncommitted key material or
+    new files over the size cap, a failed workspace check, blocked pins) exits 1 and
   names its reason. Otherwise
   the exit status is the host command's own, passed through unchanged. The
   host answers with a copy of your own bakar, installed on first use (see

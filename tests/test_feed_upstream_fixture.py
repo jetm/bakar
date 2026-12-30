@@ -23,7 +23,9 @@ from tests._feed_upstream import COMMON_NS, REPO_NS, FeedSpec, build_feed, serve
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-    from xml.etree.ElementTree import Element
+
+    # A type only; parsing uses defusedxml.
+    from xml.etree.ElementTree import Element  # nosemgrep
 
     from tests._feed_upstream import FeedServer, UpstreamFeed
 
