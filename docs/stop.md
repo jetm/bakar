@@ -75,7 +75,11 @@ cooker still runs, so the run is no longer live. `bakar stop` treats such a run
 as a survivor when it was launched in host mode, was already asked to stop, and
 still has a process: its process group, the server named in `bitbake.lock`, or a
 cooker of its build directory. Only the newest survivor of a build directory
-counts, and none does while a live build shares that directory.
+counts, and none does while a live build shares that directory. A run recorded
+by another host is not one, and neither is a run whose cooker and server all
+started after it was stopped: they belong to a later session and are not
+signalled. A build with a cooker and no stop request, left by a crashed front
+end, is listed beside the survivors.
 
 Outside a workspace a survivor is not found, so run `bakar stop` from the
 workspace. A build whose process was already dead at the first stop is stopped

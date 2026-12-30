@@ -233,3 +233,16 @@ def test_relative_paths_keep_a_linked_kas_file_by_its_own_name(
 
     assert result.exit_code == 0, result.output
     assert calls == [["kas", "diff", str(sub / "old.yml"), str(sub / "new.yml")]]
+
+
+def test_relative_paths_through_a_linked_directory_name_the_checked_file(
+    nxp_workspace: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``link/..`` must not be cut as text: kas would get another file."""
+    elsewhere = tmp_path_factory.mktemp("releases")
+    (elsewhere / "kas").mkdir()
+    (elsewhere / "a.yml").write_text("")
+    (nxp_workspace / "cur").symlink_to(elsewhere / "kas")
+    monkeypatch.chdir(nxp_workspace)
+
+    assert diff_module._kas_name("cur/../a.yml") == str((elsewhere / "a.yml").resolve())

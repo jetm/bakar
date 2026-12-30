@@ -24,6 +24,7 @@ import time
 # the imports moving back.
 from collections.abc import Callable, Generator  # noqa: TC003
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path  # noqa: TC003
 from typing import TYPE_CHECKING
 
@@ -549,6 +550,14 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                     lock_gate._say("no running build" + ("; cleaned stale lock/socket" if removed else ""))
                     stopped = True
                     return True
+                request = observability.read_stop_request(run_dir)
+                if request is not None and not predates_stop(run_dir, request):
+                    lock_gate._say(
+                        "the bitbake processes of this build directory started after this run was stopped; "
+                        "they belong to another session and are not signalled"
+                    )
+                    stopped = True
+                    return False
                 lock_gate._say("wrapper process gone; a detached cooker is still running - escalating")
             # A signal follows on both the graceful and forced paths: mark the
             # run as user-stopped first. Only while the front-end that records
@@ -629,6 +638,26 @@ def _stop_unrecorded_run(run_dir: Path, cfg: BuildConfig | None) -> bool:
     removed = lock_gate._report_stale_cleanup(run_dir, cfg)
     lock_gate._say("no running build found" + ("; cleaned stale lock/socket" if removed else ""))
     return False
+
+
+def predates_stop(run_dir: Path, request: dict) -> bool:
+    """False when the build directory's cooker and server all started after the stop was asked for.
+
+    A record can outlive its build, and a later ``bakar shell`` or query starts
+    a cooker under the same paths that no record names. True when there is no
+    such process, or a start time or the request's time cannot be read.
+    """
+    pids = set(proc_tree._collect_build_pids(run_dir.parent.parent, None).cooker)
+    if proc_tree._bitbake_server_alive(run_dir):
+        server = proc_tree._read_bitbake_server_pid(run_dir)
+        if server is not None:
+            pids.add(server)
+    try:
+        asked = datetime.fromisoformat(str(request.get("requested_at"))).timestamp()
+    except ValueError:
+        return True
+    # requested_at is cut to whole seconds.
+    return not pids or any((started := proc_tree._proc_started(pid)) is None or started <= asked + 1 for pid in pids)
 
 
 def survives_stop(pgid: int | None, run_dir: Path) -> bool:

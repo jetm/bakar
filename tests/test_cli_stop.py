@@ -2071,18 +2071,17 @@ def test_stop_leaves_a_run_that_is_not_this_survivor(
     assert survivor_calls == []
 
 
-def test_stop_reaches_a_cooker_without_a_stop_before_a_survivor(
+def test_stop_lists_a_cooker_without_a_stop_beside_a_survivor(
     runner: _CliRunner, workspace: Path, survivor_calls: list[tuple[str, Path]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A wedged build in the default root is ``stop_build``'s to reach, survivor or not."""
-    _stage_stopped_run(workspace)
-
-    def _cooker(topdir: Path, pgid: int | None) -> proc_tree._ScopedProcs:
-        return proc_tree._ScopedProcs(cooker=frozenset({4242}), all_pids=frozenset({4242}))
-
-    monkeypatch.setattr(stop_cmd.proc_tree, "_collect_build_pids", _cooker)
+    """A wedged build elsewhere is named, and neither is stopped unasked."""
+    _stage_stopped_run(workspace, run_id="20260617-130000")
+    _stage_stopped_run(workspace, stem="build-qemuarm64", run_id="20260617-140000", stopped=False)
+    monkeypatch.setattr(stop_cmd, "_is_tty", lambda: False)
 
     result = runner.invoke(app, ["stop"])
 
-    assert result.exit_code == 0, result.output
-    assert [name for name, _ in survivor_calls] == ["stop_build"]
+    assert result.exit_code == 1, result.output
+    assert "20260617-130000" in _plain(result.output)
+    assert "20260617-140000" in _plain(result.output)
+    assert survivor_calls == []

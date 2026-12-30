@@ -115,6 +115,16 @@ def _paths_absent_from_head(checkout: Path) -> list[str]:
         return _ls_untracked(checkout, env)
 
 
+def _paths_removed_from_index(checkout: Path) -> list[str]:
+    """Return the paths HEAD holds, the user's index no longer does, and the disk still has.
+
+    The snapshot reads HEAD, so ``add -A`` takes their current content, ignored or not.
+    """
+    args = ("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "HEAD")
+    out = _git(checkout, *args, text=False).stdout
+    return [path for raw in out.split(b"\0") if raw and (checkout / (path := os.fsdecode(raw))).is_file()]
+
+
 def _added_bytes(checkout: Path, paths: list[str]) -> int:
     total = 0
     for path in paths:
@@ -217,11 +227,11 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
         return SnapshotPreview(head=head, dirty=False, untracked=[])
 
     untracked_paths = [p for p in snapshot_untracked_paths(checkout) if p not in held]
-    added_paths = [p for p in _paths_absent_from_head(checkout) if p not in held]
+    absent = {*_paths_absent_from_head(checkout), *_paths_removed_from_index(checkout)}
+    added_paths = sorted(absent - held)
     # The snapshot lands in a permanent ref on a shared build host, so key
     # material must never ride along just because nobody ignored it.
-    # Both lists: a key just removed from the index is still in HEAD, yet the snapshot takes its new content.
-    keys = _key_material(sorted({*untracked_paths, *added_paths}))
+    keys = _key_material(added_paths)
     if keys:
         raise DeliveryError(
             f"uncommitted files in {checkout} look like key material: {', '.join(keys)}; "

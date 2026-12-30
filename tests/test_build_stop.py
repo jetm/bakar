@@ -2779,3 +2779,18 @@ def test_failed_launch_record_replace_keeps_the_old_files_and_no_temporary(
             launch_record.write_launch_record(tmp_path, pgid=5555, mode="host")
 
     assert {p.name: p.read_text() for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize(("started", "signalled"), [(0.0, True), (None, True), (4e9, False)])
+def test_predates_stop_is_false_only_for_a_later_sessions_cooker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, started: float | None, signalled: bool
+) -> None:
+    run_dir = tmp_path / "build" / "runs" / "20260101-000000-1"
+    run_dir.mkdir(parents=True)
+    build_stop.launch_record.write_launch_record(run_dir, pgid=2**30, mode="host")
+    assert build_stop.observability.write_stop_request(run_dir)
+    found = build_stop.proc_tree._ScopedProcs(cooker=frozenset({4242}), all_pids=frozenset({4242}))
+    monkeypatch.setattr(build_stop.proc_tree, "_collect_build_pids", lambda *_a, **_k: found)
+    monkeypatch.setattr(build_stop.proc_tree, "_proc_started", lambda *_a: started)
+
+    assert build_stop.predates_stop(run_dir, build_stop.observability.read_stop_request(run_dir) or {}) is signalled

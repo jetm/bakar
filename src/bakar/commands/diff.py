@@ -22,6 +22,17 @@ from bakar.config import BSPSpec, ResolveRequest
 from bakar.manifest_diff import diff_manifests
 
 
+def _kas_name(part: str) -> str:
+    """Return ``part`` as an absolute name for kas, keeping a linked file's own place.
+
+    kas takes the repository and includes from that place. Through ``link/..``
+    the plain absolute name is another file than the one checked: use the target.
+    """
+    typed = os.path.abspath(part)
+    same = os.path.exists(typed) and os.path.samefile(typed, part)
+    return typed if same else str(Path(part).resolve())
+
+
 @app.command("diff")
 def diff(
     old: Annotated[
@@ -71,7 +82,6 @@ def diff(
     stacks = []
     for arg in (old, new):
         split_kas_yaml_arg(arg)  # exits 2 for a missing part
-        # abspath, not the resolved paths: kas takes the repository and includes from a link's own place.
-        stacks.append(":".join(os.path.abspath(part) for part in str(arg).split(":")))
+        stacks.append(":".join(_kas_name(part) for part in str(arg).split(":")))
     proc = subprocess.run(["kas", "diff", *stacks], cwd=ws, check=False)
     raise typer.Exit(code=proc.returncode)

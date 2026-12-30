@@ -6,7 +6,6 @@ import socket
 import sys
 import time
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -163,42 +162,6 @@ def _stop_matched_run(
     return build_stop.stop_run(match.run_dir, match.cfg, force=force, grace_seconds=grace_seconds)
 
 
-def _predates_stop(run_dir: Path, request: dict) -> bool:
-    """False when the build directory's cooker or server all started after the stop was asked for.
-
-    A record can outlive its build, and a later ``bakar shell`` or query starts
-    a cooker under the same paths that no record names. True with no such
-    process, when only the recorded group can be left and is merely reported.
-    """
-    topdir = run_dir.parent.parent
-    pids = set(proc_tree._collect_build_pids(topdir, None).cooker)
-    if proc_tree._bitbake_server_alive(run_dir):
-        server = proc_tree._read_bitbake_server_pid(run_dir)
-        if server is not None:
-            pids.add(server)
-    if not pids:
-        return True
-    try:
-        asked = datetime.fromisoformat(str(request.get("requested_at"))).timestamp()
-    except ValueError:
-        return False
-    # requested_at is cut to whole seconds. An unreadable start time counts as later.
-    return any((started := proc_tree._proc_started(pid)) is not None and started <= asked + 1 for pid in pids)
-
-
-def _unstopped_cooker(bsp_root: Path, survivors: list[run_discovery.RunCandidate]) -> bool:
-    """True when a build directory of ``bsp_root`` that no survivor names has a cooker.
-
-    Such a cooker, from a crashed front end say, is reached only by ``stop_build``.
-    """
-    covered = {c.run_dir.parent.parent for c in survivors}
-    return any(
-        proc_tree._collect_build_pids(topdir, None).cooker
-        for topdir in (bsp_root / "build", *bsp_root.glob("build-*"))
-        if topdir not in covered
-    )
-
-
 def _stopped_survivors(candidates: list[run_discovery.RunCandidate]) -> list[run_discovery.RunCandidate]:
     """Return the stopped runs that still have processes, one per build directory.
 
@@ -221,12 +184,33 @@ def _stopped_survivors(candidates: list[run_discovery.RunCandidate]) -> list[run
         # A peer's run on a shared build directory: its processes are not here.
         if record.host is not None and record.host != socket.gethostname():
             continue
-        if not _predates_stop(candidate.run_dir, request):
+        if not build_stop.predates_stop(candidate.run_dir, request):
             continue
         pgid = record.pgid
         if pgid is not None and launch_record._leader_matches(pgid, record.leader) is False:
             pgid = None
         if proc_tree._host_build_alive(pgid, candidate.run_dir):
+            newest[build_dir] = candidate
+    return list(newest.values())
+
+
+def _wedged_runs(
+    candidates: list[run_discovery.RunCandidate], survivors: list[run_discovery.RunCandidate]
+) -> list[run_discovery.RunCandidate]:
+    """The newest run with a cooker and no stop request in each build directory no survivor names.
+
+    A crashed front end leaves one. It is listed beside the survivors, never
+    stopped unasked in their place.
+    """
+    covered = {c.run_dir.parent.parent for c in survivors}
+    newest: dict[Path, run_discovery.RunCandidate] = {}
+    for candidate in sorted(candidates, key=lambda c: c.run_dir.name):
+        build_dir = candidate.run_dir.parent.parent
+        if build_dir in covered or observability.read_stop_request(candidate.run_dir) is not None:
+            continue
+        if launch_record.read_launch_record(candidate.run_dir).mode != "host":
+            continue
+        if proc_tree._collect_build_pids(build_dir, None).cooker:
             newest[build_dir] = candidate
     return list(newest.values())
 
@@ -532,18 +516,8 @@ def stop(
     # An incomplete stop usually leaves the leader dead and the cooker alive,
     # which no live run accounts for. A kas YAML or manifest names one build
     # directory, so it keeps the single-root path.
-    request = ResolveRequest(
-        workspace=ws,
-        bsp_family=family,
-        spec=BSPSpec(manifest=manifest),
-        kas_yaml=kas_yaml,
-        user_config=_state._USER_CONFIG,
-    )
-    if not live and kas_yaml is None and manifest is None:
-        survivors = _stopped_survivors(scan.candidates)
-        # A cooker in the default root that no survivor names goes first, through stop_build.
-        if survivors and not _unstopped_cooker(resolve(request).bsp_root, survivors):
-            live = survivors
+    if not live and kas_yaml is None and manifest is None and (survivors := _stopped_survivors(scan.candidates)):
+        live = survivors + _wedged_runs(scan.candidates, survivors)
     if len(live) == 1:
         only = live[0]
         grace_seconds = timeout if timeout is not None else only.cfg.stop_grace_seconds
@@ -592,7 +566,15 @@ def stop(
         console.print("refusing to stop more than one - pick one:  bakar stop --run <id>")
         raise typer.Exit(code=1)
 
-    cfg = resolve(request)
+    cfg = resolve(
+        ResolveRequest(
+            workspace=ws,
+            bsp_family=family,
+            spec=BSPSpec(manifest=manifest),
+            kas_yaml=kas_yaml,
+            user_config=_state._USER_CONFIG,
+        )
+    )
     grace_seconds = timeout if timeout is not None else cfg.stop_grace_seconds
     stopped = build_stop.stop_build(cfg.bsp_root, cfg, force=force, grace_seconds=grace_seconds)
     if not stopped:

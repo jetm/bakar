@@ -727,3 +727,18 @@ def test_staged_key_material_removed_from_the_index_is_still_refused(tmp_path: P
 
     with pytest.raises(DeliveryError, match=r"\.env"):
         snapshot_preview(repo, cap_mb=10)
+
+
+def test_staged_key_material_removed_from_the_index_and_ignored_is_refused(tmp_path: Path) -> None:
+    """Ignoring the file after ``git rm --cached`` does not keep it out of the snapshot."""
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    (repo / ".env").write_text("PLACEHOLDER=1\n")
+    _git(repo, "add", ".env")
+    _git(repo, "commit", "-qm", "placeholder")
+    _git(repo, "rm", "-q", "--cached", ".env")
+    (repo / ".git" / "info" / "exclude").write_text(".env\n")
+    (repo / ".env").write_text("TOKEN=s3cret\n")
+
+    with pytest.raises(DeliveryError, match=r"\.env"):
+        snapshot_preview(repo, cap_mb=10)
