@@ -424,10 +424,10 @@ def _deliver(
             if not snapshot:
                 untracked = []
             elif hold:
-                held = set(held_back)
-                untracked = [path for path in listing if path not in held]
+                untracked = layer_delivery.snapshot_plan_paths(checkout, listing, held_back)
             else:
-                untracked = layer_delivery.snapshot_untracked_paths(checkout)
+                listing = layer_delivery.snapshot_untracked_paths(checkout)
+                untracked = layer_delivery.snapshot_plan_paths(checkout, listing)
             ref_name = f"refs/bakar/{name}/{commit[:12]}"
     except ReleaseRoutingError as exc:
         console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")

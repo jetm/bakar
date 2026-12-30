@@ -148,6 +148,14 @@ def _paths_removed_from_index(checkout: Path) -> list[str]:
     return [path for raw in out.split(b"\0") if raw and (checkout / (path := os.fsdecode(raw))).is_file()]
 
 
+def snapshot_plan_paths(checkout: Path, untracked: Iterable[str], held_back: Collection[str] = ()) -> list[str]:
+    """Return what a dispatch plan lists as carried: ``untracked`` plus the paths removed from the index.
+
+    The second kind is absent from the ``untracked`` listing when ignored, yet the snapshot takes it.
+    """
+    return sorted({*untracked, *_paths_removed_from_index(checkout)} - set(held_back))
+
+
 def _has_files(directory: Path) -> bool:
     for _, dirs, files in os.walk(directory):
         if ".git" in dirs:
@@ -327,7 +335,7 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
             f"uncommitted new files in {checkout} total {added / (1024 * 1024):.1f} MiB, "
             f"above the {cap_mb} MiB snapshot cap; commit, ignore or remove them, or raise the cap"
         )
-    return SnapshotPreview(head=head, dirty=True, untracked=list(untracked_paths))
+    return SnapshotPreview(head=head, dirty=True, untracked=sorted({*untracked_paths, *removed}))
 
 
 def _drop_from_index(checkout: Path, paths: list[str], env: dict[str, str]) -> None:

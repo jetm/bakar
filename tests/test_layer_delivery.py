@@ -834,6 +834,32 @@ def test_staged_key_material_removed_from_the_index_and_ignored_is_refused(tmp_p
         snapshot_preview(repo, cap_mb=10)
 
 
+@pytest.mark.parametrize("ignored", [False, True])
+def test_removed_from_index_listed_once_in_the_preview(tmp_path: Path, ignored: bool) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _git(repo, "rm", "-q", "--cached", "f.txt")
+    if ignored:
+        (repo / ".git" / "info" / "exclude").write_text("f.txt\n")
+
+    assert snapshot_preview(repo, cap_mb=1).untracked == ["f.txt"]
+    assert snapshot_preview(repo, cap_mb=1, held_back=["f.txt"]).untracked == []
+
+
+def test_removed_from_index_listed_beside_the_untracked_paths(tmp_path: Path) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _git(repo, "rm", "-q", "--cached", "f.txt")
+    (repo / ".git" / "info" / "exclude").write_text("f.txt\n")
+    (repo / "new.txt").write_text("n\n")
+
+    untracked = snapshot_untracked_paths(repo)
+
+    assert untracked == ["new.txt"]
+    assert layer_delivery.snapshot_plan_paths(repo, untracked) == ["f.txt", "new.txt"]
+    assert layer_delivery.snapshot_plan_paths(repo, untracked, ["new.txt"]) == ["f.txt"]
+
+
 def _add_submodule(repo: Path, source: Path, name: str) -> None:
     _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), name)
 

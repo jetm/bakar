@@ -50,6 +50,7 @@ class Recorder:
         self.capability_rc = 0
         self.capability_stderr = ""
         self.untracked: list[str] = []
+        self.removed: list[str] = []
         self.unsent: list[str] = []
         self.held_back_seen: list[tuple[str, list[str]]] = []
         self.stream: tuple[int, list[str], bool] | type[BaseException] = (0, ["ok\n"], True)
@@ -140,6 +141,14 @@ class Recorder:
         monkeypatch.setattr(layer_delivery, "snapshot_preview", preview)
         monkeypatch.setattr(layer_delivery, "snapshot_untracked_paths", untracked, raising=False)
         monkeypatch.setattr(layer_delivery, "undelivered_repos", lambda _checkout: self.unsent)
+        monkeypatch.setattr(
+            layer_delivery,
+            "snapshot_plan_paths",
+            lambda _checkout, untracked, held_back=(): [
+                p for p in dict.fromkeys([*self.removed, *untracked]) if p not in set(held_back)
+            ],
+            raising=False,
+        )
         monkeypatch.delenv("BAKAR_REPO_POLICY", raising=False)
         monkeypatch.setattr(ad.subprocess, "run", run)
         monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
@@ -541,6 +550,17 @@ def test_plan_printed_without_prompt(rec: Recorder, checkout: Path, capsys: pyte
     assert "snapshot of uncommitted changes: yes" in err
     assert "untracked paths the snapshot carries: notes.txt kas/new.yml" in err
     assert "nothing is deleted" in err
+
+
+def test_plan_lists_the_paths_removed_from_the_index(
+    rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rec.snapshot = True
+    rec.untracked = ["notes.txt"]
+    rec.removed = ["conf/local.log"]
+    _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"])
+    err = " ".join(capsys.readouterr().err.split())
+    assert "untracked paths the snapshot carries: conf/local.log notes.txt" in err
 
 
 def test_plan_lists_at_most_twenty_untracked_paths(
