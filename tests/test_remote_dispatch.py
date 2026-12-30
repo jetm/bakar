@@ -3521,6 +3521,7 @@ def _assert_staged_key_refused(ws: Path, fake_sp: FakeSubprocess, capsys: pytest
     assert f"  server.pem in {repo}\n" in err
     assert "the mirror sends git's object store" in err
     assert "git prune --expire=now" in err
+    assert "drops every unreachable object" in err
     assert err.rstrip().endswith("Nothing was sent.")
     return err
 
@@ -3647,6 +3648,93 @@ def test_staged_key_check_refuses_a_git_directory_git_cannot_read(
     assert str(ws / "meta-x/.git") in err
     assert message in err
     assert err.rstrip().endswith("Nothing was sent.")
+
+
+def _unlock(git_dir: Path, key: str = "default") -> None:
+    """Put a key where ``git-crypt unlock`` keeps it."""
+    (git_dir / "git-crypt/keys").mkdir(parents=True)
+    (git_dir / "git-crypt/keys" / key).write_bytes(b"\0GITCRYPTKEY")
+
+
+def _assert_git_crypt_refused(ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], repo: str) -> None:
+    assert _mirror(ws) == 2
+    assert fake_sp.calls == []
+    err = capsys.readouterr().err
+    assert f"  {repo}\n" in err
+    assert "their git-crypt key would be copied to the host" in err
+    assert "Run `git-crypt lock`" in err
+    assert err.rstrip().endswith("move the repository out of the workspace. Nothing was sent.")
+
+
+@pytest.mark.parametrize("key", ["default", "release"])
+def test_git_crypt_unlocked_repository_is_refused(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], key: str
+) -> None:
+    _key_repo(ws / "meta-x")
+    _key_repo(ws / "meta-y")
+    _unlock(ws / "meta-x/.git", key)
+    _assert_git_crypt_refused(ws, fake_sp, capsys, "meta-x")
+    assert (ws / "meta-x/.git/git-crypt/keys" / key).exists()
+
+
+def test_git_crypt_refusal_names_each_repository_and_keeps_the_other_findings(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("meta-x", "meta-y"):
+        _key_repo(ws / name)
+        _unlock(ws / name / ".git")
+    (ws / "server.pem").write_text("secret\n")
+    assert _mirror(ws) == 2
+    assert fake_sp.calls == []
+    err = capsys.readouterr().err
+    assert "  meta-x\n  meta-y\n" in err
+    assert "  server.pem\n" in err
+    assert err.count("Nothing was sent.") == 1
+
+
+def test_git_crypt_unlocked_submodule_is_refused(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _unlock(_repo_with_submodule(ws) / ".git/modules/lib")
+    _assert_git_crypt_refused(ws, fake_sp, capsys, "meta-x/.git/modules/lib")
+
+
+def test_git_crypt_unlocked_linked_worktree_is_refused(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _key_repo(ws / "meta-x")
+    _git_in(ws / "meta-x", "worktree", "add", "-q", "-b", "side", str(ws / "wt"))
+    _unlock(ws / "meta-x/.git/worktrees/wt")
+    _assert_git_crypt_refused(ws, fake_sp, capsys, "meta-x/.git/worktrees/wt")
+
+
+def test_git_crypt_unlocked_repo_tool_project_is_refused(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The repo tool links the objects of a project to a store shared by its checkouts.
+    project = ws / ".repo/projects/sources/meta-x.git"
+    store = ws / ".repo/project-objects/meta-x.git"
+    store.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "--bare", str(project)], check=True)
+    (project / "objects").rename(store / "objects")
+    (project / "objects").symlink_to(store / "objects")
+    _unlock(project)
+    _assert_git_crypt_refused(ws, fake_sp, capsys, ".repo/projects/sources/meta-x.git")
+
+
+def test_git_crypt_locked_repository_is_mirrored(ws: Path, fake_sp: FakeSubprocess) -> None:
+    _key_repo(ws / "meta-x")
+    (ws / "meta-x/.git/git-crypt/keys").mkdir(parents=True)
+    assert _mirror(ws) == 0
+    assert _real_rsync_index(fake_sp) != -1
+
+
+def test_git_crypt_source_directory_outside_a_git_directory_is_mirrored(ws: Path, fake_sp: FakeSubprocess) -> None:
+    _key_repo(ws / "meta-x")
+    _unlock(ws / "meta-x")
+    _unlock(ws / "meta-x/recipes")
+    assert _mirror(ws) == 0
+    assert "git-crypt" not in " ".join(fake_sp.calls[_real_rsync_index(fake_sp)][1])
 
 
 def test_host_local_variable_is_not_forwarded(fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch) -> None:

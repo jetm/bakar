@@ -135,10 +135,11 @@ class MirrorScan:
 
     key_files: list[Path]
     indexed_git_dirs: list[Path]
+    unlocked_git_dirs: list[Path]
 
 
 def scan_mirror(ws_root: Path) -> MirrorScan:
-    """Return the key-named regular files under ``ws_root`` that the mirror would send, and the git indexes.
+    """Return the key-named regular files under ``ws_root`` that the mirror sends, and the git directories to check.
 
     A symlink is not a key file: ``rsync -a`` sends the link and not what it points at.
     In a git directory the refs, their logs and the objects are skipped, because
@@ -147,9 +148,13 @@ def scan_mirror(ws_root: Path) -> MirrorScan:
     A git directory with an ``index`` is listed also when a part of it is missing, so
     that git gets to refuse it. The linked worktrees of a repository are listed even
     when the mirror leaves their git directory out, because it sends their objects.
+
+    A git directory is unlocked when it holds a git-crypt key, which ``git-crypt lock``
+    removes. A source directory named ``git-crypt/keys`` is not in a git directory.
     """
     found: list[Path] = []
     git_dirs: set[Path] = set()
+    unlocked: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(ws_root):
         here = Path(dirpath)
         prefix = "" if here == ws_root else f"{here.relative_to(ws_root)}/"
@@ -158,6 +163,8 @@ def scan_mirror(ws_root: Path) -> MirrorScan:
         looks_like_git_dir = here.name == ".git" or has_store or "HEAD" in filenames or "commondir" in filenames
         if "index" in filenames and looks_like_git_dir:
             git_dirs.add(here)
+        if looks_like_git_dir and any(key.is_file() for key in here.glob("git-crypt/keys/*")):
+            unlocked.append(here)
         if has_store:
             git_dirs.update(index.parent for index in here.glob("worktrees/*/index"))
         dirnames[:] = [
@@ -173,7 +180,11 @@ def scan_mirror(ws_root: Path) -> MirrorScan:
             and not (here / name).is_symlink()
             and (here / name).is_file()
         )
-    return MirrorScan(key_files=found, indexed_git_dirs=sorted(git_dirs))
+    return MirrorScan(key_files=found, indexed_git_dirs=sorted(git_dirs), unlocked_git_dirs=sorted(unlocked))
+
+
+def _repository_of(git_dir: Path) -> Path:
+    return git_dir.parent if git_dir.name == ".git" else git_dir
 
 
 def _staged_keys(git_dirs: Iterable[Path]) -> tuple[list[tuple[Path, str]], list[str]]:
@@ -181,7 +192,7 @@ def _staged_keys(git_dirs: Iterable[Path]) -> tuple[list[tuple[Path, str]], list
     staged: list[tuple[Path, str]] = []
     errors: list[str] = []
     for git_dir in git_dirs:
-        repo = git_dir.parent if git_dir.name == ".git" else git_dir
+        repo = _repository_of(git_dir)
         try:
             staged.extend((repo, path) for path in staged_paths(git_dir) if looks_like_key(path))
         except DeliveryError as exc:
@@ -189,20 +200,32 @@ def _staged_keys(git_dirs: Iterable[Path]) -> tuple[list[tuple[Path, str]], list
     return staged, errors
 
 
-def _refuse_uncommitted_keys(ws_root: Path) -> bool:
-    """Say, naming them, which mirrored keys are not committed as they are on disk or staged; False when none is."""
+def _refuse_mirrored_keys(ws_root: Path) -> bool:
+    """Say which keys the mirror would send, naming them; False when there is none.
+
+    A key counts when it is not committed as it is on disk, is staged, or is the
+    key of an unlocked git-crypt repository.
+    """
     scan = scan_mirror(ws_root)
     keys, git_errors = files_not_as_committed(scan.key_files)
     staged, index_errors = _staged_keys(scan.indexed_git_dirs)
-    if not keys and not staged and not index_errors:
+    if not keys and not staged and not index_errors and not scan.unlocked_git_dirs:
         return False
     lines: list[str] = []
+    if scan.unlocked_git_dirs:
+        lines += [
+            f"git-crypt repositories in {ws_root} are unlocked, so their git-crypt key would be copied to the host:",
+            *(f"  {_repository_of(git_dir).relative_to(ws_root)}" for git_dir in scan.unlocked_git_dirs),
+            "Run `git-crypt lock` in the checkout of each (`git-crypt lock --all` when it has named keys), "
+            "or move the repository out of the workspace.",
+        ]
     if staged:
         lines += [
             f"files staged in git repositories in {ws_root} look like key material and are not committed:",
             *(f"  {path} in {repo.relative_to(ws_root)}" for repo, path in staged),
             "They need not be on disk: the mirror sends git's object store, and a staged key's content stays there "
             "until git prunes it. Unstage them and run `git prune --expire=now` in that repository, "
+            "which drops every unreachable object there, also work you could still recover, "
             "or, when they hold no secret, commit them after review.",
         ]
     if index_errors:
@@ -641,7 +664,7 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
     """Mirror the workspace to ``host`` additively and run the build there, in strict order.
 
     Each step gates the next: (1) guard the rsync destination and refuse, with
-    exit 2, a workspace holding an uncommitted key file; (2) look for a
+    exit 2, a workspace whose mirror would send a key; (2) look for a
     copy of the local bakar on the host (:func:`host_copy.probe`) and, when none
     is possible, check the host's own bakar (:func:`own_bakar_ok`, whose version
     check ``flags.assume_yes`` overrides); (3) print the dispatch plan, without a
@@ -660,7 +683,7 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
     except ValueError as exc:
         dispatch_ssh.console.print(f"[red]unsafe workspace for remote sync:[/] {escape(str(exc))}")
         return 1
-    if _refuse_uncommitted_keys(ws_root):
+    if _refuse_mirrored_keys(ws_root):
         return 2
 
     def own_ok(reason: str) -> bool:

@@ -1019,7 +1019,23 @@ workspace at the same absolute path as the local machine.
    files, when one is named like a key (`*.pem`, `*.key`, `id_rsa*`, `.env`,
    `.netrc` and the others a layer snapshot refuses) and is not committed in its
    git repository with the content on disk. An ignored file counts, because the
-   mirror sends it too. `KAS_REPO_REF_DIR` is not forwarded: it names a
+   mirror sends it too. A key staged in any mirrored repository, submodule or
+   linked worktree is refused as well, also when the file is no longer on disk:
+   the mirror sends git's object store, where the content stays until git prunes
+   it. After unstaging the key, `git prune --expire=now` in that repository
+   removes it, but drops every other unreachable object there too, also work you
+   could still recover. bakar does not find a key that was unstaged without that
+   prune, stashed, or committed once: it still travels with the objects, so
+   rotate it.
+
+   An unlocked git-crypt repository is refused too, because its key lies in the
+   git directory (`git-crypt/keys/`) and would be copied to the host. Run
+   `git-crypt lock` in it (`git-crypt lock --all` when it has named keys), or
+   move it out of the workspace; a locked repository is mirrored with its files
+   encrypted. A host that received a git-crypt key from an earlier mirror keeps
+   it, because the mirror never deletes: remove `git-crypt/keys/` from that
+   repository's git directory on the host, and rotate the key if you do not
+   trust the host. `KAS_REPO_REF_DIR` is not forwarded: it names a
    directory of the dispatching machine.
 5. **Remote build** - the build runs from the directory you invoked it from, as
    described below.
