@@ -13,8 +13,9 @@ from bakar.commands._helpers import (
     WorkspaceOption,
     resolve_query_target,
 )
+from bakar.fmt import neutralize
 from bakar.observability import RunLogger
-from bakar.steps import kas_shell
+from bakar.steps import kas_env, kas_shell
 from bakar.steps.kas_build import KasBuildContext
 
 
@@ -85,7 +86,11 @@ def dump(
                 kas_ctx,
                 kas_shell.KasSubcommand(subcommand="dump", extra_args=[], capture_to=output),
             )
-        except FileNotFoundError:
+        except kas_env.KasMissingError:
             console.print("[red]kas not found[/]; install kas and put it on PATH")
+            raise typer.Exit(code=2) from None
+        except OSError as exc:
+            # An --output that is a directory or may not be written.
+            console.print(f"Error: {neutralize(exc)}", soft_wrap=True, markup=False, highlight=False, emoji=False)
             raise typer.Exit(code=2) from None
     raise typer.Exit(code=rc)

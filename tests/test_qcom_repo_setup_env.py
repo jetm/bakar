@@ -353,6 +353,96 @@ def test_nxp_repo_init_still_includes_config_name(
 
 
 # ---------------------------------------------------------------------------
+# setup_env failures end in one error
+# ---------------------------------------------------------------------------
+
+
+def _script_cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str | None) -> BuildConfig:
+    """A qcom cfg whose ``setup-environment`` holds ``body``, run by a real bash without buildtools."""
+    (tmp_path / "qcom").mkdir()
+    if body is not None:
+        (tmp_path / "qcom" / "setup-environment").write_text(body)
+    monkeypatch.setattr(qcom_setup_env_step, "qcom_buildtools_prefix", lambda *_a, **_kw: "")
+    return _qcom_cfg(tmp_path)
+
+
+def test_step_fail_carries_script_status_and_stderr(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    body = "echo 'fetch https://u:hunter2@host/x failed' >&2\nprintf '\\033[31mlast cause\\n' >&2\nreturn 3\n"
+    cfg = _script_cfg(tmp_path, monkeypatch, body)
+    log = _FakeLogger()
+
+    with pytest.raises(RuntimeError) as exc_info:
+        qcom_setup_env_step.run(cfg, log)
+
+    assert isinstance(exc_info.value, qcom_setup_env_step.SetupEnvError)
+    script = str(tmp_path / "qcom" / "setup-environment")
+    message = str(exc_info.value)
+    assert message.splitlines() == [
+        f"{script} exited with status 3",
+        "fetch https://***@host/x failed",
+        "last cause",
+    ]
+    fails = [ev for ev in log.events if ev[0] == "step_fail"]
+    assert [ev[1] for ev in fails] == ["setup_env"]
+    assert fails[0][2]["script"] == script
+    assert fails[0][2]["returncode"] == 3
+    assert fails[0][2]["error"] == message
+    # The script's stderr is still shown as it runs.
+    assert "last cause" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [(None, FileNotFoundError), ("true\n", RuntimeError)],
+    ids=["no-script", "no-bblayers"],
+)
+def test_step_fail_for_missing_script_or_bblayers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str | None,
+    expected: type[Exception],
+) -> None:
+    cfg = _script_cfg(tmp_path, monkeypatch, body)
+    log = _FakeLogger()
+
+    with pytest.raises(qcom_setup_env_step.SetupEnvError) as exc_info:
+        qcom_setup_env_step.run(cfg, log)
+
+    assert isinstance(exc_info.value, expected)
+    assert [ev[1] for ev in log.events if ev[0] == "step_fail"] == ["setup_env"]
+
+
+@pytest.mark.parametrize("kind", ["setup-env", "release-routing"])
+def test_step_fail_error_is_printed_unwrapped_by_main(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+) -> None:
+    from bakar import cli
+    from bakar.release_workspace import ReleaseRoutingError
+
+    cause = "[red] a:bug:b " + "word " * 60 + "end"
+    errors = {
+        "setup-env": qcom_setup_env_step.SetupEnvError(f"script exited with status 3\n{cause}"),
+        "release-routing": ReleaseRoutingError(cause),
+    }
+
+    def _raise(**_kw: Any) -> int:
+        raise errors[kind]
+
+    monkeypatch.setattr(cli, "app", _raise)
+
+    assert cli.main() == 1
+    captured = capsys.readouterr()
+    text = captured.out + captured.err
+    assert text == f"Error: {errors[kind]}\n"
+
+
+# ---------------------------------------------------------------------------
 # qcom_setup_env.run
 # ---------------------------------------------------------------------------
 

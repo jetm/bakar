@@ -235,7 +235,7 @@ def test_qcom_setup_env_shell_characters_quoting_leaves_ordinary_paths_unchanged
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Paths that need no quoting give the unquoted command."""
+    """Paths that need no quoting are sourced unquoted, ahead of the stderr ``tee``."""
     qcom = tmp_path / "qcom"
     qcom.mkdir()
     script = qcom / "setup-environment"
@@ -254,4 +254,4 @@ def test_qcom_setup_env_shell_characters_quoting_leaves_ordinary_paths_unchanged
 
     qcom_setup_env_step.run(cfg, _FakeLogger())
 
-    assert recorder.bash_command == f". {env_script} && . {script}"
+    assert recorder.bash_command.startswith(f"{{ {{ . {env_script} && . {script}; }} 2>&1 ")

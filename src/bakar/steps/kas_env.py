@@ -7,11 +7,13 @@ through the module object (``kas_env._build_env``), so a test patches them here.
 
 from __future__ import annotations
 
+import errno
 import os
 import shlex
 import subprocess
 import sys
 import sysconfig
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,7 +26,7 @@ from bakar.steps import hub_mount
 from bakar.steps.kas_overlay import _derive_parallelism_plan
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from bakar.config import BuildConfig
 
@@ -48,6 +50,32 @@ class BitbakeBinMissingError(RuntimeError):
     ``find_program(ctx.environ['PATH'], 'bitbake')`` cannot locate bitbake and
     the launch fails with a confusing downstream error.
     """
+
+
+class KasMissingError(FileNotFoundError):
+    """The ``kas`` executable is not on the PATH a launch searches.
+
+    A :class:`FileNotFoundError` still, so a caller that handles the failed spawn
+    keeps doing so.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(errno.ENOENT, "No such file or directory", "kas")
+
+    def __str__(self) -> str:
+        return "kas not found; install kas and put it on PATH"
+
+
+@contextmanager
+def naming_missing_kas() -> Generator[None]:
+    """Raise :class:`KasMissingError` when spawning ``kas`` finds no executable."""
+    try:
+        yield
+    except FileNotFoundError as exc:
+        # A missing working directory raises the same type and names the directory.
+        if exc.filename != "kas":
+            raise
+        raise KasMissingError from exc
 
 
 def _capture_sourced_env(env_script: Path) -> dict[str, str]:

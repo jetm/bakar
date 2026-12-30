@@ -67,7 +67,8 @@ from bakar.hashserv import NetworkStateDirError
 from bakar.kas_errors import KasConfigError
 from bakar.log_text import clean_text
 from bakar.release_workspace import ReleaseRoutingError
-from bakar.steps.kas_env import BitbakeBinMissingError, BuildtoolsMissingError
+from bakar.steps.kas_env import BitbakeBinMissingError, BuildtoolsMissingError, KasMissingError
+from bakar.steps.qcom_setup_env import SetupEnvError
 from bakar.steps.repo import RepoSyncError
 from bakar.workspace_config import ConfigError
 
@@ -115,11 +116,17 @@ def main() -> int:
     except typer.Exit as exc:
         # typer.Exit (used everywhere in our commands) -> the carried exit code.
         return int(exc.exit_code) if getattr(exc, "exit_code", 0) is not None else 0
-    except (BuildtoolsMissingError, BitbakeBinMissingError, NetworkStateDirError, ReleaseRoutingError) as exc:
+    except (
+        BuildtoolsMissingError,
+        BitbakeBinMissingError,
+        KasMissingError,
+        NetworkStateDirError,
+        ReleaseRoutingError,
+    ) as exc:
         # A host build/inspection prerequisite (the pinned buildtools-extended
-        # toolchain, its bitbake bin, or a hashserv/prserv state directory that
-        # resolved to NFS) is missing or unsafe. Each of these three is raised
-        # deep inside ``bakar.steps.kas_env._build_env`` - reachable from
+        # toolchain, its bitbake bin, ``kas`` itself, or a hashserv/prserv state
+        # directory that resolved to NFS) is missing or unsafe. These are raised
+        # at the kas spawn or deep inside ``bakar.steps.kas_env._build_env`` - reachable from
         # every launcher (run_build, run_shell_live, run_shell_capture,
         # run_shell) and, for run_build/run_shell_live, from further inside
         # ``kas_pty._run_pty_with_ui`` - so no per-launcher try/except call
@@ -127,7 +134,11 @@ def main() -> int:
         # exception message already names the problem and the fix, so surface
         # it cleanly - a read-only `bakar getvar`/`dump` on a workspace whose
         # daemon state sits on NFS must not dump a raw traceback either.
-        console.print(f"Error: {exc}", markup=False)
+        console.print(f"Error: {exc}", soft_wrap=True, markup=False)
+        return 1
+    except SetupEnvError as exc:
+        # The script's lines arrive cleaned and stay whole; step_fail is already recorded.
+        console.print(f"Error: {exc}", soft_wrap=True, markup=False, highlight=False, emoji=False)
         return 1
     except KasConfigError as exc:
         text = "\n".join(clean_text(line) for line in str(exc).splitlines())

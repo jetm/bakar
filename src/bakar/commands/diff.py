@@ -22,6 +22,7 @@ from bakar.commands._helpers import (
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.fmt import neutralize
 from bakar.manifest_diff import diff_manifests
+from bakar.steps import kas_env
 from bakar.workspace import ManifestReadError
 
 
@@ -79,7 +80,7 @@ def diff(
         stacks.append(":".join(str(part) for part in (head, *extras)))
     # `kas diff` checks out every pin in its work directory: with the workspace
     # there, a read command would move the clones a build uses.
-    with tempfile.TemporaryDirectory(prefix="bakar-diff-") as work_dir:
+    with tempfile.TemporaryDirectory(prefix="bakar-diff-") as work_dir, kas_env.naming_missing_kas():
         proc = subprocess.run(
             ["kas", "diff", *stacks], cwd=ws, env={**os.environ, "KAS_WORK_DIR": work_dir}, check=False
         )

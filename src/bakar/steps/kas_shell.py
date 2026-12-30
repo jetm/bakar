@@ -8,6 +8,8 @@ so a test patches them here.
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
@@ -86,12 +88,13 @@ class KasSubcommand:
     timeout: float | None = None
 
 
-# Host prerequisite failures raised while the build environment is prepared.
-# The same four are caught at the CLI for the printed error line; the steps
+# Host prerequisite failures raised while a kas run is prepared or spawned.
+# The same five are caught at the CLI for the printed error line; the steps
 # record them so the run record names the cause instead of ``wrapper-crash``.
 _HOST_PREREQUISITE_ERRORS = (
     kas_env.BuildtoolsMissingError,
     kas_env.BitbakeBinMissingError,
+    kas_env.KasMissingError,
     hashserv.NetworkStateDirError,
     ReleaseRoutingError,
 )
@@ -100,12 +103,13 @@ _HOST_PREREQUISITE_REASON = "host-prerequisite"
 
 @contextmanager
 def _preparing_step(log: RunLogger, step: str | None) -> Generator[None]:
-    """Fail ``step`` when preparing its kas run raises, then re-raise.
+    """Fail ``step`` when preparing or spawning its kas run raises, then re-raise.
 
     ``step`` is None when the caller records the failure itself.
     """
     try:
-        yield
+        with kas_env.naming_missing_kas():
+            yield
     except KasConfigError as exc:
         if step is not None:
             log.step_fail(step, reason="kas-config", exit_code=1, error=exc.summary)
@@ -183,13 +187,16 @@ def run_shell(
             env = kas_env._build_env(cfg, eventlog_path=str(log.eventlog_path))
         marker = lock_owner_marker(cfg, log) if take_lock_marker else nullcontext()
         with marker:
-            proc = subprocess.Popen(cmd, cwd=cfg.bsp_root, env=env)
+            with _preparing_step(log, "kas_shell"):
+                proc = subprocess.Popen(cmd, cwd=cfg.bsp_root, env=env)
             # A reuse build holds the workspace's whole-run lock; keep it for the child's own life.
             repo_reuse.keep_in_use_until_exit(cfg.workspace, proc)
             rc = proc.wait()
     except LockHeldByPeerError as exc:
         log.step_fail("kas_shell", reason=peer_lock_reason(exc), exit_code=1)
         return 1
+    except kas_env.KasMissingError:
+        raise  # the step is already failed, with its cause
     except OSError as exc:
         log.step_fail("kas_shell", reason=f"unexpected {type(exc).__name__}: {neutralize(exc)}", exit_code=1)
         raise
@@ -309,14 +316,15 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
             # shell, and pinning it there would silently replace their shell.
             if capture.env_overrides:
                 env.update(capture.env_overrides)
-            proc = subprocess.Popen(
-                cmd,
-                cwd=cfg.bsp_root,
-                env=env,
-                stdout=fh,
-                stderr=stderr_target,
-                start_new_session=isolate_process_group,
-            )
+            with _preparing_step(log, owned_step):
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=cfg.bsp_root,
+                    env=env,
+                    stdout=fh,
+                    stderr=stderr_target,
+                    start_new_session=isolate_process_group,
+                )
             repo_reuse.keep_in_use_until_exit(cfg.workspace, proc)
             try:
                 rc = proc.wait(timeout=timeout)
@@ -346,6 +354,8 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
                 raise
     except LockHeldByPeerError as exc:
         return refused(peer_lock_reason(exc))
+    except kas_env.KasMissingError:
+        raise
     except OSError as exc:
         step_fail(f"unexpected {type(exc).__name__}: {neutralize(exc)}", exit_code=1)
         raise
@@ -378,6 +388,30 @@ def _run_kas_child(cmd: list[str], cfg: BuildConfig, timeout: float | None, **po
             raise
 
 
+def _run_kas_into(target: Path, cmd: list[str], cfg: BuildConfig, timeout: float | None, env: dict[str, str]) -> int:
+    """Run kas with its stdout in ``target``, which is replaced only when kas exits 0.
+
+    A target that is no regular file (a pipe, a device), or that may not be
+    written, is opened directly: the first cannot be replaced, and replacing the
+    second would get around its permissions.
+    """
+    if target.exists() and not (target.is_file() and os.access(target, os.W_OK)):
+        with target.open("wb") as fh:
+            return _run_kas_child(cmd, cfg, timeout, stdout=fh, env=env)
+    real = target.resolve()  # a linked target stays a link
+    partial = real.with_name(f".bakar-capture.{os.getpid()}.tmp")
+    try:
+        with partial.open("wb") as fh:
+            rc = _run_kas_child(cmd, cfg, timeout, stdout=fh, env=env)
+        if rc == 0:
+            if real.exists():
+                shutil.copymode(real, partial)
+            partial.replace(real)
+        return rc
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
     """Run a kas subcommand (e.g. ``dump``, ``lock``) with overlay assembly.
 
@@ -397,10 +431,10 @@ def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
     either command had one ever run against the build's own persistent
     ``RunLogger`` instead of the ephemeral one both currently use.
 
-    When ``capture_to`` is a path, the subprocess stdout is redirected to that
-    file so large ``kas dump`` output streams to disk instead of buffering in
-    memory; when None, stdout inherits the parent terminal. Returns the kas
-    exit code.
+    When ``capture_to`` is a path, the subprocess stdout is streamed to disk
+    instead of buffering large ``kas dump`` output in memory, and the path is
+    replaced only when kas exits 0; when None, stdout inherits the parent
+    terminal. Returns the kas exit code.
 
     ``timeout`` bounds the wait in seconds; it defaults to None (unbounded) so
     the two existing callers - ``bakar dump`` and the BYO path of ``bakar
@@ -422,14 +456,15 @@ def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
     try:
         with _preparing_step(log, step):
             env = kas_env._build_env(cfg, ensure_hashserv=False, eventlog_path=str(log.eventlog_path))
-        if capture_to is not None:
-            capture_to.parent.mkdir(parents=True, exist_ok=True)
-            with capture_to.open("wb") as fh:
-                rc = _run_kas_child(cmd, cfg, timeout, stdout=fh, env=env)
-        else:
-            rc = _run_kas_child(cmd, cfg, timeout, env=env)
-    except FileNotFoundError:
-        log.step_fail(step, reason=f"{exe} not found")
+            if capture_to is not None:
+                capture_to.parent.mkdir(parents=True, exist_ok=True)
+                rc = _run_kas_into(capture_to, cmd, cfg, timeout, env)
+            else:
+                rc = _run_kas_child(cmd, cfg, timeout, env=env)
+    except kas_env.KasMissingError:
+        raise
+    except OSError as exc:
+        log.step_fail(step, reason=f"unexpected {type(exc).__name__}: {neutralize(exc)}")
         raise
     except subprocess.TimeoutExpired:
         # subprocess.run's own timeout already killed and reaped the direct child.

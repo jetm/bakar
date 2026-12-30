@@ -293,27 +293,28 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
     master_fd, slave_fd = pty.openpty()  # pragma: no cover
     try:
         with log.kas_log_path.open("w", encoding="utf-8", buffering=1) as kas_log:
-            proc = subprocess.Popen(  # pragma: no cover
-                cmd,
-                cwd=cfg.bsp_root,
-                # stdin must be a TTY too: the build sees stdout as a TTY
-                # (via slave_fd) and a TTY-aware child expects stdin to be
-                # one as well. Sharing the same pty slave across
-                # stdin/stdout/stderr satisfies that.
-                # We never write to master_fd, so the child's stdin reads
-                # block indefinitely - which is fine for a batch build.
-                stdin=slave_fd,
-                stdout=slave_fd,
-                stderr=slave_fd,
-                # scope_env re-adds the user-bus vars systemd-run needs (a no-op
-                # for an unscoped launch); the curated _build_env otherwise omits
-                # them. See bakar.build_scope.scope_env.
-                env=build_scope.scope_env(
-                    kas_env._build_env(cfg, eventlog_path=str(log.eventlog_path), warn=log.warn), cfg
-                ),
-                start_new_session=True,
-                close_fds=True,
-            )
+            with kas_env.naming_missing_kas():
+                proc = subprocess.Popen(  # pragma: no cover
+                    cmd,
+                    cwd=cfg.bsp_root,
+                    # stdin must be a TTY too: the build sees stdout as a TTY
+                    # (via slave_fd) and a TTY-aware child expects stdin to be
+                    # one as well. Sharing the same pty slave across
+                    # stdin/stdout/stderr satisfies that.
+                    # We never write to master_fd, so the child's stdin reads
+                    # block indefinitely - which is fine for a batch build.
+                    stdin=slave_fd,
+                    stdout=slave_fd,
+                    stderr=slave_fd,
+                    # scope_env re-adds the user-bus vars systemd-run needs (a no-op
+                    # for an unscoped launch); the curated _build_env otherwise omits
+                    # them. See bakar.build_scope.scope_env.
+                    env=build_scope.scope_env(
+                        kas_env._build_env(cfg, eventlog_path=str(log.eventlog_path), warn=log.warn), cfg
+                    ),
+                    start_new_session=True,
+                    close_fds=True,
+                )
             child = proc
             os.close(slave_fd)
             slave_fd = -1
