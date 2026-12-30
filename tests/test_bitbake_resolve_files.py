@@ -6,6 +6,7 @@ import contextlib
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -13,6 +14,9 @@ import bakar.commands.bitbake as bb
 from bakar.commands.bitbake import resolve_recipe_files
 from bakar.steps.kas_env import BitbakeBinMissingError, BuildtoolsMissingError
 from bakar.steps.kas_graph_capture import GRAPH_CAPTURE_TIMEOUT_S
+
+if TYPE_CHECKING:
+    from bakar.config import BuildConfig
 
 
 class FakeRunner:
@@ -52,7 +56,7 @@ class Cfg:
 
 
 def _call(runner, recipes=("a", "b")):
-    return resolve_recipe_files(Cfg(), "x.yml", list(recipes), runner=runner)
+    return resolve_recipe_files(cast("BuildConfig", Cfg()), "x.yml", list(recipes), runner=runner)
 
 
 def test_two_recipes_resolved(tmp_path):
@@ -140,14 +144,14 @@ def test_path_starting_with_work_is_left_alone(tmp_path):
         kas_work_dir = tmp_path
 
     runner = FakeRunner("a\t/work/meta/a.bb\n")
-    got = resolve_recipe_files(C(), "x.yml", ["a"], runner=runner)
+    got = resolve_recipe_files(cast("BuildConfig", C()), "x.yml", ["a"], runner=runner)
     assert got == {"a": Path("/work/meta/a.bb")}
 
 
 def test_unnormalised_path_is_realpathed(tmp_path):
     (tmp_path / "meta").mkdir()
     runner = FakeRunner(f"a\t{tmp_path}/build/../meta/a.bb\n")
-    got = resolve_recipe_files(Cfg(), "x.yml", ["a"], runner=runner)
+    got = resolve_recipe_files(cast("BuildConfig", Cfg()), "x.yml", ["a"], runner=runner)
     assert got == {"a": (tmp_path / "meta" / "a.bb").resolve()}
 
 
@@ -200,7 +204,7 @@ esac
 def test_executed_command_handles_quoted_name_and_plain_name(tmp_path):
     runner = _stub_runner(tmp_path, _STUB_BY_NAME.replace("@ROOT@", str(tmp_path)))
     odd = "we ird'name"
-    got = resolve_recipe_files(Cfg(), "x.yml", [odd, "plain"], runner=runner)
+    got = resolve_recipe_files(cast("BuildConfig", Cfg()), "x.yml", [odd, "plain"], runner=runner)
     assert got == {odd: tmp_path / f"{odd}.bb", "plain": tmp_path / "plain.bb"}
 
 
@@ -209,7 +213,7 @@ def test_executed_command_takes_last_line_after_a_note(tmp_path):
         'echo "', 'echo "NOTE: Starting bitbake server..."\n  echo "', 1
     )
     runner = _stub_runner(tmp_path, body)
-    got = resolve_recipe_files(Cfg(), "x.yml", ["a"], runner=runner)
+    got = resolve_recipe_files(cast("BuildConfig", Cfg()), "x.yml", ["a"], runner=runner)
     assert got == {"a": tmp_path / "a.bb"}
 
 
@@ -229,7 +233,7 @@ def test_executed_command_keeps_the_cause_in_the_err_file(tmp_path):
 
 def test_executed_command_failing_recipe_prints_empty_value(tmp_path):
     runner = _stub_runner(tmp_path, _STUB_BY_NAME.replace("@ROOT@", str(tmp_path)))
-    got = resolve_recipe_files(Cfg(), "x.yml", ["bad", "ok"], runner=runner)
+    got = resolve_recipe_files(cast("BuildConfig", Cfg()), "x.yml", ["bad", "ok"], runner=runner)
     assert got == {"bad": None, "ok": tmp_path / "ok.bb"}
 
 
@@ -249,7 +253,7 @@ def test_executed_command_value_with_tab_stays_whole(tmp_path):
     d = tmp_path / "dir\twith tab"
     d.mkdir()
     runner = _stub_runner(tmp_path, f'echo "{d}/a.bb"\n')
-    got = resolve_recipe_files(Cfg(), "x.yml", ["a"], runner=runner)
+    got = resolve_recipe_files(cast("BuildConfig", Cfg()), "x.yml", ["a"], runner=runner)
     assert got == {"a": d / "a.bb"}
 
 

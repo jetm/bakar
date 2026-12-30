@@ -44,7 +44,7 @@ def _keep_default_origin(cfg: BuildConfig) -> BuildConfig:
     return cfg
 
 
-def _print_dry_run(cfg, family) -> None:
+def _print_dry_run(cfg: BuildConfig, family: str) -> None:
     """Print the sync commands that would run as structured ``key: value`` lines.
 
     Reflects the actual resolved manifest/branch/paths and the workspace state,

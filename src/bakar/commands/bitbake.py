@@ -28,7 +28,7 @@ import tempfile
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import typer
 from rich.markup import escape
@@ -52,6 +52,9 @@ from bakar.steps.kas_artifacts import persist_run_artifacts
 from bakar.steps.kas_build import KasBuildContext, run_shell_live
 from bakar.steps.kas_graph_capture import GRAPH_CAPTURE_TIMEOUT_S
 from bakar.steps.kas_shell import ShellCapture, run_shell, run_shell_capture
+
+if TYPE_CHECKING:
+    from bakar.config import BuildConfig
 
 _QUERY_TASK = "listtasks"
 
@@ -77,7 +80,7 @@ def _build_command(target: str, task: str | None, *, keep_going: bool) -> str:
 
 
 @contextlib.contextmanager
-def _capture_context(cfg, kas_yaml: str | Path) -> Generator[tuple[KasBuildContext, Path]]:
+def _capture_context(cfg: BuildConfig, kas_yaml: str | Path) -> Generator[tuple[KasBuildContext, Path]]:
     """Build the kas context ``bakar getvar`` builds, yielding it with its run dir."""
     main_yaml, user_extras = split_kas_yaml_arg(kas_yaml)
     _family, bsp, main_yaml, _manifest = _normalize_dispatch(main_yaml, None)
@@ -116,7 +119,7 @@ class RecipeFiles(dict[str, Path | None]):
 
 
 def resolve_recipe_files(
-    cfg,
+    cfg: BuildConfig,
     kas_yaml: str | Path,
     recipes: list[str],
     *,
