@@ -110,13 +110,22 @@ def _refused_wipe_target(target: Path, protected: list[Path]) -> str | None:
     return None
 
 
+def _holds_checkouts(path: Path) -> bool:
+    """Whether a direct child of *path* is a git checkout; True when it cannot be listed."""
+    try:
+        return any((child / ".git").exists() for child in path.iterdir())
+    except OSError:
+        return True
+
+
 def _has_bitbake_conf(path: Path) -> bool:
     """Whether *path* is recognisably a build directory, a link judged by its target.
 
     A ``build-*`` name may hold its configuration directly or under ``build/``.
     Any other directory must hold no source tree: a poky checkout or a BSP root
     also has ``build/conf/bblayers.conf``. A link named ``build-*`` is such an
-    other directory that may use either place.
+    other directory that may use either place; under ``build/`` it must also hold
+    no layer checkout, which a kas work directory does.
     """
     direct = (path / "conf" / "bblayers.conf").is_file()
     nested = (path / "build" / "conf" / "bblayers.conf").is_file()
@@ -124,7 +133,7 @@ def _has_bitbake_conf(path: Path) -> bool:
         return direct or nested
     if any((path / marker).exists() for marker in (".git", ".repo", "sources")):
         return False
-    return direct or (nested and path.name.startswith("build-"))
+    return direct or (nested and path.name.startswith("build-") and not _holds_checkouts(path))
 
 
 def _is_emptied_link(build_dir: Path) -> bool:

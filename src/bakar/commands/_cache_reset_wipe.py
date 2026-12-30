@@ -105,15 +105,18 @@ def _empty_linked_build_dir(link: Path, protected: list[Path]) -> int:
 def _keep_linked_dir(link: Path) -> int:
     """Report a ``build-*`` link whose target is no build directory; return the leftover count.
 
-    An empty target, such as one an earlier reset emptied, is no leftover.
+    An empty target, such as one an earlier reset emptied, is no leftover. A
+    missing target is one: its disk may only be unmounted.
     """
     if _cache_reset_guards._is_empty_dir(link):
         _cache_reset_guards._log(f"{neutralize(link)} is a link to an empty directory; nothing to empty")
         return 0
     shown_link, shown_target = neutralize(link), neutralize(link.resolve())
+    why = "holds no BitBake configuration or is a source checkout"
+    if not link.exists():
+        why = "does not exist (an unmounted disk?)"
     console.print(
-        f"[red]kept[/] {shown_link} -> {shown_target}: the target holds no BitBake configuration "
-        "or is a source checkout",
+        f"[red]kept[/] {shown_link} -> {shown_target}: the target {why}",
         highlight=False,
         soft_wrap=True,
     )

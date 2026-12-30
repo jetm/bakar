@@ -2645,6 +2645,32 @@ def test_full_linked_build_dir_without_a_build_is_kept(
     assert (real / "tmp" / "obj").exists()
 
 
+def test_full_linked_kas_work_dir_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A kas work directory has ``build/conf`` beside its layer checkouts, which must survive."""
+    _guard_env(tmp_path, monkeypatch)
+    link, real = _linked_build(tmp_path, "build/conf/bblayers.conf")
+    (real / "poky" / ".git").mkdir(parents=True)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(link), "-y"])
+
+    assert result.exit_code == 1, result.output
+    assert (real / "poky" / ".git").is_dir()
+    assert (real / "tmp" / "obj").exists()
+
+
+def test_full_dangling_build_dir_link_says_the_target_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _guard_env(tmp_path, monkeypatch)
+    link = _workspace(tmp_path / "ws") / "build-gone"
+    link.symlink_to(tmp_path / "deleted")
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(link), "-y"])
+
+    assert result.exit_code == 1, result.output
+    assert _flat("the target does not exist") in _flat(result.output)
+
+
 def test_full_link_to_another_build_dir_of_the_reset_is_no_leftover(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

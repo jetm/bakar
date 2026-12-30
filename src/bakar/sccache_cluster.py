@@ -117,9 +117,15 @@ has_conf() {
   esac
   [ ! -f "$2/conf/bblayers.conf" ] || return 0
   case "/${1##*/}/${2##*/}" in
-    */build-*) [ -f "$2/build/conf/bblayers.conf" ] ;;
+    */build-*) [ -f "$2/build/conf/bblayers.conf" ] || return 1 ;;
     *) return 1 ;;
   esac
+  case ${2##*/} in
+    build-*) return 0 ;;
+  esac
+  for c in "$2"/*/ "$2"/.[!.]*/; do
+    [ ! -e "$c.git" ] || return 1
+  done
 }
 is_empty() {
   [ -d "$1" ] && names=$(ls -Aq -- "$1/" 2>/dev/null) && [ -z "$names" ]
