@@ -1774,10 +1774,8 @@ def test_manifest_read_error_stops_sync_before_the_sync_step(
 
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_build_skip_sync_refuses_an_unreadable_manifest_before_clean(
-    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, dry_run: bool
+    runner: CliRunner, tmp_path: Path, *, dry_run: bool
 ) -> None:
-    # The suite stubs the doctor out; this test is about one of its checks.
-    monkeypatch.setattr("bakar.commands._helpers.run_all", functools.partial(run_all, only={"manifest"}))
     cfg = _repo_checkout(tmp_path, "nxp", None)
     _truncate_manifest(cfg)
     # Committed, so only --skip-sync stands between a branch switch and the clean.
@@ -1787,7 +1785,10 @@ def test_build_skip_sync_refuses_an_unreadable_manifest_before_clean(
     kept.write_text("")
     argv = ["build", "-f", cfg.manifest, "-w", str(tmp_path), "-b", "another-branch", "--skip-sync", "--clean"]
 
-    result = runner.invoke(app, [*argv, "--dry-run"] if dry_run else argv)
+    # The suite stubs the doctor out; this test is about one of its checks. ``patch``,
+    # not ``monkeypatch``: monkeypatch would restore the suite's stub after its teardown.
+    with patch("bakar.commands._helpers.run_all", functools.partial(run_all, only={"manifest"})):
+        result = runner.invoke(app, [*argv, "--dry-run"] if dry_run else argv)
 
     assert result.exit_code == 2, result.output
     assert "cannot read manifest" in result.output
