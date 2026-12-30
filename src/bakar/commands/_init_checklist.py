@@ -15,6 +15,7 @@ choice cannot be toggled, and removing a feature needs ``--disable``.
 from __future__ import annotations
 
 import shlex
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import questionary
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bakar.setup.actions.base import Action
+    from bakar.setup.feature_selection import FeatureChanges
 
 REENTER = "Re-enter values"
 DROP = "Drop this feature"
@@ -202,18 +204,42 @@ def _replay_line(
     return " ".join(shlex.quote(mask_url_userinfo(part)) for part in parts)
 
 
-def run_feature_step(workspace: Path) -> None:
-    """Run the interactive feature step for an initialized ``workspace``."""
-    from bakar.commands import _app as _state
-    from bakar.commands.setup import _print_plan
+@dataclass(slots=True, kw_only=True)
+class _Picks:
+    """The checklist selection and the values collected for it; updated in place."""
 
+    selected: set[str]
+    enabled: frozenset[str]
+    configure: list[str]
+    values: dict[str, str] = field(default_factory=dict)
+    inputs: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _Settled:
+    """The last ``values`` evaluation, once no configured feature is blocked."""
+
+    changes: FeatureChanges
+    override_warnings: list[str]
+    chosen: list[Feature]
+    ev: _init_requirements.Evaluation
+
+
+def _evaluate_current(
+    workspace: Path,
+) -> tuple[
+    dict[str, object],
+    frozenset[str],
+    _init_requirements.Evaluation,
+    dict[str, list[_init_requirements.RequirementResult]],
+]:
+    """Read the config and run the ``pre`` evaluation of every feature."""
     try:
         raw = _read_raw_config()
     except ValueError as exc:
         _say(f"cannot read the user config: {exc}", style="red")
         raise typer.Exit(1) from exc
 
-    # 1. current state and the "pre" evaluation of every feature
     enabled = derive_enabled(raw, central_node_units_enabled=central_node_units_enabled())
     try:
         cfg0, _ = _init_requirements.proposed_config(workspace, {}, ())
@@ -226,11 +252,15 @@ def run_feature_step(workspace: Path) -> None:
     for feature_id, reason in pre.unavailable.items():
         if feature_id not in disabled:
             _say(f"{feature_id}: {reason}", style="yellow")
+    return raw, enabled, pre, disabled
 
-    # 2-4. checklist
-    selected = _select_features(enabled, disabled)
 
-    # 3. disabled features' fix and guide, pre-phase soft warnings once
+def _print_pre_findings(
+    selected: set[str],
+    pre: _init_requirements.Evaluation,
+    disabled: Mapping[str, list[_init_requirements.RequirementResult]],
+) -> None:
+    """Print disabled features' fix and guide, and the pre-phase soft warnings once."""
     for feature in CATALOG:
         for result in disabled.get(feature.id, ()):
             _print_blocked(feature, result)
@@ -238,71 +268,77 @@ def run_feature_step(workspace: Path) -> None:
             for result in pre.soft_unmet(feature.id):
                 _say(f"warning: {feature.id}: {result.reason} (guide: {feature.guide})", style="yellow")
 
-    # 5. values for the features being configured
-    changes = plan_changes(selected, enabled, {})
-    configure = list(changes.configure)
-    values: dict[str, str] = {}
-    inputs: dict[str, str] = {}
-    for feature_id in configure:
-        _prompt_feature(feature_by_id(feature_id), values, inputs, raw)
 
-    # 6. "values" evaluation, re-enter or drop until met
+def _reenter_or_drop(blocked: list[Feature], picks: _Picks, raw: Mapping[str, object]) -> bool:
+    """Ask about each blocked feature; False when the remaining selection is invalid."""
+    for feature in blocked:
+        choice = _ask(questionary.select(f"{feature.id}: requirement not met", choices=[REENTER, DROP]))
+        if choice == DROP:
+            picks.selected.discard(feature.id)
+            picks.configure.remove(feature.id)
+            _drop_values(feature, picks.values, picks.inputs)
+        else:
+            _prompt_feature(feature, picks.values, picks.inputs, raw)
+    errors, warnings = validate_selection(picks.selected)
+    for message in warnings:
+        _say(f"warning: {message}", style="yellow")
+    for message in errors:
+        _say(message, style="red")
+    return not errors
+
+
+def _settle_values(workspace: Path, picks: _Picks, raw: Mapping[str, object]) -> _Settled | None:
+    """Run the ``values`` evaluation, re-entering or dropping until met; None to stop."""
     while True:
-        changes = plan_changes(selected, enabled, values)
+        changes = plan_changes(picks.selected, picks.enabled, picks.values)
         try:
             cfg, override_warnings = _init_requirements.proposed_config(workspace, changes.sets, changes.unsets)
         except ValueError as exc:
             _say(f"invalid value: {exc}", style="red")
-            for feature_id in configure:
-                _prompt_feature(feature_by_id(feature_id), values, inputs, raw)
+            for feature_id in picks.configure:
+                _prompt_feature(feature_by_id(feature_id), picks.values, picks.inputs, raw)
             continue
-        chosen = [f for f in CATALOG if f.id in selected]
+        chosen = [f for f in CATALOG if f.id in picks.selected]
         ev = _init_requirements.evaluate(
             chosen,
             cfg,
-            values=values,
-            inputs=_bare_inputs(inputs),
+            values=picks.values,
+            inputs=_bare_inputs(picks.inputs),
             phase="values",
             probes=_init_probes.PROBES,
         )
         _say(_init_requirements.checks_line(ev))
-        blocked = [f for f in chosen if f.id in configure and ev.hard_unmet(f.id)]
+        blocked = [f for f in chosen if f.id in picks.configure and ev.hard_unmet(f.id)]
         for feature in blocked:
             for result in ev.hard_unmet(feature.id):
                 _print_blocked(feature, result)
         if not blocked:
-            break
-        for feature in blocked:
-            choice = _ask(questionary.select(f"{feature.id}: requirement not met", choices=[REENTER, DROP]))
-            if choice == DROP:
-                selected.discard(feature.id)
-                configure.remove(feature.id)
-                _drop_values(feature, values, inputs)
-            else:
-                _prompt_feature(feature, values, inputs, raw)
-        errors, warnings = validate_selection(selected)
-        for message in warnings:
-            _say(f"warning: {message}", style="yellow")
-        if errors:
-            for message in errors:
-                _say(message, style="red")
+            return _Settled(changes, override_warnings, chosen, ev)
+        if not _reenter_or_drop(blocked, picks, raw):
             _say("Nothing was changed.")
-            return
+            return None
 
-    for message in override_warnings:
+
+def _print_value_warnings(settled: _Settled, configure: list[str]) -> None:
+    for message in settled.override_warnings:
         _say(f"warning: {message}", style="yellow")
-    for feature in chosen:
-        for result in ev.hard_unmet(feature.id):
+    for feature in settled.chosen:
+        for result in settled.ev.hard_unmet(feature.id):
             if feature.id not in configure:
                 _say(
                     f"warning: {feature.id} is already enabled but a requirement is unmet: "
                     f"{result.reason} (guide: {feature.guide})",
                     style="yellow",
                 )
-        for result in ev.soft_unmet(feature.id):
+        for result in settled.ev.soft_unmet(feature.id):
             _say(f"warning: {feature.id}: {result.reason} (guide: {feature.guide})", style="yellow")
 
-    # 7. plan and one confirmation
+
+def _plan_and_apply(workspace: Path, changes: FeatureChanges, inputs: Mapping[str, str]) -> bool:
+    """Print the plan, ask ONE confirmation and apply it; True when applied."""
+    from bakar.commands import _app as _state
+    from bakar.commands.setup import _print_plan
+
     extra: list[Action] = []
     if changes.sets or changes.unsets:
         extra.append(_MaskedAction(FeatureConfigAction(changes.sets, changes.unsets)))
@@ -325,18 +361,51 @@ def run_feature_step(workspace: Path) -> None:
     _note_still_in_effect(changes.removed, workspace)
     if not plan.actions:
         _say("Nothing to apply.")
-        return
+        return False
     if not _ask(questionary.confirm("Apply this plan?", default=False)):
         _say("Nothing was changed.")
-        return
+        return False
     try:
         runner.apply_plan(plan, confirmed=True)
     except runner.SetupApplyError as exc:
         raise typer.Exit(1) from exc
+    return True
 
-    # 8. replay line
+
+def _print_replay(workspace: Path, picks: _Picks, removed: tuple[str, ...]) -> None:
     _say("To repeat this without prompts:")
-    replay = _replay_line(workspace, tuple(configure), changes.removed, values, inputs)
+    replay = _replay_line(workspace, tuple(picks.configure), removed, picks.values, picks.inputs)
     console.print(replay, soft_wrap=True, markup=False, highlight=False)
     if "***@" in replay:
         _say("Replace *** with the real user:password before running that line; the printed copy hides it.")
+
+
+def run_feature_step(workspace: Path) -> None:
+    """Run the interactive feature step for an initialized ``workspace``."""
+    # 1. current state and the "pre" evaluation of every feature
+    raw, enabled, pre, disabled = _evaluate_current(workspace)
+
+    # 2-4. checklist
+    selected = _select_features(enabled, disabled)
+
+    # 3. disabled features' fix and guide, pre-phase soft warnings once
+    _print_pre_findings(selected, pre, disabled)
+
+    # 5. values for the features being configured
+    changes = plan_changes(selected, enabled, {})
+    picks = _Picks(selected=selected, enabled=enabled, configure=list(changes.configure))
+    for feature_id in picks.configure:
+        _prompt_feature(feature_by_id(feature_id), picks.values, picks.inputs, raw)
+
+    # 6. "values" evaluation, re-enter or drop until met
+    settled = _settle_values(workspace, picks, raw)
+    if settled is None:
+        return
+    _print_value_warnings(settled, picks.configure)
+
+    # 7. plan and one confirmation
+    if not _plan_and_apply(workspace, settled.changes, picks.inputs):
+        return
+
+    # 8. replay line
+    _print_replay(workspace, picks, settled.changes.removed)
