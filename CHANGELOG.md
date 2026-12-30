@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** Stopping the unit of a `--detach` or `--on` build now ends the build too, also when the unit is stopped by hand. When the grace period of `bakar stop --on` runs out, tasks that still run are killed, as in a local stop; `--timeout 0` waits for them, unless a second stop or Ctrl-C interrupts the build again
 - A `--detach` or `--on` build now stops an idle bitbake server that an earlier build left in the scope it is about to use, instead of using it. A server that `bakar bitbake` or a foreground build left under another scope name is not covered, and a stop does not reach it. Such a server exists only with `BB_SERVER_TIMEOUT` set
 - `bakar stop --on` now says before it stops a unit that the whole unit stops, releases it has not started included
+- **BREAKING (Python API).** `resolve()` moved from `bakar.config` to `bakar.config_resolve`; `from bakar.config import resolve` now fails
 - **BREAKING** The `branch_by_manifest_prefix` key of a vendor definition is removed. Nothing read it; a definition that still has it gets a warning
 - **BREAKING** `bakar drift` refuses a TI workspace. It never read the TI layer config, so it had no pins to compare
 - **BREAKING** A repo manifest that cannot be read is now an error. `bakar doctor` blocks `sync` and `build` on it with the file's name and how to restore it, and `bakar drift`, `diff` and `changelog` exit 2 instead of reporting no pins
