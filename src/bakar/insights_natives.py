@@ -214,87 +214,98 @@ class NativesInputs:
     extra_allowed_roots: Sequence[Path] = ()
 
 
-def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: float = 600.0) -> NativesReport:
-    """Attribute the run's native/cross rebuilds to signature changes."""
-    run_dir, sstate_dir, bitbake_lib = inputs.run_dir, inputs.sstate_dir, inputs.bitbake_lib
-    sstate_namespaces, stamp_roots = inputs.sstate_namespaces, inputs.stamp_roots
-    extra_allowed_roots = inputs.extra_allowed_roots
-    rows = list(native_ledger.executed_native_tasks(artifact))
-    restored = native_ledger.restored_native_count(artifact)
-    if not rows:
-        return NativesReport(restored=restored, message=NO_DATA_MESSAGE)
-
-    entries = _entry_tasks(rows)
-    recipes = sorted(entries)
-    base: dict[str, Any] = {"executed_tasks": len(rows), "restored": restored, "rebuilt_recipes": len(recipes)}
-
-    manifest = _load_manifest(Path(run_dir) / native_ledger.MANIFEST_NAME)
-    if manifest is None:
-        return NativesReport(**base, error=ERR_NO_MANIFEST)
-
-    buckets = _Buckets()
-    window = correlation_window(artifact)
-    start = window[0] if window else None
-
-    # Step 3: current signature per recipe.
+def _current_signatures(
+    entries: dict[str, list[str]],
+    manifest: dict[tuple[str, str], str],
+    inputs: NativesInputs,
+    buckets: _Buckets,
+) -> dict[str, _Pending]:
+    """Find each recipe's current signature; recipes without one go to ``not_recoverable``."""
     current: dict[str, _Pending] = {}
-    for recipe in recipes:
+    for recipe in sorted(entries):
         chosen = next((t for t in entries[recipe] if (recipe, t) in manifest), None)
         if chosen is None:
             _add(buckets.not_recoverable, REASON_NO_CURRENT, recipe)
             continue
         hash_ = manifest[(recipe, chosen)]
-        path = native_ledger.ledger_entry(sstate_dir, recipe, chosen, hash_) or native_ledger.stamps_entry(
-            stamp_roots, recipe, chosen, hash_
+        path = native_ledger.ledger_entry(inputs.sstate_dir, recipe, chosen, hash_) or native_ledger.stamps_entry(
+            inputs.stamp_roots, recipe, chosen, hash_
         )
         if path is None:
             _add(buckets.not_recoverable, REASON_CURRENT_MISSING, recipe)
             continue
         current[recipe] = _Pending(recipe, chosen, hash_, path, path)
+    return current
 
-    # Step 4: previous signature strictly older than the run window.
-    if start is None:
-        for recipe in current:
-            _add(buckets.no_previous, REASON_NO_WINDOW, recipe)
-        current = {}
-    # With no start, ``current`` was emptied above, so the 0.0 is never read.
-    window_start = 0.0 if start is None else start
+
+def _first_differing_task(
+    recipe: str,
+    tasks: list[str],
+    manifest: dict[tuple[str, str], str],
+    inputs: NativesInputs,
+    before: float,
+) -> tuple[_Pending, tuple[str, Path]] | None:
+    """The first of ``tasks`` whose signature differs from its ledger predecessor, with that predecessor."""
+    for task in tasks:
+        hash_ = manifest.get((recipe, task))
+        if hash_ is None:
+            continue
+        earlier = native_ledger.earlier_ledger_signatures(inputs.sstate_dir, recipe, task, before=before)
+        if not earlier or earlier[0][0] == hash_:
+            continue
+        path = native_ledger.ledger_entry(inputs.sstate_dir, recipe, task, hash_) or native_ledger.stamps_entry(
+            inputs.stamp_roots, recipe, task, hash_
+        )
+        if path is not None:
+            return _Pending(recipe, task, hash_, path, path), (earlier[0][0], earlier[0][1])
+    return None
+
+
+def _previous_signatures(
+    current: dict[str, _Pending],
+    order: dict[str, list[str]],
+    manifest: dict[tuple[str, str], str],
+    inputs: NativesInputs,
+    before: float,
+) -> tuple[dict[str, tuple[str, Path]], bool]:
+    """Find signatures older than ``before``; return them and whether the sstate scan was cut short.
+
+    Replaces the entry in ``current`` when an earlier executed task is the one that changed.
+    """
     previous: dict[str, tuple[str, Path]] = {}
-    order = _execution_order(rows)
     for recipe in list(current):
         # Hash equivalence can keep do_populate_sysroot's signature stable while earlier
         # tasks changed, so look for the first executed task whose signature differs from
         # its ledger predecessor before settling for the entry task.
-        for task in order.get(recipe, []):
-            hash_ = manifest.get((recipe, task))
-            if hash_ is None:
-                continue
-            earlier = native_ledger.earlier_ledger_signatures(sstate_dir, recipe, task, before=window_start)
-            if not earlier or earlier[0][0] == hash_:
-                continue
-            path = native_ledger.ledger_entry(sstate_dir, recipe, task, hash_) or native_ledger.stamps_entry(
-                stamp_roots, recipe, task, hash_
-            )
-            if path is not None:
-                current[recipe] = _Pending(recipe, task, hash_, path, path)
-                previous[recipe] = (earlier[0][0], earlier[0][1])
-                break
-        if recipe in previous:
+        differing = _first_differing_task(recipe, order.get(recipe, []), manifest, inputs, before)
+        if differing is not None:
+            current[recipe], previous[recipe] = differing
             continue
-        earlier = native_ledger.earlier_ledger_signatures(sstate_dir, recipe, current[recipe].task, before=window_start)
+        earlier = native_ledger.earlier_ledger_signatures(
+            inputs.sstate_dir, recipe, current[recipe].task, before=before
+        )
         if earlier:
             previous[recipe] = (earlier[0][0], earlier[0][1])
     lacking = {r: p.task for r, p in current.items() if r not in previous}
-    scan_incomplete = False
-    if lacking:
-        scan = native_ledger.scan_sstate_siginfo(
-            sstate_namespaces, lacking, before=window_start, deadline=time.monotonic() + _SCAN_BUDGET_SECONDS
-        )
-        scan_incomplete = not scan.complete
-        for recipe, found in scan.found.items():
-            if found:
-                previous[recipe] = (found[0][0], found[0][1])
+    if not lacking:
+        return previous, False
+    scan = native_ledger.scan_sstate_siginfo(
+        inputs.sstate_namespaces, lacking, before=before, deadline=time.monotonic() + _SCAN_BUDGET_SECONDS
+    )
+    for recipe, found in scan.found.items():
+        if found:
+            previous[recipe] = (found[0][0], found[0][1])
+    return previous, not scan.complete
 
+
+def _split_comparisons(
+    current: dict[str, _Pending],
+    previous: dict[str, tuple[str, Path]],
+    *,
+    scan_incomplete: bool,
+    buckets: _Buckets,
+) -> list[_Pending]:
+    """Bucket recipes with no previous or an unchanged signature; return the ones left to compare."""
     to_compare: list[_Pending] = []
     for recipe, pend in current.items():
         prev = previous.get(recipe)
@@ -305,34 +316,47 @@ def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: 
         else:
             pend.old = prev[1]
             to_compare.append(pend)
+    return to_compare
 
-    common: dict[str, Any] = {
-        **base,
-        "no_previous": sum(len(v) for v in buckets.no_previous.values()),
-        "no_previous_groups": _reason_groups(buckets.no_previous),
-        "unchanged": len(buckets.unchanged),
+
+def _compare(to_compare: list[_Pending], inputs: NativesInputs, timeout: float) -> tuple[dict[str, Any] | None, str]:
+    """One helper call for every comparison; an empty response when there is nothing to compare."""
+    if not to_compare:
+        return {"results": [], "errors": []}, ""
+    request = {
+        "roots": {
+            "stamps": [str(p) for p in inputs.stamp_roots],
+            "ledger": str(native_ledger.ledger_root(inputs.sstate_dir)),
+            "sstate": [str(p) for p in inputs.sstate_namespaces],
+            "also_allowed": [str(p) for p in inputs.extra_allowed_roots],
+        },
+        "comparisons": [{"recipe": p.recipe, "task": p.task, "old": str(p.old), "new": str(p.new)} for p in to_compare],
     }
+    return _run_helper(request, Path(inputs.bitbake_lib), timeout)
 
-    # Step 5: one helper call for every comparison.
-    response: dict[str, Any] = {"results": [], "errors": []}
-    if to_compare:
-        request = {
-            "roots": {
-                "stamps": [str(p) for p in stamp_roots],
-                "ledger": str(native_ledger.ledger_root(sstate_dir)),
-                "sstate": [str(p) for p in sstate_namespaces],
-                "also_allowed": [str(p) for p in extra_allowed_roots],
-            },
-            "comparisons": [
-                {"recipe": p.recipe, "task": p.task, "old": str(p.old), "new": str(p.new)} for p in to_compare
-            ],
-        }
-        got, err = _run_helper(request, Path(bitbake_lib), timeout)
-        if got is None:
-            return NativesReport(**common, error=err)
-        response = got
 
-    # Step 6: classify and group.
+def _causes_or_reason(
+    key: tuple[str, str], results: dict[tuple[str, str], Any], errors: dict[tuple[str, str], str]
+) -> tuple[list[Cause], str]:
+    """Return ``(causes, "")`` for an attributable comparison, else ``([], reason)``."""
+    if key in errors:
+        return [], errors[key]
+    lines = results.get(key)
+    if not isinstance(lines, list):
+        return [], REASON_NO_RESULT
+    causes: list[Cause] = leaf_causes([str(x) for x in lines], f"{key[0]}:{key[1]}")
+    unrecoverable = [c for c in causes if c.kind == "unrecoverable"]
+    if unrecoverable:
+        return [], unrecoverable[0].subject or "unrecoverable"
+    if not causes:
+        return [], REASON_NO_DIFFERENCE
+    return causes, ""
+
+
+def _attribute(
+    to_compare: list[_Pending], response: dict[str, Any], buckets: _Buckets
+) -> tuple[int, tuple[CauseGroup, ...]]:
+    """Classify each comparison and group the causes; return the attributed count and the groups."""
     results = {
         (str(r.get("recipe")), str(r.get("task"))): r.get("lines")
         for r in response.get("results") or []
@@ -346,21 +370,9 @@ def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: 
     cause_recipes: dict[tuple[str, str], list[tuple[str, str]]] = {}
     attributed = 0
     for pend in to_compare:
-        key = (pend.recipe, pend.task)
-        if key in errors:
-            _add(buckets.not_recoverable, errors[key], pend.recipe)
-            continue
-        lines = results.get(key)
-        if not isinstance(lines, list):
-            _add(buckets.not_recoverable, REASON_NO_RESULT, pend.recipe)
-            continue
-        causes: list[Cause] = leaf_causes([str(x) for x in lines], f"{pend.recipe}:{pend.task}")
-        unrecoverable = [c for c in causes if c.kind == "unrecoverable"]
-        if unrecoverable:
-            _add(buckets.not_recoverable, unrecoverable[0].subject or "unrecoverable", pend.recipe)
-            continue
+        causes, reason = _causes_or_reason((pend.recipe, pend.task), results, errors)
         if not causes:
-            _add(buckets.not_recoverable, REASON_NO_DIFFERENCE, pend.recipe)
+            _add(buckets.not_recoverable, reason, pend.recipe)
             continue
         attributed += 1
         first_task: dict[tuple[str, str], str] = {}
@@ -373,6 +385,53 @@ def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: 
         CauseGroup(kind, subject, len(members), tuple(members[:_MAX_EXAMPLES]))
         for (kind, subject), members in sorted(cause_recipes.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     )
+    return attributed, groups
+
+
+def natives_report(artifact: dict[str, Any], *, inputs: NativesInputs, timeout: float = 600.0) -> NativesReport:
+    """Attribute the run's native/cross rebuilds to signature changes."""
+    rows = list(native_ledger.executed_native_tasks(artifact))
+    restored = native_ledger.restored_native_count(artifact)
+    if not rows:
+        return NativesReport(restored=restored, message=NO_DATA_MESSAGE)
+
+    entries = _entry_tasks(rows)
+    base: dict[str, Any] = {"executed_tasks": len(rows), "restored": restored, "rebuilt_recipes": len(entries)}
+
+    manifest = _load_manifest(Path(inputs.run_dir) / native_ledger.MANIFEST_NAME)
+    if manifest is None:
+        return NativesReport(**base, error=ERR_NO_MANIFEST)
+
+    buckets = _Buckets()
+    window = correlation_window(artifact)
+    start = window[0] if window else None
+
+    # Step 3: current signature per recipe.
+    current = _current_signatures(entries, manifest, inputs, buckets)
+
+    # Step 4: previous signature strictly older than the run window.
+    to_compare: list[_Pending] = []
+    if start is None:
+        for recipe in current:
+            _add(buckets.no_previous, REASON_NO_WINDOW, recipe)
+    else:
+        previous, scan_incomplete = _previous_signatures(current, _execution_order(rows), manifest, inputs, start)
+        to_compare = _split_comparisons(current, previous, scan_incomplete=scan_incomplete, buckets=buckets)
+
+    common: dict[str, Any] = {
+        **base,
+        "no_previous": sum(len(v) for v in buckets.no_previous.values()),
+        "no_previous_groups": _reason_groups(buckets.no_previous),
+        "unchanged": len(buckets.unchanged),
+    }
+
+    # Step 5: one helper call for every comparison.
+    response, err = _compare(to_compare, inputs, timeout)
+    if response is None:
+        return NativesReport(**common, error=err)
+
+    # Step 6: classify and group.
+    attributed, groups = _attribute(to_compare, response, buckets)
     return NativesReport(
         **common,
         attributed=attributed,
