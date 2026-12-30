@@ -30,12 +30,20 @@ reports zeros rather than failing:
 
 - **Scheduler journal.** `journalctl -u <unit> --since <since> -o short-unix`.
   The `dist-alloc` and `dist-status` lines it parses only exist when the R0
-  scheduler drop-in is in place (`SCCACHE_LOG=info`). Any failure to run
-  `journalctl` yields an empty journal.
+  scheduler drop-in is in place (`SCCACHE_LOG=info`). If `journalctl` cannot be
+  run or times out, the journal is empty. If it exits non-zero or writes
+  anything to standard error (for example, that this user may not see the
+  system's messages), whatever it printed is still parsed, so the counts may be
+  incomplete. Each case prints
+  `warning: could not read the whole journal of <unit>: <reason>` on standard
+  error.
 - **Client log.** The `SCCACHE_ERROR_LOG` file written by the sccache client
   during the build, supplying per-compile timers, local fallbacks, and remote
   rustc errors. It is streamed line by line, so a multi-hundred-MB log does not
-  have to fit in memory. An unreadable path is treated as an empty log.
+  have to fit in memory. An unreadable path reports zeros and prints
+  `warning: could not read the client log <path>: <reason>` on standard error.
+  With neither `--client-log` nor `$SCCACHE_ERROR_LOG` set, the zeros come with
+  no warning.
 
 `--events` adds a third, optional input: a run's `bitbake-events.json`, from
 which `do_compile` start/completion spans are read to bucket scheduler polls by
@@ -101,9 +109,11 @@ appeared in the client log.
 ## Exit codes
 
 `bakar sched-triage` always exits 0. Empty inputs are reported as zeros in the
-output, not as an error status - check the section counts (`routing.total`,
-`saturation.samples`, `client.jobs`) to tell "nothing happened" from "nothing
-was read".
+output, not as an error status. To tell "nothing happened" from "nothing was
+read", check the section counts (`routing.total`, `saturation.samples`,
+`client.jobs`) together with standard error: a `warning: could not read ...`
+line names a source that was not read, or not read in full. This also applies
+with `--json`, where the warnings stay out of the JSON on standard output.
 
 ## Examples
 
