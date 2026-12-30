@@ -10,7 +10,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from bakar import feed, feed_retention, feed_selfcontained
+from bakar import feed, feed_layout, feed_retention, feed_selfcontained
 from bakar.feed_import_args import (
     DEFAULT_LAYOUT,
     ImportRefused,
@@ -22,7 +22,6 @@ from bakar.feed_import_args import (
 from bakar.feed_import_guard import IMPORT_MARKER, check_layout, check_ownership, marker_text, write_marker
 from bakar.feed_import_source import read_listing, scan_source, stage_rpms
 
-_POOL = "_pkgs"
 _GC_KEEP = 3  # the --keep default of `bakar feed gc`
 _RENDER_TIMEOUT_S = 1800
 
@@ -150,4 +149,4 @@ def _result(request: ImportRequest, repo: str, label: str, channel_dir: Path, co
 
 
 def _pooled(channel_dir: Path, sha256: str) -> bool:
-    return (channel_dir / _POOL / sha256[:2] / f"{sha256}.rpm").exists()
+    return (channel_dir / feed_layout.POOL_DIR / sha256[:2] / f"{sha256}.rpm").exists()

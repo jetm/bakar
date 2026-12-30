@@ -65,23 +65,17 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from bakar.feed import MIRROR_MARKER
+from bakar import feed_layout
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
-_POINTER = "snapshots-latest.json"
-_SNAPSHOTS_DIR = "snapshots"
-_REPODATA = "repodata"
-_INDEX = "repomd.xml"
 _ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
-_POOL_DIR = "_pkgs"
-_TARGET_DIR = "target"
 
 # What repomd.xml names, so the live triple can be told from its predecessors.
 # Relative to the repodata directory, which is how the renderer writes them.
-_METADATA_HREF = re.compile(r'href="repodata/([^"]+)"')
+_METADATA_HREF = re.compile(rf'href="{feed_layout.REPODATA_DIR}/([^"]+)"')
 
 # A package's location inside primary.xml, relative to the REPOSITORY root - not
 # to repodata/. Verified against the live feed: sdk/all's entries read
@@ -167,7 +161,7 @@ class RetentionPlan:
         """
         paths = [*self.stale_metadata, *self.orphan_pool]
         return sum(_size(p) for p in paths) + sum(
-            _tree_size(self.channel_root / _SNAPSHOTS_DIR / snap) for snap in self.removed_snapshots
+            _tree_size(self.channel_root / feed_layout.SNAPSHOTS_DIR / snap) for snap in self.removed_snapshots
         )
 
     @property
@@ -216,10 +210,10 @@ def pointer_paths(channel_root: Path) -> list[Path]:
     avocado-cli reads. There is deliberately no channel-root pointer: see
     :func:`bakar.feed.write_latest_pointer`.
     """
-    target = channel_root / _TARGET_DIR
+    target = channel_root / feed_layout.TARGET_DIR
     if not target.is_dir():
         return []
-    return sorted(p for machine in sorted(target.iterdir()) if (p := machine / _POINTER).is_file())
+    return sorted(p for machine in sorted(target.iterdir()) if (p := machine / feed_layout.LATEST_POINTER).is_file())
 
 
 def _pointer_id(pointer: Path) -> str | None:
@@ -265,7 +259,7 @@ def list_snapshots(channel_root: Path) -> list[str]:
     walk out of the feed into whatever it points at. Both are reported by
     :func:`foreign_snapshot_entries` rather than silently dropped.
     """
-    snapshots = channel_root / _SNAPSHOTS_DIR
+    snapshots = channel_root / feed_layout.SNAPSHOTS_DIR
     if not snapshots.is_dir():
         return []
     return sorted(
@@ -277,7 +271,7 @@ def list_snapshots(channel_root: Path) -> list[str]:
 
 def foreign_snapshot_entries(channel_root: Path) -> list[str]:
     """Return names under ``snapshots/`` that :func:`list_snapshots` excluded."""
-    snapshots = channel_root / _SNAPSHOTS_DIR
+    snapshots = channel_root / feed_layout.SNAPSHOTS_DIR
     if not snapshots.is_dir():
         return []
     return sorted(
@@ -299,7 +293,7 @@ def live_metadata(repodata: Path) -> set[Path] | None:
     additionally raises ``UnicodeDecodeError`` - a ``ValueError``, so it would
     escape an ``OSError``-only handler and abort the run.
     """
-    index = repodata / _INDEX
+    index = repodata / feed_layout.REPOMD
     try:
         body = index.read_text(encoding="utf-8")
     except OSError, ValueError:
@@ -337,7 +331,7 @@ def _repodata_dirs(root: Path, *, skip: Iterable[Path] = ()) -> list[Path]:
     """
     skipped = [p.resolve() for p in skip]
     found: list[Path] = []
-    for repodata in sorted(root.rglob(_REPODATA)):
+    for repodata in sorted(root.rglob(feed_layout.REPODATA_DIR)):
         if not repodata.is_dir():
             continue
         if any(_resolves_inside(repodata, blocked, unknown=False) for blocked in skipped):
@@ -362,7 +356,7 @@ def stale_metadata(root: Path, *, skip: Iterable[Path] = ()) -> tuple[list[Path]
     for repodata in _repodata_dirs(root, skip=skip):
         live = live_metadata(repodata)
         if live is None:
-            unreadable.append(repodata / _INDEX)
+            unreadable.append(repodata / feed_layout.REPOMD)
             continue
         sweepable.extend(sorted(entry for entry in repodata.iterdir() if entry.is_file() and entry not in live))
     return sweepable, unreadable
@@ -388,14 +382,14 @@ def scan_live_metadata(root: Path, *, skip: Iterable[Path] = ()) -> MetadataScan
     for repodata in _repodata_dirs(root, skip=skip):
         live = live_metadata(repodata)
         if live is None:
-            unreadable_indexes.append(repodata / _INDEX)
+            unreadable_indexes.append(repodata / feed_layout.REPOMD)
             continue
         # Resolved once per repository rather than once per package reference:
         # a populated repository names thousands, and the repo root is fixed.
         try:
             repo_root = repodata.parent.resolve()
         except OSError:
-            unreadable_indexes.append(repodata / _INDEX)
+            unreadable_indexes.append(repodata / feed_layout.REPOMD)
             continue
         for primary in sorted(p for p in live if "primary" in p.name):
             body = _read_primary(primary)
@@ -424,7 +418,7 @@ def pool_entries(channel_root: Path) -> list[Path]:
     A symlinked entry is excluded rather than resolved: it is a pointer to
     content that lives somewhere else, and deleting it is not this module's call.
     """
-    pool = channel_root / _POOL_DIR
+    pool = channel_root / feed_layout.POOL_DIR
     if not pool.is_dir():
         return []
     try:
@@ -465,7 +459,7 @@ def plan_retention(
         removed = [s for s in snapshots if s not in by_age_kept and s not in pinned]
 
     kept = [s for s in snapshots if s not in set(removed)]
-    doomed = [channel_root / _SNAPSHOTS_DIR / snap for snap in removed]
+    doomed = [channel_root / feed_layout.SNAPSHOTS_DIR / snap for snap in removed]
 
     # Sweep only inside the channel the caller named; scan for references across
     # the whole feed. See the module docstring on why the two scopes differ.
@@ -523,7 +517,7 @@ def apply_retention(plan: RetentionPlan, *, feed_root: Path, confirm: bool = Fal
     removed_snapshots: list[str] = []
     failed_snapshots: list[str] = []
     for snap in plan.removed_snapshots:
-        target = plan.channel_root / _SNAPSHOTS_DIR / snap
+        target = plan.channel_root / feed_layout.SNAPSHOTS_DIR / snap
         size = _tree_size(target)
         if _rmtree(target):
             removed_snapshots.append(snap)
@@ -568,7 +562,7 @@ def _is_metadata_only(repo_root: Path) -> bool:
     repository stays audited and a real dangling reference is still reported.
     """
     try:
-        marker = json.loads((repo_root / MIRROR_MARKER).read_text(encoding="utf-8"))
+        marker = json.loads((repo_root / feed_layout.MIRROR_MARKER).read_text(encoding="utf-8"))
     except OSError, ValueError:
         return False
     return isinstance(marker, dict) and marker.get("mode") == "metadata-only"
@@ -593,7 +587,7 @@ def audit_references(root: Path) -> tuple[list[tuple[Path, Path]], list[Path]]:
         live = live_metadata(repodata)
         if live is None:
             continue
-        index = repodata / _INDEX
+        index = repodata / feed_layout.REPOMD
         dangling.extend((index, path) for path in sorted(live) if not path.exists())
         repo_root = repodata.parent
         for primary in sorted(p for p in live if "primary" in p.name):

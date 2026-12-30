@@ -12,28 +12,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar.feed import MIRROR_MARKER
+from bakar import feed_layout
 from bakar.feed_import_args import ImportRefused
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-IMPORT_MARKER = ".bakar-import.json"
-
-_REPODATA = "repodata"
-_REPOMD = "repomd.xml"
-_POINTER = "snapshots-latest.json"
+IMPORT_MARKER = feed_layout.IMPORT_MARKER
 
 
 def _find_repositories(channel_dir: Path) -> list[Path]:
     """Return every repository under ``channel_dir`` without following symlinks."""
     repos: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(channel_dir):
-        dirnames[:] = [d for d in dirnames if d != "_pkgs"]
+        dirnames[:] = [d for d in dirnames if d != feed_layout.POOL_DIR]
         here = Path(dirpath)
-        if here.name == _REPODATA and _REPOMD in filenames:
+        if here.name == feed_layout.REPODATA_DIR and feed_layout.REPOMD in filenames:
             repos.append(here.parent)
-        elif _POINTER in filenames:
+        elif feed_layout.LATEST_POINTER in filenames:
             repos.append(here)
     return repos
 
@@ -54,7 +50,7 @@ def check_ownership(channel_dir: Path, repo: str) -> None:
             continue
         if (found / IMPORT_MARKER).is_file():
             continue
-        if (found / MIRROR_MARKER).is_file():
+        if (found / feed_layout.MIRROR_MARKER).is_file():
             origin = "created by `bakar feed mirror`"
         else:
             origin = "populated by `bakar feed sync`"
@@ -64,11 +60,13 @@ def check_ownership(channel_dir: Path, repo: str) -> None:
         )
 
     # Before the metadata test: an interrupted `feed mirror` leaves a marker and no metadata.
-    if (target / MIRROR_MARKER).is_file():
+    if (target / feed_layout.MIRROR_MARKER).is_file():
         raise ImportRefused(
             f"repository {repo!r} was created by `bakar feed mirror`; choose another channel or remove {target}"
         )
-    has_metadata = (target / _REPODATA / _REPOMD).is_file() or (target / _POINTER).is_file()
+    has_metadata = (target / feed_layout.REPODATA_DIR / feed_layout.REPOMD).is_file() or (
+        target / feed_layout.LATEST_POINTER
+    ).is_file()
     if has_metadata and not (target / IMPORT_MARKER).is_file():
         raise ImportRefused(
             f"repository {repo!r} has feed metadata an import did not create; choose another channel or remove {target}"
