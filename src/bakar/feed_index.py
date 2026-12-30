@@ -15,19 +15,12 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from bakar import feed_layout
 from bakar.atomic_write import atomic_write_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
-
-_INDEX = "repomd.xml"
-_TARGETS = "targets.json"
-
-# Extension repositories belong TO a machine and are not machines themselves.
-# Reading `target/<machine>-ext` as a target would advertise it and then emit
-# `target/<machine>-ext-ext` in its canonical list.
-_EXT_SUFFIX = "-ext"
 
 
 def derive_targets(channel_root: Path) -> Iterator[str]:
@@ -42,14 +35,14 @@ def derive_targets(channel_root: Path) -> Iterator[str]:
     once per retained snapshot; staying flat under ``target/`` is what prevents
     that, rather than any filter on the snapshots directory name.
     """
-    target_dir = channel_root / "target"
+    target_dir = channel_root / feed_layout.TARGET_DIR
     if not target_dir.is_dir():
         return
     for entry in sorted(target_dir.iterdir()):
         # A dot name is a killed import's ``.<machine>-ext.new`` or ``.old``, not a machine.
-        if not entry.is_dir() or entry.name.startswith(".") or entry.name.endswith(_EXT_SUFFIX):
+        if not entry.is_dir() or entry.name.startswith(".") or entry.name.endswith(feed_layout.EXT_SUFFIX):
             continue
-        if (entry / "repodata" / _INDEX).is_file():
+        if (entry / feed_layout.REPODATA_DIR / feed_layout.REPOMD).is_file():
             yield entry.name
 
 
@@ -62,10 +55,10 @@ def canonical_repos(machine: str) -> list[str]:
     ``avocado ext package`` rather than from a build.
     """
     return [
-        "sdk/all",
-        f"target/{machine}",
-        f"sdk/{machine}",
-        f"target/{machine}{_EXT_SUFFIX}",
+        feed_layout.SDK_ALL_REPO,
+        f"{feed_layout.TARGET_DIR}/{machine}",
+        f"{feed_layout.SDK_DIR}/{machine}",
+        f"{feed_layout.TARGET_DIR}/{machine}{feed_layout.EXT_SUFFIX}",
     ]
 
 
@@ -77,6 +70,6 @@ def write_targets_index(channel_root: Path) -> Path:
     """
     targets = {machine: canonical_repos(machine) for machine in derive_targets(channel_root)}
     channel_root.mkdir(parents=True, exist_ok=True)
-    path = channel_root / _TARGETS
+    path = channel_root / feed_layout.TARGETS_INDEX
     atomic_write_text(path, json.dumps(targets, indent=2, sort_keys=True) + "\n")
     return path

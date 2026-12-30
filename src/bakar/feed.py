@@ -47,7 +47,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from bakar import feed_index, feed_merge, feed_sbom
+from bakar import feed_index, feed_layout, feed_merge, feed_sbom
 from bakar.atomic_write import atomic_write_text
 from bakar.bsp_detect import detect_kas_workspace
 from bakar.config import FEED_STAGE_SUFFIX
@@ -102,11 +102,6 @@ class FeedPublish:
 # served tree.
 _STAGE_SUFFIX = FEED_STAGE_SUFFIX
 
-# Extension repositories are advertised by the index but never staged from a
-# build - their content comes from `avocado ext package`. Staging one here would
-# render an empty repository over whatever the extension flow already published.
-_EXT_SUFFIX = "-ext"
-
 # The map writes repo roots with a `$releasever/` prefix that the renderer
 # substitutes. Carrying it into a subpath would create a literal `$releasever`
 # directory in the feed.
@@ -116,21 +111,8 @@ _RELEASEVER_PREFIX = "$releasever/"
 _STAGE_SCRIPT = "repo-stage-rpms.sh"
 _RENDER_SCRIPT = "render-pool-local.py"
 
-# What avocado-cli reads to auto-pin a runtime. Its schema is two fields, `id`
-# and an optional `created`; matched against the live production body rather
-# than invented here.
-_LATEST_POINTER = "snapshots-latest.json"
-
-# Immutable snapshots live under this prefix inside the channel root. The
-# renderer needs no knowledge of it: a snapshot subpath is simply deeper, and
-# the pool reference it derives from subpath depth still lands on the channel
-# root's single `_pkgs`.
-_SNAPSHOTS_DIR = "snapshots"
-
-#: Written beside ``repodata/`` by ``feed mirror``. Lives here, not in
-#: ``feed_mirror``, because ``sync_paths`` must recognise it and ``feed`` cannot
-#: import ``feed_mirror`` (which imports ``feed``).
-MIRROR_MARKER = ".bakar-mirror.json"
+#: The name ``feed_layout`` defines, kept for the callers that read it from here.
+MIRROR_MARKER = feed_layout.MIRROR_MARKER
 
 
 class MirrorMarkerError(RuntimeError):
@@ -149,9 +131,10 @@ def _is_complete_extension_mirror(channel_dir: Path, marker: Path) -> bool:
     ``repomd.xml``, so a marker without an index is a killed run.
     """
     repo = marker.parent
-    if repo.parent != channel_dir / _TARGET_DIR or not repo.name.endswith(_EXT_SUFFIX):
+    if repo.parent != channel_dir / feed_layout.TARGET_DIR or not repo.name.endswith(feed_layout.EXT_SUFFIX):
         return False
-    if marker.is_symlink() or not marker.is_file() or not (repo / "repodata" / "repomd.xml").is_file():
+    index = repo / feed_layout.REPODATA_DIR / feed_layout.REPOMD
+    if marker.is_symlink() or not marker.is_file() or not index.is_file():
         return False
     try:
         body = json.loads(marker.read_text(encoding="utf-8"))
@@ -183,13 +166,6 @@ def _refuse_mirrored_channel(channel_dir: Path) -> None:
             "so it was created by `bakar feed mirror`; choose another feed root "
             "(-w or build.feed_dir) or remove the mirrored repository"
         )
-
-
-# Where per-machine repositories live inside a channel, and therefore where the
-# per-machine snapshot pointer goes. Matches avocado-cli's `machine_short`
-# convention: the leading `avocado-` is already stripped by the repo map, so
-# `target/qemux86-64` rather than `target/avocado-qemux86-64`.
-_TARGET_DIR = "target"
 
 
 def resolve_feed_root(cfg: BuildConfig) -> Path:
@@ -289,7 +265,10 @@ def parse_repo_map(map_path: Path) -> list[str]:
         if not line.startswith("repo="):
             continue
         root = line.removeprefix("repo=").removeprefix(_RELEASEVER_PREFIX).strip("/")
-        if not root or root.endswith(_EXT_SUFFIX) or root in roots:
+        # Extension repositories are advertised by the index but never staged from a
+        # build - their content comes from `avocado ext package`. Staging one here would
+        # render an empty repository over whatever the extension flow already published.
+        if not root or root.endswith(feed_layout.EXT_SUFFIX) or root in roots:
             continue
         roots.append(root)
     return roots
@@ -365,9 +344,9 @@ def pointer_machines(repos: Iterable[str]) -> list[str]:
     ``target/<machine>-ext/`` that no client ever reads.
     """
     machines = {
-        root.removeprefix(f"{_TARGET_DIR}/")
+        root.removeprefix(f"{feed_layout.TARGET_DIR}/")
         for root in repos
-        if root.startswith(f"{_TARGET_DIR}/") and not root.endswith(_EXT_SUFFIX)
+        if root.startswith(f"{feed_layout.TARGET_DIR}/") and not root.endswith(feed_layout.EXT_SUFFIX)
     }
     return sorted(machines)
 
@@ -405,9 +384,9 @@ def write_latest_pointer(
 
     written: list[Path] = []
     for machine in machines:
-        target = channel_root / _TARGET_DIR / machine
+        target = channel_root / feed_layout.TARGET_DIR / machine
         target.mkdir(parents=True, exist_ok=True)
-        pointer = target / _LATEST_POINTER
+        pointer = target / feed_layout.LATEST_POINTER
         atomic_write_text(pointer, body)
         written.append(pointer)
     return written
@@ -483,7 +462,7 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
     published = {root: feed_merge.read_published(channel_dir, root) for root in declared}
     # The map's `-ext` lines are not in `declared`; read now, so an unreadable one refuses before any write.
     extensions = {
-        machine: feed_merge.read_published(channel_dir, f"{_TARGET_DIR}/{machine}{_EXT_SUFFIX}")
+        machine: feed_merge.read_published(channel_dir, f"{feed_layout.TARGET_DIR}/{machine}{feed_layout.EXT_SUFFIX}")
         for machine in pointer_machines(declared)
     }
     warnings = [p.warning for p in (*published.values(), *extensions.values()) if p.warning]
@@ -508,7 +487,7 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
 
     verified: set[Path] = set()
     for root in kept:
-        subpath = f"{_SNAPSHOTS_DIR}/{snap}/{root}"
+        subpath = f"{feed_layout.SNAPSHOTS_DIR}/{snap}/{root}"
         if expected[root]:
             render_repo(scripts=scripts, staged=staged_base / root, channel_root=channel_dir, subpath=subpath)
             feed_merge.check_rendered(channel_dir, subpath, expected[root], published[root].checksums, verified)
@@ -519,7 +498,7 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
     # A snapshot gets a copy of each extension repository; the published one is only read.
     machines = pointer_machines(kept)
     for machine in machines:
-        subpath = f"{_SNAPSHOTS_DIR}/{snap}/{_TARGET_DIR}/{machine}{_EXT_SUFFIX}"
+        subpath = f"{feed_layout.SNAPSHOTS_DIR}/{snap}/{feed_layout.TARGET_DIR}/{machine}{feed_layout.EXT_SUFFIX}"
         # A directory of its own: no map line stages here.
         staged = staged_base / "_extensions" / machine
         names = feed_merge.carry_over(extensions[machine].packages, staged, extensions[machine].sizes)
@@ -547,7 +526,9 @@ def _sync_merged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
 
     # The index lists an extension repository for every machine, not only the synced one.
     for machine in feed_index.derive_targets(channel_dir):
-        warning = feed_merge.ensure_extension(channel_dir / _TARGET_DIR / f"{machine}{_EXT_SUFFIX}")
+        warning = feed_merge.ensure_extension(
+            channel_dir / feed_layout.TARGET_DIR / f"{machine}{feed_layout.EXT_SUFFIX}"
+        )
         if warning:
             warnings.append(warning)
 
@@ -606,7 +587,7 @@ def _sync_staged(roots: FeedRoots, publish: FeedPublish, channel_dir: Path) -> d
                 scripts=scripts,
                 staged=staged,
                 channel_root=channel_dir,
-                subpath=f"{_SNAPSHOTS_DIR}/{snap}/{root}",
+                subpath=f"{feed_layout.SNAPSHOTS_DIR}/{snap}/{root}",
             )
         rendered.append(root)
 
