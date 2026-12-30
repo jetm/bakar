@@ -73,6 +73,7 @@ from typing import TYPE_CHECKING
 
 import bakar
 from bakar import feed as feed_mod
+from bakar import feed_layout
 from bakar import feed_mirror_meta as meta
 from bakar import feed_mirror_paths as paths
 
@@ -92,12 +93,7 @@ _CONTROL_FILE_SIZE_CAP = 16 * 1024 * 1024
 #: Ceiling for a metadata file whose ``repomd.xml`` entry declares no size, so an
 #: endless body cannot fill the disk.
 _UNDECLARED_SIZE_CAP = 1024 * 1024 * 1024
-_REPODATA = "repodata"
-_REPOMD = "repomd.xml"
-_TARGETS = "targets.json"
-_SIGNATURE = "repomd.xml.asc"
-_POINTER = "snapshots-latest.json"
-_MARKER = feed_mod.MIRROR_MARKER
+_MARKER = feed_layout.MIRROR_MARKER
 
 #: Downloads run through a thread pool this wide, de-duplicated by destination
 #: path across repositories. Not a flag - concurrency here is an
@@ -342,10 +338,10 @@ def _fetch_targets(source_channel: str) -> dict[str, list[str]]:
     its shape - each listed path still has to pass
     :func:`bakar.feed_mirror_paths.validate_repo_path` before it is trusted.
     """
-    url = f"{source_channel}/{_TARGETS}"
+    url = f"{source_channel}/{feed_layout.TARGETS_INDEX}"
     body = _retrying(lambda: _fetch(url, allow_missing=True))
     if body is None:
-        raise MirrorError(f"no {_TARGETS} at {url}; name repositories with --repo instead")
+        raise MirrorError(f"no {feed_layout.TARGETS_INDEX} at {url}; name repositories with --repo instead")
     try:
         data = json.loads(body)
     except ValueError as exc:
@@ -453,8 +449,8 @@ def _check_ownership(repo: str, *, source_channel: str, channel_dir: Path) -> No
     request for that repository.
     """
     local_repo = channel_dir / repo
-    repomd_path = local_repo / _REPODATA / _REPOMD
-    pointer_path = local_repo / _POINTER
+    repomd_path = local_repo / feed_layout.REPODATA_DIR / feed_layout.REPOMD
+    pointer_path = local_repo / feed_layout.LATEST_POINTER
     has_repomd = repomd_path.is_file()
     has_pointer = pointer_path.is_file()
     if not has_repomd and not has_pointer:
@@ -497,11 +493,11 @@ def _check_root_not_synced(channel_dir: Path) -> None:
     its own marker marks the root as not a mirror's.
     """
     for dirpath, dirnames, filenames in os.walk(channel_dir):
-        dirnames[:] = [d for d in dirnames if d != "_pkgs"]
+        dirnames[:] = [d for d in dirnames if d != feed_layout.POOL_DIR]
         here = Path(dirpath)
-        if here.name == _REPODATA and _REPOMD in filenames:
+        if here.name == feed_layout.REPODATA_DIR and feed_layout.REPOMD in filenames:
             repo = here.parent
-        elif _POINTER in filenames:
+        elif feed_layout.LATEST_POINTER in filenames:
             repo = here
         else:
             continue
@@ -523,7 +519,7 @@ def _plan_repo(repo: str, *, source_channel: str, channel_dir: Path, allow_missi
     """
     repo_url = f"{source_channel}/{repo}"
     local_repo = channel_dir / repo
-    repomd_url = f"{repo_url}/{_REPODATA}/{_REPOMD}"
+    repomd_url = f"{repo_url}/{feed_layout.REPODATA_DIR}/{feed_layout.REPOMD}"
     try:
         body = _retrying(lambda: _fetch(repomd_url, allow_missing=allow_missing))
     except MirrorError as exc:
@@ -542,10 +538,10 @@ def _plan_repo(repo: str, *, source_channel: str, channel_dir: Path, allow_missi
     for entry in index.files:
         try:
             name = paths.confine_metadata_href(entry.href)
-            dest = paths.resolve_destination(channel_dir, PurePosixPath(repo) / _REPODATA / name)
+            dest = paths.resolve_destination(channel_dir, PurePosixPath(repo) / feed_layout.REPODATA_DIR / name)
         except paths.UnsafePathError as exc:
             raise MirrorError(f"repository {repo!r}: {exc}") from exc
-        url = f"{repo_url}/{_REPODATA}/{name}"
+        url = f"{repo_url}/{feed_layout.REPODATA_DIR}/{name}"
         _retrying(
             lambda url=url, dest=dest, entry=entry: _fetch_verified(
                 url,
@@ -572,7 +568,7 @@ def _plan_repo(repo: str, *, source_channel: str, channel_dir: Path, allow_missi
     # fetch failure must fail the whole run before any repository's marker or
     # repomd.xml is written, the same as every other phase-1 violation - not
     # partway through phase 3's writes.
-    asc_url = f"{repo_url}/{_REPODATA}/{_SIGNATURE}"
+    asc_url = f"{repo_url}/{feed_layout.REPODATA_DIR}/{feed_layout.REPOMD_SIGNATURE}"
     signature_body = _retrying(lambda: _fetch(asc_url, allow_missing=True))
 
     plan = _RepoPlan(
@@ -788,14 +784,14 @@ def _publish(plan: _RepoPlan, *, source_channel: str, channel_dir: Path, metadat
     """
     _write_marker(plan, source_channel=source_channel, channel_dir=channel_dir, metadata_only=metadata_only)
 
-    local_asc = _publish_destination(channel_dir, plan.repo, _REPODATA, _SIGNATURE)
+    local_asc = _publish_destination(channel_dir, plan.repo, feed_layout.REPODATA_DIR, feed_layout.REPOMD_SIGNATURE)
     signed = plan.signature_body is not None
     if signed:
         _write_atomic(local_asc, plan.signature_body)
     else:
         local_asc.unlink(missing_ok=True)
 
-    dest = _publish_destination(channel_dir, plan.repo, _REPODATA, _REPOMD)
+    dest = _publish_destination(channel_dir, plan.repo, feed_layout.REPODATA_DIR, feed_layout.REPOMD)
     _write_atomic(dest, plan.repomd_body)
     return signed
 
@@ -818,7 +814,7 @@ def mirror(request: MirrorRequest) -> MirrorResult:
         target_index = _fetch_targets(source_channel)
         for target in request.targets:
             if target not in target_index:
-                raise MirrorError(f"target {target!r} not found in {source_channel}/{_TARGETS}")
+                raise MirrorError(f"target {target!r} not found in {source_channel}/{feed_layout.TARGETS_INDEX}")
             for repo in target_index[target]:
                 try:
                     validated = paths.validate_repo_path(repo, origin="source index")

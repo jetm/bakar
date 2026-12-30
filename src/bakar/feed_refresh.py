@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from bakar import feed, feed_delta, feed_filter, feed_lock, feed_preflight, run_discovery
+from bakar import feed, feed_delta, feed_filter, feed_layout, feed_lock, feed_preflight, run_discovery
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -37,14 +37,6 @@ if TYPE_CHECKING:
     from bakar.user_config import UserConfig
 
 
-LOCK_SUFFIX = "-delta.lock"
-# Where :func:`_swap_in` puts the served tree while the new one takes its place, on
-# a filesystem that cannot exchange the two.
-_ASIDE_PREFIX = ".bakar-aside-"
-# A tree on its way out; see :func:`_discard`.
-_DISCARD_PREFIX = ".bakar-discard-"
-# An empty file beside a previous tree that a failed swap left in the unfinished one.
-_KEEP_PREFIX = ".bakar-keep-"
 # `renameat2` arguments, from <fcntl.h> and <linux/fs.h>.
 _AT_FDCWD = -100
 _RENAME_EXCHANGE = 2
@@ -61,7 +53,7 @@ class RefreshRefusedError(RuntimeError):
 
 def lock_path(feed_dir: Path) -> Path:
     """The refresh lock for ``feed_dir``: a sibling file, so the synced root is never written."""
-    return feed_dir.parent / f"{feed_dir.name}{LOCK_SUFFIX}"
+    return feed_dir.parent / f"{feed_dir.name}{feed_layout.DELTA_LOCK_SUFFIX}"
 
 
 @contextmanager
@@ -125,10 +117,10 @@ def check_no_mirror_markers(channel_dir: Path) -> None:
     """Refuse when any sub-repository under the delta channel directory is a mirror."""
     if not channel_dir.is_dir():
         return
-    marked = sorted(p.parent for p in channel_dir.rglob(feed.MIRROR_MARKER))
+    marked = sorted(p.parent for p in channel_dir.rglob(feed_layout.MIRROR_MARKER))
     if marked:
         raise RefreshRefusedError(
-            f"{marked[0]} carries {feed.MIRROR_MARKER}, so `bakar feed mirror` created it; "
+            f"{marked[0]} carries {feed_layout.MIRROR_MARKER}, so `bakar feed mirror` created it; "
             "a refresh would replace another publisher's metadata. Choose another feed root "
             "or remove the mirrored repository"
         )
@@ -306,14 +298,14 @@ def make_repos_self_contained(channel_dir: Path, stage_channel: Path, sync: dict
     for root in (str(r) for r in cast("list[object]", sync.get("repos", []))):
         staged = stage_channel / root
         rpms = sorted(staged.rglob("*.rpm")) if staged.is_dir() else []
-        subpaths = [root] if not snapshot else [root, f"snapshots/{snapshot}/{root}"]
+        subpaths = [root] if not snapshot else [root, f"{feed_layout.SNAPSHOTS_DIR}/{snapshot}/{root}"]
         for sub in subpaths:
             repo = channel_dir / sub
             if not rpms:
                 _wipe(repo)
                 _prune_empty_parents(repo.parent, channel_dir)
                 continue
-            _wipe(repo / "repodata")
+            _wipe(repo / feed_layout.REPODATA_DIR)
             for rpm in rpms:
                 dest = repo / rpm.relative_to(staged)
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -322,7 +314,7 @@ def make_repos_self_contained(channel_dir: Path, stage_channel: Path, sync: dict
             _createrepo(repo)
         if rpms:
             kept_roots.append(root)
-    _wipe(channel_dir / "_pkgs")
+    _wipe(channel_dir / feed_layout.POOL_DIR)
     return kept_roots
 
 
@@ -345,7 +337,7 @@ def _sibling(path: Path, suffix: str) -> Path:
 
 
 def _aside_of(final: Path) -> Path:
-    return final.with_name(_ASIDE_PREFIX + final.name)
+    return final.with_name(feed_layout.ASIDE_PREFIX + final.name)
 
 
 def _discard(tree: Path) -> None:
@@ -354,7 +346,7 @@ def _discard(tree: Path) -> None:
     Renamed first, so that a removal cut short never leaves half a tree at the
     served path or at an aside path, from where the next refresh would restore it.
     """
-    doomed = tree.with_name(_DISCARD_PREFIX + tree.name.removeprefix(_ASIDE_PREFIX))
+    doomed = tree.with_name(feed_layout.DISCARD_PREFIX + tree.name.removeprefix(feed_layout.ASIDE_PREFIX))
     _wipe(doomed)
     if tree.exists(follow_symlinks=False):
         tree.rename(doomed)
@@ -433,7 +425,7 @@ def _put_back(new: Path, final: Path, old: Path | None) -> None:
 def _mark_kept(tree: Path) -> str:
     """Mark ``tree`` for :func:`_refuse_over_kept_tree`; return what the user must know about it."""
     try:
-        tree.with_name(_KEEP_PREFIX + tree.name).touch()
+        tree.with_name(feed_layout.KEEP_PREFIX + tree.name).touch()
     except OSError as exc:
         return f"move it away now, because it could not be marked ({exc}) and the next refresh deletes it"
     return "no refresh runs until it is moved away or removed"
@@ -516,14 +508,14 @@ def _set_aside_trees(root: Path) -> list[tuple[Path, Path]]:
     Only :func:`_swap_in`'s own name counts: a channel or a hand-made copy that
     merely looks old is left alone.
     """
-    pairs = _marked_channels(root, _ASIDE_PREFIX)
+    pairs = _marked_channels(root, feed_layout.ASIDE_PREFIX)
     return [(aside, final) for aside, final in pairs if aside.is_dir() and not final.exists(follow_symlinks=False)]
 
 
 def _refuse_over_kept_tree(roots: tuple[Path, ...]) -> None:
     """Refuse while an unfinished tree of ``roots`` holds a delta that :func:`_put_back` had to leave there."""
     for root in roots:
-        for marker, kept in _marked_channels(_sibling(root, ".new"), _KEEP_PREFIX):
+        for marker, kept in _marked_channels(_sibling(root, ".new"), feed_layout.KEEP_PREFIX):
             if kept.exists(follow_symlinks=False):
                 raise RefreshFailedError(
                     f"{kept} is the previous tree of {root}, which a failed swap could not put back, and a refresh "
