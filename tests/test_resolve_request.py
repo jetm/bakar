@@ -314,3 +314,32 @@ def test_qcom_preset_without_a_vendor_family_keeps_qcom(tmp_path, preset_family)
     request = ResolveRequest(workspace=_nxp_workspace(tmp_path), bsp_family="qcom", preset=preset)
 
     assert resolve(request).bsp_family == "qcom"
+
+
+def test_a_presets_own_qualcomm_manifest_is_no_conflict(tmp_path) -> None:
+    preset = PresetEntry(name="p", family="nxp", manifest="qcom-x.xml")
+    request = ResolveRequest(
+        workspace=_nxp_workspace(tmp_path), bsp_family="qcom", preset=preset, spec=BSPSpec(manifest="qcom-x.xml")
+    )
+
+    assert resolve(request).bsp_family == "qcom"
+
+
+@pytest.mark.parametrize(
+    ("manifest", "env", "expected"),
+    [("preset.xml", None, "preset-branch"), ("preset.xml", "env-branch", "env-branch"), ("other.xml", None, None)],
+)
+def test_preset_branch_ranks_below_the_variable_and_stays_with_its_manifest(
+    tmp_path, monkeypatch, manifest, env, expected
+) -> None:
+    monkeypatch.delenv("BAKAR_REPO_BRANCH", raising=False)
+    if env:
+        monkeypatch.setenv("BAKAR_REPO_BRANCH", env)
+    preset = PresetEntry(name="p", family="nxp", manifest="preset.xml", branch="preset-branch")
+    request = ResolveRequest(
+        workspace=_nxp_workspace(tmp_path), bsp_family="nxp", preset=preset, spec=BSPSpec(manifest=manifest)
+    )
+
+    branch = resolve(request).repo_branch
+
+    assert branch == expected if expected else branch != "preset-branch"

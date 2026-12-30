@@ -20,7 +20,7 @@ from bakar.commands._helpers import (
     split_kas_yaml_arg,
 )
 from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live, _refuse_if_cache_inside
-from bakar.config import ResolveRequest
+from bakar.config import BSPSpec, ResolveRequest
 
 if TYPE_CHECKING:
     from bakar.vendor_config import ManifestFamily
@@ -102,7 +102,12 @@ def clean(
     else:
         ws = workspace or _workspace_from_cwd()
         family = _resolve_family(bsp, manifest, ws)
-        cfg = resolve_global_config(ResolveRequest(workspace=ws, bsp_family=family, user_config=_state._USER_CONFIG))
+        # The manifest picks the vendor entry, and with it a Qualcomm build directory.
+        cfg = resolve_global_config(
+            ResolveRequest(
+                workspace=ws, bsp_family=family, spec=BSPSpec(manifest=manifest), user_config=_state._USER_CONFIG
+            )
+        )
     # Refuse before anything is stopped: hashserv.stop below would disrupt a
     # peer's build before _clean_build_dir's own checks could refuse.
     _refuse_if_cache_inside(cfg, cfg.bsp_root / cfg.build_dir_name)

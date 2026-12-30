@@ -364,7 +364,10 @@ def read_pins(
         if family == "qcom":
             if workspace is None:
                 raise ValueError(f"family {family!r} requires a workspace")
-            return _resolved_manifest_pins(workspace, manifest.name)
+            # `repo` names a manifest by its path below .repo/manifests.
+            parts = manifest.parts
+            below = parts[parts.index(".repo") + 2 :] if ".repo" in parts else ()
+            return _resolved_manifest_pins(workspace, "/".join(below) or manifest.name)
         return dict(parse_manifest_pins(manifest))
 
     if lockfile is not None and lockfile.is_file():

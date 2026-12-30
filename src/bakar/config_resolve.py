@@ -505,6 +505,8 @@ def resolve(request: ResolveRequest) -> BuildConfig:
         preset is not None
         and bsp_family != preset.family
         and (bsp_family in ("nxp", "ti") or (bsp_family == "qcom" and preset.family in ("nxp", "ti")))
+        # A preset has no "qcom" family to declare, so its own Qualcomm manifest is no conflict.
+        and not (bsp_family == "qcom" and spec.manifest in (preset.manifest, *preset.manifests) and spec.manifest)
     ):
         if not family_is_explicit:
             bsp_family = cast("BspFamily", preset.family)
@@ -516,8 +518,14 @@ def resolve(request: ResolveRequest) -> BuildConfig:
             )
 
     # Thread preset branch into spec.repo_branch.  BSPSpec is frozen so we
-    # create a replacement only when the caller left repo_branch unset.
-    if preset is not None and spec.repo_branch is None:
+    # create a replacement only when the caller left repo_branch unset. The
+    # preset's branch belongs to its own manifests, and ranks below the variable.
+    if (
+        preset is not None
+        and spec.repo_branch is None
+        and not os.environ.get("BAKAR_REPO_BRANCH")
+        and spec.manifest in (None, preset.manifest, *preset.manifests)
+    ):
         # A one-release preset may declare its branch in the `branches` list.
         preset_branch = preset.branches[0] if len(preset.branches) == 1 else preset.branch
         spec = replace(spec, repo_branch=preset_branch)

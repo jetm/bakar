@@ -662,7 +662,7 @@ def _run_single_preset_release(
                 distro=_flag_or_env(ctx.distro, "BAKAR_DISTRO") or spec.distro,
                 image=ctx.image or spec.image,
                 manifest=spec.manifest,
-                repo_branch=ctx.branch or spec.branch,
+                repo_branch=_flag_or_env(ctx.branch, "BAKAR_REPO_BRANCH") or spec.branch,
             ),
             kas_yaml=main_yaml,
             kas_extras=tuple(user_extras),
@@ -698,7 +698,7 @@ def _run_single_preset_release(
     run_dir: Path | None = None
     try:
         # Inside the try: a refused or incomplete clean fails this release only.
-        _refuse_ti_clean_skip_sync(family, clean=ctx.clean, skip_sync=ctx.skip_sync)
+        _refuse_ti_clean_skip_sync(family, clean=ctx.clean and not byo_form, skip_sync=ctx.skip_sync)
         # A directory an earlier release cleaned holds that release's output by now.
         clean = ctx.clean and not ctx.dry_run
         # Equal to or around: removing this directory would take that release's output along.

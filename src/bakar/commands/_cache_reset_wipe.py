@@ -116,7 +116,7 @@ def _keep_linked_dir(link: Path) -> int:
     if not link.exists():
         why = "does not exist (an unmounted disk?)"
     console.print(
-        f"[red]kept[/] {shown_link} -> {shown_target}: the target {why}",
+        f"[red]kept[/] {shown_link} -> {shown_target}: the target {neutralize(why)}",
         highlight=False,
         soft_wrap=True,
     )

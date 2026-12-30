@@ -796,7 +796,8 @@ def build(
 
     cfg = replace(cfg, skip_sync=skip_sync)
     # Each of these can exit 2, so they run before --clean removes anything.
-    _refuse_ti_clean_skip_sync(family, clean=clean, skip_sync=skip_sync)
+    # A kas file build never syncs: kas writes its own configuration.
+    _refuse_ti_clean_skip_sync(family, clean=clean and not byo_form, skip_sync=skip_sync)
     feed_request = _resolve_feed_request(
         cfg, feed=feed, dry_run=dry_run, release=feed_release, channel=feed_channel, clean=clean
     )
