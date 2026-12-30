@@ -25,10 +25,12 @@ from bakar.cli import app
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from typer.testing import CliRunner as _CliRunner
+
+    type _Start = Callable[..., subprocess.Popen[bytes]]
 
 pytestmark = pytest.mark.unit
 
@@ -929,10 +931,10 @@ def test_confirm_host_wide_uses_module_is_tty_not_sys_stdin(
 def test_host_wide_fallback_applies_true_when_no_workspace_signal_anywhere(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No ``--workspace``, no generic BYO carve-out, and no cwd match: True."""
+    """No ``--workspace``, no kas file, and no cwd match: True."""
     monkeypatch.setattr(stop_cmd, "_find_workspace_from_cwd", lambda: None)
 
-    assert stop_cmd._host_wide_fallback_applies(None, "nxp", None) is True
+    assert stop_cmd._host_wide_fallback_applies(None, None) is True
 
 
 def test_host_wide_fallback_applies_false_with_explicit_workspace(
@@ -946,22 +948,22 @@ def test_host_wide_fallback_applies_false_with_explicit_workspace(
 
     monkeypatch.setattr(stop_cmd, "_find_workspace_from_cwd", _boom)
 
-    assert stop_cmd._host_wide_fallback_applies(tmp_path, "nxp", None) is False
+    assert stop_cmd._host_wide_fallback_applies(tmp_path, None) is False
 
 
-def test_host_wide_fallback_applies_false_for_generic_byo_carveout(
+def test_host_wide_fallback_applies_false_for_a_kas_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The generic BYO carve-out resolves its own workspace from the YAML, so
-    it must never fall through to the host-wide search."""
+    """A named kas file limits the stop to its build directory, so it must
+    never fall through to the host-wide search."""
 
     def _boom() -> Path | None:
-        raise AssertionError("_find_workspace_from_cwd must not be called for the generic BYO carve-out")
+        raise AssertionError("_find_workspace_from_cwd must not be called when a kas file is named")
 
     monkeypatch.setattr(stop_cmd, "_find_workspace_from_cwd", _boom)
 
-    assert stop_cmd._host_wide_fallback_applies(None, "generic", tmp_path / "my.yml") is False
+    assert stop_cmd._host_wide_fallback_applies(None, tmp_path / "my.yml") is False
 
 
 def test_host_wide_fallback_applies_false_when_cwd_walk_finds_a_workspace(
@@ -971,7 +973,7 @@ def test_host_wide_fallback_applies_false_when_cwd_walk_finds_a_workspace(
     """A workspace found by the cwd walk means the ordinary path applies."""
     monkeypatch.setattr(stop_cmd, "_find_workspace_from_cwd", lambda: tmp_path)
 
-    assert stop_cmd._host_wide_fallback_applies(None, "nxp", None) is False
+    assert stop_cmd._host_wide_fallback_applies(None, None) is False
 
 
 # ---------------------------------------------------------------------------
@@ -1909,3 +1911,218 @@ def test_print_skipped_root_prints_bracketed_names_verbatim(
     assert "\\" not in out
     if reason == "peer-held":
         assert "pc[/x]" in out
+
+
+# ---------------------------------------------------------------------------
+# survivors of an incomplete stop, and a named kas file
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def start_survivor(monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | None], None]) -> Iterator[_Start]:
+    """Start a real process that looks like the bitbake server a run recorded before its leader died."""
+    nfs_probe(False)
+    monkeypatch.setattr(stop_cmd.build_stop, "_STOP_TERM_SECONDS", 0.3)
+    monkeypatch.setattr(stop_cmd.build_stop, "_SURVIVOR_GRACE_SECONDS", 0.3)
+    started: list[subprocess.Popen[bytes]] = []
+
+    def _start(*run_dirs: Path) -> subprocess.Popen[bytes]:
+        lock = run_dirs[0].parent.parent / "bitbake.lock"
+        proc = subprocess.Popen(
+            ["bash", "-c", "read -r _", "/x/bin/bitbake-server", str(lock)],
+            stdin=subprocess.PIPE,
+            start_new_session=True,
+        )
+        started.append(proc)
+        for run_dir in run_dirs:
+            run_dir.mkdir(parents=True, exist_ok=True)
+            # No process can have this number, so the leader reads as gone.
+            stop_cmd.launch_record.write_launch_record(run_dir, pgid=2**30, mode="host")
+            assert stop_cmd.launch_record.record_procs(run_dir, [proc.pid])
+        return proc
+
+    yield _start
+    for proc in started:
+        proc.kill()
+        proc.wait()
+        assert proc.stdin is not None
+        proc.stdin.close()
+
+
+_SURVIVOR_ID = "20260618-090000-77"
+
+
+@pytest.mark.parametrize("build", ["build-imx93-frdm/build", "qcom/build-poky-altcfg"])
+@pytest.mark.parametrize("selector", [[], ["--run", _SURVIVOR_ID]])
+def test_survivor_is_stopped_whatever_its_build_directory(
+    runner: _CliRunner, workspace: Path, start_survivor: _Start, build: str, selector: list[str]
+) -> None:
+    server = start_survivor(workspace / build / "runs" / _SURVIVOR_ID)
+
+    result = runner.invoke(app, ["stop", "--timeout", "0.2", *selector])
+
+    assert result.exit_code == 0, result.output
+    server.wait(timeout=5)
+
+
+def test_survivor_is_listed_beside_a_live_build(
+    runner: _CliRunner, workspace: Path, start_survivor: _Start, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live build elsewhere makes a bare stop ambiguous: nothing is signalled."""
+    server = start_survivor(workspace / "build-a" / "build" / "runs" / _SURVIVOR_ID)
+    live = workspace / "nxp" / "build" / "runs" / "20260617-120000"
+    stop_cmd.launch_record.write_launch_record(live, pgid=4242, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda rd: (rd == live, 4242, rd == live))
+
+    result = runner.invoke(app, ["stop"])
+
+    assert result.exit_code == 1
+    assert result.output.index(live.name) < result.output.index(_SURVIVOR_ID)
+    assert server.poll() is None
+
+
+@pytest.mark.parametrize("selector", [[], ["--run", _SURVIVOR_ID]])
+def test_survivor_in_the_directory_of_a_live_build_is_left_out(
+    runner: _CliRunner,
+    workspace: Path,
+    start_survivor: _Start,
+    monkeypatch: pytest.MonkeyPatch,
+    selector: list[str],
+) -> None:
+    """The live build can use the same bitbake server."""
+    runs = workspace / "build-a" / "build" / "runs"
+    start_survivor(runs / _SURVIVOR_ID)
+    live = runs / "20260617-120000"
+    live.mkdir()
+    stop_cmd.launch_record.write_launch_record(live, pgid=4242, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda rd: (rd == live, 4242, rd == live))
+    stopped: list[Path] = []
+    monkeypatch.setattr(stop_cmd.build_stop, "stop_run", lambda rd, *_a, **_k: stopped.append(rd) or True)
+
+    result = runner.invoke(app, ["stop", *selector])
+
+    assert stopped == ([] if selector else [live])
+    assert result.exit_code == (1 if selector else 0)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("build-a/build", []),
+        ("build-a/build", ["--run", _SURVIVOR_ID]),
+        # The directory that a bare stop falls back to.
+        ("nxp/build", []),
+        ("nxp/build", ["--run", _SURVIVOR_ID]),
+    ],
+)
+def test_survivor_in_a_held_directory_is_not_signalled(
+    runner: _CliRunner,
+    workspace: Path,
+    start_survivor: _Start,
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[str, list[str]],
+) -> None:
+    """A command that holds the directory, such as a query, can use the recorded server."""
+    build, selector = case
+    server = start_survivor(workspace / build / "runs" / _SURVIVOR_ID)
+    monkeypatch.setattr(
+        stop_cmd.lock_marker,
+        "other_marker_holder",
+        lambda marker: 4343 if marker.parent == workspace / build else None,
+    )
+
+    result = runner.invoke(app, ["stop", "--force", *selector])
+
+    assert result.exit_code == 1
+    assert "pid 4343" in " ".join(_plain(result.output).split())
+    assert server.poll() is None
+
+
+def test_survivor_recorded_by_two_runs_is_one_build_and_either_id_names_it(
+    runner: _CliRunner, workspace: Path, start_survivor: _Start, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = workspace / "build-a" / "build" / "runs"
+    older, newer = runs / _SURVIVOR_ID, runs / "20260618-100000-78"
+    start_survivor(older, newer)
+    stopped: list[Path] = []
+    monkeypatch.setattr(stop_cmd.build_stop, "stop_run", lambda rd, *_a, **_k: stopped.append(rd) or True)
+
+    assert runner.invoke(app, ["stop"]).exit_code == 0
+    assert runner.invoke(app, ["stop", "--run", older.name]).exit_code == 0
+
+    assert stopped == [newer, older]
+
+
+@pytest.mark.parametrize("args", [["--force", "--run", _SURVIVOR_ID], ["--force"]])
+def test_survivor_is_found_host_wide(
+    runner: _CliRunner,
+    no_workspace_cwd: Path,
+    start_survivor: _Start,
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+) -> None:
+    topdir = no_workspace_cwd.parent / "other" / "build-a" / "build"
+    server = start_survivor(topdir / "runs" / _SURVIVOR_ID)
+    monkeypatch.setattr(stop_cmd.proc_tree, "_discover_host_cookers", lambda: {topdir: frozenset({server.pid})})
+    asked: list[str] = []
+    monkeypatch.setattr(stop_cmd, "_confirm_host_wide", lambda c: asked.append(c.run_dir.name) or True)
+
+    result = runner.invoke(app, ["stop", *args])
+
+    assert result.exit_code == 0, result.output
+    server.wait(timeout=5)
+    assert asked == ([] if "--run" in args else [_SURVIVOR_ID])
+
+
+@pytest.fixture
+def two_kas_builds(workspace: Path, nfs_probe: Callable[[bool | None], None]) -> tuple[Path, Path]:
+    """The kas files of two meta-avocado builds of the workspace."""
+    nfs_probe(False)
+    kas = workspace / "meta-avocado" / "kas" / "machine"
+    kas.mkdir(parents=True)
+    files = kas / "a.yml", kas / "b.yml"
+    for path in files:
+        path.write_text(f"machine: avocado-{path.stem}\n")
+        (workspace / f"build-{path.stem}" / "build" / "runs").mkdir(parents=True)
+    return files
+
+
+@pytest.mark.parametrize("selector", [[], ["--run", "20260617-120000"]])
+def test_named_kas_file_leaves_the_only_live_build_elsewhere_alone(
+    runner: _CliRunner,
+    workspace: Path,
+    two_kas_builds: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    selector: list[str],
+) -> None:
+    run_a = workspace / "build-a" / "build" / "runs" / "20260617-120000"
+    run_a.mkdir()
+    stop_cmd.launch_record.write_launch_record(run_a, pgid=4242, mode="host")
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda rd: (rd == run_a, 4242, rd == run_a))
+    stopped: list[Path] = []
+    monkeypatch.setattr(stop_cmd.build_stop, "stop_run", lambda rd, *_a, **_k: stopped.append(rd) or True)
+
+    other = runner.invoke(app, ["stop", str(two_kas_builds[1]), *selector])
+    assert other.exit_code == 1, other.output
+    assert stopped == []
+
+    own = runner.invoke(app, ["stop", str(two_kas_builds[0]), *selector])
+    assert own.exit_code == 0, own.output
+    assert stopped == [run_a]
+
+
+def test_named_kas_file_outside_a_workspace_never_searches_the_host(
+    runner: _CliRunner, no_workspace_cwd: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kas = no_workspace_cwd / "vendor.yml"
+    kas.write_text("machine: imx8mp-var-dart\n")
+
+    def _boom() -> dict[Path, frozenset[int]]:
+        raise AssertionError("a named kas file must not reach the host-wide search")
+
+    monkeypatch.setattr(stop_cmd, "_normalize_dispatch", lambda *_a: ("nxp", None, kas, None))
+    monkeypatch.setattr(stop_cmd.proc_tree, "_discover_host_cookers", _boom)
+
+    result = runner.invoke(app, ["stop", str(kas)])
+
+    assert result.exit_code == 2, result.output

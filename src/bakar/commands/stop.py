@@ -6,7 +6,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.markup import escape
@@ -26,7 +26,11 @@ from bakar.commands.ps import _recorded_identity
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.config_resolve import resolve
 from bakar.fmt import fmt_duration, neutralize
-from bakar.steps import dispatch_stop
+from bakar.steps import dispatch_stop, lock_marker
+
+if TYPE_CHECKING:
+    from bakar.config import BuildConfig
+    from bakar.vendor_config import BspFamily
 
 # Matches config.py's stop_grace_seconds default. A remote stop resolves no
 # BuildConfig - the build is on the other host - so the configured value is not
@@ -162,7 +166,47 @@ def _stop_matched_run(
     return build_stop.stop_run(match.run_dir, match.cfg, force=force, grace_seconds=grace_seconds)
 
 
-def _host_wide_candidates() -> tuple[list[run_discovery.RunCandidate], list[run_discovery.SkippedRoot]]:
+def _survivors(
+    candidates: list[run_discovery.RunCandidate],
+    live: list[run_discovery.RunCandidate],
+    run_id: str | None = None,
+) -> tuple[list[run_discovery.RunCandidate], set[Path]]:
+    """Runs whose launcher ended while a recorded process of theirs still lives, and the held runs dirs.
+
+    One per build directory: the run named ``run_id``, else the newest, because
+    two runs can record the same bitbake server. A build directory with a run
+    in ``live`` is left out, since that build can use the server too. So is one
+    that another bakar command holds, a query for example; that one is
+    reported and its runs dir returned in the second value.
+    """
+    busy = {candidate.run_dir.parent for candidate in live}
+    newest: dict[Path, run_discovery.RunCandidate] = {}
+    for candidate in candidates:
+        run_dir = candidate.run_dir
+        if run_dir.parent in busy or (run_id is not None and run_dir.name != run_id):
+            continue
+        if launch_record.read_launch_record(run_dir).mode == "host" and launch_record.live_procs(run_dir):
+            newest[run_dir.parent] = candidate
+    found: list[run_discovery.RunCandidate] = []
+    held: set[Path] = set()
+    for runs_dir, candidate in newest.items():
+        holder = lock_marker.other_marker_holder(lock_gate.lock_marker_path(candidate.cfg))
+        if holder is None:
+            found.append(candidate)
+            continue
+        held.add(runs_dir)
+        console.print(
+            f"[yellow]not stopping what is left of {escape(candidate.run_dir.name)}[/]: "
+            f"another bakar command (pid {holder}) uses {neutralize(runs_dir.parent)}",
+            soft_wrap=True,
+            highlight=False,
+        )
+    return found, held
+
+
+def _host_wide_candidates(
+    run_id: str | None = None,
+) -> tuple[list[run_discovery.RunCandidate], list[run_discovery.SkippedRoot]]:
     """Scan every live, host-mode build on this host, not just one workspace.
 
     Calls :func:`proc_tree._discover_host_cookers` to find every topdir
@@ -177,7 +221,8 @@ def _host_wide_candidates() -> tuple[list[run_discovery.RunCandidate], list[run_
     into one ``skipped`` list, and every topdir's candidates that are both
     host-mode (``read_launch_record(...).mode == "host"``) and live
     (:func:`run_discovery.is_candidate_live`) are combined into one
-    ``candidates`` list. The mode filter is required, not optional: a single
+    ``candidates`` list, followed by the survivors (:func:`_survivors`, which
+    ``run_id`` is passed to). The mode filter is required, not optional: a single
     topdir's ``runs/`` can hold runs launched by an older bakar with a
     different recorded mode, and ``enumerate_workspace_runs`` does not itself
     filter by mode. Checked in that order - mode before liveness - so a
@@ -185,34 +230,40 @@ def _host_wide_candidates() -> tuple[list[run_discovery.RunCandidate], list[run_
     check.
     """
     discovered = proc_tree._discover_host_cookers()
-    candidates: list[run_discovery.RunCandidate] = []
+    scanned: list[run_discovery.RunCandidate] = []
     skipped: list[run_discovery.SkippedRoot] = []
     for topdir in discovered:
         scan = run_discovery.enumerate_workspace_runs(topdir / "runs", user_config=_state._USER_CONFIG)
         skipped.extend(scan.skipped)
-        for candidate in scan.candidates:
-            if launch_record.read_launch_record(candidate.run_dir).mode != "host":
-                continue
-            if not run_discovery.is_candidate_live(candidate):
-                continue
-            candidates.append(candidate)
-    return candidates, skipped
+        scanned.extend(c for c in scan.candidates if launch_record.read_launch_record(c.run_dir).mode == "host")
+    live = [candidate for candidate in scanned if run_discovery.is_candidate_live(candidate)]
+    survivors, _held = _survivors(scanned, live, run_id)
+    return live + survivors, skipped
 
 
-def _host_wide_fallback_applies(workspace: Path | None, family: str | None, kas_yaml: Path | None) -> bool:
+def _host_wide_fallback_applies(workspace: Path | None, kas_yaml: Path | None) -> bool:
     """True when a bare, no-workspace invocation should search the whole host.
 
-    All three must hold: no explicit ``--workspace`` was passed, this is not
-    the generic BYO carve-out (``family == "generic" and kas_yaml is not
-    None``, which resolves its own workspace from the YAML's own location and
-    therefore never needs the host-wide fallback), and the cwd walk
+    All three must hold: no explicit ``--workspace`` was passed, no kas file
+    was named (it limits the stop to its own build directory), and the cwd walk
     (:func:`_find_workspace_from_cwd`) finds no workspace either.
     """
-    if workspace is not None:
-        return False
-    if family == "generic" and kas_yaml is not None:
+    if workspace is not None or kas_yaml is not None:
         return False
     return _find_workspace_from_cwd() is None
+
+
+def _resolve_stop_config(ws: Path, family: BspFamily, kas_yaml: Path | None, manifest: str | None) -> BuildConfig:
+    """The configuration the command line resolves to, which names one build directory."""
+    return resolve(
+        ResolveRequest(
+            workspace=ws,
+            bsp_family=family,
+            spec=BSPSpec(manifest=manifest),
+            kas_yaml=kas_yaml,
+            user_config=_state._USER_CONFIG,
+        )
+    )
 
 
 @app.command("stop")
@@ -275,8 +326,8 @@ def stop(
             "--run",
             help=(
                 "Stop the run whose run directory name exactly matches this id, "
-                "resolved against every family root in the workspace rather than "
-                "only the one root/kas YAML would resolve. Useful when more than "
+                "resolved against every family root in the workspace, or against the "
+                "build directory of the kas YAML when one is given. Useful when more than "
                 "one build is live in the same workspace at once. With --on, a run id "
                 "or the unit name `bakar build --on <host> --detach` prints, resolved on that host."
             ),
@@ -287,7 +338,8 @@ def stop(
 
     Pass a positional kas YAML for BYO builds (`bakar stop my.yml`), or the
     same colon-joined spec that started the build
-    (`bakar stop machine.yml:feature.yml`).
+    (`bakar stop machine.yml:feature.yml`). Only the build directory of that
+    file is then looked at, also with `--run`.
 
     Runs live under `<bsp_root>/<build_dir_name>/runs/`, and `bsp_root`
     depends on the family the head YAML resolves to - for a meta-avocado build
@@ -333,15 +385,14 @@ def stop(
     kas_yaml, _extra_overlays = split_kas_yaml_arg(kas_yaml)
     family, _bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
 
-    # No workspace signal at all (no --workspace, not the generic BYO
-    # carve-out, and the cwd walk finds nothing) plus an explicit --run: search
-    # every live host-mode build on this host rather than exiting with "Not
-    # inside a BSP workspace" for an operator who has simply lost track of
-    # which directory they are in. Checked ahead of `_resolve_workspace`
-    # because that call itself exits 2 on exactly this condition - it must
-    # never run on this branch.
-    if _host_wide_fallback_applies(workspace, family, kas_yaml) and run_id is not None:
-        candidates, skipped = _host_wide_candidates()
+    # No workspace signal at all (no --workspace, no kas file, and the cwd walk
+    # finds nothing) plus an explicit --run: search every live host-mode build
+    # on this host rather than exiting with "Not inside a BSP workspace" for an
+    # operator who has simply lost track of which directory they are in.
+    # Checked ahead of `_resolve_workspace` because that call itself exits 2 on
+    # exactly this condition - it must never run on this branch.
+    if _host_wide_fallback_applies(workspace, kas_yaml) and run_id is not None:
+        candidates, skipped = _host_wide_candidates(run_id)
         stopped = _stop_matched_run(
             run_id,
             candidates=candidates,
@@ -362,7 +413,7 @@ def stop(
     # skipped (peer-held / unconfirmable) roots print unconditionally, before
     # branching on candidate count, matching the existing workspace-scoped
     # path's ordering exactly.
-    if _host_wide_fallback_applies(workspace, family, kas_yaml) and run_id is None:
+    if _host_wide_fallback_applies(workspace, kas_yaml) and run_id is None:
         candidates, skipped = _host_wide_candidates()
         for skipped_root in skipped:
             _print_skipped_root(skipped_root)
@@ -423,16 +474,22 @@ def stop(
     ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family, strict_routing=False)
 
     if run_id is not None:
-        scan = run_discovery.enumerate_workspace_runs(ws, user_config=_state._USER_CONFIG)
+        scope, scope_desc = ws, "in this workspace"
+        if kas_yaml is not None:
+            scope = _resolve_stop_config(ws, family, kas_yaml, manifest).runs_dir.absolute()
+            scope_desc = f"in the build directory of {escape(kas_yaml.name)}"
+        scan = run_discovery.enumerate_workspace_runs(scope, user_config=_state._USER_CONFIG)
         skipped = scan.skipped
         # A single membership check against the live runs in
         # _stop_matched_run answers whether the target is running.
-        live_run_dirs = {c.run_dir for c in run_discovery.live_workspace_runs(ws, user_config=_state._USER_CONFIG)}
+        live = run_discovery.live_workspace_runs(scope, user_config=_state._USER_CONFIG)
+        survivors, _held = _survivors(scan.candidates, live, run_id)
         stopped = _stop_matched_run(
             run_id,
             candidates=scan.candidates,
-            live_run_dirs=live_run_dirs,
+            live_run_dirs={c.run_dir for c in [*live, *survivors]},
             skipped=skipped,
+            scope_desc=scope_desc,
             force=force,
             timeout=timeout,
         )
@@ -440,15 +497,23 @@ def stop(
             raise typer.Exit(code=1)
         return
 
-    # No --run: discover what is actually live across every family root before
-    # falling back to the single-root path below. Exactly one live build is
-    # stopped directly - no listing, no prompt, matching what an operator
-    # expects from a bare `bakar stop`. Two or more is ambiguous (which one?):
-    # an interactive terminal gets a numbered pick, everything else gets
+    if kas_yaml is not None:
+        # A named kas file picks its build directory, whatever else is live.
+        cfg = _resolve_stop_config(ws, family, kas_yaml, manifest)
+        grace_seconds = timeout if timeout is not None else cfg.stop_grace_seconds
+        if not build_stop.stop_build(cfg.bsp_root, cfg, force=force, grace_seconds=grace_seconds):
+            raise typer.Exit(code=1)
+        return
+
+    # Neither --run nor a kas file: discover what is actually live across every
+    # family root before falling back to the single-root path below. Exactly one
+    # live build is stopped directly - no listing, no prompt, matching what an
+    # operator expects from a bare `bakar stop`. Two or more is ambiguous (which
+    # one?): an interactive terminal gets a numbered pick, everything else gets
     # today's refuse-and-list, mirroring `stop_remote_dispatch`'s multi-unit
-    # refusal shape. Zero live builds falls through unchanged to the existing
-    # single-root `stop_build` call below, including its own stale-lock-cleanup
-    # path and messaging.
+    # refusal shape. A survivor of an earlier stop counts as a live build here.
+    # Zero live builds falls through to the existing single-root `stop_build`
+    # call below, including its own stale-lock-cleanup path and messaging.
     #
     # A root the NFS lock-ownership gate refuses is excluded from `live`
     # entirely, so surface it explicitly here - otherwise a peer-held root
@@ -459,6 +524,8 @@ def stop(
     for skipped_root in skipped:
         _print_skipped_root(skipped_root)
     live = run_discovery.live_workspace_runs(ws, user_config=_state._USER_CONFIG)
+    survivors, held = _survivors(scan.candidates, live)
+    live = [*live, *survivors]
     if len(live) == 1:
         only = live[0]
         grace_seconds = timeout if timeout is not None else only.cfg.stop_grace_seconds
@@ -507,15 +574,10 @@ def stop(
         console.print("refusing to stop more than one - pick one:  bakar stop --run <id>")
         raise typer.Exit(code=1)
 
-    cfg = resolve(
-        ResolveRequest(
-            workspace=ws,
-            bsp_family=family,
-            spec=BSPSpec(manifest=manifest),
-            kas_yaml=kas_yaml,
-            user_config=_state._USER_CONFIG,
-        )
-    )
+    cfg = _resolve_stop_config(ws, family, kas_yaml, manifest)
+    if cfg.runs_dir in held:
+        # stop_build would pick the survivor that _survivors just left alone.
+        raise typer.Exit(code=1)
     grace_seconds = timeout if timeout is not None else cfg.stop_grace_seconds
     stopped = build_stop.stop_build(cfg.bsp_root, cfg, force=force, grace_seconds=grace_seconds)
     if not stopped:

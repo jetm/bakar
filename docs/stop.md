@@ -12,13 +12,13 @@ bakar stop [OPTIONS] [KAS_YAML]
 
 | Argument | Description |
 |----------|-------------|
-| `KAS_YAML` | Optional kas YAML for a BYO/generic build; runs live next to it under `<yaml-parent>/build/runs/`, and the workspace lookup is skipped (mirrors `bakar build` / `bakar log`) |
+| `KAS_YAML` | Optional kas YAML the build was started with. Only the build directory it resolves to is looked at. For a BYO/generic build runs live next to it under `<yaml-parent>/build/runs/`, and the workspace lookup is skipped (mirrors `bakar build` / `bakar log`) |
 
 ## Options
 
 | Flag | Description |
 |------|-------------|
-| `--run` | Stop the run whose run directory name exactly matches this id, resolved against every family root in the workspace rather than only the one root/kas YAML would resolve. When no workspace can be found from cwd (and no `--workspace` was given), this pairing composes with the [host-wide fallback](#host-wide-fallback) below instead of failing - `--run` is then resolved against every host-mode build on the host. Find run ids with [`bakar ps`](ps.md) |
+| `--run` | Stop the run whose run directory name exactly matches this id, resolved against every family root in the workspace, or in the build directory of the `KAS_YAML` when one is given. When no workspace can be found from cwd (and neither `--workspace` nor a kas file was given), this pairing composes with the [host-wide fallback](#host-wide-fallback) below instead of failing - `--run` is then resolved against every host-mode build on the host. Find run ids with [`bakar ps`](ps.md) |
 | `--on` | Stop a detached build dispatched to this host with `bakar build --on <host>`; resolves nothing locally, so it works from any directory. A kas YAML, `-f` or `-w` with it exits 2. With `--on`, `--run` takes a run id or a unit name |
 | `--all` | Only with `--on`: stop every detached build on the host. Exits 2 without `--on`, or together with `--run` |
 | `--force` | Skip the SIGINT grace period and escalate straight to the scoped SIGTERM -> SIGKILL reaper. On the [host-wide fallback](#host-wide-fallback), this also skips the confirmation prompt, but only when paired with an explicit `--run <id>` - every other host-wide path still confirms regardless of `--force` |
@@ -54,6 +54,10 @@ bakar stop --run 20260701-090000-48213
 
 ## Multiple live builds in one workspace
 
+With a positional `KAS_YAML`, `bakar stop` acts only on the build directory that
+the file resolves to. A build that runs elsewhere is left alone, even when it is
+the only one. The rest of this section is about a stop without a kas file.
+
 A workspace can have more than one build running at once, for example two family
 roots (NXP and a BYO kas YAML) both dispatched. `bakar stop` with no `--run` has
 to decide which one you mean:
@@ -71,12 +75,25 @@ to decide which one you mean:
 Pass `--run` with a run directory name (as reported by `bakar ps` or by the
 listing below) to stop that specific run, regardless of how many others are
 live. It is resolved against every family root in the workspace, not just
-the one root the positional `KAS_YAML` / `--manifest` would resolve to - so
-it works even when the live build you want to stop was launched from a
-different kas YAML than the one you'd otherwise pass. Exits 1 with `no run
+the one root `--manifest` would resolve to. With a positional `KAS_YAML` it is
+resolved in the build directory of that file only. Exits 1 with `no run
 matching '<id>' found in this workspace` when nothing matches, or with `run
 <id> is not currently live` when the id matches a finished/stale run rather
 than a live one.
+
+### What an earlier stop left running
+
+A stop can end incomplete: the build process is gone, but a bitbake server of
+that build still runs. `bakar stop` counts such a run as a live build when a
+server in its launch record still has the recorded boot id, process id and start
+time. It is found in every build directory above, whatever its kas file or
+distro, and listed after the builds whose build process lives. `--run <id>`
+accepts it too.
+
+It is left out when another build runs in the same build directory, or when
+another bakar command such as a query holds that directory, because either can
+use the same server. In the second case `bakar stop` names the pid of that
+command and signals nothing in that directory.
 
 ### Refuse-and-list (non-interactive)
 
@@ -134,14 +151,16 @@ Ctrl-C and `bakar stop --on` are not affected.
 ## Host-wide fallback
 
 `bakar stop` normally resolves a workspace from cwd (or from `--workspace`,
-or from a positional BYO `KAS_YAML`) before it looks for anything to stop.
-When none of those apply - no `--workspace` was passed, this isn't the BYO
-case, and the cwd walk finds no workspace - it falls back to scanning every
+or from a positional `KAS_YAML`) before it looks for anything to stop.
+When none of those apply - no `--workspace` was passed, no kas file was
+named, and the cwd walk finds no workspace - it falls back to scanning every
 **host-mode** build on the host instead of failing outright. This is the
 same fallback the `--run` row above points at.
 
 The fallback reads each run's recorded launch mode and skips any record that is
-not `host`, such as one an older bakar left for a container build.
+not `host`, such as one an older bakar left for a container build. It also finds
+[what an earlier stop left running](#what-an-earlier-stop-left-running), and asks
+in the same way.
 
 Confirmation is required on every signal this fallback sends, with exactly
 one exception: an explicit `--run <id>` combined with `--force` skips the
@@ -442,6 +461,7 @@ Some runs with a `build.pid` are neither reported nor marked:
 - It leaves the persistent `bitbake-hashserv` daemon untouched - that daemon is
   shared and long-lived. Use [`bakar hashserv stop`](hashserv.md) to stop it
   deliberately.
+- With a kas file, only the build directory it resolves to is looked at.
 - When a workspace is resolved (from cwd, `--workspace`, or a BYO `KAS_YAML`),
   a build in another workspace is never affected: each workspace has its own
   `build/runs/` and its own `build.pid`. That guarantee is scoped to the
