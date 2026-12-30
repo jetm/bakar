@@ -160,6 +160,39 @@ def test_bitbake_server_pid_verified_true_when_cmdline_is_unreadable(
     assert proc_tree._bitbake_server_pid_verified(999999, tmp_path) is True
 
 
+@pytest.mark.parametrize("marker", ["bitbake.lock", "bitbake.sock", "bitbake-cookerdaemon.log"])
+def test_tail_on_a_cooker_file_is_not_a_cooker(tmp_path: Path, marker: str) -> None:
+    topdir = tmp_path / "build"
+    pids, cmdline, ppid, pgid = _fake_proc({77: (1, f"tail -f {topdir / marker}")})
+
+    scoped = proc_tree._collect_build_pids(
+        topdir,
+        None,
+        proc_tree._ProcView(
+            self_pid=1000,
+            self_pgid=1000,
+            pids_reader=pids,
+            cmdline_reader=cmdline,
+            ppid_reader=ppid,
+            pgid_reader=pgid,
+        ),
+    )
+
+    assert scoped.cooker == frozenset()
+    assert scoped.all_pids == frozenset()
+    assert proc_tree._discover_host_cookers(pids_reader=pids, cmdline_reader=cmdline) == {}
+
+
+def test_tail_holding_a_recycled_lock_pid_is_not_the_server(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(proc_tree, "pid_alive", lambda _pid: True)
+    monkeypatch.setattr(proc_tree, "_proc_cmdline", lambda _pid: f"tail -f {tmp_path / 'bitbake.lock'}")
+
+    assert proc_tree._bitbake_server_pid_verified(999999, tmp_path) is False
+
+
 # --- scoped /proc reaper: _collect_build_pids ------------------------------
 #
 # These exercise the argv-scoped discovery that reaches a wedged, detached

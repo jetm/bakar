@@ -332,7 +332,8 @@ Escalation is scoped to **this build only** - it never touches
 another workspace's cooker on the same host. `bakar stop` identifies the target
 process set by the build directory: bitbake-server is spawned with this build's
 `bitbake.lock`, `bitbake.sock`, and `bitbake-cookerdaemon.log` paths in its argv,
-so a scan of `/proc/<pid>/cmdline` for those exact paths finds the wedged cooker
+so a scan of `/proc/<pid>/cmdline` for a `bitbake-server` program naming those exact
+paths finds the wedged cooker
 even when its `bitbake.lock` first line is unreadable and the PGID can no longer
 reach it. From that seed set - plus the recorded wrapper process group - it walks
 `/proc` parent links to gather the whole tree: the cooker, its `bitbake-worker`
@@ -408,7 +409,8 @@ Some runs with a `build.pid` are neither reported nor marked:
   `bitbake.lock` / `bitbake.sock` / `bitbake-cookerdaemon.log` paths. Because a
   second build on the same host has a different build directory, its cooker's argv
   references different paths and can never match - a concurrent build is left
-  untouched.
+  untouched. A process that only names one of these files, such as `tail -f` on
+  the cooker log, is neither counted as a cooker nor signalled by this scan.
 - It leaves the persistent `bitbake-hashserv` daemon untouched - that daemon is
   shared and long-lived. Use [`bakar hashserv stop`](hashserv.md) to stop it
   deliberately.

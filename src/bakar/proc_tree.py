@@ -131,6 +131,15 @@ _COOKER_ARGV_FILES = ("bitbake.lock", "bitbake.sock", "bitbake-cookerdaemon.log"
 _PROC_ROOT = Path("/proc")
 
 
+def _runs_bitbake_server(cmdline: str) -> bool:
+    """True when an argv token is the ``bitbake-server`` program.
+
+    A lock, socket or log path alone is only a mention: ``tail -f`` on the
+    cooker log carries one too, and must be neither counted nor signalled.
+    """
+    return any(token.rpartition("/")[2] == "bitbake-server" for token in cmdline.split())
+
+
 @dataclass(frozen=True)
 class _ScopedProcs:
     """The process set attributable to one build dir.
@@ -216,8 +225,8 @@ def _collect_build_pids(
 ) -> _ScopedProcs:
     """Collect the process set attributable to the build rooted at ``topdir``.
 
-    Seeds are the argv-matched cooker (any process whose cmdline references this
-    build's lock/sock/cookerdaemon.log path) plus the recorded wrapper-PGID
+    Seeds are the argv-matched cooker (a ``bitbake-server`` whose cmdline references
+    this build's lock/sock/cookerdaemon.log path) plus the recorded wrapper-PGID
     members. The result adds their transitive /proc-ppid descendants (workers,
     task subprocesses, orphans reparented to init that are still descendants),
     then drops this ``bakar stop`` process and its own group so the reaper can
@@ -230,7 +239,11 @@ def _collect_build_pids(
 
     pids = view.pids_reader()
     cmdlines = {pid: view.cmdline_reader(pid) for pid in pids}
-    cooker = {pid for pid in pids if any(marker in cmdlines[pid] for marker in markers)}
+    cooker = {
+        pid
+        for pid in pids
+        if _runs_bitbake_server(cmdlines[pid]) and any(marker in cmdlines[pid] for marker in markers)
+    }
 
     seeds = set(cooker)
     if pgid is not None and pgid > 0:
@@ -286,8 +299,8 @@ def _discover_host_cookers(
     Unlike :func:`_collect_build_pids`, this takes no ``topdir`` up front - it
     walks every host PID looking for the three bare marker filenames
     (``bitbake.lock``, ``bitbake.sock``, ``bitbake-cookerdaemon.log``)
-    anywhere in that process's cmdline, rather than a full path under one
-    known build dir. For each match the topdir is recovered by stripping the
+    anywhere in the cmdline of a ``bitbake-server`` process, rather than a full
+    path under one known build dir. For each match the topdir is recovered by stripping the
     trailing marker filename off the matched path (``.../nxp/build/
     bitbake.lock`` -> ``.../nxp/build``).
 
@@ -319,7 +332,7 @@ def _discover_host_cookers(
             cmdline = cmdline_reader(pid)
         except OSError:
             continue
-        if not cmdline:
+        if not _runs_bitbake_server(cmdline):
             continue
         for token in cmdline.split():
             for marker in _COOKER_ARGV_FILES:
@@ -417,7 +430,7 @@ def _bitbake_server_pid_verified(bb_pid: int, topdir: Path) -> bool:
     always carries one; anything else reading at that PID does not.
 
     Returns False only on positive evidence: the PID has already exited, or its
-    live cmdline names a different lock/sock path. An UNREADABLE cmdline
+    live cmdline is not a bitbake-server naming this lock/sock path. An UNREADABLE cmdline
     (``/proc`` mounted ``hidepid=1``/``2``, the cooker running as another uid) is
     not that evidence - conflating "could not verify" with "verified not ours"
     would silently disable this layer on any host with a restricted ``/proc``,
@@ -433,4 +446,4 @@ def _bitbake_server_pid_verified(bb_pid: int, topdir: Path) -> bool:
     if not cmdline:
         return True
     markers = [str(topdir / name) for name in ("bitbake.lock", "bitbake.sock")]
-    return any(marker in cmdline for marker in markers)
+    return _runs_bitbake_server(cmdline) and any(marker in cmdline for marker in markers)
