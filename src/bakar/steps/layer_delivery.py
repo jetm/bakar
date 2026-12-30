@@ -19,6 +19,7 @@ import posixpath
 import re
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -28,7 +29,7 @@ import yaml
 from bakar.release_workspace import is_valid_delivered_name, sanitize_delivered_name
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable
+    from collections.abc import Collection, Generator, Iterable
 
     from bakar.bsp_detect import LayerRepo
     from bakar.worktree import LinkedWorktree
@@ -103,16 +104,36 @@ def snapshot_untracked_paths(checkout: Path) -> list[str]:
     return _ls_untracked(checkout)
 
 
-def _paths_absent_from_head(checkout: Path) -> list[str]:
-    """Return the paths a snapshot of ``checkout`` would add to HEAD.
+@contextmanager
+def _head_index(checkout: Path) -> Generator[dict[str, str]]:
+    """Yield an environment whose index is a temporary one holding HEAD.
 
-    HEAD is read into a temporary index, as ``snapshot_commit`` does, so what the
-    user's own index holds (staged, intent-to-add, renamed) has no say.
+    ``snapshot_commit`` starts from the same index, so what the user's own index
+    holds (staged, intent-to-add, renamed, skip-worktree, assume-unchanged) has no say.
     """
     with tempfile.TemporaryDirectory(prefix="bakar-snapshot-") as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         _git(checkout, "read-tree", "HEAD", env=env)
+        yield env
+
+
+def _paths_absent_from_head(checkout: Path) -> list[str]:
+    """Return the paths a snapshot of ``checkout`` would add to HEAD."""
+    with _head_index(checkout) as env:
         return _ls_untracked(checkout, env)
+
+
+def _paths_differing_from_head(checkout: Path) -> list[str]:
+    """Return the paths HEAD holds whose file on disk differs from it, deleted ones left out.
+
+    ``diff.autoRefreshIndex`` is forced on because without it git lists every file
+    whose stat data the index lacks, which is all of them in a fresh index.
+    Submodules are skipped: a snapshot carries their commit id, never their content.
+    """
+    args = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=all", "--diff-filter=d", "-z")
+    with _head_index(checkout) as env:
+        out = _git(checkout, "-c", "diff.autoRefreshIndex=true", *args, env=env, text=False).stdout
+    return [os.fsdecode(raw) for raw in out.split(b"\0") if raw]
 
 
 def _paths_removed_from_index(checkout: Path) -> list[str]:
@@ -216,9 +237,9 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
 
     ``held_back`` paths are ignored by the dirty decision and every check.
 
-    Raises the same ``DeliveryError`` for key material and for the size cap on
-    files HEAD does not hold. Writes no git object: the index it reads HEAD into
-    is a temporary file.
+    Raises the same ``DeliveryError`` for key material among the files that
+    differ from HEAD and for the size cap on new content. Writes no git object:
+    the index it reads HEAD into is a temporary file.
     """
     head = _git(checkout, "rev-parse", "HEAD").stdout.strip()
     held = frozenset(held_back)
@@ -227,18 +248,20 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
         return SnapshotPreview(head=head, dirty=False, untracked=[])
 
     untracked_paths = [p for p in snapshot_untracked_paths(checkout) if p not in held]
-    absent = {*_paths_absent_from_head(checkout), *_paths_removed_from_index(checkout)}
-    added_paths = sorted(absent - held)
+    absent = {*_paths_absent_from_head(checkout)} - held
+    removed = {*_paths_removed_from_index(checkout)} - held
+    changed = {*_paths_differing_from_head(checkout)} - held
     # The snapshot lands in a permanent ref on a shared build host, so key
     # material must never ride along just because nobody ignored it.
-    keys = _key_material(added_paths)
+    keys = _key_material(sorted(absent | removed | changed))
     if keys:
         raise DeliveryError(
             f"uncommitted files in {checkout} look like key material: {', '.join(keys)}; "
-            "move them out of the checkout, ignore them, or commit them after review; "
-            "for a file HEAD holds, ignoring does not help: commit its removal or move it out"
+            "move them out of the checkout, ignore them, or, when they hold no secret, commit them after review; "
+            "for a file HEAD holds, ignoring does not help: restore it, commit its removal or move it out; "
+            "a key ever committed travels with the history and has to be rotated"
         )
-    added = _added_bytes(checkout, added_paths)
+    added = _added_bytes(checkout, sorted(absent | (removed & changed)))
     cap = cap_mb * 1024 * 1024
     if added > cap:
         raise DeliveryError(
@@ -264,9 +287,10 @@ def snapshot_commit(checkout: Path, *, cap_mb: int, held_back: Collection[str] =
 
     A clean checkout yields HEAD. A dirty one yields a snapshot commit holding
     every tracked change and every untracked non-ignored file, refused when a
-    file HEAD does not hold, staged or not, looks like key material or when
-    those files together exceed ``cap_mb`` MiB. ``held_back`` untracked paths
-    are left out of the snapshot and out of those checks.
+    file whose content it changes against HEAD, staged or not, looks like key
+    material, or when the files it adds together exceed ``cap_mb`` MiB.
+    ``held_back`` untracked paths are left out of the snapshot and out of those
+    checks.
     """
     preview = snapshot_preview(checkout, cap_mb=cap_mb, held_back=held_back)
     head = preview.head

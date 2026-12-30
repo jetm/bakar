@@ -198,16 +198,105 @@ def test_ordinary_untracked_files_are_snapshotted(tmp_path: Path, path: str) -> 
     assert _git(repo, "show", f"{sha}:{path}") == "plain"
 
 
-def test_tracked_key_named_files_are_not_subject(tmp_path: Path) -> None:
+def _commit_file(repo: Path, name: str, content: bytes) -> Path:
+    path = repo / name
+    path.write_bytes(content)
+    _git(repo, "add", name)
+    _git(repo, "commit", "-q", "-m", name)
+    return path
+
+
+@pytest.mark.parametrize("flag", [None, "--skip-worktree", "--assume-unchanged"])
+@pytest.mark.parametrize("deliver", [snapshot_preview, snapshot_commit])
+def test_edited_tracked_key_is_refused(tmp_path: Path, flag: str | None, deliver: Callable[..., object]) -> None:
     repo = tmp_path / "meta-avocado"
     _make_repo(repo)
-    (repo / "ca.pem").write_text("public ca\n")
+    key = _commit_file(repo, "ca.pem", b"public ca\n")
+    if flag is not None:
+        _git(repo, "update-index", flag, "ca.pem")
+    key.write_text("private key\n")
+    (repo / "f.txt").write_text("edited\n")
+    index_before = _index_bytes(repo)
+    objects_before = _object_counts(repo)
+
+    with pytest.raises(DeliveryError, match=r"look like key material: ca\.pem;.*ever committed.*history.*rotated"):
+        deliver(repo, cap_mb=1)
+
+    assert _index_bytes(repo) == index_before
+    assert _object_counts(repo) == objects_before
+
+
+def test_edited_tracked_key_staged_then_restored_on_disk_is_not_subject(tmp_path: Path) -> None:
+    """The snapshot reads the disk, so a staged edit the disk no longer has is not delivered."""
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    key = _commit_file(repo, "ca.pem", b"public ca\n")
+    key.write_text("private key\n")
     _git(repo, "add", "ca.pem")
-    _git(repo, "commit", "-q", "-m", "ca")
-    (repo / "ca.pem").write_text("rotated ca\n")
+    key.write_text("public ca\n")
+
+    sha, _ = snapshot_commit(repo, cap_mb=1)
+
+    assert _git(repo, "show", f"{sha}:ca.pem") == "public ca"
+
+
+@pytest.mark.parametrize("refresh", ["true", "false"])
+def test_unchanged_tracked_key_is_not_subject(tmp_path: Path, refresh: str) -> None:
+    """A rewritten but identical file is unchanged, whatever ``diff.autoRefreshIndex`` says."""
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _git(repo, "config", "diff.autoRefreshIndex", refresh)
+    key = _commit_file(repo, "ca.pem", b"public ca\n")
+    key.write_text("public ca\n")
+    os.utime(key, (1, 1))
+    (repo / "f.txt").write_text("edited\n")
+
     sha, is_snapshot = snapshot_commit(repo, cap_mb=1)
+
     assert is_snapshot
-    assert _git(repo, "show", f"{sha}:ca.pem") == "rotated ca"
+    assert _git(repo, "show", f"{sha}:ca.pem") == "public ca"
+
+
+def test_deleted_tracked_key_is_not_subject(tmp_path: Path) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _commit_file(repo, "ca.pem", b"public ca\n").unlink()
+
+    sha, is_snapshot = snapshot_commit(repo, cap_mb=1)
+
+    assert is_snapshot
+    assert "ca.pem" not in _tree_files(repo, sha)
+
+
+def test_cap_ignores_unchanged_file_removed_from_the_index(tmp_path: Path) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    big = _commit_file(repo, "big.bin", b"\0" * (2 * 1024 * 1024))
+    _git(repo, "rm", "-q", "--cached", "big.bin")
+
+    assert snapshot_preview(repo, cap_mb=1).dirty
+
+    big.write_bytes(b"\1" * (2 * 1024 * 1024))
+    with pytest.raises(DeliveryError, match="cap"):
+        snapshot_preview(repo, cap_mb=1)
+
+
+def test_cap_ignores_an_edited_tracked_file(tmp_path: Path) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _commit_file(repo, "big.bin", b"\0").write_bytes(b"\1" * (2 * 1024 * 1024))
+
+    assert snapshot_preview(repo, cap_mb=1).dirty
+
+
+def test_unchanged_key_removed_from_the_index_is_refused(tmp_path: Path) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _commit_file(repo, "ca.pem", b"public ca\n")
+    _git(repo, "rm", "-q", "--cached", "ca.pem")
+
+    with pytest.raises(DeliveryError, match=r"key material: ca\.pem"):
+        snapshot_preview(repo, cap_mb=1)
 
 
 def test_ignored_key_material_is_not_subject(tmp_path: Path) -> None:
