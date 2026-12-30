@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
@@ -34,6 +34,9 @@ from bakar.release_workspace import ReleaseRoutingError
 from bakar.run_records import STOPPED_STEP, last_build_config, last_run_event
 from bakar.triage import analyse, is_build_failure_event, read_failure_log, terminal_run_error
 from bakar.user_config import load_user_config
+
+if TYPE_CHECKING:
+    from bakar.triage import TriageReport
 
 _BITBAKE_EVENTS_FILENAME = "bitbake-events.json"
 
@@ -286,6 +289,45 @@ def _emit_triage_json(
     typer.echo(json.dumps(doc, indent=2))
 
 
+def _print_report(report: TriageReport) -> None:
+    """Render the ``kas.log`` analysis as formatted text."""
+    if report.failing_step == STOPPED_STEP:
+        console.print("[yellow]■[/] run was stopped by bakar stop - cancelled on purpose, not a failure to diagnose")
+    elif report.failing_step:
+        console.print(
+            f"[red]✗[/] step [bold]{markup_safe(report.failing_step)}[/] failed: "
+            f"{markup_safe(report.fail_reason or 'no reason recorded')}",
+            soft_wrap=True,
+        )
+    elif report.excluded_post_build_failure:
+        # The build itself succeeded - this step_fail is correctly excluded
+        # from failure attribution - but "no step_fail events found" would be
+        # false of the file, and would hide that the post-build capture hung.
+        console.print(
+            f"[green]build succeeded[/] - [yellow]{markup_safe(report.excluded_post_build_failure)}[/]",
+            soft_wrap=True,
+        )
+    else:
+        console.print("[green]no step_fail events found[/]")
+
+    if report.kas_log_tail:
+        console.print("[dim]kas.log (tail):[/]")
+        for line in report.kas_log_tail:
+            sys.stderr.write(f"  {line.rstrip()}\n")
+        sys.stderr.flush()
+    if report.recipe_log:
+        console.print(f"[bold]bitbake recipe log:[/] {markup_safe(str(report.recipe_log))}", soft_wrap=True)
+        if report.recipe_log_tail:
+            console.print(f"[dim]{markup_safe(report.recipe_log.name)} (tail):[/]", soft_wrap=True)
+            for line in report.recipe_log_tail:
+                sys.stderr.write(f"  {line.rstrip()}\n")
+            sys.stderr.flush()
+    if report.suggestions:
+        console.print("[cyan]suggestions:[/]")
+        for s in report.suggestions:
+            console.print(f"  - {markup_safe(s)}", soft_wrap=True)
+
+
 @app.command()
 def triage(
     run_id: Annotated[str | None, typer.Argument(help="Run ID (YYYYMMDD-HHMMSS-PID). Latest if omitted.")] = None,
@@ -447,38 +489,4 @@ def triage(
         )
         return
 
-    if report.failing_step == STOPPED_STEP:
-        console.print("[yellow]■[/] run was stopped by bakar stop - cancelled on purpose, not a failure to diagnose")
-    elif report.failing_step:
-        console.print(
-            f"[red]✗[/] step [bold]{markup_safe(report.failing_step)}[/] failed: "
-            f"{markup_safe(report.fail_reason or 'no reason recorded')}",
-            soft_wrap=True,
-        )
-    elif report.excluded_post_build_failure:
-        # The build itself succeeded - this step_fail is correctly excluded
-        # from failure attribution - but "no step_fail events found" would be
-        # false of the file, and would hide that the post-build capture hung.
-        console.print(
-            f"[green]build succeeded[/] - [yellow]{markup_safe(report.excluded_post_build_failure)}[/]",
-            soft_wrap=True,
-        )
-    else:
-        console.print("[green]no step_fail events found[/]")
-
-    if report.kas_log_tail:
-        console.print("[dim]kas.log (tail):[/]")
-        for line in report.kas_log_tail:
-            sys.stderr.write(f"  {line.rstrip()}\n")
-        sys.stderr.flush()
-    if report.recipe_log:
-        console.print(f"[bold]bitbake recipe log:[/] {markup_safe(str(report.recipe_log))}", soft_wrap=True)
-        if report.recipe_log_tail:
-            console.print(f"[dim]{markup_safe(report.recipe_log.name)} (tail):[/]", soft_wrap=True)
-            for line in report.recipe_log_tail:
-                sys.stderr.write(f"  {line.rstrip()}\n")
-            sys.stderr.flush()
-    if report.suggestions:
-        console.print("[cyan]suggestions:[/]")
-        for s in report.suggestions:
-            console.print(f"  - {markup_safe(s)}", soft_wrap=True)
+    _print_report(report)
