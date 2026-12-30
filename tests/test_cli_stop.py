@@ -15,6 +15,7 @@ import os
 import re
 import signal
 import subprocess
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -1941,6 +1942,8 @@ def survivor_calls(
         found = frozenset({4242}) if topdir.parent.name.startswith("build-") else frozenset()
         return proc_tree._ScopedProcs(cooker=found, all_pids=found)
 
+    # The faked cooker has no /proc entry: it predates every stop.
+    monkeypatch.setattr(stop_cmd.proc_tree, "_proc_started", lambda *_a: 0.0)
     monkeypatch.setattr(stop_cmd.proc_tree, "_collect_build_pids", _cooker)
     monkeypatch.setattr(
         stop_cmd.build_stop, "stop_run", lambda run_dir, *_a, **_kw: (calls.append(("stop_run", run_dir)), True)[1]
@@ -2046,3 +2049,40 @@ def test_run_that_is_no_survivor_keeps_the_fallback(
 
     assert result.exit_code == 0, result.output
     assert survivor_calls == [("stop_build", workspace / "nxp")]
+
+
+@pytest.mark.parametrize("case", ["cooker started after the stop", "run of another host"])
+def test_stop_leaves_a_run_that_is_not_this_survivor(
+    runner: _CliRunner,
+    workspace: Path,
+    survivor_calls: list[tuple[str, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    run_dir = _stage_stopped_run(workspace)
+    if case == "run of another host":
+        monkeypatch.setattr(stop_cmd.socket, "gethostname", lambda: "some-other-host")
+    else:
+        monkeypatch.setattr(stop_cmd.proc_tree, "_proc_started", lambda *_a: time.time() + 3600)
+
+    named = runner.invoke(app, ["stop", "--run", run_dir.name])
+
+    assert named.exit_code == 1, named.output
+    assert survivor_calls == []
+
+
+def test_stop_reaches_a_cooker_without_a_stop_before_a_survivor(
+    runner: _CliRunner, workspace: Path, survivor_calls: list[tuple[str, Path]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wedged build in the default root is ``stop_build``'s to reach, survivor or not."""
+    _stage_stopped_run(workspace)
+
+    def _cooker(topdir: Path, pgid: int | None) -> proc_tree._ScopedProcs:
+        return proc_tree._ScopedProcs(cooker=frozenset({4242}), all_pids=frozenset({4242}))
+
+    monkeypatch.setattr(stop_cmd.proc_tree, "_collect_build_pids", _cooker)
+
+    result = runner.invoke(app, ["stop"])
+
+    assert result.exit_code == 0, result.output
+    assert [name for name, _ in survivor_calls] == ["stop_build"]

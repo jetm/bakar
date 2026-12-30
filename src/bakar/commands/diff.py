@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Annotated
@@ -69,7 +70,8 @@ def diff(
     # be made absolute against the caller's directory first.
     stacks = []
     for arg in (old, new):
-        head, extras = split_kas_yaml_arg(arg)
-        stacks.append(":".join(str(path) for path in (head, *extras)))
+        split_kas_yaml_arg(arg)  # exits 2 for a missing part
+        # abspath, not the resolved paths: kas takes the repository and includes from a link's own place.
+        stacks.append(":".join(os.path.abspath(part) for part in str(arg).split(":")))
     proc = subprocess.run(["kas", "diff", *stacks], cwd=ws, check=False)
     raise typer.Exit(code=proc.returncode)

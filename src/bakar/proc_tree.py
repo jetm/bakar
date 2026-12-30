@@ -195,6 +195,17 @@ def _proc_ppid(pid: int, proc_root: Path = _PROC_ROOT) -> int | None:
     return None
 
 
+def _proc_started(pid: int, proc_root: Path = _PROC_ROOT) -> float | None:
+    """Return when ``pid`` started, in seconds since the epoch, or None when unreadable."""
+    try:
+        # The command name, in parentheses, may itself hold spaces and ")".
+        after_name = (proc_root / str(pid) / "stat").read_text().rpartition(")")[2].split()
+        boot = next(line for line in (proc_root / "stat").read_text().splitlines() if line.startswith("btime "))
+        return int(boot.split()[1]) + int(after_name[19]) / os.sysconf("SC_CLK_TCK")
+    except OSError, ValueError, IndexError, StopIteration:
+        return None
+
+
 @dataclass(frozen=True, kw_only=True, slots=True)
 class _ProcView:
     """How the reaper observes /proc, and which process is the observer itself."""

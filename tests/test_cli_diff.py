@@ -15,6 +15,7 @@ exercised by passing a TI ``--manifest``.
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -209,3 +210,26 @@ def test_relative_paths_to_a_missing_file_exit_before_kas(
     assert result.exit_code == 2, result.output
     assert "missing.yml" in result.output.replace("\n", "")
     assert calls == []
+
+
+def test_relative_paths_keep_a_linked_kas_file_by_its_own_name(
+    runner: _CliRunner, nxp_workspace: Path, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """kas takes the repository and includes from where the link is, not from its target."""
+    target = tmp_path_factory.mktemp("elsewhere") / "real.yml"
+    target.write_text("")
+    sub = nxp_workspace / "sub"
+    sub.mkdir()
+    (sub / "old.yml").symlink_to(target)
+    (sub / "new.yml").write_text("")
+    monkeypatch.chdir(sub)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        "bakar.commands.diff.subprocess.run",
+        lambda cmd, **_kw: (calls.append(cmd), subprocess.CompletedProcess(cmd, 0))[1],
+    )
+
+    result = runner.invoke(app, ["diff", "old.yml", "new.yml"])
+
+    assert result.exit_code == 0, result.output
+    assert calls == [["kas", "diff", str(sub / "old.yml"), str(sub / "new.yml")]]

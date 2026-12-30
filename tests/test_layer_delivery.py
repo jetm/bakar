@@ -713,3 +713,17 @@ def test_staged_kas_file_the_stack_does_not_name_still_rides(tmp_path: Path) -> 
     assert held == ["stray.yml"]
     assert "staged.yml" in _tree_files(repo, sha)
     assert "stray.yml" not in _tree_files(repo, sha)
+
+
+def test_staged_key_material_removed_from_the_index_is_still_refused(tmp_path: Path) -> None:
+    """``git rm --cached`` leaves the file in HEAD, and the snapshot takes its new content."""
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    (repo / ".env").write_text("PLACEHOLDER=1\n")
+    _git(repo, "add", ".env")
+    _git(repo, "commit", "-qm", "placeholder")
+    _git(repo, "rm", "-q", "--cached", ".env")
+    (repo / ".env").write_text("TOKEN=s3cret\n")
+
+    with pytest.raises(DeliveryError, match=r"\.env"):
+        snapshot_preview(repo, cap_mb=10)

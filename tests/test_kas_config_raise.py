@@ -155,3 +155,19 @@ def test_kas_config_pin_read_credential_is_hidden(tmp_path: Path, padding: int) 
 
     assert "s3cr" not in str(error)
     assert "s3cr" not in error.summary
+
+
+def test_kas_config_summary_keeps_the_reason_kas_prints_below_its_error_line() -> None:
+    stderr = (
+        '2026-12-29 10:00:00 - ERROR    - Command "/work$ git clone -q '
+        + "https://host/"
+        + "x" * 150
+        + '.git" failed:\n'
+        "fatal: Could not resolve host: host\n"
+        "2026-12-29 10:00:01 - INFO     - done\n"
+    )
+    error = step_yaml._kas_dump_error("kas dump", subprocess.CompletedProcess([], 2, "", stderr))
+
+    assert "Could not resolve host" in error.summary
+    assert "done" not in error.summary
+    assert len(error.summary) <= 200

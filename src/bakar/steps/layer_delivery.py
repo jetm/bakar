@@ -220,7 +220,8 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
     added_paths = [p for p in _paths_absent_from_head(checkout) if p not in held]
     # The snapshot lands in a permanent ref on a shared build host, so key
     # material must never ride along just because nobody ignored it.
-    keys = _key_material(added_paths)
+    # Both lists: a key just removed from the index is still in HEAD, yet the snapshot takes its new content.
+    keys = _key_material(sorted({*untracked_paths, *added_paths}))
     if keys:
         raise DeliveryError(
             f"uncommitted files in {checkout} look like key material: {', '.join(keys)}; "

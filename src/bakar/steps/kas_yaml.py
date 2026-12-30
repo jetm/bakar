@@ -10,7 +10,9 @@ test patches them here.
 
 from __future__ import annotations
 
+import itertools
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -155,6 +157,8 @@ def _write_meta_avocado_wrapper(cfg: BuildConfig, kas_yaml: Path) -> Path:
     return wrapper
 
 
+# The start of a new record in kas's log, which ends the lines of the one before.
+_KAS_LOG_LINE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} ")
 _REUSE_OVERLAY_YAML = "avocado-reuse.yml"
 _PIN_YAML = "avocado-pin.yml"
 
@@ -278,13 +282,7 @@ def _write_reuse_overlay(
         )
         states = repo_reuse.classify(merged.get("repos") or {}, cfg.workspace, pair_core_with_bitbake=True)
     except ReleaseRoutingError as exc:
-        message = str(exc)
-        # Masked before join_bounded shortens it: a cut inside a password drops the ``@`` the mask needs.
-        shown = fmt.mask_url_userinfo(log_text.one_line(message))
-        _, failed, cause = shown.partition(" failed: ")
-        # The default summary would cut the cause off behind a long kas path.
-        summary = log_text.join_bounded([f"kas file {kas_yaml.name}", cause if failed else shown])
-        raise KasConfigError(message, summary=summary) from exc
+        raise _pin_read_error(kas_yaml, exc) from exc
 
     def refusal(states: list[repo_reuse.RepoState]) -> str:
         # -w names this build's workspace: bare `bakar sync <kas>` resolves the
@@ -358,7 +356,7 @@ def _classify_layer(
             wrap_parent=cfg.bsp_root,
         )
     except ReleaseRoutingError as exc:
-        raise KasConfigError(str(exc)) from exc
+        raise _pin_read_error(layer.entry or cfg.bsp_root, exc) from exc
     repos = {name: entry for name, entry in (merged.get("repos") or {}).items() if name != "meta-avocado"}
     repos["meta-avocado"] = {**layer.dependency, "path": "meta-avocado"}
     states = repo_reuse.classify(repos, cfg.workspace, pair_core_with_bitbake=True)
@@ -391,7 +389,7 @@ def _layer_reuse_entry(kas_yaml: Path) -> LayerRepo | None:
     try:
         return layer_repo_of(kas_yaml)
     except ReleaseRoutingError as exc:
-        raise KasConfigError(str(exc)) from exc
+        raise _pin_read_error(kas_yaml, exc) from exc
 
 
 def _dump_layer_entry(cfg: BuildConfig, layer: LayerRepo, overlay_rel: Path, extra_overlay_rels: list[Path]) -> Path:
@@ -490,10 +488,29 @@ def _kas_dump_error(command: str, result: subprocess.CompletedProcess[str]) -> K
     lines = [fmt.mask_url_userinfo(log_text.clean_text(line)) for line in result.stderr.splitlines()]
     text = "\n".join(lines)
     head = f"{command} failed (exit {result.returncode}, phase: {kas_errors.classify(text)}):"
-    cause = next((found for line in lines if (found := log_text.error_line(line))), None)
-    if cause is None:
-        cause = next((line for line in reversed(lines) if line.strip()), "")
-    return KasConfigError(f"{head}\n{text}", summary=f"{head} {cause}")
+    at = next((i for i, line in enumerate(lines) if log_text.error_line(line)), None)
+    if at is None:
+        parts = [next((line for line in reversed(lines) if line.strip()), "")]
+    else:
+        parts = [log_text.error_line(lines[at]) or ""]
+        # Looked at on the whole line: error_line cuts a long command, colon and all.
+        if lines[at].rstrip().endswith(":"):
+            # kas puts the reason of a failed command or schema check on the lines below.
+            below = itertools.takewhile(lambda line: not _KAS_LOG_LINE.match(line), lines[at + 1 :])
+            parts.append(log_text.one_line(" ".join(below)))
+    # One join, so a long command shares the room with its reason instead of pushing it out.
+    return KasConfigError(f"{head}\n{text}", summary=log_text.join_bounded([head, *parts], sep=" "))
+
+
+def _pin_read_error(kas_file: Path, exc: ReleaseRoutingError) -> KasConfigError:
+    """The error for a failed read of the pins, its summary led by the cause."""
+    message = str(exc)
+    # Masked before join_bounded shortens it: a cut inside a password drops the ``@`` the mask needs.
+    shown = fmt.mask_url_userinfo(log_text.one_line(message))
+    _, failed, cause = shown.partition(" failed: ")
+    # The default summary would cut the cause off behind a long kas path.
+    summary = log_text.join_bounded([f"kas file {kas_file.name}", cause if failed else shown])
+    return KasConfigError(message, summary=summary)
 
 
 def _run_kas_dump(
