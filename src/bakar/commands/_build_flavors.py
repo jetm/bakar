@@ -26,7 +26,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import bounded_probe, build_layout, feed_ops, lock_gate, run_records
+from bakar import bounded_probe, bsp_detect, build_layout, feed_ops, lock_gate, run_records
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
 from bakar.commands._feed_ready_build import verify_narrowing
@@ -73,12 +73,13 @@ from bakar.steps import ti_layertool as step_ti_layertool
 from bakar.workspace import detect
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
     from types import FrameType
 
     from bakar.bsp_model import BspModel
     from bakar.config import BuildConfig
     from bakar.observability import RunLogger
+    from bakar.preset_config import PresetEntry
     from bakar.workspace import WorkspaceState
 
 
@@ -487,6 +488,17 @@ def _is_multi_release(preset: object) -> bool:
     return len(preset.manifests) > 1 or len(preset.kas_yamls) > 1
 
 
+def _refuse_file_on_multi_release(preset: PresetEntry, *, manifest: str | None, kas_yaml: str | None) -> None:
+    """Exit 2 for a manifest or kas file given along with a preset that builds several."""
+    given = "--manifest" if manifest is not None else "a kas YAML" if kas_yaml is not None else None
+    if given is not None and _is_multi_release(preset):
+        console.print(
+            f"[red]{given} cannot be combined with a multi-release preset[/]: the preset names the file of each "
+            "release. Drop the preset to build one file."
+        )
+        raise typer.Exit(code=2)
+
+
 @dataclass(frozen=True, kw_only=True)
 class _ReleaseCtx:
     """CLI flags for one preset release (resolved before cfg is available).
@@ -580,6 +592,39 @@ def _build_dir_key(cfg: BuildConfig) -> Path:
     return bounded_probe._resolve_bounded([build_dir])[build_dir] or build_dir
 
 
+def _flag_or_env(flag: str | None, env_key: str) -> str | None:
+    return flag or os.environ.get(env_key) or None
+
+
+def _built_machine_override(flag: str | None, kas_files: Sequence[Path]) -> str | None:
+    """The machine given for this build, or None when the preset's stands.
+
+    kas reads the machine of a kas file build from ``KAS_MACHINE`` or its files,
+    so ``BAKAR_MACHINE`` counts there only when no file names one.
+    """
+    if kas_files:
+        given = _flag_or_env(flag, "KAS_MACHINE")
+        if given is not None or bsp_detect.machine_from_stack([*kas_files]) is not None:
+            return given
+    return _flag_or_env(flag, "BAKAR_MACHINE")
+
+
+def _release_name(preset: PresetEntry, index: int, ctx: _ReleaseCtx) -> str:
+    """The output name of one release of a multi-release preset, with this command's overrides.
+
+    ``BAKAR_MANIFEST`` is left out: one manifest cannot stand for the preset's list.
+    """
+    kas_yaml = preset.resolve()[index].kas_yaml
+    # Not split_kas_yaml_arg: a missing file fails its own release, not the summary.
+    kas_files = [Path(part) for part in str(kas_yaml).split(":")] if kas_yaml is not None else []
+    return build_layout.compose_preset_output_path(
+        preset,
+        index,
+        machine=_built_machine_override(ctx.machine, kas_files),
+        distro=_flag_or_env(ctx.distro, "BAKAR_DISTRO"),
+    )
+
+
 def _run_single_preset_release(
     active_preset: object,
     spec_index: int,
@@ -603,8 +648,7 @@ def _run_single_preset_release(
         return 1
     spec = specs[spec_index]
 
-    out_subdir = build_layout.compose_preset_output_path(active_preset, spec_index)
-    ws = ctx.workspace_root / "build" / out_subdir
+    ws = ctx.workspace_root / "build" / _release_name(active_preset, spec_index, ctx)
 
     byo_form = spec.kas_yaml is not None
     main_yaml: Path | None
@@ -624,8 +668,8 @@ def _run_single_preset_release(
             bsp_family=family,
             spec=BSPSpec(
                 # resolve() ranks a kas file's own machine above the preset's.
-                machine=ctx.machine if byo_form else ctx.machine or spec.machine,
-                distro=ctx.distro or spec.distro,
+                machine=ctx.machine if byo_form else _flag_or_env(ctx.machine, "BAKAR_MACHINE") or spec.machine,
+                distro=_flag_or_env(ctx.distro, "BAKAR_DISTRO") or spec.distro,
                 image=ctx.image or spec.image,
                 manifest=spec.manifest,
                 repo_branch=ctx.branch or spec.branch,

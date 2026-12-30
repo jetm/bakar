@@ -145,7 +145,9 @@ Each preset build writes into a composed output directory under `<bsp_root>/buil
 
 For NXP, the version is extracted from the manifest filename: `imx-6.6.52-2.2.2.xml` becomes `6.6.52-2.2.2`. For bbsetup multi-release, the kas YAML stem distinguishes releases: `kas/avocado-scarthgap.yml` becomes `avocado-scarthgap`.
 
-A manifest, machine or distro given on the command line or in the environment replaces the preset's in the name, so `--machine other` does not build in the preset's own directory.
+A manifest, machine or distro given on the command line or in the environment replaces the preset's in the name, so `--machine other` does not build in the preset's own directory. For a kas file preset the environment variable is `KAS_MACHINE`; `BAKAR_MACHINE` counts only when the kas file names no machine.
+
+A multi-release preset takes its files from its own list: `--manifest` or a kas file on the command line is refused (exit 2), and `BAKAR_MANIFEST` is ignored.
 
 When two or more releases of a preset would get the same name, each of them gets a suffix, whatever their order in the list:
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import signal
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -35,8 +36,6 @@ from bakar.steps.kas_build import KasBuildContext, _PtyOutcome
 from bakar.user_config import UserConfig
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from typer.testing import CliRunner as _CliRunner
 
 pytestmark = pytest.mark.unit
@@ -848,6 +847,143 @@ def test_multi_release_bbsetup_distinct_output_dirs(
     # Each stem should appear in the corresponding output dir name.
     assert "qemux86-64" in captured_subdirs[0], f"expected qemux86-64 stem in first dir: {captured_subdirs[0]!r}"
     assert "qemuarm64" in captured_subdirs[1], f"expected qemuarm64 stem in second dir: {captured_subdirs[1]!r}"
+
+
+def _capture_resolved(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, BuildConfig]]:
+    """Record the workspace name and the BuildConfig of every resolve() call."""
+    import bakar.config_resolve as config_mod
+
+    seen: list[tuple[str, BuildConfig]] = []
+    original_resolve = config_mod.resolve
+
+    def capturing_resolve(request):
+        cfg = original_resolve(request)
+        seen.append((request.workspace.name, cfg))
+        return cfg
+
+    monkeypatch.setattr(config_mod, "resolve", capturing_resolve)
+    return seen
+
+
+@pytest.mark.usefixtures("workspace")
+@pytest.mark.parametrize("source", ["flag", "env"])
+@pytest.mark.parametrize(
+    ("field", "value", "name"),
+    [
+        ("machine", "other", "fsl-imx-xwayland-other-6.6.52-2.2.2"),
+        ("distro", "other", "other-imx8mp-var-dart-6.6.52-2.2.2"),
+        ("manifest", "imx-6.12.49-2.2.0.xml", "fsl-imx-xwayland-imx8mp-var-dart-6.12.49-2.2.0"),
+    ],
+)
+def test_preset_override_names_and_builds_the_given_value(
+    request: pytest.FixtureRequest, source: str, field: str, value: str, name: str
+) -> None:
+    runner: _CliRunner = request.getfixturevalue("runner")
+    monkeypatch: pytest.MonkeyPatch = request.getfixturevalue("monkeypatch")
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    _stub_preset_loader(monkeypatch, [_make_nxp_preset()])
+    _stub_dispatchers(monkeypatch)
+    seen = _capture_resolved(monkeypatch)
+    if source == "env":
+        monkeypatch.setenv(f"BAKAR_{field.upper()}", value)
+    flags = [f"--{field}", value] if source == "flag" else []
+
+    result = runner.invoke(app, ["build", "--preset", "imx8mp-scarthgap", "--dry-run", *flags])
+
+    assert result.exit_code == 0, result.output
+    assert seen[0][0] == name
+    assert getattr(seen[0][1], field) == value
+
+
+@pytest.mark.usefixtures("workspace")
+@pytest.mark.parametrize(
+    ("kas_machine_line", "env_key", "machine"),
+    [
+        ("machine: qemux86-64\n", "KAS_MACHINE", "other"),
+        # kas builds the machine of its files, so BAKAR_MACHINE names nothing here.
+        ("machine: qemux86-64\n", "BAKAR_MACHINE", "qemux86-64"),
+        ("", "BAKAR_MACHINE", "other"),
+    ],
+)
+def test_preset_override_of_a_kas_file_machine_names_what_is_built(
+    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, kas_machine_line: str, env_key: str, machine: str
+) -> None:
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    # The workspace fixture made this the current directory.
+    preset = _make_generic_preset(Path.cwd())
+    Path(preset.kas_yaml).write_text(f"header:\n  version: 14\n{kas_machine_line}")
+    _stub_preset_loader(monkeypatch, [preset])
+    _stub_dispatchers(monkeypatch)
+    seen = _capture_resolved(monkeypatch)
+    monkeypatch.setenv(env_key, "other")
+
+    result = runner.invoke(app, ["build", "--preset", "avocado-qemux86-64", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert seen[0][0] == f"avocado-os-{machine}"
+    assert seen[0][1].machine == machine
+
+
+@pytest.mark.parametrize("source", ["flag", "env"])
+def test_preset_override_reaches_every_release_banner_and_summary(
+    runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    _stub_preset_loader(monkeypatch, [_make_multi_release_nxp_preset()])
+    _stub_dispatchers(monkeypatch)
+    seen = _capture_resolved(monkeypatch)
+    flags = ["-m", "m2", "-d", "d2"]
+    if source == "env":
+        flags = []
+        monkeypatch.setenv("BAKAR_MACHINE", "m2")
+        monkeypatch.setenv("BAKAR_DISTRO", "d2")
+        # One manifest cannot stand for a list of them.
+        monkeypatch.setenv("BAKAR_MANIFEST", "imx-6.1.1-1.0.0.xml")
+
+    result = runner.invoke(app, ["build", "--preset", "imx8mp-all-releases", "--dry-run", *flags])
+
+    assert result.exit_code == 0, result.output
+    names = ["d2-m2-6.6.52-2.2.2", "d2-m2-6.12.0-1.0.0"]
+    assert [name for name, _ in seen] == names
+    assert [(cfg.machine, cfg.distro) for _, cfg in seen] == [("m2", "d2")] * 2
+    assert [cfg.manifest for _, cfg in seen] == ["imx-6.6.52-2.2.2.xml", "imx-6.12.0-1.0.0.xml"]
+    for name in names:
+        assert result.output.count(name) >= 2, result.output
+
+
+def test_preset_override_names_a_release_that_was_not_started(
+    runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    _stub_preset_loader(monkeypatch, [_make_multi_release_nxp_preset()])
+
+    def interrupted(*_args: object, **_kwargs: object) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(build_cmd, "_run_single_preset_release", interrupted)
+
+    result = runner.invoke(app, ["build", "--preset", "imx8mp-all-releases", "-m", "m2"])
+
+    assert result.exit_code == 1, result.output
+    assert "fsl-imx-xwayland-m2-6.12.0-1.0.0" in result.output
+
+
+@pytest.mark.parametrize("family", ["nxp", "generic"])
+@pytest.mark.parametrize("given", [["-f", "imx-6.12.49-2.2.0.xml"], ["my.yml"]])
+@pytest.mark.usefixtures("generic_yaml")
+def test_preset_override_of_the_file_is_refused_on_multi_release(
+    runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch, given: list[str], family: str
+) -> None:
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    preset = _make_multi_release_nxp_preset() if family == "nxp" else _make_multi_release_bbsetup_preset(workspace)
+    _stub_preset_loader(monkeypatch, [preset])
+    built = _stub_single_release_runner(monkeypatch)
+
+    result = runner.invoke(app, ["build", "--preset", preset.name, *given])
+
+    assert result.exit_code == 2, result.output
+    assert "cannot be combined with a multi-release preset" in " ".join(result.output.split())
+    assert built == []
 
 
 def test_multi_release_ctx_carries_every_flag_unchanged(

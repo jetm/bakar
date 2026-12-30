@@ -350,7 +350,7 @@ def test_a_preset_release_builds_the_machine_of_its_kas_stack(
     assert [cfg.machine for cfg in resolved] == [expected]
 
 
-def test_a_manifest_preset_release_keeps_the_preset_machine(
+def test_a_manifest_preset_release_takes_bakar_machine_and_not_kas_machine(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: list[BuildConfig]
 ) -> None:
     monkeypatch.setenv("KAS_MACHINE", EXPORTED)
@@ -362,4 +362,4 @@ def test_a_manifest_preset_release_keeps_the_preset_machine(
     with pytest.raises(typer.Exit):
         _run_single_preset_release(preset, 0, ctx=_release(tmp_path, None))
 
-    assert [cfg.machine for cfg in resolved] == [PRESET]
+    assert [cfg.machine for cfg in resolved] == ["configured-board"]

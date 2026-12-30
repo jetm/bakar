@@ -33,10 +33,14 @@ from bakar.commands._build_common import (  # noqa: F401
 from bakar.commands._build_flavors import (
     _BbsetupCtx,
     _BuildCtx,
+    _built_machine_override,
+    _flag_or_env,
     _is_multi_release,
     _open_run_record,
     _preset_completer,
+    _refuse_file_on_multi_release,
     _refuse_ti_clean_skip_sync,
+    _release_name,
     _ReleaseCtx,
     _ReleaseStoppedError,
     _run_bbsetup_build,
@@ -442,6 +446,7 @@ def build(
             console.print(f"[red]Preset '{preset}' not found.[/] Run `bakar presets list` to see available presets.")
             raise typer.Exit(code=1)
         active_preset = matches[0]
+        _refuse_file_on_multi_release(active_preset, manifest=manifest, kas_yaml=kas_yaml)
 
         # For bbsetup/generic presets, set kas_yaml from the preset (unless
         # the caller already supplied one explicitly).
@@ -451,13 +456,10 @@ def build(
             elif active_preset.kas_yamls:
                 kas_yaml = active_preset.kas_yamls[0]
 
-        # For nxp/ti presets, set manifest from the preset (unless the caller
-        # already supplied one explicitly).
+        # For nxp/ti presets, set manifest from the environment or the preset
+        # (unless the caller already supplied one explicitly).
         if active_preset.family in {"nxp", "ti"} and manifest is None:
-            if active_preset.manifest:
-                manifest = active_preset.manifest
-            elif active_preset.manifests:
-                manifest = active_preset.manifests[0]
+            manifest = os.environ.get("BAKAR_MANIFEST") or active_preset.resolve()[0].manifest
 
     # --feed validation, deliberately AFTER preset resolution: a bbsetup/generic
     # preset assigns kas_yaml just above, so testing the positional argument any
@@ -536,7 +538,7 @@ def build(
         )
         with _watch_interrupts() as interrupts:
             for i in range(len(specs)):
-                release_id = build_layout.compose_preset_output_path(active_preset, i)
+                release_id = _release_name(active_preset, i, release_ctx)
                 t0 = time.monotonic()
                 stopped = False
                 try:
@@ -567,7 +569,7 @@ def build(
             duration_str = f"{mins}m {secs:02d}s" if mins else f"{secs}s"
             table.add_row(release_id, status, duration_str)
         for i in range(len(results), len(specs)):
-            table.add_row(build_layout.compose_preset_output_path(active_preset, i), "[yellow]not started[/]", "-")
+            table.add_row(_release_name(active_preset, i, release_ctx), "[yellow]not started[/]", "-")
         console.print(table)
 
         passed = sum(1 for _, status, _ in results if "passed" in status)
@@ -630,7 +632,17 @@ def build(
     # workspace.  The override is workspace/build/<composed-path>; this lands
     # inside the existing build/ hierarchy so non-preset runs are unaffected.
     if active_preset is not None:
-        ws = ws / "build" / build_layout.compose_preset_output_path(active_preset, 0)
+        kas_files = [main_yaml, *user_extras] if main_yaml is not None else []
+        ws = (
+            ws
+            / "build"
+            / build_layout.compose_preset_output_path(
+                active_preset,
+                manifest=manifest,
+                machine=_built_machine_override(machine, kas_files),
+                distro=_flag_or_env(distro, "BAKAR_DISTRO"),
+            )
+        )
 
     cfg = resolve_global_config(
         ResolveRequest(
