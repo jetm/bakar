@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** Stopping the unit of a `--detach` or `--on` build now ends the build too, also when the unit is stopped by hand. When the grace period of `bakar stop --on` runs out, tasks that still run are killed, as in a local stop; `--timeout 0` waits for them, unless a second stop or Ctrl-C interrupts the build again
 - A `--detach` or `--on` build now stops an idle bitbake server that an earlier build left in the scope it is about to use, instead of using it. A server that `bakar bitbake` or a foreground build left under another scope name is not covered, and a stop does not reach it. Such a server exists only with `BB_SERVER_TIMEOUT` set
 - `bakar stop --on` now says before it stops a unit that the whole unit stops, releases it has not started included
+- **BREAKING** The `branch_by_manifest_prefix` key of a vendor definition is removed. Nothing read it; a definition that still has it gets a warning
+- **BREAKING** `bakar drift` refuses a TI workspace. It never read the TI layer config, so it had no pins to compare
+- **BREAKING** A repo manifest that cannot be read is now an error. `bakar doctor` blocks `sync` and `build` on it with the file's name and how to restore it, and `bakar drift`, `diff` and `changelog` exit 2 instead of reporting no pins
+- **BREAKING** A commit in a kas lockfile that begins with `-` is refused
+- **BREAKING** `bakar feed mirror` refuses a repository path with a character outside letters, digits and `_+~.-`, and a download with no declared size larger than 1 GiB
+- `bakar init` takes the database passwords for setting up the central tier from `CENTRAL_HASHSERV_PG_PASSWORD` and `CENTRAL_PRSERV_PG_PASSWORD`; unset, it uses the role name as before and says so when the database is not on loopback. The running services still read theirs from their own environment files
 
 ### Fixed
 
@@ -40,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar gen-kas` accepts a manifest whose default remote is not declared
 - **BREAKING**: a manifest that declares an XML entity is now refused with an error that names the file; replace the entity with its value
 - An interrupted dispatch no longer leaves an unreadable marker on the host, which made later dispatches refuse the delivered worktree
+- `bakar feed mirror` retries a garbled or cut-short response instead of stopping on it
+- `bakar feed refresh` replaces the delta in one step where the filesystem allows it, so a reader never finds it missing, and writes `delta.json` and the recipe map with normal file permissions
+- `bakar monitor` says how many lines of the event log it could not read
+- Bitbake output, recipe names and commit values that contain square brackets are printed as they are in `diffsigs`, `graph`, `inspect` and `changelog`
+- Following a dispatched build no longer loses its exit status when the log does not end in a newline
 
 ## [0.47.0] - 2026-12-24
 
