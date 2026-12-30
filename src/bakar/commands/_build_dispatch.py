@@ -22,6 +22,7 @@ from bakar.commands._app import console
 from bakar.worktree import meta_avocado_checkout, meta_avocado_worktree
 
 if TYPE_CHECKING:
+    from bakar.bsp_detect import LayerRepo
     from bakar.user_config import UserConfig
 
 
@@ -178,7 +179,7 @@ def _dispatch_meta_avocado(
     )
 
 
-def _layer_of_on_entry(main_yaml: Path):
+def _layer_of_on_entry(main_yaml: Path) -> LayerRepo | None:
     """The layer repository ``main_yaml`` is an entry of, else None; exits 2 when it cannot be read."""
     from bakar.release_workspace import ReleaseRoutingError
 
@@ -192,7 +193,7 @@ def _layer_of_on_entry(main_yaml: Path):
 def _dispatch_layer(
     host: str,
     *,
-    layer,
+    layer: LayerRepo,
     kas_arg: str,
     main_yaml: Path,
     invoking_cwd: Path,
