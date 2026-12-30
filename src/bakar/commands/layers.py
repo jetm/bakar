@@ -22,7 +22,7 @@ from bakar.commands._helpers import (
     resolve_global_config,
     resolve_query_target,
 )
-from bakar.config import BSPSpec, ResolveRequest
+from bakar.config import BSPSpec, BuildConfig, ResolveRequest
 from bakar.inspect_parse import parse_env_vars, parse_layer_conf
 from bakar.kas import parse_bblayers
 from bakar.layers import _parse_bbsetup_layer_repos, collect_layer_hashes
@@ -362,7 +362,7 @@ def _detect_provides(layer_path: Path) -> str:
     return "; ".join(parts)
 
 
-def _collect_bblayer_paths(cfg) -> list[tuple[str, Path]]:
+def _collect_bblayer_paths(cfg: BuildConfig) -> list[tuple[str, Path]]:
     """Return (layer_name, layer_path) pairs from bblayers.conf.
 
     Tries to resolve paths from the local workspace using the same

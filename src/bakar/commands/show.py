@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.markup import escape
@@ -17,8 +17,11 @@ from bakar.commands._helpers import (
 from bakar.fmt import neutralize
 from bakar.layers import collect_layer_hashes, discover_source_repos
 
+if TYPE_CHECKING:
+    from bakar.config import BuildConfig
 
-def _build_command_str(cfg, overlay_source: Path, extra_overlays: list[Path]) -> str:
+
+def _build_command_str(cfg: BuildConfig, overlay_source: Path, extra_overlays: list[Path]) -> str:
     """Return the exact kas invocation a build would run.
 
     Mirrors the logic in ``dry_run_preview_lines`` without importing

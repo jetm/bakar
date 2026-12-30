@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Generator
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.markup import escape
@@ -20,6 +20,9 @@ from bakar.diagnostics import Status, markup_safe
 from bakar.feed import lock as feed_lock
 from bakar.feed import ops as feed_ops
 from bakar.feed import preflight as feed_preflight
+
+if TYPE_CHECKING:
+    from bakar.config import BuildConfig
 
 feed_app = typer.Typer(
     help="Manage the local package feed (doctor/sync/refresh/mirror/import/compose/check/index/serve/stop/status/gc).",
@@ -182,7 +185,7 @@ def _report_preflight(results: list) -> bool:
     return bool(blockers)
 
 
-def _default_release_channel(cfg, release: str | None, channel: str | None) -> tuple[str, str]:
+def _default_release_channel(cfg: BuildConfig, release: str | None, channel: str | None) -> tuple[str, str]:
     """Fill an omitted release or channel from the build's DISTRO_CODENAME.
 
     A given flag is kept as given; the preflight cross-check then still blocks a
