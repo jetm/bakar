@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import typer
@@ -15,6 +15,8 @@ from bakar.steps import kas_yaml as step_yaml
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from bakar.config import BuildConfig
 
 pytestmark = pytest.mark.unit
 
@@ -111,7 +113,7 @@ def test_no_refusal_for_plain_build(task) -> None:
 def test_write_overlay_goes_beside_kas_files(tmp_path: Path) -> None:
     sel = select(["htop"])
     cfg = SimpleNamespace(bsp_root=tmp_path)
-    path = mod.write_overlay(cfg, sel)
+    path = mod.write_overlay(cast("BuildConfig", cfg), sel)
     assert path == tmp_path / overlay_name(sel)
     assert ".bakar" not in path.parts
     assert "AVOCADO_DISTRO_FEED_TASKS" in path.read_text()
@@ -122,7 +124,7 @@ def test_write_overlay_creates_a_missing_build_directory(tmp_path: Path) -> None
     sel = select(["htop"])
     build_dir = tmp_path / "ws" / "build-qemux86-64"
     assert not build_dir.exists()
-    path = mod.write_overlay(SimpleNamespace(bsp_root=build_dir), sel)
+    path = mod.write_overlay(cast("BuildConfig", SimpleNamespace(bsp_root=build_dir)), sel)
     assert path == build_dir / overlay_name(sel)
     assert path.is_file()
 

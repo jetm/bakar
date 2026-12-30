@@ -15,6 +15,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 
@@ -28,6 +29,9 @@ from bakar.feed_ready import (
     probe_command,
 )
 from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_capture
+
+if TYPE_CHECKING:
+    from bakar.config import BuildConfig
 
 # devtool-debt: the narrowing is checked by a separate probe query, which adds one
 # recipe parse (about 2 minutes on pc2) before every feed-ready build.
@@ -79,7 +83,7 @@ def feed_recipe_refusal(
     return None
 
 
-def write_overlay(cfg, selection: FeedSelection) -> Path:
+def write_overlay(cfg: BuildConfig, selection: FeedSelection) -> Path:
     """Write the narrowing overlay into the build directory and return its path.
 
     It is not written under ``.bakar/overlays/``: a same-named source there would
