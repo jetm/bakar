@@ -292,7 +292,12 @@ directly:
    leader is dead *and* no detached cooker survives, `bakar stop` clears any stale
    `bitbake.lock` / `bitbake.sock` and exits 0 (an idempotent clean-tree no-op).
    A leader that is gone while a detached cooker still holds the build is
-   escalated against directly.
+   escalated against directly. A run that holds a stop request, has neither a
+   cooker nor a bitbake server, and whose process group still has members is not
+   signalled, because the number of a group whose leader has exited may have been
+   reused. `bakar stop` then keeps the record, exits 1 and prints
+   `processes of process group <pgid> may still be running; bakar does not signal
+   a group whose leader has exited - list them with: pgrep -a -g <pgid>`.
 
 `--force` skips the SIGINT step and escalates straight to the scoped
 SIGTERM -> SIGKILL reaper.
@@ -317,6 +322,7 @@ drain - it falls back to a spinner and elapsed timer with a periodic
 
 Pressing Ctrl-C during the wait, or the `--timeout` elapsing, escalates immediately
 to the scoped SIGTERM -> SIGKILL reaper. `--force` skips the graceful wait entirely.
+A further Ctrl-C does not cancel the kill, which takes about five seconds.
 
 ## Forced cleanup and verification
 
@@ -342,6 +348,9 @@ cooker/worker processes, a dead process group and bitbake-server PID, and both
 `bitbake.lock` and `bitbake.sock` gone. If anything
 survives (for example a process it lacks permission to kill), it prints
 `stop incomplete` with the specific remainders and exits 1.
+
+The run keeps its launch record while one of its processes lives, after an
+incomplete or an interrupted stop, so `bakar stop` can be run again.
 
 ## Why graceful matters
 
@@ -370,6 +379,8 @@ or `bakar rebuild <recipe>`).
 
 Some runs with a `build.pid` are neither reported nor marked:
 
+- A run that was stopped on purpose and has no living process, even when its
+  `build.pid` stayed. It is marked, so later builds skip it.
 - A run whose launch record names another host, whatever file system the build
   directory is on. It is not reported as already running either. A host that was
   renamed loses the warning for the runs it recorded under its old name. A

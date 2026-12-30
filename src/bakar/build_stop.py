@@ -48,6 +48,9 @@ _STOP_TERM_SECONDS = 5
 _EVENTS_FILENAME = "events.jsonl"
 # Empty file in a run dir: its unclean stop was already reported at a build start.
 _UNCLEAN_REPORTED_FILENAME = "unclean-stop-reported"
+# How long ``survives_stop`` gives a bitbake server to finish after its client ended.
+_SURVIVOR_GRACE_SECONDS = 2.0
+_SURVIVOR_POLL_SECONDS = 0.1
 
 # Liveness tri-state read by ``_graceful_wait`` and the host liveness probe.
 _ALIVE = "alive"
@@ -430,10 +433,11 @@ def stop_build(
     Host mode sends SIGINT then waits (via ``_graceful_wait``) until the PGID
     is gone, escalating through SIGTERM -> SIGKILL on Ctrl-C, ``force``, or
     ``grace_seconds`` elapsing (0, the default, waits unbounded - only a
-    Ctrl-C or ``force`` escalates). The launch
-    record (``build.pid`` + ``build.meta.json``) is removed before returning
-    on every path that reaches the run-dir scan; a refused stop (see above)
-    returns before that point and leaves the launch record untouched.
+    Ctrl-C or ``force`` escalates). A scan that reaches a run keeps its launch
+    record (``build.pid`` + ``build.meta.json``) while a process of the build
+    lives, so the stop can be repeated, and removes it otherwise (see
+    ``stop_run``); a refused stop (see above) returns before the scan and leaves
+    the record untouched.
     """
     if cfg is not None:
         refusal = lock_gate.lock_mutation_guard(cfg)
@@ -509,6 +513,8 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
 
     record = launch_record.read_launch_record(run_dir)
     if record.mode == "host":
+        pgid: int | None = None
+        stopped = False
         try:
             live, pgid, cmdline_ok = launch_record.is_build_running(run_dir)
             wrapper_live = bool(live and cmdline_ok and pgid is not None)
@@ -526,8 +532,22 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                 if not proc_tree._collect_build_pids(topdir, None).cooker and not proc_tree._bitbake_server_alive(
                     run_dir
                 ):
+                    # A stopped build's group can outlive its leader. The number
+                    # may also be reused by now, so it is reported, not signalled.
+                    if (
+                        pgid is not None
+                        and pgid > 0
+                        and observability.read_stop_request(run_dir) is not None
+                        and proc_tree._pgid_alive(pgid)
+                    ):
+                        lock_gate._say(
+                            f"processes of process group {pgid} may still be running; bakar does not signal "
+                            f"a group whose leader has exited - list them with: pgrep -a -g {pgid}"
+                        )
+                        return False
                     removed = lock_gate._report_stale_cleanup(run_dir, cfg)
                     lock_gate._say("no running build" + ("; cleaned stale lock/socket" if removed else ""))
+                    stopped = True
                     return True
                 lock_gate._say("wrapper process gone; a detached cooker is still running - escalating")
             # A signal follows on both the graceful and forced paths: mark the
@@ -545,6 +565,8 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                     except ProcessLookupError:
                         # The group is already gone; a detached cooker may not be.
                         pass
+                    except PermissionError:
+                        lock_gate._say(f"could not signal process group {pgid}: permission denied")
                     else:
                         lock_gate._say(f"Sent SIGINT to build PGID {pgid}...")
                 bb_pid = proc_tree._read_bitbake_server_pid(run_dir)
@@ -571,9 +593,12 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                     lock_gate._say(f"  - {reason}")
                 return False
             lock_gate._say("stopped")
+            stopped = True
             return True
         finally:
-            launch_record.remove_pid(run_dir)
+            # An incomplete or interrupted stop keeps the record, so it can be repeated.
+            if stopped or not proc_tree._host_build_alive(pgid, run_dir):
+                launch_record.remove_pid(run_dir)
 
     # Any other recorded mode (a legacy pidfile, or a sidecar naming the removed
     # container mode) has no stop path: nothing here knows how to target it, and
@@ -604,6 +629,24 @@ def _stop_unrecorded_run(run_dir: Path, cfg: BuildConfig | None) -> bool:
     removed = lock_gate._report_stale_cleanup(run_dir, cfg)
     lock_gate._say("no running build found" + ("; cleaned stale lock/socket" if removed else ""))
     return False
+
+
+def survives_stop(pgid: int | None, run_dir: Path) -> bool:
+    """True when a stop was requested for the run and a process of its build lives on.
+
+    Without a stop request the answer is False at once: an idle bitbake server
+    after a normal build is no reason to keep the launch record. With one, a
+    server is still shutting down when its client has ended, so it gets two
+    seconds before the answer is True.
+    """
+    if observability.read_stop_request(run_dir) is None:
+        return False
+    deadline = time.monotonic() + _SURVIVOR_GRACE_SECONDS
+    while True:
+        alive = proc_tree._host_build_alive(pgid, run_dir)
+        if not alive or time.monotonic() >= deadline:
+            return alive
+        time.sleep(_SURVIVOR_POLL_SECONDS)
 
 
 def _interrupted_step(run_dir: Path) -> str | None:
@@ -661,7 +704,9 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
     not the process the launch record names has taken over a dead build's number,
     so its run counts as interrupted. A run whose bakar process is
     still alive, or whose pidfile is gone by the time it is looked at again, is
-    finishing and is neither reported nor marked. A run whose record names no
+    finishing and is neither reported nor marked. A run that holds a stop request
+    and has no living process was stopped on purpose: it is marked without a
+    warning. A run whose record names no
     host, in a directory with no named owner on shared storage, is neither
     reported nor marked, because it can be another host's. The pidfile stays:
     ``bakar stop`` and the lock checks still read it.
@@ -715,6 +760,15 @@ def check_unclean_stop(bsp_root: Path, console: Console, *, build_dir_name: str)
             # A record naming this host settles it: the lock cleanup that runs before
             # this check removes the marker. Last: the other check starts a child process.
             if record.host is None and lock_gate.ownership_unknown(run_dir.parent.parent):
+                continue
+            # A stopped build that left nothing behind was not interrupted, although
+            # its record stayed. The mark keeps a later build's cooker, which has the
+            # same paths, from making it count again.
+            if observability.read_stop_request(run_dir) is not None and not proc_tree._host_build_alive(
+                None if recycled else pgid, run_dir
+            ):
+                with contextlib.suppress(OSError):
+                    (run_dir / _UNCLEAN_REPORTED_FILENAME).touch()
                 continue
 
             step = _interrupted_step(run_dir)

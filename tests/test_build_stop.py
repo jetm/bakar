@@ -1736,28 +1736,182 @@ def test_verify_clean_empty_when_all_gone(
     assert lock_gate._verify_clean(run_dir, 4242) == []
 
 
+def _fake_survivors(monkeypatch: pytest.MonkeyPatch, pids: set[int]) -> None:
+    """Serve ``pids`` as the build's cooker set, so the kill, the final check and the new look agree."""
+
+    def collect(_topdir: Path, _pgid: int | None, **_kw: Any) -> proc_tree._ScopedProcs:
+        return proc_tree._ScopedProcs(cooker=frozenset(pids), all_pids=frozenset(pids))
+
+    monkeypatch.setattr(proc_tree, "_collect_build_pids", collect)
+
+
+def _stop_with_survivor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pids: set[int]) -> Path:
+    """A live host run whose stop cannot reach the processes in ``pids``."""
+    run_dir = _make_run_dir(tmp_path)
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
+    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(build_stop, "_graceful_wait", lambda **_kw: "escalated")
+    _fake_survivors(monkeypatch, pids)
+    _record_killpg(monkeypatch)
+    return run_dir
+
+
+def _record_present(run_dir: Path) -> bool:
+    return (run_dir / "build.pid").exists() and (run_dir / "build.meta.json").exists()
+
+
 def test_stop_build_host_returns_false_when_verify_finds_survivor(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """If a cooker survives the escalation, stop_build reports incomplete (False)."""
-    run_dir = _make_run_dir(tmp_path)
-    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    run_dir = _stop_with_survivor(tmp_path, monkeypatch, {99})
 
-    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, True))
-    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: False)
-    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(build_stop, "_graceful_wait", lambda **_kw: "escalated")
-    # Verify finds a lingering cooker the kill could not reach (e.g. EPERM).
-    monkeypatch.setattr(
-        lock_gate,
-        "_verify_clean",
-        lambda *_a, **_k: ["bitbake cooker/worker still running (pids [99])"],
-    )
-    _record_killpg(monkeypatch)
+    assert build_stop.stop_build(tmp_path) is False
+    assert _record_present(run_dir)
+
+
+def test_stop_build_incomplete_keeps_record_for_a_second_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    survivors = {99}
+    run_dir = _stop_with_survivor(tmp_path, monkeypatch, survivors)
+    assert build_stop.stop_build(tmp_path) is False
+    assert _record_present(run_dir)
+
+    survivors.clear()
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (False, 4242, False))
+    monkeypatch.setattr(launch_record, "_leader_matches", lambda _pgid, _leader: None)
+
+    assert build_stop.stop_build(tmp_path) is True
+    assert not (run_dir / "build.pid").exists()
+    assert not (run_dir / "build.meta.json").exists()
+    assert "cannot target build" not in capsys.readouterr().err
+
+
+def test_stop_build_incomplete_keeps_record_only_while_a_process_lives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lock file alone is no reason to keep the record."""
+    run_dir = _stop_with_survivor(tmp_path, monkeypatch, set())
+    (run_dir.parent.parent / "bitbake.lock").write_text("x")
+    monkeypatch.setattr(lock_gate, "_report_stale_cleanup", lambda *_a, **_k: [])
 
     assert build_stop.stop_build(tmp_path) is False
     assert not (run_dir / "build.pid").exists()
+
+
+def test_stop_build_incomplete_keeps_record_when_interrupted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_dir = _stop_with_survivor(tmp_path, monkeypatch, {99})
+
+    def interrupted(*_a: Any, **_k: Any) -> list[str]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(lock_gate, "_verify_clean", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        build_stop.stop_build(tmp_path)
+    assert _record_present(run_dir)
+
+
+def test_stop_run_reports_a_group_it_may_not_signal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir = _stop_with_survivor(tmp_path, monkeypatch, {99})
+
+    def denied(_pgid: int, _sig: int) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(build_stop.os, "killpg", denied)
+
+    assert build_stop.stop_run(run_dir) is False
+    err = capsys.readouterr().err
+    assert "could not signal process group 4242" in err
+    assert "stop incomplete" in err
+    assert _record_present(run_dir)
+
+
+@pytest.mark.parametrize("requested", [True, False])
+def test_stop_run_does_not_signal_a_group_whose_leader_has_exited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], requested: bool
+) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    launch_record.write_launch_record(run_dir, pgid=4242, mode="host")
+    if requested:
+        observability.write_stop_request(run_dir, force=False)
+    (run_dir.parent.parent / "bitbake.lock").write_text("x")
+    monkeypatch.setattr(launch_record, "is_build_running", lambda _rd: (True, 4242, False))
+    monkeypatch.setattr(launch_record, "_leader_matches", lambda _pgid, _leader: None)
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: True)
+    _fake_survivors(monkeypatch, set())
+    calls = _record_killpg(monkeypatch)
+
+    assert build_stop.stop_run(run_dir) is not requested
+
+    assert calls == []
+    assert _record_present(run_dir) is requested
+    assert (run_dir.parent.parent / "bitbake.lock").exists() is requested
+    message = (
+        "processes of process group 4242 may still be running; bakar does not signal a group whose "
+        "leader has exited - list them with: pgrep -a -g 4242"
+    )
+    assert (message in capsys.readouterr().err.replace("\n", "")) is requested
+
+
+def _fake_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Drive ``time.monotonic`` from ``time.sleep``; returns the current time in a list."""
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr(build_stop.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(build_stop.time, "sleep", sleep)
+    return now
+
+
+@pytest.mark.parametrize(("gone_after", "survives"), [(1.0, False), (60.0, True)])
+def test_survives_stop_waits_for_a_server_that_is_shutting_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gone_after: float, survives: bool
+) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    observability.write_stop_request(run_dir, force=False)
+    now = _fake_clock(monkeypatch)
+    monkeypatch.setattr(proc_tree, "_host_build_alive", lambda _pgid, _rd: now[0] < gone_after)
+
+    assert build_stop.survives_stop(None, run_dir) is survives
+    assert now[0] < 2.5
+
+
+def test_survives_stop_is_false_without_a_stop_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    monkeypatch.setattr(proc_tree, "_host_build_alive", lambda _pgid, _rd: pytest.fail("looked at processes"))
+
+    assert build_stop.survives_stop(4242, run_dir) is False
+
+
+def test_check_unclean_stop_passes_over_a_stopped_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_dir = _interrupted_run(tmp_path)
+    observability.write_stop_request(run_dir, force=False)
+
+    assert _unclean_stop_output(tmp_path).strip() == ""
+    assert (run_dir / "unclean-stop-reported").exists()
+
+    # A later build's cooker in the same directory does not make the run count again.
+    _fake_survivors(monkeypatch, {99})
+    assert _unclean_stop_output(tmp_path).strip() == ""
+
+
+def test_check_unclean_stop_reports_a_stopped_run_with_a_living_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _interrupted_run(tmp_path)
+    observability.write_stop_request(run_dir, force=False)
+    _fake_survivors(monkeypatch, {99})
+
+    assert "previous build interrupted uncleanly" in _unclean_stop_output(tmp_path)
 
 
 # --- lock-ownership gate -----------------------------------------------
