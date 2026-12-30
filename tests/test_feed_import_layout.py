@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed_selfcontained
 from bakar.feed import channel_root
+from bakar.feed import selfcontained as feed_selfcontained
 from bakar.feed.import_args import ImportRefused
 from bakar.feed.import_guard import IMPORT_MARKER
 from bakar.feed.importer import ImportRequest, import_directory

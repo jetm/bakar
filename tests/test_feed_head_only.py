@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 
 from bakar import feed as feed_mod
-from bakar import feed_selfcontained
+from bakar.feed import selfcontained as feed_selfcontained
 from tests._feed_sync_fakes import fake_createrepo, listed
 
 pytestmark = pytest.mark.unit

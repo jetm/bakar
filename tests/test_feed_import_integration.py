@@ -27,7 +27,8 @@ from pathlib import Path, PurePosixPath
 import pytest
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
-from bakar import feed, feed_index, feed_mirror_meta, feed_retention
+from bakar import feed, feed_index, feed_retention
+from bakar.feed import mirror_meta as feed_mirror_meta
 from bakar.feed.importer import ImportRequest, ImportResult, import_directory
 
 pytestmark = [pytest.mark.integration]

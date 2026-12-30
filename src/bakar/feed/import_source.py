@@ -20,10 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import feed_mirror_meta
+from bakar.feed import mirror_meta as feed_mirror_meta
 from bakar.feed.import_args import ImportRefused
 from bakar.feed.layout import REPODATA_DIR, REPOMD
-from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href
+from bakar.feed.mirror_paths import UnsafePathError, confine_metadata_href
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence

@@ -1,4 +1,4 @@
-"""Tests for bakar.feed_selfcontained: the shared self-contained repository writer."""
+"""Tests for bakar.feed.selfcontained: the shared self-contained repository writer."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from bakar import feed_selfcontained
-from bakar.feed_selfcontained import SelfContainedError, write_repository
+from bakar.feed import selfcontained as feed_selfcontained
+from bakar.feed.selfcontained import SelfContainedError, write_repository
 
 
 def _fake_run(calls: list[tuple[Path, list[str]]]):

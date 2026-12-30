@@ -25,9 +25,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bakar.feed import layout as feed_layout
+from bakar.feed.mirror_paths import UnsafePathError, validate_repo_path
+from bakar.feed.selfcontained import SelfContainedError, write_repository
 from bakar.feed_compose_source import ComposeError, PrimaryEntry, package_path, primary_entries
-from bakar.feed_mirror_paths import UnsafePathError, validate_repo_path
-from bakar.feed_selfcontained import SelfContainedError, write_repository
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

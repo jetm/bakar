@@ -3,7 +3,7 @@
 This task hardens phase 2 (packages) of the four-phase mirror: resume by
 checksum, a disk-space preflight before any package request, retries across
 every request the run makes (metadata and packages alike), and concurrent,
-de-duplicated downloads through :data:`bakar.feed_mirror.MIRROR_WORKERS`
+de-duplicated downloads through :data:`bakar.feed.mirror.MIRROR_WORKERS`
 threads.
 
 Same fixture-import and config-isolation rules as the sibling mirror test
@@ -28,8 +28,8 @@ from unittest import mock
 import pytest
 from typer.testing import CliRunner
 
-from bakar import feed_mirror
 from bakar.commands import app
+from bakar.feed import mirror as feed_mirror
 from tests._feed_upstream import FeedSpec, build_feed
 
 if TYPE_CHECKING:

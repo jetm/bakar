@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar import feed as feed_mod
-from bakar import feed_mirror
+from bakar.feed import mirror as feed_mirror
 from tests._feed_upstream import FeedSpec, build_feed
 
 if TYPE_CHECKING:

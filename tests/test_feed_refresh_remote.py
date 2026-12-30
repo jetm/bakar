@@ -17,9 +17,9 @@ from bakar import feed, feed_delta, feed_describe, feed_refresh, layers, run_dis
 from bakar.commands import _feed_refresh as refresh
 from bakar.commands import _feed_refresh_remote as remote_mod
 from bakar.commands._feed_refresh_remote import RemotePlan, plan_remote_refresh, run_refresh_remote
+from bakar.feed.pins import DeliveredVerdict
 from bakar.feed_delta import RecipeEntry
 from bakar.feed_describe import BuildDescription, DescribedFile, LayerCommit
-from bakar.feed_pins import DeliveredVerdict
 from bakar.feed_refresh import RefreshFailedError, RefreshRefusedError
 from bakar.steps import host_copy, remote_dispatch
 from bakar.steps.dispatch_ssh import CaptureTimedOut

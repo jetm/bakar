@@ -4,7 +4,7 @@ No bakar imports. XML parsing goes through ``defusedxml`` rather than the
 stdlib ``xml.etree`` directly, since every byte parsed here comes from a
 remote source. This module reports what a source's metadata SAYS - including
 a package location's ``xml:base`` - and never judges whether a location is
-safe to write; that policy lives in ``feed_mirror_paths``.
+safe to write; that policy lives in ``bakar.feed.mirror_paths``.
 
 A primary listing is a compressed file served by a remote host, so its expanded
 size is whatever that host chooses. Every read of one goes through a counting

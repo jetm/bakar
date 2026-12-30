@@ -7,8 +7,8 @@ from unittest import mock
 import pytest
 from typer.testing import CliRunner
 
-from bakar import feed_mirror
 from bakar.commands import app
+from bakar.feed import mirror as feed_mirror
 from tests._feed_import_src import build_source
 from tests._feed_upstream import FeedSpec, build_feed
 

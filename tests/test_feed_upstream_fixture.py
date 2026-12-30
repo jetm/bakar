@@ -36,7 +36,7 @@ _COMMON = {"c": COMMON_NS}
 # Every URL these tests request names the loopback server this same test
 # started (``server.url``, an ephemeral 127.0.0.1 port) - never a value that
 # crosses a trust boundary. A plain opener, rather than the module-level
-# ``urlopen`` function, is what bakar.feed_mirror itself uses against a real
+# ``urlopen`` function, is what bakar.feed.mirror itself uses against a real
 # untrusted source; mirroring that shape here keeps this file's fetch calls
 # consistent with the code it is testing.
 _opener = urllib.request.build_opener()

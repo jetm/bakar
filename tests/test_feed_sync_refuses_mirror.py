@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from bakar import feed as feed_mod
-from bakar import feed_mirror
+from bakar.feed import mirror as feed_mirror
 from tests._feed_compose_src import Pkg, snapshot_tree, write_repo
 from tests._feed_sync_fakes import install, listed
 from tests.test_feed_sync_safety import SDK, TARGET, World

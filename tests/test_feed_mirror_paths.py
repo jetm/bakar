@@ -1,4 +1,4 @@
-"""Validation and write confinement for the feed mirror (``bakar.feed_mirror_paths``)."""
+"""Validation and write confinement for the feed mirror (``bakar.feed.mirror_paths``)."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ from pathlib import Path, PurePosixPath
 import pytest
 from typer.testing import CliRunner
 
-from bakar import feed_mirror
 from bakar.commands import feed as feed_commands
-from bakar.feed_mirror_paths import (
+from bakar.feed import mirror as feed_mirror
+from bakar.feed.mirror_paths import (
     UnsafePathError,
     confine_metadata_href,
     confine_package_href,

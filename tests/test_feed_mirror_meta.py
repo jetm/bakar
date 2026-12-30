@@ -10,8 +10,8 @@ import lzma
 
 import pytest
 
-from bakar import feed_mirror_meta as meta
-from bakar.feed_mirror_meta import MetadataError, PackageEntry, file_digest, iter_primary, new_hasher, parse_repomd
+from bakar.feed import mirror_meta as meta
+from bakar.feed.mirror_meta import MetadataError, PackageEntry, file_digest, iter_primary, new_hasher, parse_repomd
 
 _COMMON = "http://linux.duke.edu/metadata/common"
 _REPO = "http://linux.duke.edu/metadata/repo"

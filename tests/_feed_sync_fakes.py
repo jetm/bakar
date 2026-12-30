@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bakar import feed_selfcontained
+from bakar.feed import selfcontained as feed_selfcontained
 from bakar.feed_compose_source import primary_entries
 from tests._feed_compose_src import REPO_NS, Pkg, _primary
 

@@ -7,7 +7,7 @@ directory or package is an error, not something to skip, because a link can
 point anywhere and the caller will copy or link what this returns.
 
 A source package's location comes from the source's own metadata, so it is
-confined by ``feed_mirror_paths.confine_package_href`` (the pooled
+confined by ``mirror_paths.confine_package_href`` (the pooled
 ``../../_pkgs/...`` form is the only way out of a repository directory) and then
 checked file by file under the channel.
 """
@@ -25,13 +25,13 @@ from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
 from bakar.feed import layout as feed_layout
-from bakar.feed_mirror_meta import (
+from bakar.feed.mirror_meta import (
     DEFAULT_OPEN_SIZE_CAP,
     MetadataError,
     _decompressor,
     parse_repomd,
 )
-from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href, confine_package_href
+from bakar.feed.mirror_paths import UnsafePathError, confine_metadata_href, confine_package_href
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

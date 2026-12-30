@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from bakar.feed_mirror_paths import UnsafePathError, resolve_destination
+from bakar.feed.mirror_paths import UnsafePathError, resolve_destination
 from bakar.proc_tree import terminate_group
 from bakar.ssh_host import require_ssh_host
 from bakar.steps.dispatch_ssh import SSH_BOUND_OPTS

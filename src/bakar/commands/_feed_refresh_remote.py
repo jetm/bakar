@@ -25,9 +25,7 @@ from typing import TYPE_CHECKING
 
 from bakar import feed, feed_describe, feed_lock, feed_ops
 from bakar.commands._feed_refresh import _warn_of_old_named_delta
-from bakar.feed_consolidate import publish_pair_refusal
-from bakar.feed_describe import LayerCommit
-from bakar.feed_pins import (
+from bakar.feed.pins import (
     DELIVERED_REPO,
     DeliveredFacts,
     DeliveredVerdict,
@@ -35,6 +33,8 @@ from bakar.feed_pins import (
     describe_refusal,
     judge_delivered,
 )
+from bakar.feed_consolidate import publish_pair_refusal
+from bakar.feed_describe import LayerCommit
 from bakar.feed_refresh import (
     RefreshFailedError,
     RefreshRequest,

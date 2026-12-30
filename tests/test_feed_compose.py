@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed_selfcontained
+from bakar.feed import selfcontained as feed_selfcontained
 from bakar.feed_compose import MARKER, ComposeRequest, compose
 from bakar.feed_compose_source import ComposeError
 from tests._feed_compose_src import Pkg, snapshot_tree, write_repo

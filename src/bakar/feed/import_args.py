@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from bakar.feed.layout import EXT_SUFFIX, TARGET_DIR
-from bakar.feed_mirror_paths import UnsafePathError, validate_repo_path
+from bakar.feed.mirror_paths import UnsafePathError, validate_repo_path
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
-from bakar import feed_mirror_meta
+from bakar.feed import mirror_meta as feed_mirror_meta
 from tests._feed_import_src import (
     SUMS_NAME,
     add_stray_rpm,

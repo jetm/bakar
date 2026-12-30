@@ -3,9 +3,9 @@
 The library half of ``bakar feed mirror``. Everything a mirror writes is named
 by someone else - the operator names the source and the repositories, and the
 source's own metadata names every file beneath them - so validation and write
-confinement (:mod:`bakar.feed_mirror_paths`) run over every name before a
+confinement (:mod:`bakar.feed.mirror_paths`) run over every name before a
 single request is made, and rpm-md parsing and hashing
-(:mod:`bakar.feed_mirror_meta`) turn what the source declares into a plan this
+(:mod:`bakar.feed.mirror_meta`) turn what the source declares into a plan this
 module can verify against.
 
 Four phases, run across every selected repository before moving to the next:
@@ -73,9 +73,9 @@ from typing import TYPE_CHECKING
 
 import bakar
 from bakar import feed as feed_mod
-from bakar import feed_mirror_meta as meta
-from bakar import feed_mirror_paths as paths
 from bakar.feed import layout as feed_layout
+from bakar.feed import mirror_meta as meta
+from bakar.feed import mirror_paths as paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable

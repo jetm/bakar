@@ -20,9 +20,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from bakar.feed import layout as feed_layout
+from bakar.feed.mirror_meta import MetadataError, _decompressor, parse_repomd
+from bakar.feed.mirror_paths import UnsafePathError, confine_metadata_href
 from bakar.feed_compose_source import ComposeError, PrimaryEntry, parse_primary
-from bakar.feed_mirror_meta import MetadataError, _decompressor, parse_repomd
-from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
