@@ -1,4 +1,4 @@
-"""Unit tests for ``bakar.diagnostics.probe_ccache``.
+"""Unit tests for ``bakar.probes.probe_ccache``.
 
 ``subprocess.run`` and ``shutil.which`` are patched so no real ``ccache``
 binary runs. The cache dir is a real tmp_path so the existence guard behaves.

@@ -11,12 +11,12 @@ in ``src/bakar``:
 
 - ``MINIMAL_NXP_MANIFEST`` uses ``path=`` and a 40-hex-char ``revision``
   because ``workspace.parse_manifest_pins`` filters on those exact two
-  attributes (``src/bakar/workspace.py:106-110``).
+  attributes.
 - ``SAMPLE_EVENTS_JSONL`` uses ``event``/``step``/``reason`` keys because
-  ``observability.last_run_event`` filters on ``rec.get("event")`` and
-  ``analyse`` reads ``step``/``reason`` (``src/bakar/triage.py:53,209-210``).
+  ``run_records.last_run_event`` is given a filter on ``rec.get("event")``
+  and ``triage.analyse`` reads ``step``/``reason``.
 - ``SAMPLE_KAS_LOG`` includes an ``ERROR: <recipe> do_compile: ...`` line
-  matching ``_RECIPE_ERROR_RE`` (``src/bakar/triage.py:101-105``).
+  matching ``triage._RECIPE_ERROR_RE``.
 """
 
 from __future__ import annotations
@@ -308,7 +308,7 @@ def _invoke_monitor(args, tmp_path):
 
 @pytest.fixture(autouse=True)
 def _reset_invocation_cwd():
-    """Clear ``_helpers._INVOCATION`` around every test.
+    """Clear ``_workspace._INVOCATION`` around every test.
 
     The ``-w`` callback (``_enter_workspace``) records the pre-chdir cwd in the
     module-global ``_INVOCATION`` so ``_bsp_from_cwd`` can read it. Direct
@@ -538,8 +538,8 @@ MINIMAL_NXP_MANIFEST = """\
 """.format(sha_a="a" * 40, sha_b="b" * 40)
 
 # Two JSON lines: a step_start and a matching step_fail for the same
-# step. observability.last_run_event scans for event=="step_fail" and
-# analyse() reads step/reason off the resulting record.
+# step. run_records.last_run_event scans for event=="step_fail" and
+# triage.analyse() reads step/reason off the resulting record.
 SAMPLE_EVENTS_JSONL = (
     '{"event": "step_start", "step": "kas-build", "ts": "2026-05-29T12:00:00Z"}\n'
     '{"event": "step_fail", "step": "kas-build", "reason": "bitbake exited 1", '
