@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from bakar.steps import cache_prune, cache_push, dl_link
+from bakar.steps import cache_push, cache_queue, dl_link
 from bakar.steps.dl_link import plan_links
 
 M1 = Path("/mirror/a")
@@ -105,7 +105,7 @@ def test_item_order_deterministic(tmp_path):
 
 def test_git_prefixes_match_push_and_prune():
     assert dl_link._GIT_MIRROR_PREFIXES == cache_push._GIT_MIRROR_PREFIXES
-    assert dl_link._GIT_MIRROR_PREFIXES == cache_prune._GIT_MIRROR_PREFIXES
+    assert dl_link._GIT_MIRROR_PREFIXES == cache_queue.GIT_MIRROR_PREFIXES
 
 
 def test_overlay_premirror_excludes_git():

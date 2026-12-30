@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from bakar import probes
-from bakar.steps.cache_queue import is_unsafe_name
+from bakar.steps.cache_queue import GIT_MIRROR_PREFIXES, PARTIAL_SUFFIXES, STAMP_SUFFIX, is_unsafe_name
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -35,9 +35,7 @@ if TYPE_CHECKING:
 
 Kind = Literal["hub", "tarball", "clone"]
 
-_STAMP_SUFFIX = ".done"
-_SKIP_SUFFIXES = (".tmp", ".lock", _STAMP_SUFFIX)
-_GIT_MIRROR_PREFIXES = ("git2_", "gitshallow_")
+_SKIP_SUFFIXES = (*PARTIAL_SUFFIXES, STAMP_SUFFIX)
 _TARBALL_PREFIX = "git2_"
 _TARBALL_SUFFIX = ".tar.gz"
 _GIT2_DIR = "git2"
@@ -123,10 +121,10 @@ def _clone_size(clone: Path) -> int:
 def _hub_candidates(dl_dir: Path) -> list[tuple[str, os.stat_result]]:
     out: list[tuple[str, os.stat_result]] = []
     for name in _top_level_names(dl_dir):
-        if is_unsafe_name(name) or name.startswith(_GIT_MIRROR_PREFIXES) or name.endswith(_SKIP_SUFFIXES):
+        if is_unsafe_name(name) or name.startswith(GIT_MIRROR_PREFIXES) or name.endswith(_SKIP_SUFFIXES):
             continue
         payload = _lstat_regular(dl_dir / name)
-        if payload is None or _lstat_regular(dl_dir / (name + _STAMP_SUFFIX)) is None:
+        if payload is None or _lstat_regular(dl_dir / (name + STAMP_SUFFIX)) is None:
             continue
         out.append((name, payload))
     return out
@@ -164,7 +162,7 @@ def _plan_hub(
         if info.content_length != st.st_size:
             plan.keep("hub", "size mismatch")
             continue
-        stamp_info = head(url + _STAMP_SUFFIX, _HEAD_TIMEOUT_S)
+        stamp_info = head(url + STAMP_SUFFIX, _HEAD_TIMEOUT_S)
         if stamp_info is None:
             no_answer += 1
             plan.keep("hub", "unverified")
@@ -176,7 +174,7 @@ def _plan_hub(
             Item(
                 kind="hub",
                 name=name,
-                paths=(dl_dir / (name + _STAMP_SUFFIX), dl_dir / name),
+                paths=(dl_dir / (name + STAMP_SUFFIX), dl_dir / name),
                 size=st.st_size,
                 lock=dl_dir / (name + ".lock"),
                 stat_key=(st.st_size, st.st_mtime_ns),
@@ -194,7 +192,7 @@ def _plan_tarballs(dl_dir: Path, plan: Plan) -> None:
         if not (name.startswith(_TARBALL_PREFIX) and name.endswith(_TARBALL_SUFFIX)) or is_unsafe_name(name):
             continue
         st = _lstat_regular(dl_dir / name)
-        if st is None or _lstat_regular(dl_dir / (name + _STAMP_SUFFIX)) is None:
+        if st is None or _lstat_regular(dl_dir / (name + STAMP_SUFFIX)) is None:
             continue
         clone_name = name[len(_TARBALL_PREFIX) : -len(_TARBALL_SUFFIX)]
         clone = git2 / clone_name
@@ -202,7 +200,7 @@ def _plan_tarballs(dl_dir: Path, plan: Plan) -> None:
             is_unsafe_name(clone_name)
             or not _is_real_dir(clone)
             or _lstat_regular(clone / "HEAD") is None
-            or _lstat_regular(git2 / (clone_name + _STAMP_SUFFIX)) is None
+            or _lstat_regular(git2 / (clone_name + STAMP_SUFFIX)) is None
         ):
             plan.keep("tarball", "no valid clone")
             continue
@@ -210,7 +208,7 @@ def _plan_tarballs(dl_dir: Path, plan: Plan) -> None:
             Item(
                 kind="tarball",
                 name=name,
-                paths=(dl_dir / (name + _STAMP_SUFFIX), dl_dir / name),
+                paths=(dl_dir / (name + STAMP_SUFFIX), dl_dir / name),
                 size=st.st_size,
                 lock=git2 / (clone_name + ".lock"),
                 stat_key=(st.st_size, st.st_mtime_ns),
@@ -227,7 +225,7 @@ def _plan_clones(dl_dir: Path, older_than_days: int, now: float, plan: Plan) -> 
         clone = git2 / name
         if not _is_real_dir(clone):
             continue
-        stamp = _lstat_regular(git2 / (name + _STAMP_SUFFIX))
+        stamp = _lstat_regular(git2 / (name + STAMP_SUFFIX))
         if stamp is None:
             plan.keep("clone", "no stamp")
             continue
@@ -239,7 +237,7 @@ def _plan_clones(dl_dir: Path, older_than_days: int, now: float, plan: Plan) -> 
             Item(
                 kind="clone",
                 name=name,
-                paths=(git2 / (name + _STAMP_SUFFIX), clone),
+                paths=(git2 / (name + STAMP_SUFFIX), clone),
                 size=_clone_size(clone),
                 lock=git2 / (name + ".lock"),
                 stat_key=(st.st_size, st.st_mtime_ns),

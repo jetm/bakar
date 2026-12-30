@@ -20,6 +20,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+# Naming rules of a downloads directory: BitBake's done stamp, the files still
+# being written or locked, and the git mirror tarballs.
+STAMP_SUFFIX = ".done"
+PARTIAL_SUFFIXES = (".tmp", ".lock")
+GIT_MIRROR_PREFIXES = ("git2_", "gitshallow_")
+
 _PAUSED_KEY = "paused"
 _RECONCILE_KEY = "last_reconcile"
 
