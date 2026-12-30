@@ -59,7 +59,7 @@ def feed(tmp_path: Path, feed_root: Path):
     cfg = mock.Mock(effective_feed_dir=feed_root, resolved_tmpdir=tmp_path / "tmp", workspace=tmp_path)
 
     def _run(*args: str):
-        with mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg):
+        with mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg):
             return CliRunner().invoke(app, ["feed", *args])
 
     return _run

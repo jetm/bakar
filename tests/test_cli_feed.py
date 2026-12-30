@@ -50,8 +50,14 @@ def cfg(tmp_path: Path, feed_root: Path):
     )
 
 
+@contextlib.contextmanager
 def _patch_cfg(cfg):
-    return mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg)
+    with (
+        mock.patch("bakar.commands.feed.deliver._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.ingest._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg),
+    ):
+        yield
 
 
 def _yaml(tmp_path: Path) -> Path:
@@ -116,7 +122,7 @@ def test_sync_refuses_a_deploy_tree_with_no_repo_map(cli: CliRunner, cfg, tmp_pa
     with (
         _patch_cfg(cfg),
         _tools_present(),
-        mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
+        mock.patch("bakar.commands.feed.deliver.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
     ):
         result = cli.invoke(app, ["feed", "sync", str(_yaml(tmp_path))])
 
@@ -132,8 +138,8 @@ def test_sync_stages_from_the_rpm_deploy_dir(cli: CliRunner, cfg, tmp_path: Path
     with (
         _patch_cfg(cfg),
         _tools_present(),
-        mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
-        mock.patch("bakar.commands.feed.feed_mod.sync") as synced,
+        mock.patch("bakar.commands.feed.deliver.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
+        mock.patch("bakar.commands.feed.deliver.feed_mod.sync") as synced,
     ):
         synced.return_value = {
             "snapshot": "20260823T000000Z",
@@ -157,8 +163,8 @@ def test_sync_reports_declared_but_unbuilt_repos_without_failing(cli: CliRunner,
     with (
         _patch_cfg(cfg),
         _tools_present(),
-        mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
-        mock.patch("bakar.commands.feed.feed_mod.sync") as synced,
+        mock.patch("bakar.commands.feed.deliver.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
+        mock.patch("bakar.commands.feed.deliver.feed_mod.sync") as synced,
     ):
         synced.return_value = {
             "snapshot": "20260823T000000Z",
@@ -184,7 +190,7 @@ def test_sync_names_a_missing_scripts_checkout_instead_of_raising(cli: CliRunner
         _patch_cfg(cfg),
         _tools_present(),
         mock.patch(
-            "bakar.commands.feed.feed_mod.meta_avocado_scripts",
+            "bakar.commands.feed.deliver.feed_mod.meta_avocado_scripts",
             side_effect=FileNotFoundError("meta-avocado scripts not found at /nowhere"),
         ),
     ):
@@ -202,9 +208,9 @@ def test_sync_reports_a_failed_render_script_rather_than_a_traceback(cli: CliRun
     with (
         _patch_cfg(cfg),
         _tools_present(),
-        mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
+        mock.patch("bakar.commands.feed.deliver.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
         mock.patch(
-            "bakar.commands.feed.feed_mod.sync",
+            "bakar.commands.feed.deliver.feed_mod.sync",
             side_effect=subprocess.CalledProcessError(2, ["/scripts/render-pool-local.py", "--staged"]),
         ),
     ):
@@ -236,7 +242,7 @@ def _invoke_sync(cli: CliRunner, cfg, tmp_path: Path, *extra: str, synced: mock.
     with (
         _patch_cfg(cfg),
         _tools_present(),
-        mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
+        mock.patch("bakar.commands.feed.deliver.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
         mock.patch("bakar.feed.sync", synced) if synced else contextlib.nullcontext(),
     ):
         return cli.invoke(app, ["feed", "sync", str(_yaml(tmp_path)), *extra])
@@ -400,9 +406,9 @@ def test_status_answers_on_a_never_synced_feed(cli: CliRunner, cfg) -> None:
 def test_serve_does_not_start_a_second_server(cli: CliRunner, cfg) -> None:
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_serve.is_serving", return_value=True),
-        mock.patch("bakar.commands.feed.feed_serve.recorded_port", return_value=9001),
-        mock.patch("bakar.commands.feed.feed_serve.start_serving") as started,
+        mock.patch("bakar.commands.feed.serve.feed_serve.is_serving", return_value=True),
+        mock.patch("bakar.commands.feed.serve.feed_serve.recorded_port", return_value=9001),
+        mock.patch("bakar.commands.feed.serve.feed_serve.start_serving") as started,
     ):
         result = cli.invoke(app, ["feed", "serve"])
 
@@ -415,8 +421,8 @@ def test_serve_does_not_start_a_second_server(cli: CliRunner, cfg) -> None:
 def test_serve_reports_the_url_pid_and_bind(cli: CliRunner, cfg) -> None:
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_serve.is_serving", return_value=False),
-        mock.patch("bakar.commands.feed.feed_serve.start_serving", return_value=4242) as started,
+        mock.patch("bakar.commands.feed.serve.feed_serve.is_serving", return_value=False),
+        mock.patch("bakar.commands.feed.serve.feed_serve.start_serving", return_value=4242) as started,
     ):
         result = cli.invoke(app, ["feed", "serve", "--port", "9001"])
 
@@ -430,8 +436,8 @@ def test_serve_reports_the_url_pid_and_bind(cli: CliRunner, cfg) -> None:
 def test_serve_passes_an_explicit_bind_through(cli: CliRunner, cfg) -> None:
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_serve.is_serving", return_value=False),
-        mock.patch("bakar.commands.feed.feed_serve.start_serving", return_value=7) as started,
+        mock.patch("bakar.commands.feed.serve.feed_serve.is_serving", return_value=False),
+        mock.patch("bakar.commands.feed.serve.feed_serve.start_serving", return_value=7) as started,
     ):
         result = cli.invoke(app, ["feed", "serve", "--bind", "0.0.0.0"])
 
@@ -443,8 +449,8 @@ def test_serve_fails_when_the_server_did_not_come_up(cli: CliRunner, cfg) -> Non
     """A start that could not bind must not be reported as serving."""
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_serve.is_serving", return_value=False),
-        mock.patch("bakar.commands.feed.feed_serve.start_serving", return_value=None),
+        mock.patch("bakar.commands.feed.serve.feed_serve.is_serving", return_value=False),
+        mock.patch("bakar.commands.feed.serve.feed_serve.start_serving", return_value=None),
     ):
         result = cli.invoke(app, ["feed", "serve"])
 
@@ -453,7 +459,7 @@ def test_serve_fails_when_the_server_did_not_come_up(cli: CliRunner, cfg) -> Non
 
 
 def test_stop_distinguishes_stopped_from_not_running(cli: CliRunner, cfg) -> None:
-    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.feed_serve.stop_serving", return_value=False):
+    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.serve.feed_serve.stop_serving", return_value=False):
         result = cli.invoke(app, ["feed", "stop"])
 
     assert result.exit_code == 0
@@ -475,7 +481,7 @@ def test_gc_refuses_a_channel_that_does_not_exist(cli: CliRunner, cfg) -> None:
     """Without a kas YAML the feed root comes from a CWD walk, so it can be the
     wrong one - and an absent channel is what that looks like. Planning it would
     report a clean no-op for a tree the operator never meant."""
-    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.feed_retention.plan_retention") as planned:
+    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention") as planned:
         result = cli.invoke(app, ["feed", "gc", "--release", "2024", "--channel", "nope"])
 
     assert result.exit_code == 1
@@ -496,9 +502,9 @@ def test_gc_previews_by_default_and_deletes_nothing(cli: CliRunner, cfg) -> None
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan),
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan),
         mock.patch(
-            "bakar.commands.feed.feed_retention.apply_retention",
+            "bakar.commands.feed.serve.feed_retention.apply_retention",
             wraps=feed_retention.apply_retention,
         ) as applied,
     ):
@@ -516,8 +522,8 @@ def test_gc_hands_apply_the_feed_root_and_channel_it_resolved(cli: CliRunner, cf
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan) as planned,
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan) as planned,
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         applied.return_value = feed_retention.RetentionResult(applied=True)
         result = cli.invoke(app, [*_gc_args(), "--confirm", "--keep", "5"])
@@ -534,8 +540,8 @@ def test_gc_passes_confirm_through(cli: CliRunner, cfg) -> None:
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan),
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan),
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         applied.return_value = feed_retention.RetentionResult(applied=True, removed_snapshots=["20260801T000000Z"])
         result = cli.invoke(app, [*_gc_args(), "--confirm"])
@@ -551,8 +557,8 @@ def test_gc_says_so_when_there_is_nothing_to_do(cli: CliRunner, cfg) -> None:
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan),
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan),
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         result = cli.invoke(app, _gc_args())
 
@@ -571,7 +577,7 @@ def test_gc_warns_when_the_pin_is_unknown(cli: CliRunner, cfg, feed_root: Path) 
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan),
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan),
     ):
         result = cli.invoke(app, _gc_args())
 
@@ -594,8 +600,8 @@ def test_gc_reports_suppressed_pool_reclaim(cli: CliRunner, cfg) -> None:
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan),
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan),
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         applied.return_value = feed_retention.RetentionResult(applied=False)
         result = cli.invoke(app, _gc_args())
@@ -615,8 +621,8 @@ def test_gc_reports_a_foreign_snapshot_entry(cli: CliRunner, cfg) -> None:
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan),
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan),
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         applied.return_value = feed_retention.RetentionResult(applied=False)
         result = cli.invoke(app, _gc_args())
@@ -632,8 +638,8 @@ def test_gc_fails_when_a_run_leaves_a_dangling_reference(cli: CliRunner, cfg) ->
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan),
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan),
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         applied.return_value = feed_retention.RetentionResult(
             applied=True,
@@ -651,8 +657,8 @@ def test_gc_fails_when_the_audit_could_not_verify_a_repository(cli: CliRunner, c
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan),
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan),
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         applied.return_value = feed_retention.RetentionResult(
             applied=True,
@@ -670,8 +676,8 @@ def test_gc_reports_a_snapshot_it_failed_to_remove(cli: CliRunner, cfg) -> None:
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention", return_value=plan),
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention", return_value=plan),
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         applied.return_value = feed_retention.RetentionResult(
             applied=True,
@@ -721,9 +727,9 @@ def test_sync_runs_preflight_and_stages_nothing_when_it_blocks(cli: CliRunner, c
 
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=tmp_path / "scripts"),
+        mock.patch("bakar.commands.feed.deliver.feed_mod.meta_avocado_scripts", return_value=tmp_path / "scripts"),
         mock.patch("bakar.feed.preflight.shutil.which", return_value=None),
-        mock.patch("bakar.commands.feed.feed_mod.sync") as synced,
+        mock.patch("bakar.commands.feed.deliver.feed_mod.sync") as synced,
     ):
         result = cli.invoke(app, ["feed", "sync", str(_yaml(tmp_path))])
 
@@ -741,7 +747,7 @@ def test_doctor_checks_host_tools_when_no_workspace_resolves(cli: CliRunner) -> 
     first-time user after the wrong problem.
     """
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", side_effect=typer.Exit(code=2)),
+        mock.patch("bakar.commands.feed.deliver._resolve_daemon_cfg", side_effect=typer.Exit(code=2)),
         _tools_present(),
     ):
         result = cli.invoke(app, ["feed", "doctor"])
@@ -755,7 +761,7 @@ def test_doctor_checks_host_tools_when_no_workspace_resolves(cli: CliRunner) -> 
 def test_doctor_still_blocks_on_a_missing_tool_with_no_workspace(cli: CliRunner) -> None:
     """The host tier must keep its teeth when the workspace tier is skipped."""
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", side_effect=typer.Exit(code=2)),
+        mock.patch("bakar.commands.feed.deliver._resolve_daemon_cfg", side_effect=typer.Exit(code=2)),
         mock.patch("bakar.feed.preflight.shutil.which", return_value=None),
     ):
         result = cli.invoke(app, ["feed", "doctor"])
@@ -781,10 +787,10 @@ def _refresh_patches(cfg):
     """Stub everything that builds, resolves a workspace, or binds a socket."""
     return (
         mock.patch("bakar.commands._feed_config._resolve_refresh_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed._feed_refresh.run_refresh"),
-        mock.patch("bakar.commands.feed._feed_refresh_output.preflight_blocks", return_value=False),
-        mock.patch("bakar.commands.feed._feed_refresh_output.check_port", return_value=None),
-        mock.patch("bakar.commands.feed._feed_refresh_output.present_refresh", return_value=0),
+        mock.patch("bakar.commands.feed.deliver._feed_refresh.run_refresh"),
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_output.preflight_blocks", return_value=False),
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_output.check_port", return_value=None),
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_output.present_refresh", return_value=0),
     )
 
 
@@ -870,10 +876,10 @@ def test_refresh_stops_before_build_when_preflight_blocks(cli: CliRunner, cfg, t
     with (
         resolve,
         run as ran,
-        mock.patch("bakar.commands.feed._feed_refresh_output.preflight_blocks", return_value=True),
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_output.preflight_blocks", return_value=True),
         port,
         present,
-        mock.patch("bakar.commands.feed.feed_ops.scripts_dir", return_value=None),
+        mock.patch("bakar.commands.feed.deliver.feed_ops.scripts_dir", return_value=None),
     ):
         result = cli.invoke(
             app, ["feed", "refresh", str(_yaml(tmp_path)), "--recipe", "busybox", "--project", str(project)]
@@ -893,8 +899,8 @@ def test_refresh_refused_port_exits_before_build(cli: CliRunner, cfg, tmp_path: 
         run as ran,
         preflight,
         present,
-        mock.patch("bakar.commands.feed.feed_ops.scripts_dir", return_value=None),
-        mock.patch("bakar.commands.feed._feed_refresh_output.check_port", return_value="cannot serve: busy"),
+        mock.patch("bakar.commands.feed.deliver.feed_ops.scripts_dir", return_value=None),
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_output.check_port", return_value="cannot serve: busy"),
     ):
         result = cli.invoke(
             app,
@@ -919,7 +925,7 @@ def test_refresh_failure_is_reported_not_raised(cli: CliRunner, cfg, tmp_path: P
         preflight,
         port,
         present as presented,
-        mock.patch("bakar.commands.feed.feed_ops.scripts_dir", return_value=None),
+        mock.patch("bakar.commands.feed.deliver.feed_ops.scripts_dir", return_value=None),
     ):
         ran.side_effect = RefreshFailedError("build failed (exit 1)")
         result = cli.invoke(
@@ -935,7 +941,7 @@ def test_refresh_failure_is_reported_not_raised(cli: CliRunner, cfg, tmp_path: P
 
 
 def test_mirror_metadata_only_reaches_the_request(cli: CliRunner, cfg) -> None:
-    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.feed_mirror.mirror") as mirrored:
+    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.ingest.feed_mirror.mirror") as mirrored:
         mirrored.return_value = mock.Mock(
             feed_root=cfg.effective_feed_dir,
             source_channel="https://x/2024/edge",
@@ -952,7 +958,7 @@ def test_mirror_metadata_only_reaches_the_request(cli: CliRunner, cfg) -> None:
 
 
 def test_mirror_defaults_to_full_download(cli: CliRunner, cfg) -> None:
-    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.feed_mirror.mirror") as mirrored:
+    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.ingest.feed_mirror.mirror") as mirrored:
         mirrored.return_value = mock.Mock(
             feed_root=cfg.effective_feed_dir,
             source_channel="https://x/2024/edge",
@@ -968,7 +974,7 @@ def test_mirror_defaults_to_full_download(cli: CliRunner, cfg) -> None:
 
 
 def test_mirror_prints_the_source_url_as_text(cli: CliRunner, cfg) -> None:
-    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.feed_mirror.mirror") as mirrored:
+    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.ingest.feed_mirror.mirror") as mirrored:
         mirrored.return_value = mock.Mock(
             feed_root=cfg.effective_feed_dir,
             source_channel="https://x/[bold]/2024/edge",
@@ -1141,9 +1147,9 @@ def test_sync_subprocess_failure_keeps_snapshot_pointer_message(cli: CliRunner, 
     with (
         _patch_cfg(cfg),
         _tools_present(),
-        mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
+        mock.patch("bakar.commands.feed.deliver.feed_mod.meta_avocado_scripts", return_value=_real_scripts(tmp_path)),
         mock.patch(
-            "bakar.commands.feed.feed_mod.sync",
+            "bakar.commands.feed.deliver.feed_mod.sync",
             side_effect=subprocess.CalledProcessError(2, ["/scripts/render-pool-local.py", "--staged"]),
         ),
     ):
@@ -1243,7 +1249,7 @@ def _remote_refresh(cli: CliRunner, cfg, tmp_path: Path, *extra: str, with_proje
         preflight,
         port,
         present,
-        mock.patch("bakar.commands.feed._feed_refresh_remote.run_refresh_remote") as remote,
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_remote.run_refresh_remote") as remote,
     ):
         remote.return_value.warnings = ()
         result = cli.invoke(app, args)
@@ -1332,7 +1338,7 @@ def test_refresh_from_prints_stanzas_through_the_shared_output(cli: CliRunner, c
         preflight,
         port,
         present as printed,
-        mock.patch("bakar.commands.feed._feed_refresh_remote.run_refresh_remote") as remote,
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_remote.run_refresh_remote") as remote,
     ):
         remote.return_value.warnings = ("pins differ",)
         result = cli.invoke(
@@ -1362,7 +1368,7 @@ def test_refresh_from_failure_exits_1_with_message(cli: CliRunner, cfg, tmp_path
         port,
         present as printed,
         mock.patch(
-            "bakar.commands.feed._feed_refresh_remote.run_refresh_remote",
+            "bakar.commands.feed.deliver._feed_refresh_remote.run_refresh_remote",
             side_effect=RefreshFailedError("host busy; nothing was pulled"),
         ),
     ):
@@ -1405,11 +1411,11 @@ def test_refresh_from_advertises_the_pair_the_delta_was_published_under(
     )
     with (
         mock.patch("bakar.commands._feed_config._resolve_refresh_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed._feed_refresh_output.preflight_blocks", return_value=False),
-        mock.patch("bakar.commands.feed._feed_refresh_output.check_port", return_value=None),
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_output.preflight_blocks", return_value=False),
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_output.check_port", return_value=None),
         mock.patch("bakar.feed.ops.declared_release_channel", return_value=(None, None)),
         mock.patch.object(_feed_refresh_output, "start_serving", return_value=4242),
-        mock.patch("bakar.commands.feed._feed_refresh_remote.run_refresh_remote", return_value=published),
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_remote.run_refresh_remote", return_value=published),
     ):
         result = cli.invoke(
             app,
@@ -1484,7 +1490,7 @@ def test_refresh_from_host_sends_the_run_id_and_never_runs_avocado(cli: CliRunne
         preflight,
         port,
         present as presented,
-        mock.patch("bakar.commands.feed._feed_refresh_remote.run_refresh_remote") as remote,
+        mock.patch("bakar.commands.feed.deliver._feed_refresh_remote.run_refresh_remote") as remote,
     ):
         remote.return_value = mock.Mock(notes=(), warnings=(), release=None, channel=None)
         result = cli.invoke(app, [*args, "--from", "pc2", "--run", "r1"])

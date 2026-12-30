@@ -20,7 +20,8 @@ from typer.testing import CliRunner
 from bakar import feed
 from bakar.commands import _feed_config, app
 from bakar.commands import _feed_refresh_output as refresh_output
-from bakar.commands import feed as feed_cmd
+from bakar.commands.feed import deliver as feed_deliver
+from bakar.commands.feed import serve as feed_serve_cmd
 from bakar.feed import delta as feed_delta
 from bakar.feed import serve as feed_serve
 from tests._feed_world import World, make_world
@@ -68,14 +69,14 @@ class Chain:
         self.project.mkdir()
         world.cfg.effective_feed_dir = world.feed_root
         monkeypatch.setattr(_feed_config, "_resolve_refresh_cfg", lambda _w, _k: world.cfg)
-        monkeypatch.setattr(feed_cmd, "_resolve_daemon_cfg", lambda _w, _k: world.cfg)
+        monkeypatch.setattr(feed_serve_cmd, "_resolve_daemon_cfg", lambda _w, _k: world.cfg)
         monkeypatch.setattr(refresh_output, "preflight_blocks", lambda **_k: False)
-        real_run = feed_cmd._feed_refresh.run_refresh
+        real_run = feed_deliver._feed_refresh.run_refresh
 
         def run_with_builder(req: Any, **kw: Any) -> Any:
             return real_run(req, builder=world.builder, **kw)
 
-        monkeypatch.setattr(feed_cmd._feed_refresh, "run_refresh", run_with_builder)
+        monkeypatch.setattr(feed_deliver._feed_refresh, "run_refresh", run_with_builder)
 
     def invoke(self, *args: str) -> Any:
         return CliRunner().invoke(app, ["feed", *args])

@@ -36,7 +36,7 @@ def feed_root(tmp_path: Path) -> Path:
 def _cfg(feed_root: Path) -> Iterator[None]:
     cfg = mock.Mock(effective_feed_dir=feed_root)
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.ingest._resolve_daemon_cfg", return_value=cfg),
         mock.patch("bakar.feed.lock.feed_lock", side_effect=AssertionError("the check must not lock the feed")),
     ):
         yield
@@ -199,7 +199,7 @@ def test_the_feed_root_is_not_created(project: Path, bin_dir: Path, tmp_path: Pa
     absent = tmp_path / "absent"
 
     with mock.patch(
-        "bakar.commands.feed._resolve_daemon_cfg", return_value=mock.Mock(effective_feed_dir=absent)
+        "bakar.commands.feed.ingest._resolve_daemon_cfg", return_value=mock.Mock(effective_feed_dir=absent)
     ) as resolve:
         _one_line_error(_check(project, "-w", str(tmp_path)))
 

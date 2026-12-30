@@ -11,7 +11,8 @@ import pytest
 import typer
 from rich.console import Console
 
-from bakar.commands import feed, shell, triage
+from bakar.commands import shell, triage
+from bakar.commands.feed import _common as feed_common
 from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.triage import TriageReport, analyse
 
@@ -62,10 +63,10 @@ def test_triage_structured_failure_prints_markup_shaped_log_name(
 
 def test_feed_preflight_prints_markup_shaped_result(monkeypatch: pytest.MonkeyPatch) -> None:
     con, buf = _capture()
-    monkeypatch.setattr(feed, "console", con)
+    monkeypatch.setattr(feed_common, "console", con)
     result = CheckResult(HOSTILE, Severity.BLOCK, Status.FAIL, HOSTILE, HOSTILE)
-    monkeypatch.setattr(feed.feed_preflight, "blocking", lambda results: [result])
-    assert feed._report_preflight([result]) is True
+    monkeypatch.setattr(feed_common.feed_preflight, "blocking", lambda results: [result])
+    assert feed_common._report_preflight([result]) is True
     out = buf.getvalue()
     assert HOSTILE in out
     assert "[block]" in out.lower() or "block" in out.lower()

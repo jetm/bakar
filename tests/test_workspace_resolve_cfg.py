@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 import bakar.commands._workspace as workspace_mod
-from bakar.commands import feed, hashserv, prserv
+from bakar.commands import hashserv, prserv
 from bakar.commands._workspace import _resolve_daemon_cfg
+from bakar.commands.feed import deliver, ingest, serve
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -28,7 +29,11 @@ def _capture(monkeypatch: pytest.MonkeyPatch) -> list:
     return seen
 
 
-@pytest.mark.parametrize("mod", [hashserv, prserv, feed], ids=["hashserv", "prserv", "feed"])
+@pytest.mark.parametrize(
+    "mod",
+    [hashserv, prserv, deliver, ingest, serve],
+    ids=["hashserv", "prserv", "feed.deliver", "feed.ingest", "feed.serve"],
+)
 def test_command_modules_use_the_shared_resolver(mod) -> None:
     assert mod._resolve_daemon_cfg is workspace_mod._resolve_daemon_cfg
     assert not hasattr(mod, "_resolve_cfg")

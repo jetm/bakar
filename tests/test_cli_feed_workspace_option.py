@@ -21,16 +21,17 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.unit
 
-_DAEMON = "bakar.commands.feed._resolve_daemon_cfg"
+_INGEST = "bakar.commands.feed.ingest._resolve_daemon_cfg"
+_SERVE = "bakar.commands.feed.serve._resolve_daemon_cfg"
 _REFRESH = "bakar.commands._feed_config._resolve_refresh_cfg"
 
 # verb -> (resolver patched, arguments after the verb that reach the resolver, position of the workspace argument)
 _VERBS = {
     "refresh": (_REFRESH, ["{kas}", "--recipe", "r", "--project", "{proj}"], 0),
-    "compose": (_DAEMON, ["--name", "dev", "--source", "{a}", "--source", "{b}"], 0),
-    "index": (_DAEMON, [], 0),
-    "serve": (_DAEMON, [], 0),
-    "gc": (_DAEMON, [], 0),
+    "compose": (_INGEST, ["--name", "dev", "--source", "{a}", "--source", "{b}"], 0),
+    "index": (_INGEST, [], 0),
+    "serve": (_SERVE, [], 0),
+    "gc": (_SERVE, [], 0),
 }
 _FLAGS = ["-w", "--workspace"]
 

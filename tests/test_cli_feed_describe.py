@@ -37,7 +37,7 @@ def real_describe(host: Host, monkeypatch: pytest.MonkeyPatch) -> Host:
     def _describe(run_id: str, recipes: tuple[str, ...], release: str | None = None) -> feed_describe.BuildDescription:
         return describe.describe_build(run_id, recipes, release=release, deps=deps)
 
-    monkeypatch.setattr("bakar.commands.feed.describe_build", _describe)
+    monkeypatch.setattr("bakar.commands.feed.deliver.describe_build", _describe)
     return host
 
 
@@ -74,7 +74,7 @@ def test_recipe_option_is_repeatable_and_reaches_describe_build(
         seen.append((run_id, recipes))
         return inner(run_id, recipes, release=release, deps=deps)
 
-    monkeypatch.setattr("bakar.commands.feed.describe_build", _spy)
+    monkeypatch.setattr("bakar.commands.feed.deliver.describe_build", _spy)
 
     result = cli.invoke(app, ["feed", "describe", RUN_ID, "--recipe", "htop", "--recipe", "nano"])
 
@@ -96,7 +96,7 @@ def test_every_error_leaves_stdout_empty_and_exits_1(
     def _boom(run_id: str, recipes: tuple[str, ...], release: str | None = None) -> feed_describe.BuildDescription:
         raise exc
 
-    monkeypatch.setattr("bakar.commands.feed.describe_build", _boom)
+    monkeypatch.setattr("bakar.commands.feed.deliver.describe_build", _boom)
 
     result = cli.invoke(app, ["feed", "describe", "X", "--recipe", "htop"])
 
@@ -111,7 +111,7 @@ def test_describe_error_message_has_no_class_prefix(cli: CliRunner, monkeypatch:
     def _boom(run_id: str, recipes: tuple[str, ...], release: str | None = None) -> feed_describe.BuildDescription:
         raise describe.DescribeError("plain message")
 
-    monkeypatch.setattr("bakar.commands.feed.describe_build", _boom)
+    monkeypatch.setattr("bakar.commands.feed.deliver.describe_build", _boom)
 
     result = cli.invoke(app, ["feed", "describe", "X", "--recipe", "htop"])
 
@@ -133,7 +133,7 @@ def test_failed_run_prints_a_document_with_no_files_and_exits_0(cli: CliRunner, 
 
 def test_missing_recipe_exits_2_with_usage_and_never_describes(cli: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[object] = []
-    monkeypatch.setattr("bakar.commands.feed.describe_build", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr("bakar.commands.feed.deliver.describe_build", lambda *a, **k: calls.append(a))
 
     result = cli.invoke(app, ["feed", "describe", RUN_ID])
 
@@ -182,6 +182,6 @@ def test_release_option_reaches_describe_build(cli: CliRunner, monkeypatch: pyte
         seen.append(release)
         raise describe.DescribeError("stop")
 
-    monkeypatch.setattr("bakar.commands.feed.describe_build", _capture)
+    monkeypatch.setattr("bakar.commands.feed.deliver.describe_build", _capture)
     cli.invoke(app, ["feed", "describe", "X", "--recipe", "htop", "--release", "2025.1"])
     assert seen == ["2025.1"]

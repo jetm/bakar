@@ -53,10 +53,10 @@ def _result(tmp_path: Path) -> feed_compose.ComposeResult:
 
 def _run(cli: CliRunner, cfg, args: list[str], *, compose=None, public=None, overlay=None):  # noqa: PLR0913
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed.feed_compose.compose", compose or mock.Mock()),
-        mock.patch("bakar.commands.feed.feed_shadow.fetch_public", public or mock.Mock(return_value=[])),
-        mock.patch("bakar.commands.feed.feed_compose_source.primary_entries", return_value=overlay or []),
+        mock.patch("bakar.commands.feed.ingest._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.ingest.feed_compose.compose", compose or mock.Mock()),
+        mock.patch("bakar.commands.feed.ingest.feed_shadow.fetch_public", public or mock.Mock(return_value=[])),
+        mock.patch("bakar.commands.feed.ingest.feed_compose_source.primary_entries", return_value=overlay or []),
     ):
         return cli.invoke(app, args)
 

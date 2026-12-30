@@ -106,10 +106,10 @@ def _sync_result(cfg) -> dict:
 def _run_sync(cli: CliRunner, cfg, tmp_path: Path, *flags: str):
     """Invoke ``feed sync`` with staging stubbed; return (result, sync mock)."""
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.deliver._resolve_daemon_cfg", return_value=cfg),
         mock.patch("bakar.feed.preflight.shutil.which", side_effect=lambda tool: f"/usr/bin/{tool}"),
-        mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=_scripts(tmp_path)),
-        mock.patch("bakar.commands.feed.feed_mod.sync") as synced,
+        mock.patch("bakar.commands.feed.deliver.feed_mod.meta_avocado_scripts", return_value=_scripts(tmp_path)),
+        mock.patch("bakar.commands.feed.deliver.feed_mod.sync") as synced,
     ):
         synced.return_value = _sync_result(cfg)
         result = cli.invoke(app, ["feed", "sync", str(_yaml(tmp_path)), *flags])
@@ -409,7 +409,7 @@ def test_declared_release_channel_leaves_build_and_feed_unchanged(cfg, feed_root
 
 
 def _run_index(cli: CliRunner, cfg, *args: str):
-    with mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg):
+    with mock.patch("bakar.commands.feed.ingest._resolve_daemon_cfg", return_value=cfg):
         return cli.invoke(app, ["feed", "index", *args])
 
 
@@ -467,8 +467,8 @@ def test_status_keeps_the_constant_defaults(cli: CliRunner, cfg, tmp_path: Path)
     _build(cfg, _codename(_WRYNOSE))
 
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed.feed_serve.feed_status") as status,
+        mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.serve.feed_serve.feed_status") as status,
     ):
         status.return_value = {
             "feed_root": cfg.effective_feed_dir,
@@ -491,8 +491,8 @@ def test_gc_keeps_the_constant_defaults(cli: CliRunner, cfg, feed_root: Path, tm
     (feed_root / "2026-wrynose" / "local").mkdir(parents=True)
 
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention") as plan,
+        mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention") as plan,
     ):
         plan.return_value = mock.Mock(
             unreadable_pointers=[],
@@ -511,8 +511,8 @@ def test_mirror_keeps_the_constant_defaults(cli: CliRunner, cfg) -> None:
     _build(cfg, _codename(_WRYNOSE))
 
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed.feed_mirror.mirror", side_effect=OSError("stubbed")) as mirrored,
+        mock.patch("bakar.commands.feed.ingest._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.ingest.feed_mirror.mirror", side_effect=OSError("stubbed")) as mirrored,
     ):
         cli.invoke(app, ["feed", "mirror", "http://example.invalid/feed", "--repo", "sdk/all"])
 

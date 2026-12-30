@@ -8,7 +8,8 @@ from pathlib import Path, PurePosixPath
 import pytest
 from typer.testing import CliRunner
 
-from bakar.commands import feed as feed_commands
+from bakar.commands.feed import _common as feed_common
+from bakar.commands.feed import ingest as feed_ingest
 from bakar.feed import mirror as feed_mirror
 from bakar.feed.mirror_paths import (
     UnsafePathError,
@@ -153,12 +154,12 @@ def test_mirror_report_source_index_charset_names_printed_literally(
         bytes_downloaded=1,
         unpublished=("sdk/[red]y",),
     )
-    monkeypatch.setattr(feed_commands, "_resolve_daemon_cfg", lambda *_: None)
-    monkeypatch.setattr(feed_commands.feed_mod, "resolve_feed_root", lambda _: tmp_path)
-    monkeypatch.setattr(feed_commands, "_locked", lambda _: contextlib.nullcontext())
-    monkeypatch.setattr(feed_commands.feed_mirror, "mirror", lambda _: result)
+    monkeypatch.setattr(feed_ingest, "_resolve_daemon_cfg", lambda *_: None)
+    monkeypatch.setattr(feed_ingest.feed_mod, "resolve_feed_root", lambda _: tmp_path)
+    monkeypatch.setattr(feed_ingest, "_locked", lambda _: contextlib.nullcontext())
+    monkeypatch.setattr(feed_ingest.feed_mirror, "mirror", lambda _: result)
 
-    run = CliRunner().invoke(feed_commands.feed_app, ["mirror", "https://host", "--repo", "sdk/all"])
+    run = CliRunner().invoke(feed_common.feed_app, ["mirror", "https://host", "--repo", "sdk/all"])
 
     assert run.exit_code == 0, run.output
     assert "target/[/x]: 1 package(s)" in run.output

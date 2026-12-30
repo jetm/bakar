@@ -856,17 +856,89 @@ RELOCATED_KAS_SHELL_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
-# Names that moved off ``bakar.commands.feed``. It reads the resolver as
+# Submodules of the ``bakar.commands.feed`` package.
+_FEED_COMMAND_MODULES: tuple[str, ...] = (
+    "bakar.commands.feed._common",
+    "bakar.commands.feed.deliver",
+    "bakar.commands.feed.ingest",
+    "bakar.commands.feed.serve",
+)
+
+# Names that moved off ``bakar.commands.feed``. ``deliver`` reads the resolver as
 # ``_feed_config.name``, so a stale patch raises instead of letting a test resolve
 # a real workspace. The rest are imports only the moved code read.
 RELOCATED_FEED_CONFIG_SYMBOLS: list[tuple[str, str]] = [
-    ("bakar.commands.feed", name)
+    (module, name)
+    for module in ("bakar.commands.feed", *_FEED_COMMAND_MODULES)
     for name in (
         "_resolve_refresh_cfg",
         # imports that left with it
         "_normalize_dispatch",
         "_resolve_workspace",
         "resolve_global_config",
+    )
+]
+
+# Names that moved off ``bakar.commands.feed`` into its submodules. ``serve`` is
+# left out because the package attribute of that name is the submodule.
+RELOCATED_FEED_COMMAND_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.commands.feed", name)
+    for name in (
+        # _common
+        "feed_app",
+        "_locked",
+        "_report_preflight",
+        "_default_release_channel",
+        "_require_index_channel",
+        # deliver
+        "doctor",
+        "sync",
+        "refresh",
+        "describe",
+        "_remote_usage_error",
+        # ingest
+        "mirror",
+        "import_",
+        "compose",
+        "check",
+        "index",
+        "_import_scripts",
+        "_import_preflight",
+        "_print_import_result",
+        "_compose_usage",
+        "_print_compose_result",
+        "_LOCAL_ONLY_LIMIT",
+        "_compose_shadow",
+        "_write_index",
+        # serve
+        "stop",
+        "status",
+        "gc",
+        "_served_channel",
+        "_open_view",
+        "_tree_gib",
+        "_require_gc_channel",
+        "_run_gc",
+        # imports that left with them
+        "console",
+        "_resolve_daemon_cfg",
+        "describe_build",
+        "_feed_check",
+        "_feed_refresh",
+        "_feed_refresh_output",
+        "_feed_refresh_remote",
+        "feed_mod",
+        "feed_compose",
+        "feed_compose_source",
+        "feed_import",
+        "feed_index",
+        "feed_lock",
+        "feed_mirror",
+        "feed_ops",
+        "feed_preflight",
+        "feed_retention",
+        "feed_serve",
+        "feed_shadow",
     )
 ]
 
@@ -1191,6 +1263,10 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/feed/serve.py",
     "src/bakar/feed/shadow.py",
     "src/bakar/commands/_feed_config.py",
+    "src/bakar/commands/feed/_common.py",
+    "src/bakar/commands/feed/deliver.py",
+    "src/bakar/commands/feed/ingest.py",
+    "src/bakar/commands/feed/serve.py",
     "src/bakar/eventlog_normalize.py",
     "src/bakar/run_records.py",
     "src/bakar/user_config_validate.py",
@@ -1414,6 +1490,15 @@ def test_relocated_feed_config_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_FEED_CONFIG_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_feed_command_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_FEED_COMMAND_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1829,7 +1914,7 @@ def test_feed_describe_does_not_import_feed_command() -> None:
         elif isinstance(node, ast.ImportFrom):
             imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
             imported.append((node.lineno, node.module or ""))
-    found = [line for line, name in imported if name == "bakar.commands.feed"]
+    found = [line for line, name in imported if f"{name}.".startswith("bakar.commands.feed.")]
 
     assert not found, f"_feed_describe imports the feed command on lines {found}"
 
@@ -1929,6 +2014,18 @@ def _run_time_imports(module_path: str) -> set[str]:
         ("bakar.steps.lock_marker", "bakar.steps.kas_lock"),
         ("bakar.commands._feed_config", "bakar.commands.feed"),
         ("bakar.commands._feed_describe", "bakar.commands.feed"),
+        *(
+            (module_path, forbidden)
+            for module_path in ("bakar.commands._feed_config", "bakar.commands._feed_describe")
+            for forbidden in _FEED_COMMAND_MODULES
+        ),
+        *((module_path, "bakar.commands.feed") for module_path in _FEED_COMMAND_MODULES),
+        *(
+            (module_path, forbidden)
+            for module_path in _FEED_COMMAND_MODULES
+            for forbidden in _FEED_COMMAND_MODULES
+            if forbidden not in (module_path, "bakar.commands.feed._common")
+        ),
         ("bakar.commands._run_roots", "bakar.commands.status"),
         ("bakar.commands._doctor_gate", "bakar.commands._helpers"),
         ("bakar.commands.triage", "bakar.commands.status"),

@@ -329,27 +329,37 @@ def test_each_writer_command_takes_the_lock_around_its_work(
     invocations = {
         "sync": (
             ["feed", "sync", str(yml), "--release", "2026-wrynose", "--channel", "local"],
-            "bakar.commands.feed.feed_mod.sync",
+            "bakar.commands.feed.deliver.feed_mod.sync",
             work,
         ),
         "mirror": (
             ["feed", "mirror", "http://h/x", "--target", "t"],
-            "bakar.commands.feed.feed_mirror.mirror",
+            "bakar.commands.feed.ingest.feed_mirror.mirror",
             mirror_work,
         ),
-        "index": (["feed", "index"], "bakar.commands.feed.feed_index.write_targets_index", index_work),
-        "gc": (["feed", "gc", "--confirm"], "bakar.commands.feed.feed_retention.plan_retention", _plan_stub(events)),
+        "index": (
+            ["feed", "index"],
+            "bakar.commands.feed.ingest.feed_index.write_targets_index",
+            index_work,
+        ),
+        "gc": (
+            ["feed", "gc", "--confirm"],
+            "bakar.commands.feed.serve.feed_retention.plan_retention",
+            _plan_stub(events),
+        ),
     }
     for name, (argv, target, stub) in invocations.items():
         events.clear()
         with (
-            mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
+            mock.patch("bakar.commands.feed.deliver._resolve_daemon_cfg", return_value=cfg),
+            mock.patch("bakar.commands.feed.ingest._resolve_daemon_cfg", return_value=cfg),
+            mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg),
             mock.patch("bakar.feed.lock.feed_lock", _recording_lock(events)),
-            mock.patch("bakar.commands.feed.feed_ops.preflight_results", return_value=[]),
-            mock.patch("bakar.commands.feed.feed_ops.scripts_dir", return_value=scripts),
-            mock.patch("bakar.commands.feed.feed_ops.deploy_dir", return_value=tmp_path),
-            mock.patch("bakar.commands.feed._default_release_channel", return_value=("2026-wrynose", "local")),
-            mock.patch("bakar.commands.feed.feed_index.derive_targets", return_value={}),
+            mock.patch("bakar.commands.feed.deliver.feed_ops.preflight_results", return_value=[]),
+            mock.patch("bakar.commands.feed.deliver.feed_ops.scripts_dir", return_value=scripts),
+            mock.patch("bakar.commands.feed.deliver.feed_ops.deploy_dir", return_value=tmp_path),
+            mock.patch("bakar.commands.feed.deliver._default_release_channel", return_value=("2026-wrynose", "local")),
+            mock.patch("bakar.commands.feed.ingest.feed_index.derive_targets", return_value={}),
             mock.patch(target, side_effect=stub),
         ):
             result = cli.invoke(app, argv)
@@ -384,9 +394,9 @@ def test_writer_command_exits_nonzero_on_timeout_and_writes_nothing(
 ) -> None:
     monkeypatch.setenv("BAKAR_FEED_LOCK_TIMEOUT", "0.2")
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention") as planned,
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention") as planned,
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         result = cli.invoke(app, ["feed", "gc", "--confirm"])
 
@@ -403,7 +413,10 @@ def test_index_and_gc_refuse_a_missing_feed_root_without_creating_it(
     """A mistyped or unmounted feed_dir must be refused, not turned into a fresh local directory."""
     missing = tmp_path / "not-mounted" / "feed"
     cfg.effective_feed_dir = missing
-    with mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg):
+    with (
+        mock.patch("bakar.commands.feed.ingest._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg),
+    ):
         result = cli.invoke(app, argv)
 
     assert result.exit_code == 1
@@ -417,7 +430,7 @@ def test_gc_preview_does_not_wait_for_the_feed_lock(
 ) -> None:
     """A preview writes nothing, so a long sync holding the lock must not block it."""
     monkeypatch.setenv("BAKAR_FEED_LOCK_TIMEOUT", "0.5")
-    with mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg):
+    with mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg):
         result = cli.invoke(app, ["feed", "gc"])
 
     assert result.exit_code == 0, result.output
@@ -431,9 +444,9 @@ def test_writer_command_rejects_a_bad_timeout_cleanly(
     """A bad BAKAR_FEED_LOCK_TIMEOUT is a clean exit 1 naming the variable, never a traceback or an endless wait."""
     monkeypatch.setenv("BAKAR_FEED_LOCK_TIMEOUT", raw)
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed.feed_retention.plan_retention") as planned,
-        mock.patch("bakar.commands.feed.feed_retention.apply_retention") as applied,
+        mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.serve.feed_retention.plan_retention") as planned,
+        mock.patch("bakar.commands.feed.serve.feed_retention.apply_retention") as applied,
     ):
         result = cli.invoke(app, ["feed", "gc", "--confirm"])
 
@@ -447,8 +460,8 @@ def test_writer_command_rejects_a_bad_timeout_cleanly(
 def test_status_runs_while_the_lock_is_held(cli: CliRunner, cfg, held: Path, tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("BAKAR_FEED_LOCK_TIMEOUT", "0.5")
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed.feed_mod.resolve_stage_root", return_value=tmp_path / "no-stage"),
+        mock.patch("bakar.commands.feed.serve._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.serve.feed_mod.resolve_stage_root", return_value=tmp_path / "no-stage"),
     ):
         result = cli.invoke(app, ["feed", "status"])
 

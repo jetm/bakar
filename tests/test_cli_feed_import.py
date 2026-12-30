@@ -90,8 +90,8 @@ def _args(source: Path, scripts: Path | None, *extra: str) -> list[str]:
 
 def _run(cli: CliRunner, cfg, args: list[str], *, library):
     with (
-        mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-        mock.patch("bakar.commands.feed.feed_import.import_directory", library),
+        mock.patch("bakar.commands.feed.ingest._resolve_daemon_cfg", return_value=cfg),
+        mock.patch("bakar.commands.feed.ingest.feed_import.import_directory", library),
     ):
         return cli.invoke(app, args)
 
@@ -207,7 +207,7 @@ def test_zero_stale_counts_are_still_printed(cli: CliRunner, cfg, source: Path, 
 
 def test_held_lock_exits_1_without_calling_library(cli: CliRunner, cfg, source: Path, scripts: Path) -> None:
     library = mock.Mock()
-    with mock.patch("bakar.commands.feed.feed_lock.feed_lock", side_effect=feed_lock.FeedLockTimeout("held")):
+    with mock.patch("bakar.commands.feed._common.feed_lock.feed_lock", side_effect=feed_lock.FeedLockTimeout("held")):
         result = _run(cli, cfg, _args(source, scripts), library=library)
 
     assert result.exit_code == 1
@@ -287,7 +287,7 @@ def test_refusal_quoting_markup_is_printed_literally(cli: CliRunner, cfg, source
 _HOLDER = """
 import sys, time
 from pathlib import Path
-from bakar.commands.feed import _locked
+from bakar.commands.feed._common import _locked
 
 root, out = Path(sys.argv[1]), Path(sys.argv[2])
 with _locked(root):

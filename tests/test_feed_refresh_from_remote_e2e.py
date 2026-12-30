@@ -85,8 +85,8 @@ class FakeHost:
         tmp = self.tmp
         monkeypatch.setattr(refresh.feed_ops, "scripts_dir", lambda _y: tmp / "scripts")
         monkeypatch.setattr("bakar.commands._feed_config._resolve_refresh_cfg", lambda _w, _k: self.build.world.cfg)
-        monkeypatch.setattr("bakar.commands.feed._feed_refresh_output.preflight_blocks", lambda **_k: False)
-        monkeypatch.setattr("bakar.commands.feed._feed_refresh_output.check_port", lambda _o: None)
+        monkeypatch.setattr("bakar.commands.feed.deliver._feed_refresh_output.preflight_blocks", lambda **_k: False)
+        monkeypatch.setattr("bakar.commands.feed.deliver._feed_refresh_output.check_port", lambda _o: None)
         monkeypatch.setattr(remote_mod, "preflight_or_report", lambda _host, *, assume_yes: True)
         monkeypatch.setattr(remote_mod, "meta_avocado_checkout", lambda _y: tmp / "checkout")
         monkeypatch.setattr(remote_mod.kas_pins, "probe_pins", lambda _y, _c: (RELEASE, self.declared))
