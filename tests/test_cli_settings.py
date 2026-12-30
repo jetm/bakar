@@ -18,10 +18,12 @@ Importing ``bakar.commands.settings`` registers the sub-app on the shared
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import pytest
 
+import bakar.commands.presets as presets_cmd
 import bakar.commands.settings  # noqa: F401 - registers the settings sub-app on `app`
 import bakar.settings_edit as settings_edit
 import bakar.user_config as user_config
@@ -29,6 +31,7 @@ from bakar.cli import app
 from bakar.commands import _app
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
     from typer.testing import CliRunner as _CliRunner
@@ -252,3 +255,83 @@ def test_repair_is_limited_to_the_settings_command(runner: _CliRunner, home_conf
 
     assert result.exit_code == 2, result.output
     assert "Invalid bakar config" in result.stderr
+
+
+class _Answer:
+    def __init__(self, answer: str) -> None:
+        self._answer = answer
+
+    def ask(self) -> str:
+        return self._answer
+
+
+def _script_preset_wizard(monkeypatch: pytest.MonkeyPatch, on_prompt: Callable[[], None] = lambda: None) -> None:
+    answers = iter(["generic", "new", "kas.yml", "qemux86-64", "img"])
+
+    def prompt(*_args: object, **_kwargs: object) -> _Answer:
+        on_prompt()
+        return _Answer(next(answers))
+
+    monkeypatch.setattr(presets_cmd, "_is_tty", lambda: True)
+    for kind in ("select", "text", "path"):
+        monkeypatch.setattr(presets_cmd.questionary, kind, prompt)
+
+
+_ONE_PRESET = (
+    "config_version = 4\n[build]\nstop_grace_seconds = 5\n"
+    '[[presets]]\nname = "old"\nfamily = "generic"\nkas_yaml = "a.yml"\n'
+)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["settings", "set", "defaults.nxp.machine", "imx95-var-dart"],
+        ["settings", "unset", "build.stop_grace_seconds"],
+        ["presets", "add"],
+        ["presets", "remove", "old"],
+    ],
+)
+def test_unwritable_config_write_exits_naming_the_file(
+    runner: _CliRunner, home_config: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    home_config.write_text(_ONE_PRESET)
+    # A directory where the lock file goes fails the write for any user, root included.
+    home_config.with_name(home_config.name + ".lock").mkdir()
+    _script_preset_wizard(monkeypatch)
+
+    result = runner.invoke(app, argv)
+
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert f"Cannot write {home_config}:" in result.stderr
+    assert home_config.read_text() == _ONE_PRESET
+
+
+@pytest.mark.parametrize(("argv", "prompts"), [(["presets", "add"], 5), (["presets", "remove", "old"], 0)])
+def test_preset_writes_lock_after_the_prompts(
+    runner: _CliRunner, home_config: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], prompts: int
+) -> None:
+    home_config.write_text(_ONE_PRESET)
+    events: list[str] = []
+    _script_preset_wizard(monkeypatch, lambda: events.append("prompt"))
+    real_lock, real_dump = user_config.settings_lock, presets_cmd._dump_raw
+
+    @contextmanager
+    def lock(path: Path) -> Generator[None]:
+        with real_lock(path):
+            events.append("lock")
+            yield
+            events.append("unlock")
+
+    def dump(path: Path, data: dict[str, object]) -> None:
+        events.append("write")
+        real_dump(path, data)
+
+    monkeypatch.setattr(presets_cmd, "settings_lock", lock)
+    monkeypatch.setattr(presets_cmd, "_dump_raw", dump)
+
+    result = runner.invoke(app, argv)
+
+    assert result.exit_code == 0, result.output
+    assert events == [*["prompt"] * prompts, "lock", "write", "unlock"]

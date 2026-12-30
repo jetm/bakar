@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import sys
-from typing import cast
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, cast
 
 import questionary
 import typer
@@ -12,7 +13,11 @@ from rich.markup import escape
 from bakar.commands._app import app, console
 from bakar.commands._prompts import _ask
 from bakar.preset_config import load_presets
-from bakar.user_config import _dump_raw, _load_raw, user_config_path
+from bakar.user_config import _dump_raw, _load_raw, settings_lock, user_config_path
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+    from pathlib import Path
 
 presets_app = typer.Typer(help="Manage named build presets.", no_args_is_help=True)
 
@@ -75,6 +80,18 @@ def _is_tty() -> bool:
     return sys.stdin.isatty()
 
 
+@contextmanager
+def _reporting_write_errors(config_path: Path) -> Generator[None]:
+    """Exit naming ``config_path`` when the body cannot read, lock or write it."""
+    try:
+        yield
+    except OSError as exc:
+        console.print(
+            f"[red]Cannot write {escape(str(config_path))}: {escape(exc.strerror or str(exc))}[/]", soft_wrap=True
+        )
+        raise typer.Exit(1) from exc
+
+
 @presets_app.command("add")
 def add_preset() -> None:
     """Interactive wizard to add a new named preset to config.toml."""
@@ -106,15 +123,16 @@ def add_preset() -> None:
         preset_dict["image"] = _ask(questionary.text("Image (e.g. avocado-os):"))
 
     config_path = user_config_path()
-    raw: dict[str, object] = _load_raw(config_path)
-    presets_list = cast("list[dict[str, object]]", raw.setdefault("presets", []))
-    existing_names = {d.get("name") for d in presets_list}
-    if name in existing_names:
-        console.print(f"[red]Preset '[bold]{escape(name)}[/bold]' already exists in {config_path}.[/red]")
-        raise typer.Exit(1)
-    presets_list.append(preset_dict)
+    with _reporting_write_errors(config_path), settings_lock(config_path):
+        raw: dict[str, object] = _load_raw(config_path)
+        presets_list = cast("list[dict[str, object]]", raw.setdefault("presets", []))
+        existing_names = {d.get("name") for d in presets_list}
+        if name in existing_names:
+            console.print(f"[red]Preset '[bold]{escape(name)}[/bold]' already exists in {config_path}.[/red]")
+            raise typer.Exit(1)
+        presets_list.append(preset_dict)
 
-    _dump_raw(config_path, raw)
+        _dump_raw(config_path, raw)
     console.print(f"[green]Preset '[bold]{escape(name)}[/bold]' added to {config_path}[/green]")
 
 
@@ -122,16 +140,17 @@ def add_preset() -> None:
 def remove_preset(name: str = typer.Argument(..., help="Preset name to remove.")) -> None:
     """Remove a named preset from config.toml."""
     config_path = user_config_path()
-    raw: dict[str, object] = _load_raw(config_path)
-    original = cast("list[dict[str, object]]", raw.get("presets", []))
-    new_list = [d for d in original if d.get("name") != name]
+    with _reporting_write_errors(config_path), settings_lock(config_path):
+        raw: dict[str, object] = _load_raw(config_path)
+        original = cast("list[dict[str, object]]", raw.get("presets", []))
+        new_list = [d for d in original if d.get("name") != name]
 
-    if len(new_list) == len(original):
-        console.print(f"Preset '[bold]{escape(name)}[/bold]' not found in {config_path}.")
-        raise typer.Exit(1)
+        if len(new_list) == len(original):
+            console.print(f"Preset '[bold]{escape(name)}[/bold]' not found in {config_path}.")
+            raise typer.Exit(1)
 
-    raw["presets"] = new_list
-    _dump_raw(config_path, raw)
+        raw["presets"] = new_list
+        _dump_raw(config_path, raw)
     console.print(f"[green]Preset '[bold]{escape(name)}[/bold]' removed from {config_path}[/green]")
 
 

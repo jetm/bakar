@@ -7,6 +7,7 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
+from bakar import user_config
 from bakar.commands._app import app, console
 from bakar.settings_edit import (
     get_setting,
@@ -18,6 +19,14 @@ from bakar.settings_edit import (
 settings_app = typer.Typer(help="Read and write recognized bakar settings.", no_args_is_help=True)
 
 _UNSET_MARKER = "(unset)"
+
+
+def _write_failed(exc: OSError) -> typer.Exit:
+    """Report that the config file could not be written and return the exit to raise."""
+    # ``exc.filename`` can be the lock or a temp file, so name the config itself.
+    path = user_config.user_config_path()
+    console.print(f"[red]Cannot write {escape(str(path))}: {escape(exc.strerror or str(exc))}[/]", soft_wrap=True)
+    return typer.Exit(code=1)
 
 
 @settings_app.command("list")
@@ -57,6 +66,8 @@ def set(
     except ValueError as exc:
         console.print(f"[red]{escape(str(exc))}[/]")
         raise typer.Exit(code=2) from exc
+    except OSError as exc:
+        raise _write_failed(exc) from exc
 
 
 @settings_app.command("unset")
@@ -69,6 +80,8 @@ def unset(
     except ValueError as exc:
         console.print(f"[red]{escape(str(exc))}[/]")
         raise typer.Exit(code=2) from exc
+    except OSError as exc:
+        raise _write_failed(exc) from exc
 
 
 app.add_typer(settings_app, name="settings")
