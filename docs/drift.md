@@ -82,7 +82,8 @@ With `--json`, output is a JSON array. Each object contains:
 
 **Pin reading by family:**
 
-- **NXP/TI**: pin SHAs are read from the manifest XML (`--manifest/-f`) via `parse_manifest_pins`. Each `<project>` element's `revision` attribute is the pinned commit.
+- **NXP**: pin SHAs are read from the manifest XML (`--manifest/-f`) via `parse_manifest_pins`. Each `<project>` element's `revision` attribute is the pinned commit.
+- **TI**: the input is an oe-layertool `.txt` config, and `drift` does not read it yet. A TI workspace exits `2` with `drift does not read TI layer config files yet: <path>`, so no source is reported clean.
 - **BYO/bbsetup**: pin SHAs are read from the kas lockfile (`kas.lock` or the output of `kas lock --format json`). The lockfile must contain a top-level `repos` key with per-repo `commit` fields. When no lockfile is present, bakar falls back to the git HEAD of each source directory, which means drift reports zero distance for every source - the output is accurate but uninformative without a lockfile.
 - **meta-avocado kas files**: when the kas file sits inside a meta-avocado checkout, pins come from the commit fields of that kas file's merged kas configuration (the file plus everything it includes), not from a lockfile. Each pinned repository is compared with the clone in the workspace, which is the release-routed workspace unless `-w` names one. A pinned repository with no clone is reported as `missing` and counts as drift. A clone the build would refuse also counts as drift even when it sits at its pin: a dirty `bitbake`, or an entry with no usable commit pin (its `pinned` is null). A repository whose kas patches the reuse policy would leave unapplied is one too, reported with `drifted` true and distance 0; only a recipe or bbappend in the layer clears it, whatever `BAKAR_REPO_POLICY` says (see [build.md](build.md#repository-reuse-policy)). Drift pairs a diverged `openembedded-core` with a frozen `bitbake` only in host mode, as the build does, and resolves the mode the build's way, so the global `--host` and `--container` options (`bakar --container drift ...`) apply; in container mode a diverged `openembedded-core` counts as drift the build would refuse. A clone with commits the pin lacks shows `+N`; a clone that is an ancestor of its pin, the usual stale workspace, shows `-N` (behind). When the clone lacks the pinned commit, the distance is unknown (`?`), never zero. With `--json`, each object additionally carries `drifted` and `missing` booleans; other families keep the four keys above. A release that cannot be routed exits `2` with its message.
 
@@ -92,7 +93,7 @@ With `--json`, output is a JSON array. Each object contains:
 
 - `0`: no drift - every source is at its pinned revision
 - `1`: drift detected - at least one source has advanced past its pin
-- `2`: the family could not be resolved, or the pin input (manifest/lockfile) is missing for the resolved family
+- `2`: the family could not be resolved, the pin input (manifest/lockfile) is missing or unreadable for the resolved family, or the workspace is a TI one
 
 ## Running on a build host
 

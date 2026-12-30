@@ -2,8 +2,9 @@
 
 Pins are expressed differently per family:
 
-- **NXP/TI**: a SHA-pinned ``repo``/``oe-layertool`` manifest XML. Pins are
-  read via :func:`bakar.workspace.parse_manifest_pins`.
+- **NXP**: a SHA-pinned ``repo`` manifest XML. Pins are read via
+  :func:`bakar.workspace.parse_manifest_pins`.
+- **TI**: an ``oe-layertool`` ``.txt`` config, which is not read yet.
 - **BYO/bbsetup**: the kas lockfile ``kas lock`` writes (YAML, or JSON) whose
   ``overrides.repos.<name>.commit`` fields carry the pinned SHA. When no lockfile is
   present, the pin falls back to each cloned source's current git ``HEAD``.
@@ -29,8 +30,8 @@ from bakar.workspace import parse_manifest_pins
 if TYPE_CHECKING:
     from pathlib import Path
 
-# Families whose pins live in a manifest XML; everything else reads a kas
-# lockfile (with a git-HEAD fallback).
+# Families whose pins live in a manifest (XML for NXP; TI's config is refused);
+# everything else reads a kas lockfile (with a git-HEAD fallback).
 _MANIFEST_FAMILIES = frozenset({"nxp", "ti"})
 
 # Subdirectories scanned for cloned source repos, mirroring
@@ -216,25 +217,28 @@ def read_pins(
 ) -> dict[str, str]:
     """Return ``{<source>: <pinned sha>}`` for a workspace family.
 
-    NXP/TI families read pins from the ``manifest`` XML via
-    :func:`bakar.workspace.parse_manifest_pins`. BYO/bbsetup families read the
+    The NXP family reads pins from the ``manifest`` XML via
+    :func:`bakar.workspace.parse_manifest_pins`. The TI family is refused: its
+    config is not XML and nothing parses it yet. BYO/bbsetup families read the
     kas ``lockfile`` when present, falling back to each cloned source's git
     ``HEAD`` under ``workspace``.
 
     Args:
         family: one of ``nxp``, ``ti``, ``bbsetup``, ``generic``.
-        manifest: manifest XML path (NXP/TI).
+        manifest: manifest XML path (NXP), or the TI layer config path.
         lockfile: kas lockfile path, YAML or JSON (BYO/bbsetup).
         workspace: workspace root for the git-HEAD fallback (BYO/bbsetup).
 
     Raises:
         ValueError: when a manifest family is requested without a manifest, or
             a lockfile family is requested with neither a lockfile nor a
-            workspace.
+            workspace, or the family is ``ti``.
     """
     if family in _MANIFEST_FAMILIES:
         if manifest is None:
             raise ValueError(f"family {family!r} requires a manifest path")
+        if family == "ti":
+            raise ValueError(f"drift does not read TI layer config files yet: {manifest}")
         return dict(parse_manifest_pins(manifest))
 
     if lockfile is not None and lockfile.is_file():

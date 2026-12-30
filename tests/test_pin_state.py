@@ -14,8 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from typer.testing import CliRunner
 
 from bakar import pin_state
+from bakar.cli import app
 from bakar.gitutil import run_git
 from bakar.pin_state import _git_head, commit_distance, parse_kas_lockfile, read_pins
 from tests._fakes import Completed as _Completed
@@ -152,14 +154,42 @@ def test_is_kas_lockfile_name_accepts_only_lockfile_names(name: str, expected: b
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("family", ["nxp", "ti"])
-def test_read_pins_manifest_family_reads_xml(family: str, tmp_path: Path) -> None:
+def test_read_pins_manifest_family_reads_xml(tmp_path: Path) -> None:
     manifest = tmp_path / "m.xml"
     _write_manifest(manifest, [("sources/poky", _SHA_A), ("sources/meta-bsp", _SHA_B)])
 
-    pins = read_pins(family, manifest=manifest)
+    pins = read_pins("nxp", manifest=manifest)
 
     assert pins == {"sources/poky": _SHA_A, "sources/meta-bsp": _SHA_B}
+
+
+# The oe-layertool config TI ships: one "name,url,branch,commit" line per layer.
+_TI_CONFIG = f"# oe-layertool config\nmeta-ti,https://git.example.com/meta-ti.git,scarthgap,{_SHA_A}\n"
+
+
+def test_ti_config_is_refused_as_not_read_yet(tmp_path: Path) -> None:
+    config = tmp_path / "processor-sdk.txt"
+    config.write_text(_TI_CONFIG)
+
+    with pytest.raises(ValueError, match="drift does not read TI layer config files yet") as excinfo:
+        read_pins("ti", manifest=config)
+
+    message = str(excinfo.value)
+    assert str(config) in message
+    assert "XML" not in message.upper()
+    assert "syntax error" not in message
+
+
+def test_ti_config_makes_drift_exit_2(tmp_path: Path) -> None:
+    config = tmp_path / "ti" / "oe-layertool" / "configs" / "variscite" / "arago-scarthgap-config.txt"
+    config.parent.mkdir(parents=True)
+    config.write_text(_TI_CONFIG)
+
+    result = CliRunner().invoke(app, ["drift", "-f", config.name, "-w", str(tmp_path)], env={"COLUMNS": "400"})
+
+    assert result.exit_code == 2, result.output
+    assert "drift does not read TI layer config files yet" in result.output
+    assert "pinned revision" not in result.output
 
 
 def test_read_pins_manifest_family_without_manifest_raises() -> None:
