@@ -128,8 +128,10 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
                     finished = True
                     return rc
     finally:
-        # A build that survived the kill keeps its record, for `bakar stop`.
-        if finished or _end_abandoned_build(proc, run_dir):
+        # A build that survived the kill keeps its record, for `bakar stop`. So does
+        # one that `bakar stop` ended only in part: the client is gone, the cooker is not.
+        gone = not build_stop.survives_stop(proc.pid, run_dir) if finished else _end_abandoned_build(proc, run_dir)
+        if gone:
             launch_record.remove_pid(run_dir)
 
 

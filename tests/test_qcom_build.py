@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rich.console import Console
 
-from bakar import build_scope, build_stop, launch_record, lock_gate
+from bakar import build_scope, build_stop, launch_record, lock_gate, observability
 from bakar.commands.build import _BuildCtx, _run_manifest_build
 from bakar.config import (
     DEFAULT_QCOM_MANIFEST,
@@ -571,6 +571,42 @@ def test_qcom_build_records_the_launch_only_while_streaming(
     assert recorder.calls[0][1]["start_new_session"] is True
     assert not (tmp_path / "build.pid").exists()
     assert not (tmp_path / "build.meta.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("stop_requested", "alive", "kept"),
+    [
+        pytest.param(True, True, True, id="stop-and-cooker-lives"),
+        pytest.param(False, True, False, id="no-stop-request"),
+        pytest.param(True, False, False, id="stop-and-nothing-alive"),
+    ],
+)
+def test_qcom_build_finished_survives_stop_decides_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, stop_requested: bool, alive: bool, kept: bool
+) -> None:
+    """A stop can end bitbake's client and leave the cooker; ``bakar stop`` needs the record to reach it."""
+    _no_buildtools(monkeypatch)
+
+    def lines() -> Iterator[str]:
+        if stop_requested:
+            assert observability.write_stop_request(tmp_path, force=False)
+        yield "NOTE: Executing Tasks\n"
+
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", _PopenRecorder(output_lines=lines()))
+    looked: list[int | None] = []
+
+    def fake_alive(pgid: int | None, _run_dir: Path) -> bool:
+        looked.append(pgid)
+        return alive
+
+    monkeypatch.setattr(qcom_build_step.proc_tree, "_host_build_alive", fake_alive)
+    monkeypatch.setattr(build_stop, "_SURVIVOR_GRACE_SECONDS", 0.0)
+
+    qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
+
+    assert set(looked) <= {_FakePopen.pid}
+    assert (tmp_path / "build.pid").exists() is kept
+    assert (tmp_path / "build.meta.json").exists() is kept
 
 
 class _ScriptedLines:
