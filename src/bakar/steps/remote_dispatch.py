@@ -15,6 +15,7 @@ every script goes over ``bash -s`` stdin), the generated remote script in
 
 from __future__ import annotations
 
+import glob
 import os
 import re
 import shlex
@@ -30,6 +31,7 @@ from bakar.buildtools import parse_layerseries_corenames
 from bakar.config import WORKSPACE_FEED_DIRNAME, WORKSPACE_FEED_STAGE_DIRNAME
 from bakar.ssh_host import require_ssh_host
 from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh, host_copy
+from bakar.steps.layer_delivery import files_not_as_committed, looks_like_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -77,6 +79,11 @@ RSYNC_EXCLUDES: tuple[str, ...] = (
     f"/{WORKSPACE_FEED_STAGE_DIRNAME}",
 )
 
+# Variables whose value is a path on the dispatching machine only: kas on the
+# host would fail on the missing directory. KAS_WORK_DIR is not one here, since
+# the mirror puts the workspace at the same path on the host.
+HOST_LOCAL_ENV: frozenset[str] = frozenset({"KAS_REPO_REF_DIR"})
+
 # rsync's own I/O stall bound, so a transfer over a dead link exits nonzero.
 RSYNC_IO_TIMEOUT_SECONDS = 60
 
@@ -106,6 +113,66 @@ def build_rsync_argv(ws_root: Path, host: str) -> list[str]:
     argv += [f"--exclude={pat}" for pat in RSYNC_EXCLUDES]
     argv += ["--", f"{ws_root}/", f"{host}:{ws_root}/"]
     return argv
+
+
+# RSYNC_EXCLUDES as (regex over the workspace-relative path, directories only).
+# Every pattern is anchored with `/` or starts with `**/`, which glob reads the
+# way rsync does; a test compares the walk below with rsync itself.
+_EXCLUDE_RES = tuple(
+    (re.compile(glob.translate(pat.strip("/"), recursive=True, include_hidden=True)), pat.endswith("/"))
+    for pat in RSYNC_EXCLUDES
+)
+
+
+def _is_mirrored(rel_path: str, *, is_dir: bool) -> bool:
+    return not any(regex.match(rel_path) for regex, dirs_only in _EXCLUDE_RES if is_dir or not dirs_only)
+
+
+def mirrored_key_files(ws_root: Path) -> list[Path]:
+    """Return the key-named regular files under ``ws_root`` that the mirror would send.
+
+    A symlink is not one: ``rsync -a`` sends the link and not what it points at.
+    In a git directory the refs, their logs and the objects are skipped, because
+    a branch named ``fix/server.pem`` is a file of that name and holds no key.
+    """
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(ws_root):
+        here = Path(dirpath)
+        prefix = "" if here == ws_root else f"{here.relative_to(ws_root)}/"
+        is_git_dir = "HEAD" in filenames and ({"objects", "refs"} <= set(dirnames) or "commondir" in filenames)
+        dirnames[:] = [
+            name
+            for name in dirnames
+            if _is_mirrored(prefix + name, is_dir=True) and not (is_git_dir and name in {"objects", "refs", "logs"})
+        ]
+        found.extend(
+            here / name
+            for name in filenames
+            if looks_like_key(name)
+            and _is_mirrored(prefix + name, is_dir=False)
+            and not (here / name).is_symlink()
+            and (here / name).is_file()
+        )
+    return found
+
+
+def _refuse_uncommitted_keys(ws_root: Path) -> bool:
+    """Say, naming them, that mirrored key files are not committed as they are on disk; False when none is."""
+    keys, git_errors = files_not_as_committed(mirrored_key_files(ws_root))
+    if not keys:
+        return False
+    lines = [
+        f"files in {ws_root} look like key material and are not committed as they are on disk, "
+        "so they would be copied to the host:",
+        *(f"  {path.relative_to(ws_root)}" for path in keys),
+        *git_errors,
+        "Move them out of the workspace, restore them, or, when they hold no secret, commit them after review. "
+        "Ignoring them in git does not help: the mirror sends ignored files too. Nothing was sent.",
+    ]
+    # A file name that is not valid UTF-8 carries surrogates the console cannot print.
+    text = "\n".join(lines).encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    dispatch_ssh.console.print(text, markup=False, soft_wrap=True)
+    return True
 
 
 # Flags that exist only to drive `--on` dispatch and must never reach the remote
@@ -521,7 +588,8 @@ class DispatchFlags:
 def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlags) -> int:
     """Mirror the workspace to ``host`` additively and run the build there, in strict order.
 
-    Each step gates the next: (1) guard the rsync destination; (2) look for a
+    Each step gates the next: (1) guard the rsync destination and refuse, with
+    exit 2, a workspace holding an uncommitted key file; (2) look for a
     copy of the local bakar on the host (:func:`host_copy.probe`) and, when none
     is possible, check the host's own bakar (:func:`own_bakar_ok`, whose version
     check ``flags.assume_yes`` overrides); (3) print the dispatch plan, without a
@@ -540,6 +608,8 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
     except ValueError as exc:
         dispatch_ssh.console.print(f"[red]unsafe workspace for remote sync:[/] {escape(str(exc))}")
         return 1
+    if _refuse_uncommitted_keys(ws_root):
+        return 2
 
     def own_ok(reason: str) -> bool:
         return own_bakar_ok(host, reason, assume_yes=assume_yes)
@@ -591,6 +661,7 @@ def dispatch_remote_build(host: str, request: MirrorRequest, flags: DispatchFlag
         if k.startswith(("BAKAR_", "KAS_"))
         and k != detach_records.REGISTRATION_ENV
         and k not in detach_records.REMOVED_ENV
+        and k not in HOST_LOCAL_ENV
     }
     script = dispatch_script.build_remote_script(
         dispatch_script.RemoteScriptSpec(

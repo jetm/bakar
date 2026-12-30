@@ -51,7 +51,7 @@ bakar build -m imx8mp-var-dart    # machine override in bbsetup workspace
 | `--target` | `-t` | kas target override (`kas build --target <TARGET>`, e.g. `avocado-complete`); unset builds the YAML's own target. Pair with `SDKMACHINE=<arch>` for SDK targets. |
 | `--manifest` | `-f` | Manifest filename (NXP `.xml` or TI `.txt`) |
 | `--branch` | `-b` | Branch override (inferred from manifest when omitted) |
-| `--skip-sync` | | Skip repo/layertool sync step |
+| `--skip-sync` | | Skip repo/layertool sync step. On a TI workspace it cannot be combined with `--clean` (exit 2, nothing removed): the clean removes the build configuration that only the sync writes back |
 | `--keep-going` | `-k` | Pass `-k` to bitbake: continue building other targets when one fails |
 | `--dry-run` | `-n` | Preview the build and exit. A manifest or preset build runs no sync and no setup and prints what a real build would run. Nothing is written to the workspace or a shared cache, no run record is kept (so no run id is printed), and the pre-flight checks run read-only; see [doctor.md](doctor.md#dry-run). The `env.` lines of the preview show credentials as `***`: the user name and password of a URL, a `;pswd=` URL parameter, the text after `Authorization:`, and the whole value of `BB_GIT_SHALLOW_FETCH_EXTRA_OPTIONS` or of a variable whose name contains `PASSWORD`, `PASSWD`, `PASSPHRASE`, `TOKEN`, `SECRET` or `CREDENTIAL`. With `--on` it previews a meta-avocado dispatch and creates nothing; see [Remote dry run](#remote-dry-run) |
 | `--dry-run-script` | | Write a runnable bash script to PATH instead of building; use `-` for stdout. Distinct from `--dry-run`: this produces an executable script, not a preview. The script of a manifest build has a sync step, whatever state the checkouts are in; the script of a kas file build, or of one with `--skip-sync`, has none. A bitbake-setup workspace keeps the step. A Qualcomm build script is refused (exit 2). A value with a credential (the ones `--dry-run` shows as `***`) is not written: the script takes it from the variable of the same name, a comment above the exports names the variables, and the script stops when one is not set. A repo URL with a credential in the NXP `repo init` line is taken from `BAKAR_REPO_URL`. That line carries the configured URL, also where `bakar build` would keep a checkout's other origin; see [Repo URL changes](sync.md#repo-url-changes). An SSH login without a password, as in `ssh://git@host`, `ssh+git://git@host`, `sftp://git@host` or a `git://` or `gitsm://` URL with `;protocol=ssh`, stays in the script. |
@@ -1009,7 +1009,13 @@ workspace at the same absolute path as the local machine.
    `/*/build/`, `/ccache/`, the package feed `/_feed` and its staging sibling,
    plus the depth-matched `**/tmp/`, `**/sstate-cache/`, `**/downloads/`,
    `**/.venv/`, `**/__pycache__/` and `**/*.pyc`. NFS-mounted shared caches live
-   outside the workspace, so they are never in scope.
+   outside the workspace, so they are never in scope. Before it contacts the
+   host, bakar looks through what the mirror would send and exits 2, naming the
+   files, when one is named like a key (`*.pem`, `*.key`, `id_rsa*`, `.env`,
+   `.netrc` and the others a layer snapshot refuses) and is not committed in its
+   git repository with the content on disk. An ignored file counts, because the
+   mirror sends it too. `KAS_REPO_REF_DIR` is not forwarded: it names a
+   directory of the dispatching machine.
 5. **Remote build** - the build runs from the directory you invoked it from, as
    described below.
 

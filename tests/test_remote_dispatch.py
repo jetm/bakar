@@ -3385,3 +3385,132 @@ def test_a_malformed_log_name_does_not_hide_a_good_unit_name(
     lines = _follow_output(capsys)
     assert f"stop it:    {command}" in lines
     assert not any("reboot" in line for line in lines)
+
+
+# --- key material in the mirrored workspace -------------------------------------
+
+
+def _key_repo(path: Path, *committed: str) -> None:
+    """Create a git repository at ``path`` whose one commit holds ``committed``."""
+    path.mkdir(parents=True, exist_ok=True)
+    git = ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    (path / ".gitignore").write_text("ignored/\n")
+    for name in committed:
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text("test key\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "c"], check=True)
+
+
+def _mirror(ws: Path) -> int:
+    return rd.dispatch_remote_build(
+        HOST,
+        rd.MirrorRequest(ws_root=ws, cwd=ws, local_args=["build", "my.yml", "--on", HOST]),
+        rd.DispatchFlags(sccache_dist=False, assume_yes=True),
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "server.pem",  # beside the layers, in no repository
+        "sources/meta-x/server.pem",  # untracked
+        "sources/meta-x/ignored/server.pem",  # git-ignored, but rsync still sends it
+        "sources/meta-x/.git/server.pem",  # .git is mirrored too
+        "sources/meta-x/changed.pem",  # tracked, then edited
+    ],
+)
+def test_key_file_not_committed_as_is_refuses_the_mirror(
+    tmp_path: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], path: str
+) -> None:
+    _key_repo(tmp_path / "sources/meta-x", "committed.pem", "changed.pem")
+    (tmp_path / path).parent.mkdir(exist_ok=True)
+    (tmp_path / path).write_text("secret\n")
+    assert _mirror(tmp_path) == 2
+    assert fake_sp.calls == []
+    err = capsys.readouterr().err
+    assert str(path) in err
+    assert "committed.pem" not in err
+
+
+def test_key_file_staged_but_not_committed_refuses_the_mirror(tmp_path: Path, fake_sp: FakeSubprocess) -> None:
+    _key_repo(tmp_path / "meta-x")
+    (tmp_path / "meta-x/server.pem").write_text("secret\n")
+    subprocess.run(["git", "-C", str(tmp_path / "meta-x"), "add", "server.pem"], check=True)
+    assert _mirror(tmp_path) == 2
+    assert fake_sp.calls == []
+
+
+def test_key_file_in_a_repository_git_cannot_read_refuses_with_the_git_error(
+    tmp_path: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path / "meta-x")], check=True)  # no commit, so no HEAD
+    (tmp_path / "meta-x/server.pem").write_text("secret\n")
+    assert _mirror(tmp_path) == 2
+    err = capsys.readouterr().err
+    assert "meta-x/server.pem" in err
+    assert "read-tree HEAD failed" in err
+
+
+def test_key_file_changed_under_an_empty_git_dir_of_an_enclosing_repo_is_refused(
+    tmp_path: Path, fake_sp: FakeSubprocess
+) -> None:
+    # git skips the empty .git and answers for the enclosing repository.
+    _key_repo(tmp_path, "sub/server.pem")
+    (tmp_path / "sub/.git").mkdir()
+    assert _mirror(tmp_path) == 0
+    (tmp_path / "sub/server.pem").write_text("secret\n")
+    assert _mirror(tmp_path) == 2
+
+
+def test_committed_key_file_is_mirrored(tmp_path: Path, fake_sp: FakeSubprocess) -> None:
+    _key_repo(tmp_path / "sources/meta-x", "files/server.pem", "id_rsa")
+    # A branch named like a key is git metadata, not a key.
+    subprocess.run(["git", "-C", str(tmp_path / "sources/meta-x"), "branch", "fix/server.pem"], check=True)
+    # Neither an example file nor a link (rsync sends the link, not its target) holds a key.
+    (tmp_path / ".env.example").write_text("X=\n")
+    (tmp_path / "link.pem").symlink_to("/nonexistent/secret.pem")
+    # Never sent.
+    (tmp_path / "build/tmp").mkdir(parents=True)
+    (tmp_path / "build/server.pem").write_text("generated\n")
+    assert _mirror(tmp_path) == 0
+    assert _real_rsync_index(fake_sp) != -1
+
+
+def test_key_file_walk_covers_what_rsync_sends(tmp_path: Path) -> None:
+    """The walk skips a directory only when rsync's own reading of the exclude list does."""
+    if shutil.which("rsync") is None:
+        pytest.skip("rsync is not installed")
+    dirs = [pat.replace("**/", "").replace("*", "x").strip("/") for pat in RSYNC_EXCLUDES if "pyc" not in pat]
+    for parent in ("", "a/", "a/b/"):
+        for name in [*dirs, "xbuild", "builds", "src/build", ".tmp"]:
+            (tmp_path / parent / name).mkdir(parents=True, exist_ok=True)
+            (tmp_path / parent / name / "k.pem").write_text("k")
+    # Directory-only patterns leave a file of the same name in; an unslashed one does not.
+    for parent in ("c", "c/d"):
+        (tmp_path / parent).mkdir()
+    (tmp_path / "c/build").write_text("a file")
+    (tmp_path / "id_rsa.pyc").write_text("k")
+    (tmp_path / "id_rsa").write_text("k")
+    listing = subprocess.run(
+        ["rsync", "-a", "--out-format=%n", "--dry-run"]
+        + [f"--exclude={pat}" for pat in RSYNC_EXCLUDES]
+        + [f"{tmp_path}/", f"{tmp_path}-dest/"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    sent = {name for name in listing if name.endswith(".pem") or name == "id_rsa"}
+    assert "a/src/build/k.pem" in sent
+    assert {str(p.relative_to(tmp_path)) for p in rd.mirrored_key_files(tmp_path)} == sent
+
+
+def test_host_local_variable_is_not_forwarded(fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KAS_REPO_REF_DIR", "/srv/only-here/refs")
+    monkeypatch.setenv("KAS_CONTAINER_IMAGE", "img")
+    assert _mirror(WS) == 0
+    assert fake_sp.last_proc is not None
+    script = fake_sp.last_proc.stdin.buffer
+    assert "KAS_CONTAINER_IMAGE=img" in script
+    assert "KAS_REPO_REF_DIR" not in script

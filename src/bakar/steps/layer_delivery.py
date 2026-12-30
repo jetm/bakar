@@ -129,10 +129,12 @@ def _paths_differing_from_head(checkout: Path) -> list[str]:
     ``diff.autoRefreshIndex`` is forced on because without it git lists every file
     whose stat data the index lacks, which is all of them in a fresh index.
     Submodules are skipped: a snapshot carries their commit id, never their content.
+    Paths are relative to ``checkout``, as ``ls-files`` prints them, also when
+    ``checkout`` is a directory inside the repository rather than its top.
     """
     args = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=all", "--diff-filter=d", "-z")
     with _head_index(checkout) as env:
-        out = _git(checkout, "-c", "diff.autoRefreshIndex=true", *args, env=env, text=False).stdout
+        out = _git(checkout, "-c", "diff.autoRefreshIndex=true", *args, "--relative", env=env, text=False).stdout
     return [os.fsdecode(raw) for raw in out.split(b"\0") if raw]
 
 
@@ -156,7 +158,9 @@ def _added_bytes(checkout: Path, paths: list[str]) -> int:
     return total
 
 
-def _looks_like_key(path: str) -> bool:
+def looks_like_key(path: str) -> bool:
+    """Whether the basename of ``path`` is that of key material, the exempt names left out."""
+
     base = posixpath.basename(path).lower()
     if any(fnmatch.fnmatchcase(base, pat) for pat in _KEY_EXEMPT_PATTERNS):
         return False
@@ -164,7 +168,40 @@ def _looks_like_key(path: str) -> bool:
 
 
 def _key_material(paths: list[str]) -> list[str]:
-    return [p for p in paths if _looks_like_key(p)]
+    return [p for p in paths if looks_like_key(p)]
+
+
+def _enclosing_checkout(path: Path) -> Path | None:
+    """Return the nearest directory above ``path`` that holds a ``.git`` entry."""
+    return next((parent for parent in path.parents if (parent / ".git").exists()), None)
+
+
+def files_not_as_committed(files: Iterable[Path]) -> tuple[list[Path], list[str]]:
+    """Return the ``files`` that are not in HEAD of their repository with the content on disk.
+
+    A file in no repository counts, and so does every file of a repository git
+    cannot answer for; the second value holds git's message for each of those.
+    """
+    by_checkout: dict[Path | None, list[Path]] = {}
+    for path in files:
+        by_checkout.setdefault(_enclosing_checkout(path), []).append(path)
+    found = by_checkout.pop(None, [])
+    errors: list[str] = []
+    for checkout, paths in by_checkout.items():
+        if checkout is None:
+            continue
+        try:
+            with _head_index(checkout) as env:
+                listing = _git(checkout, "ls-files", "-z", env=env, text=False).stdout
+            committed = {os.fsdecode(raw) for raw in listing.split(b"\0")}
+            # The diff reads every file of the checkout, so it runs only when its answer matters.
+            if any(str(p.relative_to(checkout)) in committed for p in paths):
+                committed.difference_update(_paths_differing_from_head(checkout))
+        except DeliveryError as exc:
+            errors.append(str(exc))
+            committed = set()
+        found.extend(p for p in paths if str(p.relative_to(checkout)) not in committed)
+    return sorted(found), errors
 
 
 def is_kas_config(path: Path) -> bool:
