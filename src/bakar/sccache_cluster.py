@@ -164,11 +164,15 @@ refused() {
   return 1
 }
 to_removed_sibling() {
-  # The caller lists real directories first, so a sibling it removes is gone by now.
-  [ ! -e "$1" ] || return 1
   t=$(readlink -m -- "$1") || return 1
   case ${t##*/} in build-*) ;; *) return 1 ;; esac
-  [ ! -L "$t" ] && [ "${t%/*}" = "$(readlink -m -- "${1%/*}")" ]
+  [ ! -L "$t" ] && [ "${t%/*}" = "$(readlink -m -- "${1%/*}")" ] || return 1
+  [ -e "$t" ] || return 0
+  # Still there, so it counts only when its own turn removes it.
+  for j in "${!dirs[@]}"; do
+    [ "${kinds[j]}" = tree ] && [ "${real[j]}" = "$t" ] && return 0
+  done
+  return 1
 }
 wipe_link() {
   if [ "$3" = keep ]; then

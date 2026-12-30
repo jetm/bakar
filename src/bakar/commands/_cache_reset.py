@@ -101,13 +101,11 @@ def _resolve_build_dirs(override: Path | None) -> list[Path]:
     ws = _find_workspace_from_cwd()
     if ws is None:
         return []
-    found = (
+    return sorted(
         p
         for p in ws.glob("build-*")
         if p.is_dir() or (p.is_symlink() and not p.exists() and not _leads_to_a_removed_sibling(p, ws))
     )
-    # Real directories first, on this host and on the nodes: a link to one of them is judged after it is gone.
-    return sorted(found, key=lambda p: (p.is_symlink(), p))
 
 
 def _sstate_setting() -> str:
@@ -138,6 +136,7 @@ class _ResetTargets:
     kept_links: list[Path]
     # Resolved before any delete: the current directory may be one the reset removes.
     workspace: Path | None
+    marker_roots: list[Path]
 
 
 def _refuse_empty_override(
@@ -199,6 +198,11 @@ def _resolve_reset_targets(
     protected = _cache_reset_wipe._protected_paths([*build_dirs, binary_root])
     emptied_links = [b for b in build_dirs if _cache_reset_guards._is_emptied_link(b)]
     kept_links = [b for b in build_dirs if b.is_symlink() and b not in emptied_links]
+    # The workspace the build directories were listed under. A nearer directory holding only qcom/
+    # builds there too, so the marker search looks at both.
+    nearer = _cache_reset_guards._reset_workspace_from_cwd()
+    workspace = _find_workspace_from_cwd() or nearer
+    marker_roots = [*build_dirs, *([nearer] if nearer is not None and nearer != workspace else [])]
     return _ResetTargets(
         sstate=sstate,
         build_dirs=build_dirs,
@@ -210,7 +214,8 @@ def _resolve_reset_targets(
         protected=protected,
         emptied_links=emptied_links,
         kept_links=kept_links,
-        workspace=_cache_reset_guards._reset_workspace_from_cwd(),
+        workspace=workspace,
+        marker_roots=marker_roots,
     )
 
 
@@ -246,10 +251,9 @@ def _build_dir_desc(b: Path, targets: _ResetTargets) -> str:
 
 def _wipe_build_dir(b: Path, targets: _ResetTargets) -> int:
     if b in targets.kept_links:
-        # Judged again here: the reset may have removed the sibling this link names a moment ago.
-        ws = targets.workspace
-        if ws is not None and b.parent == ws and not b.exists() and _leads_to_a_removed_sibling(b, ws):
-            _cache_reset_guards._log(f"{neutralize(b)} names a build directory that is gone; nothing left there")
+        # A sibling this reset removes counts, whether its turn has come or not.
+        if _leads_to_a_removed_sibling(b, b.parent) and (not b.exists() or b.resolve() in targets.build_dirs):
+            _cache_reset_guards._log(f"{neutralize(b)} names a build directory this reset removes; nothing else there")
             return 0
         return _cache_reset_wipe._keep_linked_dir(b)
     _sweep_dead_trash(b.parent)
@@ -415,7 +419,7 @@ def _run_reset_actions(
         # The caller checked the first step just before. The secondaries are scanned for too:
         # a node sees only its own processes, not a build started on this host.
         if not force and not stopped and i > 0:
-            stopped = _cache_reset_guards._build_started_here(targets.build_dirs, targets.workspace)
+            stopped = _cache_reset_guards._build_started_here(targets.marker_roots, targets.workspace)
             # The server restart is the last local step, so only an earlier stop misses it.
             server_reset = not stopped or thunk is reset_secondaries
         if stopped:
@@ -497,7 +501,7 @@ def _run_full_reset(
 
     if not force:
         # Asking the nodes can take minutes; refuse while still nothing is stopped or removed.
-        _cache_reset_guards._refuse_if_build_running_here(targets.build_dirs, targets.workspace)
+        _cache_reset_guards._refuse_if_build_running_here(targets.marker_roots, targets.workspace)
 
     leftovers, server_reset = _run_reset_actions(actions, _secondaries_step, targets, force=force)
 

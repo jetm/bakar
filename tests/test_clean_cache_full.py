@@ -2443,6 +2443,21 @@ def test_marker_holder_of_a_kas_file_build_in_a_subdirectory(
     _assert_nothing_done(tmp_path, ws / "build-a", calls)
 
 
+def test_marker_holder_below_a_nearer_qcom_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int]
+) -> None:
+    """The build directories come from the outer workspace, but a build can run under the nearer ``qcom/``."""
+    ws, calls = _marker_env(tmp_path, monkeypatch)
+    nearer = _workspace(ws / "sub", "qcom")
+    pid = hold_marker(nearer / "qcom" / "build-poky")
+    monkeypatch.chdir(nearer)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    _assert_held(result, nearer / "qcom" / "build-poky", pid)
+    _assert_nothing_done(tmp_path, ws / "build-a", calls)
+
+
 @pytest.mark.parametrize("below", [".", "build"])
 def test_marker_holder_in_a_named_build_dir_outside_a_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int], below: str
@@ -2993,6 +3008,24 @@ def test_link_to_a_sibling_this_reset_removes_is_no_leftover(
     assert link.is_symlink()
 
 
+def test_link_below_a_sibling_that_sorts_after_it_is_no_leftover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty directory inside a sibling is judged before that sibling goes."""
+    _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    (ws / "build-wrynose" / "out").mkdir(parents=True)
+    link = ws / "build-latest"
+    link.symlink_to("build-wrynose/out")
+    monkeypatch.chdir(ws)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert not (ws / "build-wrynose").exists()
+    assert "leftover" not in result.output
+
+
 def test_build_link_to_a_file_stays_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _guard_env(tmp_path, monkeypatch)
     ws = _workspace(tmp_path / "ws")
@@ -3176,8 +3209,9 @@ def test_remote_link_to_another_build_dir_of_the_reset_is_no_leftover(tmp_path: 
     assert not build.exists()
 
 
+@pytest.mark.parametrize("link_first", [False, True], ids=["dir-first", "link-first"])
 @pytest.mark.parametrize("there", [True, False], ids=["removed-by-this-run", "already-gone"])
-def test_remote_link_to_a_removed_sibling_is_no_leftover(tmp_path: Path, *, there: bool) -> None:
+def test_remote_link_to_a_removed_sibling_is_no_leftover(tmp_path: Path, *, there: bool, link_first: bool) -> None:
     """``build-latest -> build-a`` holds nothing on a node once ``build-a`` is gone."""
     ws = _workspace(tmp_path / "ws")
     build = ws / "build-a"
@@ -3186,7 +3220,7 @@ def test_remote_link_to_a_removed_sibling_is_no_leftover(tmp_path: Path, *, ther
     link = ws / "build-latest"
     link.symlink_to("build-a")
 
-    out = _run_node_reset(tmp_path, [build, link])
+    out = _run_node_reset(tmp_path, [link, build] if link_first else [build, link])
 
     assert (out.returncode, out.stderr) == (0, "")
     assert link.is_symlink()
