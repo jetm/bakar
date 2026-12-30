@@ -451,8 +451,9 @@ def test_remote_reset_cmd_shell_quotes_build_dirs() -> None:
 
     shell, option, script = shlex.split(cmd)
     assert (shell, option) == ("bash", "-c")
-    assert f"rm -rf -- {shlex.quote(str(dangerous))} || failed=1\n" in script, script
-    assert script.index("rm -rf") < script.index("echo reset")
+    assert script.startswith(f"dirs=({shlex.quote(str(dangerous))})\n"), script
+    assert script.count(str(dangerous)) == 1
+    assert script.index('rm -rf -- "${dirs[i]}" || failed=1\n') < script.index("echo reset")
 
 
 def test_full_wipes_local_ccache_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1762,7 +1763,7 @@ def test_full_relative_build_dir_is_absolute_in_plan_and_ssh(tmp_path: Path, mon
     assert result.exit_code == 0, result.output
     ssh = next(c for c in calls if c[0] == "ssh")
     assert ssh[-1].startswith("bash -c "), ssh
-    assert f"rm -rf -- {build} || failed=1" in ssh[-1], ssh
+    assert f"dirs=({build})\n" in ssh[-1], ssh
 
 
 def test_full_prompt_follows_the_plan_and_declining_changes_nothing(
@@ -1996,7 +1997,8 @@ def test_full_guards_the_node_reset_and_force_does_not_ask(tmp_path: Path, monke
     assert forced.exit_code == 0, forced.output
     assert asked == []
     assert _reset_nodes(calls) == ["node-a", "node-b"]
-    assert {c[-1] for c in calls if c[0] == "ssh"} == {_remote_reset_cmd([build], reset_cmd)}
+    caches = [Path(os.environ["SSTATE_DIR"])]
+    assert {c[-1] for c in calls if c[0] == "ssh"} == {_remote_reset_cmd([build], reset_cmd, caches=caches)}
 
     calls.clear()
     monkeypatch.setenv("SECONDARY_NODES", "node-a")
@@ -2004,7 +2006,8 @@ def test_full_guards_the_node_reset_and_force_does_not_ask(tmp_path: Path, monke
 
     assert checked.exit_code == 0, checked.output
     assert asked == ["node-a"]
-    assert [c[-1] for c in calls if c[0] == "ssh"] == [_remote_reset_cmd([build], reset_cmd, guarded=True)]
+    guarded = _remote_reset_cmd([build], reset_cmd, guarded=True, caches=caches)
+    assert [c[-1] for c in calls if c[0] == "ssh"] == [guarded]
 
 
 def test_full_resolves_the_nodes_once_and_never_in_a_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2644,6 +2647,302 @@ def test_full_linked_build_dir_holding_another_build_dir_is_kept(
 
     assert result.exit_code == 1, result.output
     assert (real / "tmp" / "obj").exists()
+
+
+def _run_node_reset(
+    tmp_path: Path, dirs: list[Path], *, home: Path | None = None, caches: tuple[Path, ...] = ()
+) -> subprocess.CompletedProcess[str]:
+    """Really run the node's reset command here, with a harmless server reset, on paths in *tmp_path* only."""
+    from bakar.sccache_cluster import _remote_reset_cmd
+
+    root = tmp_path.resolve()
+    for path in dirs:
+        assert path.is_absolute()
+        assert root in path.parent.resolve().parents, f"{path} is outside {root}"
+        assert root in path.resolve().parents, f"{path} leads outside {root}"
+    home = home or tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    done = tmp_path / "server-reset"
+    out = subprocess.run(
+        ["bash", "-c", _remote_reset_cmd(dirs, f"touch {done}", caches=caches)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+        cwd=tmp_path,
+        env=os.environ | {"HOME": str(home)},
+    )
+    assert done.exists(), "the server reset runs in any case"
+    return out
+
+
+@pytest.mark.parametrize("conf", ["conf/bblayers.conf", "build/conf/bblayers.conf"])
+def test_remote_link_to_a_build_is_emptied(tmp_path: Path, conf: str) -> None:
+    """The target's content goes, hidden and oddly named files too; what it links to and the link stay."""
+    link, real = _linked_build(tmp_path, conf)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("keep")
+    (real / "to-outside").symlink_to(outside)
+    (real / ".hidden").write_text("")
+    (real / "a b\nc").write_text("")
+
+    out = _run_node_reset(tmp_path, [link])
+
+    assert (out.returncode, out.stderr) == (0, "")
+    assert link.is_symlink()
+    assert list(real.iterdir()) == []
+    assert (outside / "keep").exists()
+
+    again = _run_node_reset(tmp_path, [link])
+
+    assert (again.returncode, again.stderr) == (0, ""), "an empty target is already clean"
+    assert link.is_symlink()
+    assert real.is_dir()
+
+
+@pytest.mark.parametrize("marker", [None, ".git", ".repo", "sources"])
+def test_remote_link_without_a_build_is_kept(tmp_path: Path, marker: str | None) -> None:
+    link, real = _linked_build(tmp_path, None if marker is None else "build/conf/bblayers.conf")
+    if marker is not None:
+        (real / marker).mkdir()
+    plain = link.parent / "build-plain"
+    plain.mkdir()
+
+    out = _run_node_reset(tmp_path, [link, plain])
+
+    assert out.returncode == 1
+    assert "holds no BitBake configuration" in out.stdout
+    assert str(real) in out.stdout
+    assert link.is_symlink()
+    assert (real / "tmp" / "obj").exists()
+    assert not plain.exists(), "the other directories are still removed"
+
+
+def test_remote_link_rule_agrees_with_this_host(tmp_path: Path) -> None:
+    """One table for both sides, so that neither rule can change alone."""
+    for number, (link_name, target_name, files) in enumerate(
+        (link_name, target_name, files)
+        for link_name in ("build-a", "out")
+        for target_name in ("build-x", "tree")
+        for files in (
+            ["file"],
+            ["conf/bblayers.conf"],
+            ["build/conf/bblayers.conf"],
+            ["conf/bblayers.conf", ".git"],
+            ["build/conf/bblayers.conf", "sources"],
+            ["conf/bblayers.conf/file"],
+        )
+    ):
+        case = tmp_path / str(number)
+        real = case / "disk" / target_name
+        for name in files:
+            (real / name).parent.mkdir(parents=True, exist_ok=True)
+            (real / name).write_text("")
+        link = case / "ws" / link_name
+        link.parent.mkdir()
+        link.symlink_to(real)
+        emptied = cache_reset_guards._is_emptied_link(link)
+
+        out = _run_node_reset(tmp_path, [link])
+
+        shown = (link_name, target_name, files)
+        assert out.returncode == (0 if emptied else 1), shown
+        assert (list(real.iterdir()) == []) is emptied, shown
+        assert link.is_symlink(), shown
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.parametrize("mode", [0o000, 0o300])
+def test_remote_link_to_an_unlistable_directory_is_a_leftover(tmp_path: Path, mode: int) -> None:
+    """Nothing says that such a target is empty."""
+    link, real = _linked_build(tmp_path, None)
+    real.chmod(mode)
+    try:
+        out = _run_node_reset(tmp_path, [link])
+    finally:
+        real.chmod(0o700)
+
+    assert out.returncode == 1
+    assert link.is_symlink()
+    assert (real / "tmp" / "obj").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_remote_link_that_cannot_be_emptied_fails(tmp_path: Path) -> None:
+    link, real = _linked_build(tmp_path)
+    (real / "tmp").chmod(0o500)
+    try:
+        out = _run_node_reset(tmp_path, [link])
+    finally:
+        (real / "tmp").chmod(0o700)
+
+    assert out.returncode == 1
+    assert (real / "tmp" / "obj").exists()
+
+
+@pytest.mark.parametrize("link_first", [False, True])
+def test_remote_link_to_another_build_dir_of_the_reset_is_no_leftover(tmp_path: Path, *, link_first: bool) -> None:
+    ws = _workspace(tmp_path / "ws")
+    build = ws / "build-a"
+    (build / "conf").mkdir(parents=True)
+    (build / "conf" / "bblayers.conf").write_text("")
+    link = ws / "build-latest"
+    link.symlink_to("build-a")
+
+    out = _run_node_reset(tmp_path, [link, build] if link_first else [build, link])
+
+    assert (out.returncode, out.stderr) == (0, "")
+    assert link.is_symlink()
+    assert not build.exists()
+
+
+def test_remote_link_that_dangles_is_a_leftover(tmp_path: Path) -> None:
+    """The target may be on a disk that is not mounted, so nothing says that it is clean."""
+    link = _workspace(tmp_path / "ws") / "build-a"
+    link.symlink_to(tmp_path / "disk" / "gone")
+
+    out = _run_node_reset(tmp_path, [link])
+
+    assert out.returncode == 1
+    assert link.is_symlink()
+
+
+@pytest.mark.parametrize(
+    "case", ["home", "above-home", "workspace", "above-link", "other-build", "nxp", "ti", "qcom", "bbsetup"]
+)
+def test_remote_link_to_a_protected_directory_is_refused(tmp_path: Path, case: str) -> None:
+    """The node refuses the targets that ``_refused_wipe_target`` refuses here."""
+    link, real = _linked_build(tmp_path)
+    dirs, home = [link], None
+    if case == "home":
+        home = real
+    elif case == "above-home":
+        home = real / "user"
+    elif case == "workspace":
+        (real / ".bakar.toml").write_text("")
+    elif case == "above-link":
+        link = real / "ws" / "build-a"
+        link.parent.mkdir()
+        link.symlink_to(real)
+        dirs = [link]
+    elif case == "other-build":
+        (real / "nested").mkdir()
+        other = link.parent / "build-b"
+        other.symlink_to(real / "nested")
+        dirs.append(other)
+    elif case == "bbsetup":
+        for name in ("config/config-upstream.json", "build/init-build-env"):
+            (real / name).parent.mkdir(exist_ok=True)
+            (real / name).write_text("")
+    else:
+        (real / case).mkdir()
+
+    out = _run_node_reset(tmp_path, dirs, home=home)
+
+    assert out.returncode == 1
+    assert "refusing to empty" in out.stdout
+    assert link.is_symlink()
+    assert (real / "tmp" / "obj").exists()
+
+
+@pytest.mark.parametrize("case", ["target", "inside", "via-link", "alias", "written", "missing", "locked"])
+def test_remote_link_to_a_tree_holding_a_cache_is_kept(tmp_path: Path, case: str) -> None:
+    """The sstate and download directories are judged as written and as they resolve on the node."""
+    link, real = _linked_build(tmp_path)
+    shared = real / "shared"
+    if case not in ("written", "missing"):
+        shared.mkdir()
+    cache = shared
+    if case == "target":
+        cache = real
+    elif case == "via-link":
+        cache = link / "shared"
+    elif case == "alias":
+        cache = tmp_path / "it's a $HOME alias"
+        cache.symlink_to(shared)
+    elif case == "written":
+        (tmp_path / "elsewhere").mkdir()
+        shared.symlink_to(tmp_path / "elsewhere")
+    elif case == "missing":
+        cache = link / "shared" / "deep"
+    elif case == "locked":
+        cache = link / "shared"
+        shared.chmod(0o000)
+
+    try:
+        out = _run_node_reset(tmp_path, [link], caches=(tmp_path / "other", cache))
+    finally:
+        if case == "locked":
+            shared.chmod(0o700)
+
+    assert out.returncode == 1
+    assert "refusing to empty" in out.stdout
+    assert "sstate or download directory" in out.stdout
+    assert link.is_symlink()
+    assert (real / "tmp" / "obj").exists()
+
+
+def test_remote_link_is_emptied_when_the_caches_lie_elsewhere(tmp_path: Path) -> None:
+    """A sibling whose name only starts alike is not inside the target."""
+    link, real = _linked_build(tmp_path)
+    sibling = real.parent / f"{real.name}-shared"
+    sibling.mkdir()
+
+    out = _run_node_reset(tmp_path, [link], caches=(sibling, tmp_path / "gone"))
+
+    assert (out.returncode, out.stderr) == (0, "")
+    assert list(real.iterdir()) == []
+    assert sibling.is_dir()
+
+
+@pytest.mark.parametrize("source", ["env", "config", "unset"])
+def test_remote_link_check_gets_the_caches_in_effect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    from bakar.sccache_cluster import _remote_reset_cmd
+
+    build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
+    env, configured = tmp_path / "dl-env", tmp_path / "dl-config"
+    monkeypatch.delenv("DL_DIR", raising=False)
+    if source == "env":
+        monkeypatch.setenv("DL_DIR", str(env))
+    if source != "unset":
+        monkeypatch.setattr(
+            "bakar.commands._app.load_user_config", lambda *_a, **_k: UserConfig(dl_dir=str(configured))
+        )
+    caches = [Path(os.environ["SSTATE_DIR"]), *{"env": [env], "config": [configured], "unset": []}[source]]
+
+    result = _invoke_full(build, "-y")
+
+    assert result.exit_code == 0, result.output
+    expected = _remote_reset_cmd([build], _reset_dist_server_cmd(), guarded=True, caches=caches)
+    assert [c[-1] for c in calls if c[0] == "ssh"] == [expected]
+
+
+def test_remote_link_message_holds_no_control_character(tmp_path: Path) -> None:
+    ws = _workspace(tmp_path / "ws")
+    real = tmp_path / "disk" / "x\x1b[31m\nred"
+    real.mkdir(parents=True)
+    (real / "file").write_text("")
+    link = ws / "build-\x1b[2J"
+    link.symlink_to(real)
+
+    out = _run_node_reset(tmp_path, [link])
+
+    assert out.returncode == 1
+    assert "kept" in out.stdout
+    assert "\x1b" not in out.stdout + out.stderr
+
+
+def test_remote_link_rule_is_in_the_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _guard_env(tmp_path, monkeypatch)
+    link, _real = _linked_build(tmp_path)
+
+    dry = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(link), "--dry-run"])
+
+    assert dry.exit_code == 0, dry.output
+    assert _flat("a link there is kept and only a build directory behind it is emptied") in _flat(dry.output)
 
 
 @pytest.mark.parametrize("setting", ["SSTATE_DIR", "DL_DIR"])

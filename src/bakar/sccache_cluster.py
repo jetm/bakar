@@ -93,6 +93,114 @@ fi
 """
 
 
+# The link rule of ``commands/_cache_reset_guards.py`` and ``_cache_reset_wipe.py`` in
+# bash, for the build directories in ``dirs``: ``has_conf`` is ``_has_bitbake_conf``,
+# ``is_empty`` is ``_is_empty_dir`` and ``refused`` is ``_refused_wipe_target``. A
+# bitbake-setup workspace is known by its two files alone here, which refuses more.
+# Every link is judged before the first delete, as on the local host: a link may lead
+# to another directory of the list. ``refused`` also keeps a target that is or holds one
+# of ``caches``, as written or resolved on the node: the check on the local host sees
+# only the links there. ``printf %q`` keeps control characters off the terminal.
+_WIPE = """failed=0
+place() {
+  at=$1
+  if [ -n "$1" ] && cd -P -- "$1" 2>/dev/null; then at=$PWD; fi
+}
+has_conf() {
+  case ${2##*/} in
+    build-*) ;;
+    *)
+      for m in .git .repo sources; do
+        [ ! -e "$2/$m" ] || return 1
+      done
+      ;;
+  esac
+  [ ! -f "$2/conf/bblayers.conf" ] || return 0
+  case "/${1##*/}/${2##*/}" in
+    */build-*) [ -f "$2/build/conf/bblayers.conf" ] ;;
+    *) return 1 ;;
+  esac
+}
+is_empty() {
+  [ -d "$1" ] && names=$(ls -Aq -- "$1/" 2>/dev/null) && [ -z "$names" ]
+}
+refused() {
+  case $1 in / | //)
+    why="the filesystem root"
+    return 0
+    ;;
+  esac
+  why="a workspace root"
+  [ ! -f "$1/.bakar.toml" ] || return 0
+  for m in nxp ti qcom; do
+    [ ! -d "$1/$m" ] || return 0
+  done
+  [ ! -f "$1/config/config-upstream.json" ] || [ ! -f "$1/build/init-build-env" ] || return 0
+  why="the home directory or an ancestor of it"
+  case "$home/" in "$1"/*) return 0 ;; esac
+  why="a directory that holds a build directory or a link to one"
+  for p in "${parents[@]}"; do
+    case "$p/" in "$1"/*) return 0 ;; esac
+  done
+  for p in "${real[@]}"; do
+    [ "$p" != "$1" ] || continue
+    case "$p/" in "$1"/*) return 0 ;; esac
+  done
+  for p in "${caches[@]}"; do
+    printf -v why "the sstate or download directory %q or holds it" "$p"
+    case "$p/" in "$1"/*) return 0 ;; esac
+    if ! at=$(readlink -mn -- "$p" && echo x); then
+      printf -v why "refused because the sstate or download directory %q could not be resolved" "$p"
+      return 0
+    fi
+    case "${at%x}/" in "$1"/*) return 0 ;; esac
+  done
+  return 1
+}
+wipe_link() {
+  if [ "$3" = keep ]; then
+    if is_empty "$1"; then return 0; fi
+    printf "kept %q -> %q" "$1" "$(readlink -- "$1")"
+    echo ": the target holds no BitBake configuration or is a source checkout"
+    return 1
+  fi
+  [ -d "$2" ] || return 0
+  if refused "$2"; then
+    printf "refusing to empty %q -> %q" "$1" "$2"
+    echo ": the target is $why"
+    return 1
+  fi
+  find "$2" -mindepth 1 -delete
+}
+place "$HOME"
+home=$at
+real=()
+parents=()
+kinds=()
+for d in "${dirs[@]}"; do
+  place "${d%/*}/"
+  parents+=("$at")
+  place "$d"
+  real+=("$at")
+  if [ ! -L "$d" ]; then
+    kinds+=(tree)
+  elif has_conf "$d" "$at"; then
+    kinds+=(empty)
+  else
+    kinds+=(keep)
+  fi
+done
+cd /
+for i in "${!dirs[@]}"; do
+  if [ "${kinds[i]}" = tree ]; then
+    rm -rf -- "${dirs[i]}" || failed=1
+  else
+    wipe_link "${dirs[i]}" "${real[i]}" "${kinds[i]}" || failed=1
+  fi
+done
+"""
+
+
 def _local_ips() -> set[str]:
     """Return this host's interface IPs via ``ip -o addr show`` (empty on failure).
 
@@ -289,7 +397,9 @@ def _quote_for_login_shell(text: str) -> str:
     return shlex.quote(text).replace("\\", "'\"\\\\\"'")
 
 
-def _remote_reset_cmd(build_dirs: list[Path], reset_cmd: str, *, guarded: bool = False) -> str:
+def _remote_reset_cmd(
+    build_dirs: list[Path], reset_cmd: str, *, guarded: bool = False, caches: Sequence[Path] = ()
+) -> str:
     """Build the ssh command run on a secondary: wipe its build dir(s), then reset.
 
     The secondary runs its own bitbake into a per-node (not shared) build dir, so a
@@ -297,6 +407,10 @@ def _remote_reset_cmd(build_dirs: list[Path], reset_cmd: str, *, guarded: bool =
     remotely - the local in-place empty already cooled the single NFS copy. Each
     build dir path is shell-quoted: an unquoted path containing spaces or shell
     metacharacters would otherwise break or reinterpret the remote command.
+    A build dir that is a link there is kept: ``_WIPE`` empties its target when that
+    is a build directory, and else reports it as a failure unless it is already empty.
+    A target that is or holds one of *caches*, the absolute sstate and download
+    directories in effect, is kept and reported too.
 
     With *guarded* the node first looks for a running build and deletes nothing
     when it finds one (exit ``RESET_BUSY``) or cannot tell (``RESET_UNKNOWN``).
@@ -310,6 +424,7 @@ def _remote_reset_cmd(build_dirs: list[Path], reset_cmd: str, *, guarded: bool =
             + f'if [ "$n" = 0 ]; then exit {RESET_UNKNOWN}; fi\n'
             + f'if [ -n "$running" ]; then exit {RESET_BUSY}; fi\n'
         )
-    wipe = "".join(f"rm -rf -- {shlex.quote(str(b))} || failed=1\n" for b in build_dirs)
-    script = f"{guard}failed=0\n{wipe}(\n{reset_cmd}\n) || failed=1\nexit $failed\n"
+    dirs = " ".join(shlex.quote(str(b)) for b in build_dirs)
+    kept = " ".join(shlex.quote(os.path.normpath(c)) for c in caches)
+    script = f"{guard}dirs=({dirs})\ncaches=({kept})\n{_WIPE}(\n{reset_cmd}\n) || failed=1\nexit $failed\n"
     return f"bash -c {_quote_for_login_shell(script)}"

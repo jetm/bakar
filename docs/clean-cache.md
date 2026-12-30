@@ -171,6 +171,30 @@ Without `--yes`, the command prints the plan, every step with its path, and then
 asks `Proceed with the cold reset?`. Use `--dry-run` to print the ordered plan
 without touching anything (the running-build guard does not apply to a dry run).
 
+### Linked build directories
+
+A build directory that is a symbolic link is never removed. What happens to its
+target depends on what the target holds:
+
+- A build directory: the target is emptied in place and the link is kept. The
+  target counts as one when it holds `conf/bblayers.conf`, or
+  `build/conf/bblayers.conf` when the link or the target is named `build-*`, and
+  no `.git`, `.repo` or `sources`, which a target named `build-*` may hold.
+- Nothing: it is already clean, for example after an earlier reset.
+- Anything else, a target that cannot be listed or reached included: nothing is
+  removed, the output says that the link was kept, and the command exits 1.
+
+A target that is `/`, the home directory or an ancestor of it, a workspace root,
+or an ancestor of the workspace or of another build directory is not emptied
+either, and the command exits 1.
+
+Each secondary node applies the same rule to its own directories: a path that is
+a directory on this host can be a link there. The node prints what it kept, and
+it counts as a node whose reset failed. Its sccache-dist server is still reset.
+A node also keeps a target, and prints why, when the sstate or download directory
+in effect on this host is that target or lies inside it, as written or as the
+path resolves on the node. It does not know a `DL_DIR` that only the node sets.
+
 ### Refused directories
 
 Before doing anything, `--full` checks the sstate directory, the ccache
@@ -194,6 +218,14 @@ checkout or a BSP root is refused this way. To remove it anyway, name it with
 The sstate setting is refused when it is relative or holds a `${...}` variable,
 `--sstate-dir` included: BitBake expands it from the build directory, so the
 reset cannot tell which directory the build uses.
+
+The reset keeps the root of the sstate directory for its NFS clients, so it is
+refused when another step would take that root along: when the sstate directory,
+as written or with its links resolved, is or lies inside a build directory, the
+target of a linked build directory, the ccache directory, an sccache client cache
+directory or the sccache-dist `toolchains` and `build` directories under
+`/var/cache/sccache-dist`. Move it out of that directory, or name another build
+directory with `--build-dir`.
 
 The reset is refused as well when it would take the download directory along:
 `DL_DIR` from the environment, else `dl_dir` from the bakar configuration, when

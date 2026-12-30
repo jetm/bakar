@@ -263,7 +263,9 @@ def _run_full_reset(
             else:
                 _cache_reset_guards._log("no secondary build servers detected; reset PC1 only.")
             return failed
-        remote_cmd = _remote_reset_cmd(build_dirs, reset_cmd, guarded=guarded)
+        dl_dir = os.environ.get("DL_DIR") or (user_cfg.dl_dir if user_cfg is not None else None)
+        caches = [sstate, *([Path(dl_dir)] if dl_dir else [])]
+        remote_cmd = _remote_reset_cmd(build_dirs, reset_cmd, guarded=guarded, caches=caches)
         for node in targets:
             _cache_reset_guards._log(f"resetting {neutralize(node)}: local build dir + sccache-dist server ...")
             rc = subprocess.run(
@@ -305,7 +307,8 @@ def _run_full_reset(
     actions.append(
         (
             f"on each secondary build server: rm -rf {removed_there}, then reset sccache-dist "
-            "(servers resolved via sccache --dist-status at run time)",
+            "(servers resolved via sccache --dist-status at run time; "
+            "a link there is kept and only a build directory behind it is emptied)",
             _reset_secondaries,
         )
     )
