@@ -30,6 +30,9 @@ import re
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+# Only the exception class; parsing goes through defusedxml.
+# nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
 from xml.parsers.expat import ExpatError
 
 import yaml
