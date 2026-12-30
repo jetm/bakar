@@ -50,6 +50,7 @@ class Recorder:
         self.capability_rc = 0
         self.capability_stderr = ""
         self.untracked: list[str] = []
+        self.unsent: list[str] = []
         self.held_back_seen: list[tuple[str, list[str]]] = []
         self.stream: tuple[int, list[str], bool] | type[BaseException] = (0, ["ok\n"], True)
         self.ensure_script = ""
@@ -138,6 +139,7 @@ class Recorder:
         monkeypatch.setattr(layer_delivery, "snapshot_commit", snapshot)
         monkeypatch.setattr(layer_delivery, "snapshot_preview", preview)
         monkeypatch.setattr(layer_delivery, "snapshot_untracked_paths", untracked, raising=False)
+        monkeypatch.setattr(layer_delivery, "undelivered_repos", lambda _checkout: self.unsent)
         monkeypatch.delenv("BAKAR_REPO_POLICY", raising=False)
         monkeypatch.setattr(ad.subprocess, "run", run)
         monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", capture)
@@ -673,6 +675,12 @@ def test_remote_env_does_not_forward_removed_container_env(monkeypatch: pytest.M
     env = avocado_argv.remote_env(None, "feature-x", kas_arg="kas/machine/m.yml", workspace="/srv/ws/scarthgap")
     assert env["BAKAR_OTHER"] == "1"
     assert not {"BAKAR_" + "CONTAINER", "BAKAR_" + "HOST_MODE"} & env.keys()
+
+
+def test_remote_env_does_not_forward_host_local_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KAS_REPO_REF_DIR", "/srv/only-here/refs")
+    env = avocado_argv.remote_env(None, "feature-x", kas_arg="kas/machine/m.yml", workspace="/srv/ws/scarthgap")
+    assert "KAS_REPO_REF_DIR" not in env
 
 
 def test_remote_env_carries_the_dispatch_kas_and_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1671,6 +1679,16 @@ def test_plan_caps_the_held_back_list_at_twenty(
     assert "kas/stray19.yml" in err
     assert "kas/stray20.yml" not in err
     assert "and 3 more" in err
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_plan_submodule_warning(
+    rec: Recorder, checkout: Path, capsys: pytest.CaptureFixture[str], dry_run: bool
+) -> None:
+    rec.unsent = ["lib/vendored"]
+    assert _dispatch(checkout, "kas/machine/m.yml", ["build", "kas/machine/m.yml"], dry_run=dry_run) == 0
+    err = " ".join(capsys.readouterr().err.split())
+    assert "warning: content of these submodules and nested repositories is not delivered: lib/vendored" in err
 
 
 def test_plan_is_unchanged_when_nothing_is_held_back(

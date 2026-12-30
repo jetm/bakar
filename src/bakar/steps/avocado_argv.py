@@ -102,7 +102,8 @@ def remote_env(build_dir_template: str | None, worktree_value: str, *, kas_arg: 
     """Forwarded ``BAKAR_*``/``KAS_*`` variables for the remote build.
 
     ``KAS_WORK_DIR`` names a local directory, and the remote workspace is chosen
-    by where the delivered worktree sits, so it is dropped.
+    by where the delivered worktree sits, so it is dropped. So are the
+    :data:`remote_dispatch.HOST_LOCAL_ENV` paths, which exist only here.
 
     ``BAKAR_DISPATCH_KAS`` (the kas argument as rewritten for the host) and
     ``BAKAR_DISPATCH_WORKSPACE`` come from the dispatch itself, never from the
@@ -112,7 +113,7 @@ def remote_env(build_dir_template: str | None, worktree_value: str, *, kas_arg: 
     env = {
         k: v
         for k, v in os.environ.items()
-        if k.startswith(("BAKAR_", "KAS_")) and k != "KAS_WORK_DIR" and k not in REMOVED_ENV
+        if k.startswith(("BAKAR_", "KAS_")) and k != "KAS_WORK_DIR" and k not in REMOVED_ENV | rd.HOST_LOCAL_ENV
     }
     env[REPO_POLICY_ENV] = REPO_POLICY_REUSE
     # Always sent: the remote's own config must not pick another directory than

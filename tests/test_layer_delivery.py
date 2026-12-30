@@ -22,6 +22,7 @@ from bakar.steps.layer_delivery import (
     snapshot_commit,
     snapshot_preview,
     snapshot_untracked_paths,
+    undelivered_repos,
 )
 from bakar.worktree import LinkedWorktree
 
@@ -831,3 +832,41 @@ def test_staged_key_material_removed_from_the_index_and_ignored_is_refused(tmp_p
 
     with pytest.raises(DeliveryError, match=r"\.env"):
         snapshot_preview(repo, cap_mb=10)
+
+
+def _add_submodule(repo: Path, source: Path, name: str) -> None:
+    _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), name)
+
+
+@pytest.mark.parametrize("state", ["committed", "staged", "removed-from-index"])
+def test_submodule_warning_names_a_populated_submodule(tmp_path: Path, state: str) -> None:
+    source = tmp_path / "vendored"
+    _make_repo(source)
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _add_submodule(repo, source, "lib/vendored")
+    if state != "staged":
+        _git(repo, "commit", "-q", "-am", "vendor")
+    if state == "removed-from-index":
+        _git(repo, "rm", "-q", "--cached", "lib/vendored")
+    assert undelivered_repos(repo) == ["lib/vendored"]
+
+
+def test_submodule_warning_names_an_untracked_nested_repository(tmp_path: Path) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _make_repo(repo / "nested")
+    assert undelivered_repos(repo) == ["nested"]
+    snapshot_commit(repo, cap_mb=1)
+
+
+def test_submodule_warning_skips_empty_and_ignored_directories(tmp_path: Path) -> None:
+    source = tmp_path / "vendored"
+    _make_repo(source)
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _add_submodule(repo, source, "vendored")
+    _git(repo, "commit", "-q", "-am", "vendor")
+    _git(repo, "submodule", "deinit", "-q", "-f", "vendored")
+    _make_repo(repo / "ignored.txt")
+    assert undelivered_repos(repo) == []

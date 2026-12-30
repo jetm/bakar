@@ -148,6 +148,28 @@ def _paths_removed_from_index(checkout: Path) -> list[str]:
     return [path for raw in out.split(b"\0") if raw and (checkout / (path := os.fsdecode(raw))).is_file()]
 
 
+def _has_files(directory: Path) -> bool:
+    for _, dirs, files in os.walk(directory):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        if any(name != ".git" for name in files):
+            return True
+    return False
+
+
+def undelivered_repos(checkout: Path) -> list[str]:
+    """Return the submodules and nested repositories of ``checkout`` whose files a delivery leaves behind.
+
+    A delivery carries only the commit id of each: those HEAD holds as gitlinks,
+    and the untracked ones ``add -A`` turns into gitlinks. An empty or missing
+    directory has no content to lose and is not named.
+    """
+    tree = _git(checkout, "ls-tree", "-r", "-z", "HEAD", text=False).stdout
+    links = {os.fsdecode(entry.partition(b"\t")[2]) for entry in tree.split(b"\0") if entry.startswith(b"160000 ")}
+    links.update(path.rstrip("/") for path in _paths_absent_from_head(checkout) if path.endswith("/"))
+    return sorted(path for path in links if _has_files(checkout / path))
+
+
 def _added_bytes(checkout: Path, paths: list[str]) -> int:
     total = 0
     for path in paths:

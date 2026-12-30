@@ -66,6 +66,7 @@ _LAYER_LABEL = "layer repository"
 _PIN_CHECK_ON_HOST_NOTE = "the shared-clone pin check runs on the host when the build starts"
 # How many untracked paths the plan names before summarising the rest.
 _PLAN_UNTRACKED_SHOWN = 20
+_UNSENT_HEADING = "content of these submodules and nested repositories is not delivered"
 # Bounds the delivery push so a dead link ends it through the keepalive instead of hanging.
 _PUSH_SSH_COMMAND = shlex.join(["ssh", *dispatch_ssh.SSH_BOUND_OPTS, "-o", "BatchMode=yes"])
 
@@ -408,6 +409,7 @@ def _deliver(
             remote_argv = avocado_argv.with_workspace_option(remote_argv, workspace)
         held_back, listing = _held_back_kas(request, remote_kas)
         hold = {"held_back": held_back} if request.checkout_label != _LAYER_LABEL else {}
+        unsent = layer_delivery.undelivered_repos(checkout)
         if flags.dry_run:
             # Same refusal checks as snapshot_commit, but no git object is written.
             preview = layer_delivery.snapshot_preview(checkout, cap_mb=cap_mb, **hold)
@@ -496,6 +498,10 @@ def _deliver(
                 console.print(f"    {path}", markup=False)
             if len(held_back) > _PLAN_UNTRACKED_SHOWN:
                 console.print(f"    and {len(held_back) - _PLAN_UNTRACKED_SHOWN} more")
+        if unsent:
+            console.print(f"  warning: {_UNSENT_HEADING}:")
+            for path in unsent:
+                console.print(f"    {path}", markup=False, soft_wrap=True)
 
     # A copy that is there or can be installed needs no check of the host's own bakar.
     host_bakar = host_copy.settle(found, own_ok) if found.state == "unavailable" else None
@@ -541,6 +547,8 @@ def _deliver(
                 repo_reuse.render_refusal(states, repair=_sync_repair(kas_yaml, host)), markup=False, soft_wrap=True
             )
             return 1
+    if query and unsent:
+        console.print(f"warning: {_UNSENT_HEADING}: {', '.join(unsent)}", markup=False, soft_wrap=True)
     if not query:
         show_plan([st for st in states if st.state == "side" and st.blocking is None])
     elif held_back:
