@@ -53,7 +53,7 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
-from bakar import central_service, daemon_log, proc_tree
+from bakar import central_service, daemon_log, feed_layout, proc_tree
 from bakar.atomic_write import atomic_write_text
 from bakar.feed import DEFAULT_CHANNEL, DEFAULT_RELEASE, channel_root
 from bakar.feed_index import derive_targets
@@ -62,8 +62,6 @@ from bakar.feed_retention import pinned_snapshots, pool_entries
 if TYPE_CHECKING:
     from pathlib import Path
 
-_STATE_SUBDIR = ".bakar"
-_STATEFILE = "serve.json"
 _VIEWS_SUBDIR = "feed-serve"
 
 DEFAULT_PORT = 8080
@@ -77,16 +75,16 @@ _STARTUP_PROBE_INTERVAL_SECONDS = 0.1
 
 def _state_dir(feed_root: Path) -> Path:
     """Return ``<feed_root>/.bakar``, mirroring the prserv state convention."""
-    return feed_root / _STATE_SUBDIR
+    return feed_root / feed_layout.STATE_DIR
 
 
 def _statefile(feed_root: Path) -> Path:
-    return _state_dir(feed_root) / _STATEFILE
+    return _state_dir(feed_root) / feed_layout.SERVE_STATE
 
 
 def delta_root_of(feed_root: Path) -> Path:
     """Return the delta root ``feed refresh`` builds and serves next to ``feed_root``."""
-    return feed_root.parent / f"{feed_root.name}-delta"
+    return feed_root.parent / f"{feed_root.name}{feed_layout.DELTA_SUFFIX}"
 
 
 def serving_root(feed_root: Path) -> Path:

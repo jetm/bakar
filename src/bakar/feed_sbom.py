@@ -33,15 +33,15 @@ from __future__ import annotations
 import shutil
 from typing import TYPE_CHECKING
 
+from bakar import feed_layout
+
 if TYPE_CHECKING:
     from pathlib import Path
 
 # Where inventories sit inside a snapshot, as a sibling of the repository
 # subpaths rather than inside one: the document describes the image, which spans
 # several repositories, so filing it under any single one would misattribute it.
-SBOM_DIR = "sbom"
-
-_SNAPSHOTS_DIR = "snapshots"
+SBOM_DIR = feed_layout.SBOM_DIR
 
 
 def publish_sbom(channel_root: Path, snapshot: str, sboms: list[Path]) -> list[Path]:
@@ -58,7 +58,7 @@ def publish_sbom(channel_root: Path, snapshot: str, sboms: list[Path]) -> list[P
     if not sboms:
         return []
 
-    target = channel_root / _SNAPSHOTS_DIR / snapshot / SBOM_DIR
+    target = channel_root / feed_layout.SNAPSHOTS_DIR / snapshot / SBOM_DIR
     target.mkdir(parents=True, exist_ok=True)
 
     published = []

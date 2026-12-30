@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Literal
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
+from bakar import feed_layout
 from bakar.feed_compose_source import (
     _COMMON_NS,
     _METADATA_TAG,
@@ -477,7 +478,7 @@ def _unchecked_blocks(
 
 def _has_index(repo_dir: Path) -> bool:
     try:
-        (repo_dir / "repodata" / "repomd.xml").lstat()
+        (repo_dir / feed_layout.REPODATA_DIR / feed_layout.REPOMD).lstat()
     except FileNotFoundError, NotADirectoryError:
         return False
     except OSError as exc:
@@ -531,14 +532,17 @@ def check_project(
         *_kernel_requests(project, scope),
     ]
 
-    target_repo, ext_repo = f"target/{target}", f"target/{target}-ext"
+    target_repo = f"{feed_layout.TARGET_DIR}/{target}"
+    ext_repo = f"{target_repo}{feed_layout.EXT_SUFFIX}"
     if not _has_index(channel_dir / target_repo):
         raise ProjectCheckError(f"no index for {target_repo} in {channel_dir}")
     in_target = _provided(channel_dir, target_repo)
     in_ext = _provided(channel_dir, ext_repo)
     provided_from: dict[_Source, frozenset[str]] = {
         "target": in_target,
-        "sdk": in_target | _provided(channel_dir, f"sdk/{target}") | _provided(channel_dir, "sdk/all"),
+        "sdk": in_target
+        | _provided(channel_dir, f"{feed_layout.SDK_DIR}/{target}")
+        | _provided(channel_dir, feed_layout.SDK_ALL_REPO),
         "image": in_target | in_ext,
     }
 
