@@ -191,7 +191,9 @@ def _build_progress(run_dir: Path) -> dict[str, Any]:
     through :mod:`bakar.eventlog`, which decodes the base64-pickled raw log
     without importing bitbake.
     """
-    artifact = _progress_artifact(run_dir / "bitbake_eventlog.json")
+    event_log = run_dir / "bitbake_eventlog.json"
+    artifact = _progress_artifact(event_log)
+    reader = _EVENT_READERS.get(event_log)
     tasks = artifact["tasks"]
 
     succeeded = 0
@@ -256,7 +258,14 @@ def _build_progress(run_dir: Path) -> dict[str, Any]:
             for r in running
         ],
         "failures": artifact["failures"][-_FAILURE_TAIL:],
+        "skipped_lines": reader.skipped_lines if reader is not None else 0,
     }
+
+
+def _skipped_notice(build: dict[str, Any]) -> str | None:
+    """Return the notice for event-log lines that could not be read, if any."""
+    skipped = build.get("skipped_lines")
+    return f"{skipped} event line(s) could not be read" if skipped else None
 
 
 # Extracted to bakar.diagnostics.split_host_port for reuse by the cluster
@@ -439,6 +448,9 @@ def _render(snapshot: dict[str, Any]) -> Group:
         progress.append(f", {rerun_n} setscene re-runs", style="dim")
     progress.append(f"  elapsed {elapsed_txt}")
     parts.append(progress)
+    notice = _skipped_notice(build)
+    if notice is not None:
+        parts.append(Text(notice, style="yellow"))
 
     if build["running"]:
         table = Table(show_edge=False, box=None, pad_edge=False)
@@ -517,6 +529,9 @@ def _render_plain(snapshot: dict[str, Any]) -> list[str]:
         f"build: [{state}] {tasks_txt}, {build['tasks_running']} running, "
         f"{build['tasks_failed']} failed{rerun_txt}  elapsed {elapsed_txt}"
     )
+    notice = _skipped_notice(build)
+    if notice is not None:
+        lines.append(notice)
     for row in build["running"][:16]:
         token = row.get("cache_backend")
         suffix = f"  cache={token}" if token else ""

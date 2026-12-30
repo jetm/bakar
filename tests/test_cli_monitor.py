@@ -19,6 +19,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rich.console import Console
 
 import bakar.commands.monitor as monitor_module
 import bakar.eventlog as eventlog_module
@@ -917,3 +918,89 @@ def test_recent_kas_errors_split_multibyte_first_line_reads_each_byte_once(tmp_p
     final_window = next(w for w in windows if raw[len(raw) - w :].count(b"\n") > monitor_module._KAS_TAIL_LINES)
     assert final_window > monitor_module._KAS_TAIL_BYTES, "the doubling path must run"
     assert read_bytes == final_window
+
+
+# ---------------------------------------------------------------------------
+# Event-log lines the reader could not fold
+# ---------------------------------------------------------------------------
+
+_UNFOLDABLE_LINE = "[" * 100_000 + "]" * 100_000 + "\n"
+_SKIP_NOTICE = "event line(s) could not be read"
+
+
+def _monitor_over_event_log(
+    runner: _CliRunner,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    log_text: str,
+    *flags: str,
+) -> Any:
+    """Run ``monitor`` with stubbed probes and the real event-log reader."""
+    monkeypatch.setattr(monitor_module, "probe_cluster", lambda _url: _reachable_cluster())
+    monkeypatch.setattr(monitor_module, "probe_build_daemon", _running_daemon)
+    monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
+    log = workspace / "nxp" / "build" / "runs" / _RUN_ID / "bitbake_eventlog.json"
+    log.write_text(log_text, encoding="utf-8")
+    result = runner.invoke(app, ["monitor", "--once", "--workspace", str(workspace), *flags])
+    assert result.exit_code == 0, result.stderr
+    return result
+
+
+@pytest.mark.parametrize(("log_text", "expected"), [(_UNFOLDABLE_LINE, 1), ("", 0)])
+def test_json_reports_skipped_lines(
+    runner: _CliRunner,
+    nxp_workspace_with_run: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    log_text: str,
+    expected: int,
+) -> None:
+    result = _monitor_over_event_log(runner, nxp_workspace_with_run, monkeypatch, log_text, "--json")
+
+    assert json.loads(result.stdout)["build"]["skipped_lines"] == expected
+
+
+def test_plain_view_names_skipped_lines(
+    runner: _CliRunner,
+    nxp_workspace_with_run: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _monitor_over_event_log(runner, nxp_workspace_with_run, monkeypatch, _UNFOLDABLE_LINE)
+
+    assert f"1 {_SKIP_NOTICE}" in result.stderr
+
+
+def test_plain_view_of_healthy_log_has_no_skipped_lines_notice(
+    runner: _CliRunner,
+    nxp_workspace_with_run: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pathlib import Path as _Path
+
+    healthy = (_Path(__file__).parent / "fixtures" / "bitbake_eventlog.json").read_text(encoding="utf-8")
+
+    result = _monitor_over_event_log(runner, nxp_workspace_with_run, monkeypatch, healthy)
+
+    assert _SKIP_NOTICE not in result.stderr
+
+
+@pytest.mark.parametrize(("skipped", "shown"), [(2, True), (0, False)])
+def test_rich_view_names_skipped_lines(skipped: int, shown: bool) -> None:
+    build = {
+        "live": False,
+        "outcome": "unknown",
+        "elapsed_seconds": None,
+        "tasks_done": 0,
+        "tasks_total": None,
+        "tasks_remaining": None,
+        "tasks_running": 0,
+        "tasks_failed": 0,
+        "running": [],
+        "failures": [],
+        "skipped_lines": skipped,
+    }
+    console = Console(width=200)
+
+    with console.capture() as capture:
+        console.print(monitor_module._render({"cluster": None, "ccache": None, "build": build}))
+
+    assert (f"{skipped} {_SKIP_NOTICE}" in capture.get()) is shown

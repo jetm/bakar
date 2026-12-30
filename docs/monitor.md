@@ -70,13 +70,15 @@ the JSON document on stdout.
             "elapsed_seconds": 10795, "tasks_total": 12183, "tasks_done": 12035,
             "tasks_remaining": 148, "tasks_running": 1, "tasks_failed": 0,
             "running": [{"recipe": "...", "task": "do_compile"}],
-            "failures": ["...last 5..."]}
+            "failures": ["...last 5..."], "skipped_lines": 0}
 }
 ```
 
 The password of an endpoint or scheduler URL is shown as `***`, also in the
 `user:secret@host` form with no scheme. The hash server and PR service probes
 connect to the host and port only; the scheduler probe uses the configured URL.
+
+`build.skipped_lines` counts the event-log lines that raised while being read; when it is above 0, the Rich and plain views add `<N> event line(s) could not be read`, and a line that is not a recognised event is ignored without being counted.
 
 `cluster` and `build_daemon` mirror `bakar cluster-info --json`; `build_daemon`
 is `null` when no build container is running. When no run exists the document is
