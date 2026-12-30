@@ -235,7 +235,8 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
     if keys:
         raise DeliveryError(
             f"uncommitted files in {checkout} look like key material: {', '.join(keys)}; "
-            "move them out of the checkout, ignore them, or commit them after review"
+            "move them out of the checkout, ignore them, or commit them after review; "
+            "for a file HEAD holds, ignoring does not help: commit its removal or move it out"
         )
     added = _added_bytes(checkout, added_paths)
     cap = cap_mb * 1024 * 1024

@@ -2794,3 +2794,20 @@ def test_predates_stop_is_false_only_for_a_later_sessions_cooker(
     monkeypatch.setattr(build_stop.proc_tree, "_proc_started", lambda *_a: started)
 
     assert build_stop.predates_stop(run_dir, build_stop.observability.read_stop_request(run_dir) or {}) is signalled
+
+
+def test_stop_run_predates_stop_refusal_signals_nothing_and_keeps_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | None], None]
+) -> None:
+    nfs_probe(False)
+    run_dir = tmp_path / "build" / "runs" / "20260101-000000-1"
+    run_dir.mkdir(parents=True)
+    build_stop.launch_record.write_launch_record(run_dir, pgid=2**30, mode="host")
+    assert build_stop.observability.write_stop_request(run_dir)
+    found = build_stop.proc_tree._ScopedProcs(cooker=frozenset({4242}), all_pids=frozenset({4242}))
+    monkeypatch.setattr(build_stop.proc_tree, "_collect_build_pids", lambda *_a, **_k: found)
+    monkeypatch.setattr(build_stop.proc_tree, "_proc_started", lambda *_a: 4e9)
+    monkeypatch.setattr(build_stop, "_escalate_host", lambda *_a, **_k: pytest.fail("signalled"))
+
+    assert build_stop.stop_run(run_dir, force=True) is False
+    assert (run_dir / "build.pid").exists()

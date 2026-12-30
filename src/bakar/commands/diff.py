@@ -28,9 +28,10 @@ def _kas_name(part: str) -> str:
     kas takes the repository and includes from that place. Through ``link/..``
     the plain absolute name is another file than the one checked: use the target.
     """
-    typed = os.path.abspath(part)
-    same = os.path.exists(typed) and os.path.samefile(typed, part)
-    return typed if same else str(Path(part).resolve())
+    path = Path(part)
+    if ".." in path.parts:
+        return str(path.parent.resolve() / path.name)
+    return os.path.abspath(part)
 
 
 @app.command("diff")

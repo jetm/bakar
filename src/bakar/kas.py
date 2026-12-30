@@ -30,9 +30,12 @@ import re
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from xml.parsers.expat import ExpatError
 
 import yaml
-from defusedxml import minidom
+from defusedxml import DefusedXmlException, minidom
+
+from bakar.kas_errors import KasConfigError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -133,7 +136,10 @@ def parse_manifest(manifest_path: Path, bblayers_map: dict[str, set[str]] | None
     emitted - host-tooling repos like ``variscite-bsp-base`` (``sources/base``)
     or ``var-host-docker-containers`` are skipped entirely.
     """
-    doc = minidom.parse(str(manifest_path))
+    try:
+        doc = minidom.parse(str(manifest_path))
+    except (DefusedXmlException, ExpatError) as exc:
+        raise KasConfigError(f"cannot read the manifest {manifest_path}: {exc}") from exc
     projects = doc.getElementsByTagName("project")
 
     data: OrderedDict[str, dict[str, Any]] = OrderedDict()

@@ -35,6 +35,7 @@ from bakar.kas import (
     translate_bbsetup_config,
     write_yaml,
 )
+from bakar.kas_errors import KasConfigError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -493,3 +494,11 @@ def test_translate_machine_override_with_no_fragment(tmp_path: Path) -> None:
     data = translate_bbsetup_config(tmp_path, machine_override="custom-board", distro_override="custom-distro")
     assert data["machine"] == "custom-board"
     assert data["distro"] == "custom-distro"
+
+
+def test_parse_manifest_refuses_an_entity_declaration_and_names_the_file(tmp_path: Path) -> None:
+    manifest = tmp_path / "default.xml"
+    manifest.write_text('<!DOCTYPE manifest [<!ENTITY rev "abc">]>\n<manifest/>\n')
+
+    with pytest.raises(KasConfigError, match=r"default\.xml"):
+        parse_manifest(manifest, None)

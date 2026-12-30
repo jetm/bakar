@@ -556,7 +556,6 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                         "the bitbake processes of this build directory started after this run was stopped; "
                         "they belong to another session and are not signalled"
                     )
-                    stopped = True
                     return False
                 lock_gate._say("wrapper process gone; a detached cooker is still running - escalating")
             # A signal follows on both the graceful and forced paths: mark the
@@ -600,6 +599,9 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
                 lock_gate._say("stop incomplete - the following remain:")
                 for reason in reasons:
                     lock_gate._say(f"  - {reason}")
+                lock_gate._say(
+                    "to try again, run `bakar stop` with the kas file or manifest the build was started with"
+                )
                 return False
             lock_gate._say("stopped")
             stopped = True
@@ -656,8 +658,10 @@ def predates_stop(run_dir: Path, request: dict) -> bool:
         asked = datetime.fromisoformat(str(request.get("requested_at"))).timestamp()
     except ValueError:
         return True
+    # A process that has exited since the scan has no start time and says nothing.
+    starts = [started for pid in pids if (started := proc_tree._proc_started(pid)) is not None]
     # requested_at is cut to whole seconds.
-    return not pids or any((started := proc_tree._proc_started(pid)) is None or started <= asked + 1 for pid in pids)
+    return not starts or any(started <= asked + 1 for started in starts)
 
 
 def survives_stop(pgid: int | None, run_dir: Path) -> bool:

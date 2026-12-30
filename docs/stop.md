@@ -18,7 +18,7 @@ bakar stop [OPTIONS] [KAS_YAML]
 
 | Flag | Description |
 |------|-------------|
-| `--run` | Stop the run whose run directory name exactly matches this id, resolved against every family root in the workspace rather than only the one root/kas YAML would resolve. Inside a workspace the id may name a live run or a [survivor of an earlier stop](#survivors-of-an-earlier-stop). When no workspace can be found from cwd (and no `--workspace` was given), this pairing composes with the [host-wide fallback](#host-wide-fallback) below instead of failing - `--run` is then resolved against every host-mode build on the host. Find run ids with [`bakar ps`](ps.md) |
+| `--run` | Stop the run whose run directory name exactly matches this id, resolved against every family root in the workspace rather than only the one root/kas YAML would resolve. When no workspace can be found from cwd (and no `--workspace` was given), this pairing composes with the [host-wide fallback](#host-wide-fallback) below instead of failing - `--run` is then resolved against every host-mode build on the host. Find run ids with [`bakar ps`](ps.md) |
 | `--on` | Stop a detached build dispatched to this host with `bakar build --on <host>`; resolves nothing locally, so it works from any directory. A kas YAML, `-f` or `-w` with it exits 2. With `--on`, `--run` takes a run id or a unit name |
 | `--all` | Only with `--on`: stop every detached build on the host. Exits 2 without `--on`, or together with `--run` |
 | `--force` | Skip the SIGINT grace period and escalate straight to the scoped SIGTERM -> SIGKILL reaper. On the [host-wide fallback](#host-wide-fallback), this also skips the confirmation prompt, but only when paired with an explicit `--run <id>` - every other host-wide path still confirms regardless of `--force` |
@@ -60,30 +60,11 @@ to decide which one you mean:
 
 - **Exactly one** live build: stopped directly, no listing, no prompt - the
   same behavior as before this feature existed.
-- **Zero** live builds: the [survivors of an earlier
-  stop](#survivors-of-an-earlier-stop) take the place of the live builds, so one
-  is stopped and several are listed. With no survivor, or when a `KAS_YAML` or
-  `--manifest` was given, it falls through to the single-root `stop_build`
-  path, including its stale-lock cleanup and messaging.
+- **Zero** live builds: falls through to the existing single-root
+  `stop_build` path unchanged, including its stale-lock cleanup and
+  messaging.
 - **Two or more** live builds: resolved by `--run <id>`, or by the
   refuse-and-list / interactive pick below.
-
-### Survivors of an earlier stop
-
-After an incomplete stop the leader of the build has usually exited while its
-cooker still runs, so the run is no longer live. `bakar stop` treats such a run
-as a survivor when it was launched in host mode, was already asked to stop, and
-still has a process: its process group, the server named in `bitbake.lock`, or a
-cooker of its build directory. Only the newest survivor of a build directory
-counts, and none does while a live build shares that directory. A run recorded
-by another host is not one, and neither is a run whose cooker and server all
-started after it was stopped: they belong to a later session and are not
-signalled. A build with a cooker and no stop request, left by a crashed front
-end, is listed beside the survivors.
-
-Outside a workspace a survivor is not found, so run `bakar stop` from the
-workspace. A build whose process was already dead at the first stop is stopped
-again by passing its kas file.
 
 ### `--run <id>`
 
@@ -95,7 +76,7 @@ it works even when the live build you want to stop was launched from a
 different kas YAML than the one you'd otherwise pass. Exits 1 with `no run
 matching '<id>' found in this workspace` when nothing matches, or with `run
 <id> is not currently live` when the id matches a finished/stale run rather
-than a live one or a survivor.
+than a live one.
 
 ### Refuse-and-list (non-interactive)
 
@@ -311,7 +292,9 @@ directly:
    leader is dead *and* no detached cooker survives, `bakar stop` clears any stale
    `bitbake.lock` / `bitbake.sock` and exits 0 (an idempotent clean-tree no-op).
    A leader that is gone while a detached cooker still holds the build is
-   escalated against directly. A run that holds a stop request, has neither a
+   escalated against directly, except when the run holds a stop request and the
+   cooker and server started after it: they belong to a later session, `bakar
+   stop` says so, signals nothing and exits 1. A run that holds a stop request, has neither a
    cooker nor a bitbake server, and whose process group still has members is not
    signalled, because the number of a group whose leader has exited may have been
    reused. `bakar stop` then keeps the record, exits 1 and prints
