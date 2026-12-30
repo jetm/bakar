@@ -60,6 +60,8 @@ from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
 from bakar.feed_ready import FeedSelection
 from bakar.fmt import neutralize
 from bakar.kas import translate_bbsetup_config, write_bbsetup_yaml
+from bakar.kas_errors import KasConfigError
+from bakar.log_text import clean_text
 from bakar.preset_config import load_presets
 from bakar.steps import bitbake_override as step_override
 from bakar.steps import kas_artifacts as step_artifacts
@@ -677,6 +679,13 @@ def _run_single_preset_release(
                 _run_manifest_build(cfg, log, build_ctx)
     except typer.Exit as exc:
         rc = exc.exit_code if exc.exit_code is not None else 1
+    except KasConfigError as exc:
+        text = "\n".join(clean_text(line) for line in str(exc).splitlines())
+        # As at the entry point: kas's lines stay whole and ``a:bug:b`` stays text.
+        console.print(
+            f"release {spec_index} failed: {text}", soft_wrap=True, markup=False, highlight=False, emoji=False
+        )
+        rc = 1
     except Exception as exc:  # noqa: BLE001 - last-resort CLI handler; unexpected errors must not crash silently
         console.print(f"[red]release {spec_index} failed with unexpected error:[/] {escape(str(exc))}")
         rc = 1

@@ -15,6 +15,7 @@ import pytest
 
 import bakar.steps.kas_build as step_kas
 from bakar.cli import app
+from bakar.kas_errors import KasConfigError
 from tests.test_cli_build import (
     _make_multi_release_bbsetup_preset,
     _stub_preset_loader,
@@ -60,6 +61,31 @@ def _built_cfgs(runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert result.exit_code == 0, result.output
     assert len(seen) == 2, "expected one kas build per release"
     return seen
+
+
+def test_multi_release_kas_config_error_is_printed_like_other_commands(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    _stub_preset_loader(monkeypatch, [_make_multi_release_bbsetup_preset(tmp_path)])
+    monkeypatch.setenv("COLUMNS", "80")
+    long_line = 'Branch "scarthgap" in repository "[meta]:bug:" does not contain commit "' + "0123456789" * 10 + '"'
+    calls: list[Any] = []
+
+    def fake_run_build(ctx: Any, **kwargs: Any) -> int:
+        calls.append(ctx.cfg)
+        if len(calls) == 1:
+            raise KasConfigError(f"kas dump failed:\n\x1b[31m{long_line}\x1b[0m")
+        return 0
+
+    monkeypatch.setattr(step_kas, "run_build", fake_run_build)
+
+    result = runner.invoke(app, ["build", "--preset", "avocado-all-machines"])
+
+    assert result.exit_code == 1, result.output
+    assert len(calls) == 2, "the release after the failed one still runs"
+    assert f"release 0 failed: kas dump failed:\n{long_line}\n" in result.stderr
+    assert "unexpected error" not in result.stderr
 
 
 def test_multi_release_runs_one_build_per_release(
