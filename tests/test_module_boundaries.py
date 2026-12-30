@@ -939,6 +939,33 @@ RELOCATED_BUILD_LAYOUT_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.steps.kas_yaml", "layer_reuse_applies"),
 ]
 
+# Names that moved off ``bakar.config`` into ``bakar.config_resolve``. Commands
+# import ``resolve`` when called, so a patch left on ``bakar.config`` must raise.
+# The last four are imports only the moved code read.
+RELOCATED_CONFIG_RESOLVE_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.config", name)
+    for name in (
+        "BRANCH_BY_MANIFEST_PREFIX",
+        "infer_repo_branch",
+        "FallbackTiers",
+        "pick",
+        "pick_bool",
+        "pick_bool_tristate",
+        "_MOLD_MODES",
+        "_resolve_mold",
+        "_FamilyDefaults",
+        "_family_defaults",
+        "_resolve_branch",
+        "_configured_repo_url",
+        "_sstate_mirror_fields",
+        "resolve",
+        "MARKER_NAME",
+        "resolve_seed_for_workspace",
+        "seed_mirror_line",
+        "cast",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -990,6 +1017,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/kas_lock.py",
     "src/bakar/steps/lock_marker.py",
     "src/bakar/build_layout.py",
+    "src/bakar/config_resolve.py",
     "src/bakar/steps/kas_shell.py",
     "src/bakar/steps/kas_overlay.py",
     "src/bakar/steps/kas_pty.py",
@@ -1271,6 +1299,15 @@ def test_relocated_build_layout_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_BUILD_LAYOUT_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_config_resolve_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_CONFIG_RESOLVE_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1636,6 +1673,25 @@ def test_triage_does_not_import_status() -> None:
     found = [line for line, name in imported if name == "bakar.commands.status"]
 
     assert not found, f"triage imports the status command on lines {found}"
+
+
+def test_config_does_not_import_config_resolve() -> None:
+    """``config_resolve`` imports ``config``, so ``config`` must not import it back.
+
+    Reads the AST because ``sys.modules`` cannot show an import inside a function
+    body, which would hold the cycle open unseen.
+    """
+    source = Path(import_module("bakar.config").__file__ or "").read_text(encoding="utf-8")
+    imported: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.extend((node.lineno, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
+            imported.append((node.lineno, node.module or ""))
+    found = [line for line, name in imported if name == "bakar.config_resolve"]
+
+    assert not found, f"config imports config_resolve on lines {found}"
 
 
 @pytest.mark.parametrize("module", ["_cache_prune", "_cache_reset"])

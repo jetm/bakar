@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from bakar import diagnostics
-from bakar.config import _configured_repo_url
+from bakar.config_resolve import _configured_repo_url
 from bakar.steps import repo
 from bakar.vendor_config import VendorEntry
 from bakar.workspace import SYNC_INCOMPLETE_MARKER, WorkspaceState

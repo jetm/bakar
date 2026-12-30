@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 from bakar.build_layout import compose_preset_output_path
-from bakar.config import ResolveRequest, resolve
+from bakar.config import ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.preset_config import PresetEntry
 from bakar.user_config import UserConfig
 from bakar.workspace_config import WorkspaceConfig

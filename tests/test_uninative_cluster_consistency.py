@@ -28,7 +28,8 @@ from pathlib import Path
 import pytest
 
 from bakar import diagnostics
-from bakar.config import BuildConfig, ResolveRequest, resolve
+from bakar.config import BuildConfig, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.diagnostics import Severity, Status, check_uninative_cluster_consistency, run_all
 from bakar.user_config import UserConfig
 from bakar.workspace_config import WorkspaceConfig

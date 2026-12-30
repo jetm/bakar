@@ -170,7 +170,7 @@ def resolve_global_config(request: ResolveRequest) -> BuildConfig:
     and mold overrides. A flag that is unset leaves the request's own value
     alone, so a run with no global flag equals a plain ``resolve(request)``.
     """
-    from bakar.config import resolve
+    from bakar.config_resolve import resolve
 
     dist = _global_flags.global_sccache_dist_override()
     request = replace(

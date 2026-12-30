@@ -8,7 +8,8 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from bakar.config import BSPSpec, BuildConfig, ResolveRequest, infer_repo_branch, resolve
+from bakar.config import BSPSpec, BuildConfig, ResolveRequest
+from bakar.config_resolve import infer_repo_branch, resolve
 from bakar.workspace_config import WorkspaceConfig
 
 # Manifest values fed to resolve land in env vars and dataclass fields; exclude

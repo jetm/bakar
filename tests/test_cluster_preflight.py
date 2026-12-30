@@ -18,7 +18,8 @@ import pytest
 
 from bakar.cache_render import cluster_doc, daemon_doc
 from bakar.commands import monitor
-from bakar.config import BuildConfig, ResolveRequest, resolve
+from bakar.config import BuildConfig, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.diagnostics import (
     CHECK_GROUPS,
     Severity,

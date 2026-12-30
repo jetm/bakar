@@ -11,7 +11,8 @@ from rich.markup import escape
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, _dispatch_bsp, _workspace_from_cwd
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.observability import RunLogger
 from bakar.steps import bitbake_override as step_override
 

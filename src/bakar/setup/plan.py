@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import config
+from bakar import config, config_resolve
 from bakar.buildtools import resolve_oe_core_release_key
 from bakar.diagnostics import (
     Status,
@@ -210,7 +210,7 @@ def build(  # noqa: PLR0913 - keyword-only options; callers pass them by name
     when either is absent the ``git-global-config`` remediation is omitted.
     """
     if cfg is None:
-        cfg = config.resolve(config.ResolveRequest(workspace=workspace or Path.cwd(), user_config=user_config))
+        cfg = config_resolve.resolve(config.ResolveRequest(workspace=workspace or Path.cwd(), user_config=user_config))
 
     results = run_all(cfg, None)
 

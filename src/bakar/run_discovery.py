@@ -8,9 +8,9 @@ so that patches of their names keep intercepting discovery at call time.
 workspace, not just the one CLI args happened to resolve. This module defines
 its own literal root list directly - it does NOT import anything from
 ``bakar.commands.*`` - and resolves a per-root
-:class:`~bakar.config.BuildConfig` directly via :func:`bakar.config.resolve`,
-which lives in the project's core configuration module rather than the CLI
-command layer.
+:class:`~bakar.config.BuildConfig` directly via
+:func:`bakar.config_resolve.resolve`, which lives beside the project's core
+configuration module rather than in the CLI command layer.
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from bakar import launch_record, lock_gate
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 
 if TYPE_CHECKING:
     from pathlib import Path

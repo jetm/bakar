@@ -214,7 +214,7 @@ class _ResolvedCfg:
 
 
 def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -> None:
-    """When cfg is omitted, build() resolves it via config.resolve like doctor."""
+    """When cfg is omitted, build() resolves it via config_resolve.resolve like doctor."""
     captured: dict[str, Any] = {}
 
     def _fake_resolve(request):
@@ -223,7 +223,7 @@ def test_build_resolves_cfg_when_not_supplied(monkeypatch: pytest.MonkeyPatch) -
         captured["user_config"] = request.user_config
         return _ResolvedCfg(workspace=Path("/resolved"))
 
-    monkeypatch.setattr(plan_mod.config, "resolve", _fake_resolve)
+    monkeypatch.setattr(plan_mod.config_resolve, "resolve", _fake_resolve)
     _patch_results(monkeypatch, [])
     plan_mod.build(make_host_profile())
 

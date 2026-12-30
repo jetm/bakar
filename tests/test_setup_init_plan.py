@@ -68,7 +68,7 @@ def _patch_resolve(monkeypatch: pytest.MonkeyPatch, captured: dict[str, object])
         captured["workspace"] = request.workspace
         return _ResolvedCfg()
 
-    monkeypatch.setattr(plan_mod.config, "resolve", _fake_resolve)
+    monkeypatch.setattr(plan_mod.config_resolve, "resolve", _fake_resolve)
     monkeypatch.setattr(plan_mod, "run_all", lambda _cfg, _bsp: [_fail("sysctl")])
     monkeypatch.setattr(SysctlAction, "is_satisfied", lambda _self, _p: False)
 

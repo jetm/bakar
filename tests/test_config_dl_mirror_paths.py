@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.config import ResolveRequest, resolve
+from bakar.config import ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.user_config import load_user_config
 
 if TYPE_CHECKING:

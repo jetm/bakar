@@ -424,7 +424,7 @@ def test_init_masks_both_values_of_an_override_warning(
 ) -> None:
     """No environment variable or workspace key overrides an endpoint today, so the resolver is faked."""
     resolved = replace(cfg, sccache_scheduler_url="env:hunter2@other.example:1")
-    monkeypatch.setattr(_init_requirements.config, "resolve", lambda _request: resolved)
+    monkeypatch.setattr(_init_requirements.config_resolve, "resolve", lambda _request: resolved)
     _, warnings = _init_requirements.proposed_config(
         tmp_path, {_SCHEDULER: "user:hunter2@sched.example:2"}, [], user_config_path=tmp_path / "config.toml"
     )

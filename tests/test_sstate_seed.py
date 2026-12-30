@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from bakar.config import _sstate_mirror_fields
+from bakar.config_resolve import _sstate_mirror_fields
 from bakar.sstate_seed import (
     MARKER_NAME,
     is_hash_prefix_dir,

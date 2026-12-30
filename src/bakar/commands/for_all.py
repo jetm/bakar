@@ -17,7 +17,8 @@ from bakar.commands._helpers import (
     _normalize_dispatch,
     _resolve_workspace,
 )
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.layers import discover_source_repos
 
 

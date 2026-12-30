@@ -19,7 +19,8 @@ from bakar.commands._helpers import (
     declare_global_mode_exclusion,
     resolve_global_config,
 )
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 
 if TYPE_CHECKING:
     from pathlib import Path

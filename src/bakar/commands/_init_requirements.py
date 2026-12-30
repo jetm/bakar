@@ -3,10 +3,10 @@
 The feature catalog (:mod:`bakar.setup.features`) names its requirements as
 data: a registered doctor check, a binary, a path, a setting, or a probe id.
 This module resolves those references against a proposed configuration -
-built through the normal user-config load and :func:`bakar.config.resolve`
-path from a temporary copy of the user config, so the real file is never
-written - and reports per-feature results plus how many scheduled checks
-actually produced a result.
+built through the normal user-config load and
+:func:`bakar.config_resolve.resolve` path from a temporary copy of the user
+config, so the real file is never written - and reports per-feature results
+plus how many scheduled checks actually produced a result.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from bakar import config, diagnostics, settings_edit, user_config
+from bakar import config, config_resolve, diagnostics, settings_edit, user_config
 from bakar.setup.actions.feature_config import shown_setting
 from bakar.setup.features import Feature, Requirement, feature_by_id
 
@@ -81,7 +81,7 @@ def proposed_config(
             shutil.copyfile(real, copy)
         settings_edit.apply_settings(sets, list(unsets), path=copy)
         loaded = user_config.load_user_config(copy)
-    cfg = config.resolve(config.ResolveRequest(workspace=workspace, user_config=loaded))
+    cfg = config_resolve.resolve(config.ResolveRequest(workspace=workspace, user_config=loaded))
 
     warnings: list[str] = []
     for key in sets:

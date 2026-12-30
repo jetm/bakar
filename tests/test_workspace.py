@@ -20,7 +20,8 @@ from unittest.mock import patch
 import pytest
 
 from bakar import workspace
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.workspace import (
     ManifestReadError,
     _detect_nxp,

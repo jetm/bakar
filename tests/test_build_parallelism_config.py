@@ -188,6 +188,7 @@ def test_old_config_without_parallelism_keys_loads(tmp_path: Path) -> None:
 
 def test_resolve_carries_parallelism_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from bakar import config as config_mod
+    from bakar import config_resolve
 
     toml_content = textwrap.dedent("""\
         [build]
@@ -202,7 +203,7 @@ def test_resolve_carries_parallelism_values(tmp_path: Path, monkeypatch: pytest.
     for var in ("BAKAR_BSP_FAMILY", "BAKAR_MACHINE", "BAKAR_DISTRO", "BAKAR_IMAGE"):
         monkeypatch.delenv(var, raising=False)
 
-    cfg = config_mod.resolve(
+    cfg = config_resolve.resolve(
         config_mod.ResolveRequest(
             workspace=tmp_path,
             bsp_family="nxp",
@@ -217,11 +218,12 @@ def test_resolve_carries_parallelism_values(tmp_path: Path, monkeypatch: pytest.
 
 def test_resolve_defaults_parallelism_to_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from bakar import config as config_mod
+    from bakar import config_resolve
 
     for var in ("BAKAR_BSP_FAMILY", "BAKAR_MACHINE", "BAKAR_DISTRO", "BAKAR_IMAGE"):
         monkeypatch.delenv(var, raising=False)
 
-    cfg = config_mod.resolve(
+    cfg = config_resolve.resolve(
         config_mod.ResolveRequest(
             workspace=tmp_path,
             bsp_family="nxp",

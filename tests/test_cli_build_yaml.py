@@ -248,7 +248,8 @@ def test_generic_bsp_root_is_yaml_parent(tmp_path: Path) -> None:
 
 def test_generic_resolve_accepts_minimal_args(tmp_path: Path) -> None:
     """resolve() with bsp_family='generic' fills sensible inert defaults."""
-    from bakar.config import ResolveRequest, resolve
+    from bakar.config import ResolveRequest
+    from bakar.config_resolve import resolve
 
     pilots = tmp_path / "pilot"
     pilots.mkdir()

@@ -30,16 +30,16 @@ class WorkspaceConfig:
     generic_kas_yaml: str | None = None
     generic_machine: str | None = None
     # [build] booleans, workspace tier. None = not set -> user config -> default
-    # in config.resolve() (rm_work default False; ccache's "nothing set
+    # in config_resolve.resolve() (rm_work default False; ccache's "nothing set
     # anywhere" default follows the resolved sccache_dist value instead of a
     # flat False).
     ccache: bool | None = None
     rm_work: bool | None = None
     # Live build UI drift coloring, workspace tier. None = not set -> user config
-    # -> default False in config.resolve().
+    # -> default False in config_resolve.resolve().
     show_baseline_drift: bool | None = None
     # [host] - workspace-tier override; None means "not set" (falls back to
-    # the user config then the built-in floor in config.resolve()).
+    # the user config then the built-in floor in config_resolve.resolve()).
     host_inotify_instances: int | None = None
     host_inotify_watches: int | None = None
     host_swappiness_max: int | None = None
@@ -49,7 +49,7 @@ class WorkspaceConfig:
 # The workspace tier overrides a subset of the user config's keys, under the same
 # TOML names. The maps are derived from user_config's so a key renamed there
 # cannot drift here; the nxp_/ti_/generic_ prefixes keep the dataclass flat (one
-# field per TOML key) so config.resolve()'s pick() calls map one-to-one.
+# field per TOML key) so config_resolve.resolve()'s pick() calls map one-to-one.
 _NXP_KEYS = {k: v for k, v in user_config._NXP_KEYS.items() if k != "repo_url"}
 _TI_KEYS = user_config._TI_KEYS
 # [defaults.generic] has no user-config counterpart.

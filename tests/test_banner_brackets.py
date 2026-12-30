@@ -120,7 +120,7 @@ def test_bbsetup_banner_keeps_literal_tag(
         patch("bakar.commands._app._get_vendors", return_value=[]),
         patch("bakar.commands._build_flavors.console", console),
         patch("bakar.commands.build._bbsetup_workspace", return_value=setup_dir),
-        patch("bakar.config.resolve", return_value=_fake_cfg(setup_dir)),
+        patch("bakar.config_resolve.resolve", return_value=_fake_cfg(setup_dir)),
         patch("bakar.commands._build_flavors.translate_bbsetup_config", return_value={"machine": "qemux86-64"}),
         patch("bakar.commands._build_flavors.write_bbsetup_yaml"),
         patch("bakar.commands._build_flavors._run_doctor_gate"),

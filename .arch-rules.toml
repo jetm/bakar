@@ -46,6 +46,9 @@ paths = [
   # Path and directory-name helpers split out of config.py, which imports it;
   # it reaches only bsp_detect, release_workspace and worktree.
   "src/bakar/build_layout.py",
+  # resolve() and its helpers split out of config.py, which must not import it;
+  # it reaches only foundation modules and sstate_seed.
+  "src/bakar/config_resolve.py",
   "src/bakar/observability.py",
   # The event-log fold split out of eventlog.py; imports only eventlog.
   "src/bakar/eventlog_normalize.py",
@@ -150,8 +153,7 @@ name = "model"
 paths = ["src/bakar/bsp_model.py"]
 # bsp_model.py is the central domain type (BspModel dataclass, get_model()
 # factory, infer_bsp_branch()). It is used for TYPE_CHECKING annotations by
-# steps/ and for a deferred branch-inference call inside config.py's resolve().
-# Both are intentional and do not create runtime circular dependencies. Because
+# steps/. Those are intentional and do not create runtime circular dependencies. Because
 # the arch checker does not distinguish TYPE_CHECKING-guarded or function-body
 # deferred imports from module-level runtime imports, classifying bsp_model as
 # "core" (above steps) produced false-positive CRITICAL layer violations. Moved

@@ -121,7 +121,7 @@ def test_dry_run_prints_the_decision_and_exits_zero(runner: CliRunner, tmp_path:
         patch("bakar.commands._app._load_user_config_safe", return_value=UserConfig()),
         patch("bakar.commands._app._get_vendors", return_value=[]),
         patch("bakar.commands.build._bbsetup_workspace", return_value=setup_dir),
-        patch("bakar.config.resolve", return_value=cfg),
+        patch("bakar.config_resolve.resolve", return_value=cfg),
         patch("bakar.commands._build_flavors.translate_bbsetup_config", return_value={"machine": "qemux86-64"}),
         patch("bakar.commands._build_flavors.write_bbsetup_yaml"),
         patch("bakar.commands._build_flavors._run_doctor_gate"),

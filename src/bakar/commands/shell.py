@@ -19,7 +19,8 @@ from bakar.commands._helpers import (
     _resolve_workspace,
     resolve_global_config,
 )
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.observability import RunLogger
 from bakar.steps import kas_shell
 from bakar.steps import run_qemu as step_run

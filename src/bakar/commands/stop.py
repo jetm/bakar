@@ -23,7 +23,8 @@ from bakar.commands._helpers import (
 )
 from bakar.commands._run_roots import _run_started_epoch
 from bakar.commands.ps import _recorded_identity
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.fmt import fmt_duration, neutralize
 from bakar.steps import dispatch_stop
 

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 
-from bakar import config, diagnostics
+from bakar import config, config_resolve, diagnostics
 from bakar.commands._init_requirements import (
     Evaluation,
     checks_line,
@@ -70,7 +70,7 @@ def _result(name: str, status: Status, message: str = "msg", fix_hint: str | Non
 
 
 def _cfg(tmp_path: Path, **overrides: Any) -> config.BuildConfig:
-    cfg = config.resolve(config.ResolveRequest(workspace=tmp_path))
+    cfg = config_resolve.resolve(config.ResolveRequest(workspace=tmp_path))
     return dataclasses.replace(cfg, **overrides)
 
 

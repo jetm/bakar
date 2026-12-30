@@ -16,7 +16,8 @@ from bakar.commands._helpers import (
     _dispatch_bsp,
     _workspace_from_cwd,
 )
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.kas import KasGenOptions, write_bbsetup_yaml, write_yaml
 
 

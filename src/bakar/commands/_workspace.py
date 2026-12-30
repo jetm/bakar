@@ -612,7 +612,8 @@ def _resolve_daemon_cfg(workspace: Path | None = None, kas_yaml: Path | None = N
     ``bsp_root`` off it.
     """
     import bakar.commands._app as _state
-    from bakar.config import ResolveRequest, resolve
+    from bakar.config import ResolveRequest
+    from bakar.config_resolve import resolve
 
     family, _bsp, kas_yaml, _manifest = _normalize_dispatch(kas_yaml, None)
     ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family)

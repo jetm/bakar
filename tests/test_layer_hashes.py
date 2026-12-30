@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 import pytest
 
-from bakar.config import ResolveRequest, resolve
+from bakar.config import ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.layers import LayerHash, collect_layer_hashes
 from tests._fakes import Completed as _Completed
 

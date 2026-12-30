@@ -12,7 +12,7 @@ Two properties nothing else in the suite observes:
 The non-Typer callables this change repacked are in the table too, private
 (``_graceful_wait``, ``_render_sstate_lines``, ``_run_pty_with_ui``,
 ``_run_single_preset_release``) and public (``steps.stress_parse.run``,
-``config.resolve``). Extend ``REPACKED`` with a case rather than adding a
+``config_resolve.resolve``). Extend ``REPACKED`` with a case rather than adding a
 parallel test body. A non-Typer callable has no CLI surface, so its
 ``typer_params`` is None and the count check is skipped for it - such a
 signature is free to shrink, which is the whole point of the repack.
@@ -92,7 +92,7 @@ REPACKED: list[Case] = [
     ),
     # Public, but reached through Python callers rather than Typer.
     Case("bakar.steps.stress_parse", "run", "run", "StressParseContext", None, "ctx"),
-    Case("bakar.config", "resolve", "resolve", "ResolveRequest", None, "request"),
+    Case("bakar.config_resolve", "resolve", "resolve", "ResolveRequest", None, "request"),
 ]
 
 NOT_A_TYPER_COMMAND = "{} is not a Typer command"
@@ -210,6 +210,6 @@ def test_every_repacked_callable_is_covered() -> None:
         ("bakar.steps.stress_parse", "run"),
         ("bakar.steps.kas_build", "_run_pty_with_ui"),
         ("bakar.build_stop", "_graceful_wait"),
-        ("bakar.config", "resolve"),
+        ("bakar.config_resolve", "resolve"),
     }
     assert expected <= covered, f"repacked but ungated: {sorted(expected - covered)}"

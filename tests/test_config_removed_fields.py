@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar.config import BSPSpec, BuildConfig, ResolveRequest, resolve
+from bakar.config import BSPSpec, BuildConfig, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.user_config import UserConfig
 
 if TYPE_CHECKING:

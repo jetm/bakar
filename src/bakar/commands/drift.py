@@ -33,7 +33,8 @@ from bakar.commands._helpers import (
     _resolve_workspace,
 )
 from bakar.commands._sync_pins import printable
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.layers import discover_source_repos
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_pins, repo_reuse

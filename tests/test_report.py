@@ -19,7 +19,8 @@ from typer.testing import CliRunner
 
 import bakar.commands.report as report_module
 from bakar.cli import app
-from bakar.config import ResolveRequest, resolve
+from bakar.config import ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.report import assemble_report
 from tests.conftest import make_report_summary
 

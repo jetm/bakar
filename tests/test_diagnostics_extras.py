@@ -114,7 +114,8 @@ def test_suggestions_clean_log_no_new_pattern_hit() -> None:
 
 def _report_cfg(tmp_path: Path):
     """Resolve an nxp BuildConfig and a run dir rooted at ``tmp_path``."""
-    from bakar.config import ResolveRequest, resolve
+    from bakar.config import ResolveRequest
+    from bakar.config_resolve import resolve
 
     (tmp_path / "nxp").mkdir(parents=True, exist_ok=True)
     cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family="nxp"))

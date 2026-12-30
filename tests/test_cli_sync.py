@@ -33,7 +33,8 @@ from bakar.commands._build_flavors import (
     _sync_and_setup,
 )
 from bakar.commands.sync import _print_dry_run
-from bakar.config import DEFAULT_QCOM_REPO_URL, DEFAULT_REPO_URL, BSPSpec, ResolveRequest, resolve
+from bakar.config import DEFAULT_QCOM_REPO_URL, DEFAULT_REPO_URL, BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.diagnostics import Severity, Status, check_manifest_consistency, run_all
 from bakar.user_config import UserConfig
 from bakar.vendor_config import VendorEntry

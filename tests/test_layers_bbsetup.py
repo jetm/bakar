@@ -27,7 +27,8 @@ from typer.testing import CliRunner
 import bakar.commands.layers  # noqa: F401 - registers sub-app on app
 from bakar.cli import app
 from bakar.commands._helpers import QueryTarget, StackDispatch, resolve_query_target
-from bakar.config import ResolveRequest, resolve
+from bakar.config import ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.layers import collect_layer_hashes
 from bakar.steps.kas_build import KasBuildContext
 

@@ -183,7 +183,7 @@ def test_nxp_preset_dispatches_via_bsp(
 
     # Capture workspace passed to resolve() to verify the output path prefix.
     resolved_workspaces: list = []
-    import bakar.config as config_mod
+    import bakar.config_resolve as config_mod
 
     original_resolve = config_mod.resolve
 

@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.config import ResolveRequest, resolve
+from bakar.config import ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.settings_edit import SETTINGS_SCHEMA
 from bakar.user_config import (
     _BUILD_KEYS,

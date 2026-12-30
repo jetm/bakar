@@ -1,6 +1,6 @@
 """Tests for env var precedence rules (spec: env-var-namespace).
 
-Verifies the resolution stack in :func:`bakar.config.resolve`:
+Verifies the resolution stack in :func:`bakar.config_resolve.resolve`:
 
 1. CLI flag (explicit arg) beats env var.
 2. Env var beats the ``user_config`` field.
@@ -16,8 +16,8 @@ from bakar.config import (
     DEFAULT_NXP_MANIFEST,
     BSPSpec,
     ResolveRequest,
-    resolve,
 )
+from bakar.config_resolve import resolve
 from bakar.user_config import UserConfig
 from bakar.workspace_config import write_workspace_config
 

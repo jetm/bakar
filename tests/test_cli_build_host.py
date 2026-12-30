@@ -19,11 +19,12 @@ from typer.testing import CliRunner
 
 import bakar.commands._app as cli_module
 from bakar.cli import app
-from bakar.config import BuildConfig, ResolveRequest
-from bakar.config import resolve as real_resolve
+from bakar.config_resolve import resolve as real_resolve
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from bakar.config import BuildConfig, ResolveRequest
 
 pytestmark = pytest.mark.unit
 
@@ -81,7 +82,7 @@ def test_build_dry_run_resolves_one_config(tmp_path: Path) -> None:
 
     with (
         patch("bakar.commands._app.load_vendors", return_value=[]),
-        patch("bakar.config.resolve", side_effect=_capturing_resolve(captured)),
+        patch("bakar.config_resolve.resolve", side_effect=_capturing_resolve(captured)),
     ):
         result = runner.invoke(
             app,
@@ -105,7 +106,7 @@ def test_build_ignores_kas_image_env(tmp_path: Path, monkeypatch) -> None:
             monkeypatch.delenv("KAS_CONTAINER_IMAGE", raising=False)
         with (
             patch("bakar.commands._app.load_vendors", return_value=[]),
-            patch("bakar.config.resolve", side_effect=_capturing_resolve(resolved[label])),
+            patch("bakar.config_resolve.resolve", side_effect=_capturing_resolve(resolved[label])),
         ):
             result = runner.invoke(app, ["build", str(kas_yaml), "--dry-run"])
         assert result.exit_code == 0, result.output

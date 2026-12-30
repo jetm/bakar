@@ -1,4 +1,4 @@
-"""Tests for ``bakar.config.resolve`` with the qcom BSP family.
+"""Tests for ``bakar.config_resolve.resolve`` with the qcom BSP family.
 
 Pins the qcom defaults (machine/distro/image/manifest/branch), the
 quic-yocto repo URL default, the ``BAKAR_REPO_URL`` env override, and
@@ -21,8 +21,8 @@ from bakar.config import (
     DEFAULT_QCOM_REPO_BRANCH,
     DEFAULT_QCOM_REPO_URL,
     ResolveRequest,
-    resolve,
 )
+from bakar.config_resolve import resolve
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -47,7 +47,7 @@ class UserConfig:
     # tier (CLI --mold > BAKAR_MOLD env > this config value > default) reads it.
     mold: bool = False
     # Persisted mold policy (list/global/baseline/baseline-global). None means
-    # "not set" -> config.py's _resolve_mold falls back to "list". The CLI
+    # "not set" -> config_resolve._resolve_mold falls back to "list". The CLI
     # --mold/--mold-baseline/--mold-global flags override this when passed.
     mold_mode: str | None = None
     # Space-separated PN list appended to MOLD_EXCLUDED_PN (global/deny-list
@@ -81,7 +81,7 @@ class UserConfig:
     # 26.2 min) even over local disk, and bakar's NFS-shared ccache_dir measured
     # 2.3x slower cold-build wall-clock than local disk at a comparable ~8.7% hit
     # rate. None means "not set in config.toml", distinguishable from an explicit
-    # false; the effective default is resolved by config.py's resolve() (which
+    # false; the effective default is resolved by config_resolve.resolve() (which
     # is conditional on sccache_dist), not by this field's own default alone.
     # `use_ccache` (the derived parallelism-dominant-launcher marker), not the
     # raw ccache toggle, goes False whenever sccache_dist is set (mutually
@@ -212,7 +212,7 @@ class UserConfig:
 
 
 # Maps a (section, key) pair onto a UserConfig field name. The nxp_/ti_ prefixes
-# keep the dataclass flat (one field per TOML key) so config.resolve()'s pick()
+# keep the dataclass flat (one field per TOML key) so config_resolve.resolve()'s pick()
 # calls map one-to-one without restructuring.
 _NXP_KEYS = {
     "machine": "nxp_machine",

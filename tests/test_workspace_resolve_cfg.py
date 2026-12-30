@@ -24,7 +24,7 @@ def _capture(monkeypatch: pytest.MonkeyPatch) -> list:
         seen.append(req)
         return ("cfg", req)
 
-    monkeypatch.setattr("bakar.config.resolve", fake_resolve)
+    monkeypatch.setattr("bakar.config_resolve.resolve", fake_resolve)
     return seen
 
 

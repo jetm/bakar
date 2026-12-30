@@ -30,14 +30,16 @@ from bakar import feed
 from bakar.cli import app
 from bakar.commands._build_flavors import _ReleaseCtx, _run_single_preset_release
 from bakar.commands._feed_config import _resolve_refresh_cfg
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.preset_config import PresetEntry
 from tests._feed_world import make_world
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from bakar.config import BspFamily, BuildConfig
+    from bakar.config import BuildConfig
+    from bakar.vendor_config import BspFamily
 
 pytestmark = pytest.mark.unit
 
@@ -140,7 +142,7 @@ def resolved(monkeypatch: pytest.MonkeyPatch) -> list[BuildConfig]:
         seen.append(resolve(request))
         raise typer.Exit(code=0)
 
-    monkeypatch.setattr("bakar.config.resolve", capture)
+    monkeypatch.setattr("bakar.config_resolve.resolve", capture)
     return seen
 
 

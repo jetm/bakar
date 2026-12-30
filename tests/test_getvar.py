@@ -823,7 +823,7 @@ def test_getvar_sccache_dist_flag_applies_overlay(
     names = [p.name for p in calls[0]["extra_overlays"]]
     assert "bakar-tuning-sccache.yml" in names, names
     # No [build] ccache / sccache_dist is configured anywhere here, so the
-    # --sccache-dist flag's ccache fallback (config.py resolve()) must also
+    # --sccache-dist flag's ccache fallback (config_resolve.resolve()) must also
     # select the ccache tuning overlay alongside the sccache one.
     assert "bakar-tuning-ccache.yml" in names, names
 

@@ -260,7 +260,8 @@ def test_dry_run_gate_writes_nothing_to_the_caches(
 
 
 def _cfg(ws: Path, **config: Any) -> Any:
-    from bakar.config import ResolveRequest, resolve
+    from bakar.config import ResolveRequest
+    from bakar.config_resolve import resolve
 
     return resolve(ResolveRequest(workspace=ws, bsp_family="nxp", user_config=UserConfig(**config)))
 

@@ -75,7 +75,8 @@ def resolve_run_config(run_dir: Path, family: RunFamily, manifest: str | None = 
       holds the ``<family>`` dir (``ws/nxp/build/runs/ID`` -> ``ws``).
     """
     import bakar.commands._app as _state
-    from bakar.config import BSPSpec, ResolveRequest, resolve
+    from bakar.config import BSPSpec, ResolveRequest
+    from bakar.config_resolve import resolve
 
     if family in ("generic", "bbsetup"):
         workspace = run_dir.parents[2]

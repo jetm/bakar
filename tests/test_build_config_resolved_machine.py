@@ -27,7 +27,8 @@ from bakar import run_discovery, task_timings
 from bakar.bsp_detect import machine_from_yaml
 from bakar.cli import app
 from bakar.commands import _build_flavors, _post_build
-from bakar.config import ResolveRequest, resolve
+from bakar.config import ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.observability import RunLogger
 from bakar.run_records import last_build_config
 from bakar.steps import kas_artifacts, kas_build, kas_env, kas_pty

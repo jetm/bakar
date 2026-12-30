@@ -34,7 +34,8 @@ import bakar.commands._app as _state
 from bakar import pin_state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, _dispatch_bsp, _resolve_workspace
-from bakar.config import BSPSpec, ResolveRequest, resolve
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
 from bakar.fmt import neutralize
 from bakar.workspace import ManifestReadError, parse_manifest_pins
 

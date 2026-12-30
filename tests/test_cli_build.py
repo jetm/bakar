@@ -564,7 +564,7 @@ def test_preset_explicit_image_overrides_preset(
 
     resolved_configs: list = []
 
-    import bakar.config as config_mod
+    import bakar.config_resolve as config_mod
 
     original_resolve = config_mod.resolve
 
@@ -649,7 +649,7 @@ def test_nxp_preset_output_path_contains_manifest_version(
     nxp_preset = _make_nxp_preset()
     _stub_preset_loader(monkeypatch, [nxp_preset])
 
-    import bakar.config as config_mod
+    import bakar.config_resolve as config_mod
 
     resolved_workspaces: list = []
     original_resolve = config_mod.resolve
