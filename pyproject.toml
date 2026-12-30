@@ -114,6 +114,7 @@ select = [
   "B",  # flake8-bugbear
   "BLE001",  # blind-exception-catch
   "C4",  # flake8-comprehensions
+  "C901",  # function too complex
   "E",  # pycodestyle errors
   "F",  # Pyflakes
   "I",  # isort
@@ -151,6 +152,9 @@ ignore = [
   "SIM110",  # Use any() instead of for loop - sometimes less clear
   "TRY003",  # Avoid specifying long messages outside exception class - too opinionated for a CLI tool
 ]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 20
 
 [tool.ruff.lint.pylint]
 max-args = 5
