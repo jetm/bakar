@@ -30,7 +30,6 @@ import re
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-from xml.parsers.expat import ExpatError
 
 import yaml
 from defusedxml import DefusedXmlException, minidom
@@ -138,7 +137,7 @@ def parse_manifest(manifest_path: Path, bblayers_map: dict[str, set[str]] | None
     """
     try:
         doc = minidom.parse(str(manifest_path))
-    except (DefusedXmlException, ExpatError) as exc:
+    except DefusedXmlException as exc:
         raise KasConfigError(f"cannot read the manifest {manifest_path}: {exc}") from exc
     projects = doc.getElementsByTagName("project")
 
