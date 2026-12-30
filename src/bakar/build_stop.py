@@ -548,7 +548,7 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
         finally:
             # An incomplete or interrupted stop keeps the record, so it can be repeated.
             if not proc_tree._host_build_alive(pgid, run_dir):
-                launch_record.remove_pid(run_dir)
+                _drop_record(run_dir)
 
     # Any other recorded mode (a legacy pidfile, or a sidecar naming the removed
     # container mode) has no stop path: nothing here knows how to target it, and
@@ -560,8 +560,15 @@ def stop_run(run_dir: Path, cfg: BuildConfig | None = None, *, force: bool = Fal
         "cannot target build: unknown launch mode (an older bakar, maybe a container build); stop it manually"
     )
     if not proc_tree._host_build_alive(record.pgid, run_dir):
-        launch_record.remove_pid(run_dir)
+        _drop_record(run_dir)
     return False
+
+
+def _drop_record(run_dir: Path) -> None:
+    """Remove the launch record, and say so when the files have to stay."""
+    failure = launch_record.remove_pid(run_dir)
+    if failure is not None:
+        lock_gate._say(f"could not remove the launch record: {failure}")
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -6,6 +6,7 @@ back, and owns the stop-request record that ``bakar stop`` writes next to it.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from dataclasses import dataclass
@@ -166,7 +167,9 @@ def write_stop_request(run_dir: Path, *, force: bool = False) -> bool:
         tmp.write_text(json.dumps(record) + "\n")
         os.replace(tmp, run_dir / STOP_REQUEST_FILENAME)
     except OSError:
-        tmp.unlink(missing_ok=True)
+        # On a read-only mount the unlink fails too, even for a file never made.
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
         return False
     return True
 

@@ -64,11 +64,21 @@ def _record_lock(run_dir: Path) -> Generator[None]:
         os.close(fd)
 
 
-def remove_pid(run_dir: Path) -> None:
-    """Remove ``run_dir/build.pid`` and ``build.meta.json``; no-op if absent."""
+def remove_pid(run_dir: Path) -> OSError | None:
+    """Remove ``run_dir/build.pid`` and ``build.meta.json``; no-op if absent.
+
+    Never raises ``OSError``: the first failure is returned, after both files
+    were tried, so a read-only run directory does not turn a finished stop or
+    build into a traceback.
+    """
+    failure: OSError | None = None
     with _record_lock(run_dir):
-        (run_dir / _PID_FILENAME).unlink(missing_ok=True)
-        (run_dir / _META_FILENAME).unlink(missing_ok=True)
+        for name in (_PID_FILENAME, _META_FILENAME):
+            try:
+                (run_dir / name).unlink(missing_ok=True)
+            except OSError as exc:
+                failure = failure or exc
+    return failure
 
 
 @dataclass(frozen=True)

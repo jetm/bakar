@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import signal
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from bakar import build_stop, launch_record, lock_gate, proc_tree, run_records
 from tests.test_build_stop import _drop_identity, _make_run_dir
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -111,3 +109,33 @@ def test_failed_write_does_not_change_result_or_skip_signal(tmp_path: Path, monk
 
     assert [(p, s) for p, s, _ in calls] == [(4242, signal.SIGINT)]
     assert run_records.read_stop_request(run_dir) is None
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_read_only_run_dir_stop_reports_the_kept_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, live: bool
+) -> None:
+    run_dir = _host_run(tmp_path, monkeypatch, live=live)
+    calls = _watch_killpg(monkeypatch, run_dir)
+
+    run_dir.chmod(0o500)
+    try:
+        assert build_stop.stop_run(run_dir) is True
+    finally:
+        run_dir.chmod(0o700)
+
+    assert bool(calls) is live
+    assert (run_dir / "build.pid").exists()
+    assert "could not remove the launch record" in capsys.readouterr().err
+
+
+def test_read_only_file_system_stop_request_returns_false(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A read-only mount fails the unlink of a temp file that was never made with EROFS, not ENOENT."""
+
+    def read_only(path: Path, *_a: object, **_kw: object) -> None:
+        raise OSError(errno.EROFS, "Read-only file system", str(path))
+
+    monkeypatch.setattr(Path, "write_text", read_only)
+    monkeypatch.setattr(Path, "unlink", read_only)
+
+    assert run_records.write_stop_request(tmp_path) is False
