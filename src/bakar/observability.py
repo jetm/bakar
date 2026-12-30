@@ -404,8 +404,11 @@ class RunLogger:
         """
         self._emit("check_end", check=check, status=status, severity=severity, seconds=seconds)
 
-    def persist_bitbake_events(self) -> None:
+    def persist_bitbake_events(self, *, exit_status: int = 0) -> None:
         """Normalize the raw bitbake event log into ``bitbake-events.json``.
+
+        A nonzero ``exit_status`` turns a logged ``success`` into ``failed``:
+        a stopped or OOM-killed run can leave a log that reads as complete.
 
         Best-effort: when the raw log is absent or empty, nothing is written
         and no event is emitted. Never raises.
@@ -421,6 +424,8 @@ class RunLogger:
                 return
             artifact = eventlog_normalize.normalize(raw)
             artifact["build"]["run_id"] = self.run_id
+            if exit_status != 0 and artifact["build"].get("outcome") == "success":
+                artifact["build"]["outcome"] = "failed"
             self.bitbake_events_path.write_text(json.dumps(artifact, default=str))
         except (OSError, ValueError) as exc:
             self.warn(f"failed to persist bitbake-events.json: {exc}")

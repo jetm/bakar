@@ -1713,7 +1713,7 @@ def test_persist_run_artifacts_calls_eventlog_copy_and_bitbake_events(tmp_path: 
     ):
         persist_run_artifacts(cfg, log)
     copy_mock.assert_called_once_with(cfg, log)
-    persist_events.assert_called_once_with()
+    persist_events.assert_called_once_with(exit_status=0)
     persist_timings.assert_not_called()
 
 

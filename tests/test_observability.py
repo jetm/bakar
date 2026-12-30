@@ -11,12 +11,13 @@ import json
 import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import click
 import pytest
 import typer
 
+from bakar import eventlog_normalize, native_ledger
 from bakar.kas_read import KasYamlError
 from bakar.observability import (
     RUN_ID_TS_FORMAT,
@@ -30,6 +31,7 @@ from bakar.run_records import (
     run_error_failure,
     terminal_exit_code,
 )
+from bakar.steps import kas_artifacts
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -172,6 +174,32 @@ def test_persist_bitbake_events_noop_without_raw_log(tmp_path: Path) -> None:
     events = [json.loads(ln) for ln in log.events_path.read_text().splitlines() if ln]
     announce = [e for e in events if e.get("step") == "bitbake_events"]
     assert announce == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("exit_status", "logged", "recorded"),
+    [
+        (0, "success", "success"),
+        (1, "success", "failed"),
+        (-9, "success", "failed"),
+        (1, "interrupted", "interrupted"),
+        (1, "unknown", "unknown"),
+    ],
+)
+def test_persist_run_artifacts_nonzero_rc_never_records_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_status: int, logged: str, recorded: str
+) -> None:
+    """A run that exited nonzero is not recorded as success, whatever the event log says."""
+    monkeypatch.setattr(eventlog_normalize, "normalize", lambda _raw: {"build": {"outcome": logged}, "tasks": []})
+    monkeypatch.setattr(native_ledger, "effective_sstate_dir", lambda _dir: None)
+
+    with RunLogger(tmp_path / "runs") as log:
+        log.eventlog_path.write_text("{}\n")
+        kas_artifacts.persist_run_artifacts(MagicMock(), log, exit_status=exit_status)
+        artifact = json.loads(log.bitbake_events_path.read_text())
+
+    assert artifact["build"]["outcome"] == recorded
 
 
 @pytest.mark.unit

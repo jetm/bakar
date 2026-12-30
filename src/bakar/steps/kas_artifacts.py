@@ -151,7 +151,7 @@ def _write_native_record(cfg: BuildConfig, log: RunLogger, artifact: dict[str, A
 
 
 def persist_run_artifacts(
-    cfg: BuildConfig, log: RunLogger, *, timings_path: Path | None = None
+    cfg: BuildConfig, log: RunLogger, *, timings_path: Path | None = None, exit_status: int = 0
 ) -> NativeRunSummary | None:
     """Copy and normalize a completed run's artifacts, tolerating any failure.
 
@@ -159,7 +159,8 @@ def persist_run_artifacts(
     (when ``timings_path`` is given) ``log.persist_task_timings(timings_path)``
     in one best-effort block. A completed command must not crash on persist
     failure, so any exception is caught and reported as a warning rather than
-    propagated.
+    propagated. ``exit_status`` is the run's exit status; a nonzero one keeps
+    the persisted outcome, and the revision record, from reading as success.
 
     Then, from the persisted artifact, captures the native signature ledger and
     the revision record (only when an effective sstate directory is set) and
@@ -168,7 +169,7 @@ def persist_run_artifacts(
     """
     try:
         copy_oe_eventlog_to_run_dir(cfg, log)
-        log.persist_bitbake_events()
+        log.persist_bitbake_events(exit_status=exit_status)
         if timings_path is not None:
             log.persist_task_timings(timings_path)
     except Exception as exc:  # noqa: BLE001 - defense-in-depth; a completed command must not crash on persist failure
