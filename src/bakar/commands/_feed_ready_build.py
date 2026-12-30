@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import typer
 
+from bakar import log_text
 from bakar.feed_ready import (
     FeedReadyError,
     FeedSelection,
@@ -28,6 +29,7 @@ from bakar.feed_ready import (
     parse_probe,
     probe_command,
 )
+from bakar.kas_errors import KasConfigError
 from bakar.steps.kas_build import KasBuildContext
 from bakar.steps.kas_shell import ShellCapture, run_shell_capture
 
@@ -134,10 +136,12 @@ def verify_narrowing(
     out_path = run_dir / PROBE_LOG_NAME
     err_path = run_dir / PROBE_ERR_NAME
 
-    def refuse(cause: str) -> NarrowingResult:
+    def refuse(cause: str, summary: str | None = None) -> NarrowingResult:
         captured = f"see {out_path} and {err_path}"
         message = f"the narrowing check failed: {cause} ({captured}); nothing was built"
-        log.step_fail(_STEP, reason="narrowing check failed", error=f"{cause} ({captured})")
+        # The run record takes one line; the paths are appended after the collapse so they stay verbatim.
+        recorded = f"{log_text.one_line(summary or cause)} ({captured})"
+        log.step_fail(_STEP, reason="narrowing check failed", error=recorded)
         return NarrowingResult(message, None)
 
     capture = ShellCapture(
@@ -152,7 +156,8 @@ def verify_narrowing(
         code = runner(kas_ctx, probe_command(), capture)
     # RuntimeError covers a held workspace lock and the missing-buildtools/bitbake errors.
     except (OSError, RuntimeError, subprocess.TimeoutExpired, typer.Exit) as exc:
-        return refuse(f"{type(exc).__name__}: {exc}")
+        short = exc.summary if isinstance(exc, KasConfigError) else exc
+        return refuse(f"{type(exc).__name__}: {exc}", f"{type(exc).__name__}: {short}")
     if code != 0:
         return refuse(f"the probe exited with status {code}")
     try:

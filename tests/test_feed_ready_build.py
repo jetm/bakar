@@ -11,6 +11,7 @@ import typer
 
 from bakar.commands import _feed_ready_build as mod
 from bakar.feed_ready import overlay_name, select
+from bakar.kas_errors import KasConfigError
 from bakar.steps import kas_yaml as step_yaml
 
 if TYPE_CHECKING:
@@ -179,6 +180,32 @@ def test_runner_failures_refuse(tmp_path: Path, exc) -> None:
     res = mod.verify_narrowing(ctx, select(["htop"]), runner=_runner(raises=exc))
     assert res.refusal is not None
     assert "feed_ready" not in _kinds(ctx)
+
+
+@pytest.mark.parametrize(
+    ("exc", "recorded_cause"),
+    [
+        (RuntimeError("workspace is locked\n  held by pid 7\n"), "RuntimeError: workspace is locked held by pid 7"),
+        (
+            KasConfigError("dump failed\nfatal: bad ref\nlong tail", summary="dump failed: fatal: bad ref"),
+            "KasConfigError: dump failed: fatal: bad ref",
+        ),
+        (
+            KasConfigError("repair these:\n- meta-a\n- meta-b", whole=True),
+            "KasConfigError: repair these: - meta-a - meta-b",
+        ),
+    ],
+    ids=["multi-line", "summary", "whole-summary"],
+)
+def test_failed_step_records_the_cause_on_one_line(tmp_path: Path, exc, recorded_cause) -> None:
+    ctx = _ctx(tmp_path)
+    res = mod.verify_narrowing(ctx, select(["htop"]), runner=_runner(raises=exc))
+    recorded = ctx.log.events[-1][3]["error"]
+    captured = f"see {tmp_path / 'feed-ready-probe.log'} and {tmp_path / 'feed-ready-probe.err'}"
+    assert recorded == f"{recorded_cause} ({captured})"
+    # The console keeps the whole text; only the run record is collapsed.
+    assert res.refusal is not None
+    assert str(exc) in res.refusal
 
 
 def test_nonzero_exit_refuses(tmp_path: Path) -> None:
