@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bakar.user_config import user_config_path
-from bakar.vendor_config import load_vendor_presets
+from bakar.vendor_config import load_vendor_presets, table_list
 
 # Keys dropped with kas-container support; leftovers warn and are ignored.
 _REMOVED_PRESET_KEYS = ("container_image", "tuning_overlay")
@@ -148,7 +148,7 @@ def load_presets(config_path: Path | None = None, vendors_path: Path | None = No
     if config_path.exists():
         with config_path.open("rb") as f:
             data = tomllib.load(f)
-        user_dicts = data.get("presets", [])
+        user_dicts = table_list(data, "presets", config_path)
 
     vendor_dicts: list[dict] = load_vendor_presets(vendors_path)
     if vendors_path is None:

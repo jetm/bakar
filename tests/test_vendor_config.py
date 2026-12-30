@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import textwrap
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
+from bakar.preset_config import load_presets
 from bakar.vendor_config import VendorEntry, load_vendor_presets, load_vendors
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.unit
 
@@ -278,3 +283,38 @@ def test_load_vendors_unrelated_unknown_key_still_raises(tmp_path: Path) -> None
     config_file.write_text(f"[[vendors]]\n{_VENDOR_BASE}bogus = 1\n")
     with pytest.raises(ValueError, match="invalid vendor entry"):
         load_vendors(config_file)
+
+
+# ---------------------------------------------------------------------------
+# Shape errors: [[vendors]] / [[presets]] written as something else
+# ---------------------------------------------------------------------------
+
+_NOT_TABLE_LISTS = [
+    pytest.param('[{key}.acme]\nfamily = "nxp"\n', id="named-table"),
+    pytest.param('[{key}]\nname = "acme"\n', id="single-table"),
+    pytest.param('{key} = ["acme"]\n', id="list-of-strings"),
+    pytest.param("{key} = 1\n", id="scalar"),
+]
+
+
+@pytest.mark.parametrize("body", _NOT_TABLE_LISTS)
+@pytest.mark.parametrize(("loader", "key"), [(load_vendors, "vendors"), (load_vendor_presets, "presets")])
+def test_table_form_required_in_vendors_toml(
+    tmp_path: Path, loader: Callable[[Path], object], key: str, body: str
+) -> None:
+    config_file = tmp_path / "vendors.toml"
+    config_file.write_text(body.format(key=key))
+
+    with pytest.raises(ValueError, match=rf"'{key}' must be written as \[\[{key}\]\] tables") as exc_info:
+        loader(config_file)
+    assert str(config_file) in str(exc_info.value)
+
+
+@pytest.mark.parametrize("body", _NOT_TABLE_LISTS)
+def test_table_form_required_for_presets_in_config_toml(tmp_path: Path, body: str) -> None:
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(body.format(key="presets"))
+
+    with pytest.raises(ValueError, match=r"'presets' must be written as \[\[presets\]\] tables") as exc_info:
+        load_presets(config_file, tmp_path / "vendors.toml")
+    assert str(config_file) in str(exc_info.value)

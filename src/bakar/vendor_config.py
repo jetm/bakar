@@ -65,7 +65,7 @@ def load_vendors(path: Path | None = None) -> list[VendorEntry]:
         raise ValueError(f"{path}: invalid TOML: {exc}") from exc
 
     items = []
-    for item in data.get("vendors", []):
+    for item in table_list(data, "vendors", path):
         kept = dict(item)
         for key in _REMOVED_VENDOR_KEYS:
             if key in kept:
@@ -85,6 +85,17 @@ def load_vendors(path: Path | None = None) -> list[VendorEntry]:
         raise ValueError(f"{path}: invalid vendor entry: {exc}") from exc
 
     return entries
+
+
+def table_list(data: dict, key: str, path: Path) -> list[dict]:
+    """Return the [[key]] array-of-tables of ``data``, or [] when absent.
+
+    Any other shape raises ValueError naming ``path``.
+    """
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise ValueError(f"{path}: '{key}' must be written as [[{key}]] tables")
+    return value
 
 
 def load_vendor_presets(path: Path | None = None) -> list[dict]:
@@ -107,4 +118,4 @@ def load_vendor_presets(path: Path | None = None) -> list[dict]:
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path}: invalid TOML: {exc}") from exc
 
-    return data.get("presets", [])
+    return table_list(data, "presets", path)
