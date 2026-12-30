@@ -9,6 +9,7 @@ are on the exact JSON the command emits.
 from __future__ import annotations
 
 import json
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -72,7 +73,7 @@ def _serve(monkeypatch: pytest.MonkeyPatch, lines: list[str]) -> list[tuple[str,
 def _doc(runner: _CliRunner, *args: str) -> dict:
     result = runner.invoke(app, ["sched-triage", "--json", *args])
     assert result.exit_code == 0, result.output
-    return json.loads(result.output)
+    return json.loads(result.stdout)
 
 
 def test_json_report_from_journal_and_client_log(
@@ -149,6 +150,71 @@ def test_unreadable_client_log_reports_zero_client_section(
 
     assert doc["client_log"] == str(missing)
     assert doc["client"]["not_eligible"] == 0
+
+
+def _completed(returncode: int, stderr: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(args=["journalctl"], returncode=returncode, stdout="", stderr=stderr)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [
+        (FileNotFoundError("No such file or directory: 'journalctl'"), "No such file or directory: 'journalctl'"),
+        (subprocess.TimeoutExpired("journalctl", 30), "timed out after 30 seconds"),
+        (_completed(1, "Failed to open [/] journal\n"), "Failed to open [/] journal"),
+        (_completed(1, ""), "exit status 1"),
+        (
+            _completed(0, "Hint: You are not seeing messages\n  from the system.\n"),
+            "Hint: You are not seeing messages from",
+        ),
+    ],
+    ids=["missing", "timeout", "exit-1", "exit-1-silent", "stderr-exit-0"],
+)
+def test_unreadable_source_journal_warns_on_stderr(
+    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, outcome: object, reason: str
+) -> None:
+    """A journal that could not be read is named on stderr; stdout stays one JSON document."""
+
+    def fake(*_args: object, **_kwargs: object) -> object:
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(triage_cmd.subprocess, "run", fake)
+
+    result = runner.invoke(app, ["sched-triage", "--json", "--unit", "my.service"])
+
+    assert result.exit_code == 0, result.output
+    assert "warning: could not read the whole journal of my.service: " in result.stderr
+    assert reason in result.stderr
+    assert "client log" not in result.stderr
+    assert json.loads(result.stdout)["saturation"]["samples"] == 0
+
+
+def test_unreadable_source_quiet_journal_prints_no_warning(runner: _CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exit 0 with nothing on stderr is a readable journal."""
+    monkeypatch.setattr(triage_cmd.subprocess, "run", lambda *_a, **_k: _completed(0, ""))
+
+    result = runner.invoke(app, ["sched-triage", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["client_log"] is None
+
+
+def test_unreadable_source_client_log_warns_on_stderr(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A client log that cannot be opened is named on stderr."""
+    _serve(monkeypatch, _STATUS_ONLY)
+    missing = tmp_path / "missing.log"
+
+    result = runner.invoke(app, ["sched-triage", "--json", "--client-log", str(missing)])
+
+    assert result.exit_code == 0, result.output
+    assert f"warning: could not read the client log {missing}: " in result.stderr
+    assert "No such file or directory" in result.stderr
+    assert json.loads(result.stdout)["client"]["jobs"] == 0
 
 
 def test_json_report_with_populated_counters(

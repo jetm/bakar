@@ -21,6 +21,8 @@ import typer
 from rich.markup import escape
 
 from bakar.commands._app import app, console
+from bakar.fmt import neutralize
+from bakar.log_text import one_line
 from bakar.sched_triage import (
     conditioned_util,
     parse_client_log,
@@ -56,8 +58,18 @@ def _compile_intervals(events_path: Path) -> list[tuple[float, float]]:
     return intervals
 
 
+def _warn_unread(source: str, reason: object) -> None:
+    """Say on stderr that ``source`` could not be read, so its zeros are not an idle cluster."""
+    console.print(
+        f"warning: could not read {neutralize(source)}: {neutralize(one_line(str(reason)))}",
+        highlight=False,
+        soft_wrap=True,
+    )
+
+
 def _journal_lines(unit: str, since: str) -> list[str]:
-    """Return the unit's journal lines since ``since`` (empty on any failure)."""
+    """Return the unit's journal lines since ``since``, warning when they may be incomplete."""
+    source = f"the whole journal of {unit}"
     try:
         out = subprocess.run(
             # -o short-unix prefixes every line with an epoch so the poll series
@@ -68,8 +80,12 @@ def _journal_lines(unit: str, since: str) -> list[str]:
             timeout=30,
             check=False,
         )
-    except OSError, subprocess.SubprocessError:
+    except (OSError, subprocess.SubprocessError) as exc:
+        _warn_unread(source, exc)
         return []
+    # journalctl exits 0 when it only says that this user may not see the system's messages.
+    if out.returncode != 0 or out.stderr.strip():
+        _warn_unread(source, out.stderr.strip() or f"exit status {out.returncode}")
     return out.stdout.splitlines()
 
 
@@ -135,7 +151,8 @@ def sched_triage(
         try:
             with log_path.open(encoding="utf-8", errors="replace") as fh:
                 client = parse_client_log(fh)
-        except OSError:
+        except OSError as exc:
+            _warn_unread(f"the client log {log_path}", exc)
             client = parse_client_log([])
     else:
         client = parse_client_log([])

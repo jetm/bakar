@@ -321,7 +321,9 @@ def test_sched_triage_report_prints_ipv6_addresses(tmp_path, monkeypatch) -> Non
         "[a.o]: dist-job done on [fd00::2]:10501 in 5ms "
         "(put_tc 1ms, alloc 0ms, submit 0ms, run+fetch 4ms, in_flight 1)\n"
     )
-    monkeypatch.setattr(sched_triage.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout=journal))
+    monkeypatch.setattr(
+        sched_triage.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout=journal, stderr="", returncode=0)
+    )
 
     result = CliRunner().invoke(app, ["sched-triage", "--client-log", str(client_log)])
 
