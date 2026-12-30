@@ -222,36 +222,8 @@ def _apply_host_env(
         passthrough["PATH"] = sysconfig.get_path("scripts") + os.pathsep + passthrough.get("PATH", "")
 
 
-def _build_env(
-    cfg: BuildConfig,
-    python_executable: Path | None = None,
-    *,
-    ensure_hashserv: bool = True,
-    eventlog_path: str | None = None,
-    warn: Callable[[str], object] | None = None,
-) -> dict[str, str]:
-    """Return the environment to hand to kas.
-
-    Keeps the variables named by ``BUILD_ENV_PREFIXES`` (shared with the
-    detached launch) from the caller's shell, plus PATH, HOME, USER,
-    SSL_CERT_FILE and BAKAR_DL_MIRROR_URL, so the subprocess behaves the
-    same as an interactive shell run. NPROC defaults to cfg.nproc, then
-    os.cpu_count(), when not set by the caller, so BB_NUMBER_THREADS and
-    PARALLEL_MAKE in the overlay pick up the actual machine core count
-    instead of the hardcoded fallback.
-
-    KAS_WORK_DIR is forced to ``cfg.kas_work_dir``.
-
-    ``python_executable`` overrides the BB_PYTHON3 and PATH interpreter.
-    Lets stress-parse point bitbake at a locally-built CPython (e.g. one
-    with the obmalloc atfork patch) without reinstalling bakar under it.
-    When None, the buildtools SDK python is used, or ``sys.executable``
-    when ``ensure_hashserv`` is False and no SDK is provisioned.
-
-    ``warn`` is called once for each persistent service (hashserv, prserv) that
-    should serve this build and does not, provided the workspace's BitBake is
-    synced. Only callers that start a live build pass it.
-    """
+def _shell_env(cfg: BuildConfig) -> dict[str, str]:
+    """Return the variables kept from the caller's shell, with PATH, HOME and NPROC filled in."""
     # SSL_CERT_FILE so an operator who names a trust store keeps it: the
     # buildtools default below is a fallback for the relocated SDK's missing
     # one, not a policy about which CAs to trust. BAKAR_DL_MIRROR_URL so the hub
@@ -271,6 +243,11 @@ def _build_env(
     # build agree on the empty case.
     if not passthrough.get("NPROC"):
         passthrough["NPROC"] = str(cfg.nproc if cfg.nproc is not None else (os.cpu_count() or 16))
+    return passthrough
+
+
+def _apply_cache_env(cfg: BuildConfig, passthrough: dict[str, str]) -> None:
+    """Set the cache directory and mirror variables (mutates in place)."""
     # Cache dirs: config value is a fallback; a live env var wins. An empty value
     # counts as unset, as in clean-cache and the doctor, so the build never gets an
     # empty directory. SSTATE_MIRRORS is no directory: an empty export still wins.
@@ -294,6 +271,10 @@ def _build_env(
     ready = hub_mount.ready_dirs(cfg.dl_mirror_paths)
     if ready:
         passthrough["BAKAR_DL_MIRROR_PATHS"] = " ".join(str(p) for p in ready)
+
+
+def _apply_tuning_env(cfg: BuildConfig, passthrough: dict[str, str]) -> None:
+    """Set the sccache scheduler, BB_SCHEDULER and pressure variables (mutates in place)."""
     # sccache-dist scheduler: exported only when distributed-compile is enabled,
     # so a disabled build is byte-for-byte unchanged. The sccache overlay reads
     # this var (like BAKAR_SSTATE_MIRROR_URL above).
@@ -316,6 +297,10 @@ def _build_env(
         passthrough["BB_PRESSURE_MAX_IO"] = str(int(cfg.pressure_max_io * 10_000))
     if cfg.pressure_max_memory is not None:
         passthrough["BB_PRESSURE_MAX_MEMORY"] = str(int(cfg.pressure_max_memory * 10_000))
+
+
+def _apply_parallelism_env(cfg: BuildConfig, passthrough: dict[str, str], *, ensure_hashserv: bool) -> None:
+    """Set BAKAR_PARALLEL_MAKE and BAKAR_BB_NUMBER_THREADS (mutates in place)."""
     # Decoupled parallelism: an explicit cfg override always wins. When a field
     # is None, derive it from every perf input bakar can observe (local cpus,
     # host RAM, the active launcher, and the live cluster cpu count under
@@ -335,6 +320,16 @@ def _build_env(
         passthrough["BAKAR_BB_NUMBER_THREADS"] = str(cfg.bb_number_threads)
     else:
         passthrough["BAKAR_BB_NUMBER_THREADS"] = str(plan.bb_number_threads)
+
+
+def _apply_hashserv_env(
+    cfg: BuildConfig,
+    passthrough: dict[str, str],
+    *,
+    ensure_hashserv: bool,
+    warn: Callable[[str], object] | None,
+) -> None:
+    """Point BB_HASHSERVE at the central or persistent hashserv (mutates in place)."""
     # Persistent hashserv: when enabled, ensure the workspace-scoped
     # daemon is running.
     # The overlay's BB_HASHSERVE = ${@os.environ.get('BB_HASHSERVE', 'auto')}
@@ -363,6 +358,16 @@ def _build_env(
                 "persistent hashserv is not serving this build, which uses BitBake's own per-build server; "
                 f"see {log_path}"
             )
+
+
+def _apply_prserv_env(
+    cfg: BuildConfig,
+    passthrough: dict[str, str],
+    *,
+    ensure_hashserv: bool,
+    warn: Callable[[str], object] | None,
+) -> None:
+    """Point PRSERV_HOST at the central or persistent prserv (mutates in place)."""
     # Persistent, cluster-reachable PR service.
     # sets PRSERV_HOST=localhost:0, a per-build autostart whose DB sits under the
     # volatile PERSISTENT_DIR (TMPDIR/cache); a wiped build tree then resets PRs
@@ -395,6 +400,44 @@ def _build_env(
                 "so package revisions can go backwards after the build directory is wiped; "
                 f"see {log_path}"
             )
+
+
+def _build_env(
+    cfg: BuildConfig,
+    python_executable: Path | None = None,
+    *,
+    ensure_hashserv: bool = True,
+    eventlog_path: str | None = None,
+    warn: Callable[[str], object] | None = None,
+) -> dict[str, str]:
+    """Return the environment to hand to kas.
+
+    Keeps the variables named by ``BUILD_ENV_PREFIXES`` (shared with the
+    detached launch) from the caller's shell, plus PATH, HOME, USER,
+    SSL_CERT_FILE and BAKAR_DL_MIRROR_URL, so the subprocess behaves the
+    same as an interactive shell run. NPROC defaults to cfg.nproc, then
+    os.cpu_count(), when not set by the caller, so BB_NUMBER_THREADS and
+    PARALLEL_MAKE in the overlay pick up the actual machine core count
+    instead of the hardcoded fallback.
+
+    KAS_WORK_DIR is forced to ``cfg.kas_work_dir``.
+
+    ``python_executable`` overrides the BB_PYTHON3 and PATH interpreter.
+    Lets stress-parse point bitbake at a locally-built CPython (e.g. one
+    with the obmalloc atfork patch) without reinstalling bakar under it.
+    When None, the buildtools SDK python is used, or ``sys.executable``
+    when ``ensure_hashserv`` is False and no SDK is provisioned.
+
+    ``warn`` is called once for each persistent service (hashserv, prserv) that
+    should serve this build and does not, provided the workspace's BitBake is
+    synced. Only callers that start a live build pass it.
+    """
+    passthrough = _shell_env(cfg)
+    _apply_cache_env(cfg, passthrough)
+    _apply_tuning_env(cfg, passthrough)
+    _apply_parallelism_env(cfg, passthrough, ensure_hashserv=ensure_hashserv)
+    _apply_hashserv_env(cfg, passthrough, ensure_hashserv=ensure_hashserv, warn=warn)
+    _apply_prserv_env(cfg, passthrough, ensure_hashserv=ensure_hashserv, warn=warn)
     # Persistent sccache server: pre-start one detached server so
     # it survives bitbake's per-task process-group teardown. Without it the
     # first task's auto-started server dies with that task, churning fallbacks
