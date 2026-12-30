@@ -206,6 +206,99 @@ def build_entries(
     return entries, tuple(warnings)
 
 
+def _check_delta_guards(req: feed_refresh.RefreshRequest) -> None:
+    """Run the refresh guards for the delta root, then for the work root."""
+    for root in (req.delta_root, req.work_root):
+        feed_refresh.check_guards(
+            workspace=req.cfg.workspace,
+            feed_root=req.feed_root,
+            sync_stage_root=req.sync_stage_root,
+            delta_stage_root=root,
+            release=req.release,
+            channel=req.channel,
+            user_config=req.user_config,
+        )
+
+
+def _locate_recipes(
+    req: feed_refresh.RefreshRequest,
+    recipes: tuple[str, ...],
+    locate_recipe: Callable[[BuildConfig, str], list[feed_refresh_recipes.RecipeLocation]],
+) -> dict[str, list[feed_refresh_recipes.RecipeLocation]]:
+    """The layers that provide each recipe; raises when a recipe is in none of them."""
+    locations = {r: locate_recipe(req.cfg, feed_refresh_recipes.split_multiconfig(r)[1]) for r in recipes}
+    unknown = [r for r in recipes if not locations[r]]
+    if unknown:
+        conf = getattr(req.cfg, "bblayers_conf", None)
+        hint = ""
+        if isinstance(conf, Path) and not conf.is_file():
+            hint = (
+                f" ({conf} does not exist, so the layers could not be read; this build directory has not been "
+                "built here. A dispatched build names its directory with BAKAR_WORKTREE_BUILD_DIR - set the "
+                "same value, or run from the worktree that built it)"
+            )
+        raise feed_refresh.RefreshFailedError(
+            f"recipe not found in the configured layers: {', '.join(unknown)}{hint}; nothing was built"
+        )
+    return locations
+
+
+def _settle_publish_pair(
+    req: feed_refresh.RefreshRequest,
+    *,
+    codename: str | None,
+    deploy: Path,
+    built: str,
+    requested_release: str | None,
+    requested_channel: str | None,
+    requested_base_release: str | None,
+    requested_base_channel: str | None,
+) -> tuple[feed_refresh.RefreshRequest, tuple[str, ...], tuple[str, ...]]:
+    """The request under the release and channel the build settled on, with its warnings and notes.
+
+    Raises before anything is published. The caller runs the guards again when the pair changed.
+    """
+    from_codename = feed_consolidate.release_channel_of(codename)
+    if not codename:
+        # pair_check refused this before bitbake started; kept as a backstop for a builder that skips it. The
+        # build was feed-ready, so image test data may be left from an older full build; do not read it.
+        backstop = feed_consolidate.publish_pair_refusal(None, None, requested_release, requested_channel)
+        if backstop is not None:
+            raise feed_refresh.RefreshFailedError(f"{backstop}; the previous delta is untouched")
+    declared_release, declared_channel = (
+        from_codename
+        if from_codename[0] is not None or not codename
+        else feed_consolidate.declared_release_channel(deploy.parent, built)
+    )
+    pair_release, pair_channel, pair_warnings = feed_refresh.resolve_publish_pair(
+        declared_release, declared_channel, requested_release, requested_channel
+    )
+    notes: tuple[str, ...] = ()
+    if pair_release is None and pair_channel is None:
+        notes = (
+            f"the build declares no release or channel and none was given; publishing under "
+            f"{req.release}/{req.channel}",
+        )
+    else:
+        release = pair_release or req.release
+        channel = pair_channel or req.channel
+        req = dataclasses.replace(
+            req,
+            release=release,
+            channel=channel,
+            base_release=requested_base_release or release,
+            base_channel=requested_base_channel or channel,
+        )
+        if from_codename[0] is not None:
+            # A typed release that differs was refused above, so only a typed channel can replace a part.
+            typed_channel = requested_channel is not None and requested_channel != from_codename[1]
+            notes = (
+                f"the build's DISTRO_CODENAME is {from_codename[0]}/{from_codename[1]}"
+                + ("; the typed channel replaces its channel" if typed_channel else ""),
+            )
+    return req, pair_warnings, notes
+
+
 def run_refresh(
     req: feed_refresh.RefreshRequest,
     *,
@@ -249,16 +342,7 @@ def run_refresh(
     except ValueError as exc:
         raise feed_refresh.RefreshFailedError(f"{exc}; nothing was built") from exc
     with feed_refresh.refresh_lock(req.feed_root):
-        for root in (req.delta_root, req.work_root):
-            feed_refresh.check_guards(
-                workspace=workspace,
-                feed_root=req.feed_root,
-                sync_stage_root=req.sync_stage_root,
-                delta_stage_root=root,
-                release=req.release,
-                channel=req.channel,
-                user_config=req.user_config,
-            )
+        _check_delta_guards(req)
         # Before the build, so that a build that fails still leaves a delta to serve.
         _warn_of_old_named_delta(req.delta_root)
         feed_refresh._restore_interrupted_swap(req)
@@ -267,20 +351,7 @@ def run_refresh(
             raise feed_refresh.RefreshFailedError(
                 f"meta-avocado scripts not found for {req.kas_yaml}; nothing was built"
             )
-        locations = {r: locate_recipe(req.cfg, feed_refresh_recipes.split_multiconfig(r)[1]) for r in recipes}
-        unknown = [r for r in recipes if not locations[r]]
-        if unknown:
-            conf = getattr(req.cfg, "bblayers_conf", None)
-            hint = ""
-            if isinstance(conf, Path) and not conf.is_file():
-                hint = (
-                    f" ({conf} does not exist, so the layers could not be read; this build directory has not been "
-                    "built here. A dispatched build names its directory with BAKAR_WORKTREE_BUILD_DIR - set the "
-                    "same value, or run from the worktree that built it)"
-                )
-            raise feed_refresh.RefreshFailedError(
-                f"recipe not found in the configured layers: {', '.join(unknown)}{hint}; nothing was built"
-            )
+        locations = _locate_recipes(req, recipes, locate_recipe)
 
         tmpdir = req.cfg.resolved_tmpdir
         deploy = feed_ops.deploy_dir(req.cfg)
@@ -345,55 +416,18 @@ def run_refresh(
                 "the previous delta is untouched"
             ) from exc
         guarded = (req.release, req.channel)
-        from_codename = feed_consolidate.release_channel_of(result.codename)
-        if not result.codename:
-            # pair_check refused this before bitbake started; kept as a backstop for a builder that skips it. The
-            # build was feed-ready, so image test data may be left from an older full build; do not read it.
-            backstop = feed_consolidate.publish_pair_refusal(None, None, requested_release, requested_channel)
-            if backstop is not None:
-                raise feed_refresh.RefreshFailedError(f"{backstop}; the previous delta is untouched")
-        declared_release, declared_channel = (
-            from_codename
-            if from_codename[0] is not None or not result.codename
-            else feed_consolidate.declared_release_channel(deploy.parent, built)
+        req, pair_warnings, notes = _settle_publish_pair(
+            req,
+            codename=result.codename,
+            deploy=deploy,
+            built=built,
+            requested_release=requested_release,
+            requested_channel=requested_channel,
+            requested_base_release=requested_base_release,
+            requested_base_channel=requested_base_channel,
         )
-        pair_release, pair_channel, pair_warnings = feed_refresh.resolve_publish_pair(
-            declared_release, declared_channel, requested_release, requested_channel
-        )
-        notes: tuple[str, ...] = ()
-        if pair_release is None and pair_channel is None:
-            notes = (
-                f"the build declares no release or channel and none was given; publishing under "
-                f"{req.release}/{req.channel}",
-            )
-        else:
-            release = pair_release or req.release
-            channel = pair_channel or req.channel
-            req = dataclasses.replace(
-                req,
-                release=release,
-                channel=channel,
-                base_release=requested_base_release or release,
-                base_channel=requested_base_channel or channel,
-            )
-            if from_codename[0] is not None:
-                # A typed release that differs was refused above, so only a typed channel can replace a part.
-                typed_channel = requested_channel is not None and requested_channel != from_codename[1]
-                notes = (
-                    f"the build's DISTRO_CODENAME is {from_codename[0]}/{from_codename[1]}"
-                    + ("; the typed channel replaces its channel" if typed_channel else ""),
-                )
         if (req.release, req.channel) != guarded:
-            for root in (req.delta_root, req.work_root):
-                feed_refresh.check_guards(
-                    workspace=workspace,
-                    feed_root=req.feed_root,
-                    sync_stage_root=req.sync_stage_root,
-                    delta_stage_root=root,
-                    release=req.release,
-                    channel=req.channel,
-                    user_config=req.user_config,
-                )
+            _check_delta_guards(req)
         entries, build_warnings = build_entries(
             req.cfg,
             req.kas_yaml,
