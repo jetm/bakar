@@ -951,7 +951,10 @@ def _run_sccache_guard(
     probe: subprocess.CompletedProcess[str] | Exception | None = None,
     stats: subprocess.CompletedProcess[str] | Exception | None = None,
 ) -> str:
-    """Run the packaged guard body with a fake bb and sccache; return every message it emits."""
+    """Run the packaged guard body with a fake bb and sccache; return every message it emits.
+
+    With no ``probe`` result there is no gcc to run one.
+    """
     text = _sccache_bbclass_text()
     body = text.split("python sccache_dist_guard () {\n")[1].split("\n}\n")[0]
     helpers = re.findall(r"^def .*\n(?:(?:[ \t].*)?\n)+", text, flags=re.MULTILINE)
@@ -987,7 +990,7 @@ def _run_sccache_guard(
         return result
 
     monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: None if name == "gcc" and probe is None else f"/usr/bin/{name}")
 
     namespace: dict[str, Any] = {"bb": bb, "os": os}
     # Runs the guard body from this repository's own bbclass, never outside input.
@@ -1096,7 +1099,7 @@ _SHOW_STATS = ["/usr/bin/sccache", "--show-stats", "--stats-format=json"]
         (_completed(stdout="not json"), "Expecting value"),
         (_completed(stdout="{}"), "'stats'"),
         (_completed(stdout="[]"), "list indices"),
-        (_completed(stdout='{"stats": []}'), "has no attribute 'get'"),
+        (_completed(stdout='{"stats": []}'), "list indices"),
     ],
     ids=["status", "silent-status", "time-out", "time-out-stderr", "not-json", "no-stats", "list", "stats-list"],
 )
@@ -1115,7 +1118,7 @@ def test_sccache_guard_stats_failure_warns_and_goes_on(
     assert "sccache-dist guard: the statistics could not be read after the auth probe compile (" in out
     assert reason in out
     assert "skipping the end-to-end auth check (reachability only)" in out
-    assert "scheduler reachable, 1 build server(s) - distribution active" in out
+    assert "scheduler reachable, 1 build server(s) - distribution not verified" in out
     assert "bearer" not in out
     assert "authenticated" not in out
 
@@ -1171,8 +1174,37 @@ def test_sccache_guard_failed_probe_claims_no_authentication(monkeypatch: pytest
     )
 
     assert "the auth probe compile did not run cleanly (gcc: error)" in out
-    assert "scheduler reachable, 1 build server(s) - distribution active" in out
+    assert "scheduler reachable, 1 build server(s) - distribution not verified" in out
+    assert "distribution active" not in out
     assert "authenticated" not in out
+
+
+@pytest.mark.unit
+def test_sccache_guard_without_gcc_says_not_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = _run_sccache_guard(
+        monkeypatch,
+        {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example"},
+        status=_REACHABLE,
+    )
+
+    assert "scheduler reachable, 1 build server(s) - distribution not verified" in out
+    assert "distribution active" not in out
+
+
+@pytest.mark.unit
+def test_sccache_guard_missing_dist_compiles_is_not_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Statistics without the counter measured nothing, so they cannot blame the token."""
+    out = _run_sccache_guard(
+        monkeypatch,
+        {"SCCACHE_DIST_SCHEDULER_URL": "http://sched.example"},
+        status=_REACHABLE,
+        probe=_completed(),
+        stats=_completed(stdout='{"stats": {"dist_errors": 0}}'),
+    )
+
+    assert "the statistics could not be read after the auth probe compile ('dist_compiles')" in out
+    assert "distribution not verified" in out
+    assert "FELL BACK" not in out
 
 
 @pytest.mark.unit

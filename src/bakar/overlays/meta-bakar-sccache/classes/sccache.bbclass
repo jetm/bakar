@@ -458,7 +458,7 @@ python sccache_dist_guard () {
     if not gcc:
         bb.warn('sccache-dist guard: no gcc found to run the auth probe compile; '
                 'skipping the end-to-end auth check (reachability only)')
-        bb.plain('sccache-dist: scheduler reachable, %d build server(s) - distribution active' % num_servers)
+        bb.plain('sccache-dist: scheduler reachable, %d build server(s) - distribution not verified' % num_servers)
         return
 
     subprocess.run([sccache, '--zero-stats'], env=env,
@@ -490,7 +490,8 @@ python sccache_dist_guard () {
         stderr = stats_proc.stderr
         stats_proc.check_returncode()
         st = json.loads(stats_proc.stdout)['stats']
-        distributed = sum(st.get('dist_compiles', {}).values())
+        # No default: a missing counter measured nothing and must not read as zero.
+        distributed = sum(st['dist_compiles'].values())
         dist_errors = st.get('dist_errors', 0)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as ex:
         stderr = stderr or getattr(ex, 'stderr', None) or ''
@@ -511,7 +512,7 @@ python sccache_dist_guard () {
                       % sccache_mask_credentials(unread, dist_urls))
     if unmeasured:
         bb.warn('sccache-dist guard: %s; skipping the end-to-end auth check (reachability only)' % unmeasured)
-        bb.plain('sccache-dist: scheduler reachable, %d build server(s) - distribution active' % num_servers)
+        bb.plain('sccache-dist: scheduler reachable, %d build server(s) - distribution not verified' % num_servers)
         return
 
     if distributed < 1:
