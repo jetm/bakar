@@ -7,6 +7,8 @@ monkeypatched so no real ``git clone`` or ``tar`` runs.
 
 from __future__ import annotations
 
+import subprocess
+import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -138,6 +140,70 @@ def test_tarball_named_with_git2_convention(
     tar_call = next(c for c in calls if c and c[0] == "tar")
     dest = str(tmp_path / _EXPECTED_NAME)
     assert dest in tar_call
+
+
+def _local_repo_url(root: Path) -> str:
+    """Create a one-commit repository below *root* and return its ``file://`` URL."""
+    repo = root / "upstream"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "file.txt").write_text("content\n")
+    subprocess.run(["git", "-C", str(repo), "add", "file.txt"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "--no-gpg-sign", "-m", "initial"], check=True)
+    return repo.as_uri()
+
+
+def _assert_tarball_written(result, dest: Path) -> None:
+    assert result.exit_code == 0, result.output
+    assert str(dest) in result.output
+    with tarfile.open(dest) as tar:
+        assert "./HEAD" in tar.getnames()
+
+
+def test_relative_output_dir_receives_the_tarball(
+    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``--output-dir out`` is read against the caller's directory, not the clone."""
+    url = _local_repo_url(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "500")
+
+    result = runner.invoke(app, ["mirror", url, "--output-dir", "out"])
+
+    _assert_tarball_written(result, tmp_path / "out" / mirror_tarball_name(url))
+
+
+def test_relative_output_dl_dir_setting_receives_the_tarball(
+    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, user_config_file: Path
+) -> None:
+    """A relative ``dl_dir`` setting is read against the caller's directory too."""
+    url = _local_repo_url(tmp_path)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / ".bakar.toml").write_text("")
+    user_config_file.write_text('[build]\ndl_dir = "downloads"\n')
+    monkeypatch.chdir(workspace)
+    monkeypatch.setenv("COLUMNS", "500")
+
+    result = runner.invoke(app, ["mirror", url])
+
+    _assert_tarball_written(result, workspace / "downloads" / mirror_tarball_name(url))
+
+
+def test_relative_output_through_a_symlink_keeps_the_typed_path(
+    runner: _CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A symbolic link given as output directory is reported as typed."""
+    url = _local_repo_url(tmp_path)
+    (tmp_path / "target").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "target")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "500")
+
+    result = runner.invoke(app, ["mirror", url, "--output-dir", "link"])
+
+    _assert_tarball_written(result, tmp_path / "link" / mirror_tarball_name(url))
+    assert str(tmp_path / "target") not in result.output
 
 
 @pytest.mark.unit

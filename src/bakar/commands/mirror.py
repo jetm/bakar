@@ -105,7 +105,9 @@ def mirror(
 
     in_workspace = _find_workspace_from_cwd() is not None
     dl_dir = _state._USER_CONFIG.dl_dir if (_state._USER_CONFIG is not None and in_workspace) else None
-    dest_dir = resolve_output_dir(output_dir, dl_dir)
+    # tar runs inside the clone, so a relative path would be read from there.
+    # absolute(), not resolve(): a symbolic link the user typed stays as typed.
+    dest_dir = resolve_output_dir(output_dir, dl_dir).absolute()
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / mirror_tarball_name(git_url)
 
