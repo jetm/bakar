@@ -1,8 +1,9 @@
-"""Console sinks in commands/changelog, drift and for_all survive markup-shaped text."""
+"""Console sinks in commands/changelog, diff, drift and for_all survive markup-shaped text."""
 
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -10,6 +11,8 @@ import typer
 from rich.console import Console
 
 from bakar.commands import changelog, drift, for_all
+from bakar.commands import diff as diff_cmd
+from bakar.manifest_diff import LayerDiff
 from bakar.release_workspace import ReleaseRoutingError
 
 if TYPE_CHECKING:
@@ -81,3 +84,47 @@ def test_for_all_prints_markup_shaped_repo_name_and_failure(monkeypatch: pytest.
     with pytest.raises(typer.Exit):
         for_all.for_all("true", None, None, None)
     assert buf.getvalue().count(HOSTILE) == 3
+
+
+# Longer than the console below, so a wrapped value would not be found whole.
+LONG_HOSTILE = f"{HOSTILE} {'segment-' * 12}end"
+
+
+def _narrow() -> tuple[Console, io.StringIO]:
+    buf = io.StringIO()
+    return Console(file=buf, width=40, force_terminal=False), buf
+
+
+def test_drift_format_value_is_printed_verbatim(monkeypatch: pytest.MonkeyPatch) -> None:
+    con, buf = _narrow()
+    monkeypatch.setattr(drift, "console", con)
+    with pytest.raises(typer.Exit) as exc:
+        drift.drift(None, None, None, False, LONG_HOSTILE, False, None)
+    assert exc.value.exit_code == 2
+    assert f"'{LONG_HOSTILE}'" in buf.getvalue()
+
+
+@pytest.mark.parametrize("family", ["nxp", "ti"])
+def test_drift_missing_manifest_path_is_printed_verbatim(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, family: str
+) -> None:
+    con, buf = _narrow()
+    monkeypatch.setattr(drift, "console", con)
+    path = tmp_path / LONG_HOSTILE
+    with pytest.raises(typer.Exit) as exc:
+        drift._refuse_missing_manifest(family, path)
+    assert exc.value.exit_code == 2
+    assert str(path) in buf.getvalue()
+
+
+def test_diff_layer_path_is_printed_verbatim(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    con, buf = _narrow()
+    monkeypatch.setattr(diff_cmd, "console", con)
+    monkeypatch.setattr(diff_cmd, "_dispatch_bsp", lambda m: ("nxp", None))
+    monkeypatch.setattr(diff_cmd, "_resolve_workspace", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(diff_cmd, "resolve_global_config", lambda req: SimpleNamespace(bsp_root=tmp_path))
+    row = LayerDiff(layer=LONG_HOSTILE, old_sha="a" * 40, new_sha="b" * 40, commit_count=1)
+    monkeypatch.setattr(diff_cmd, "diff_manifests", lambda *a, **k: [row])
+    with pytest.raises(typer.Exit):
+        diff_cmd.diff(tmp_path / "old.xml", tmp_path / "new.xml")
+    assert f"{LONG_HOSTILE}  aaaaaaaa  bbbbbbbb  +1  changed" in buf.getvalue()

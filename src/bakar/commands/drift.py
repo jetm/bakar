@@ -36,6 +36,7 @@ from bakar.commands._helpers import (
 from bakar.commands._sync_pins import printable
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.config_resolve import resolve
+from bakar.fmt import neutralize
 from bakar.layers import discover_source_repos
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_pins, repo_reuse
@@ -68,13 +69,18 @@ def _refuse_missing_manifest(family: str, path: Path) -> NoReturn:
     if family == "ti":
         # The config is a file of the oe-layertool clone, which `bakar sync` does not make.
         console.print(
-            f"[red]TI layer config not found:[/] {escape(str(path))}\n"
+            f"[red]TI layer config not found:[/] {neutralize(path)}\n"
             "Check the --manifest filename and the oe-layertool branch: "
-            "ti/oe-layertool is a clone of varigit/oe-layersetup at master_var01."
+            "ti/oe-layertool is a clone of varigit/oe-layersetup at master_var01.",
+            soft_wrap=True,
+            highlight=False,
         )
     else:
         console.print(
-            f"[red]Manifest not found:[/] {path}\nRun 'bakar sync' first or pass --manifest to name the manifest."
+            f"[red]Manifest not found:[/] {neutralize(path)}\n"
+            "Run 'bakar sync' first or pass --manifest to name the manifest.",
+            soft_wrap=True,
+            highlight=False,
         )
     raise typer.Exit(code=2)
 
@@ -136,7 +142,9 @@ def drift(
     the clones are inspected read-only on the host's release workspace.
     """
     if fmt not in ("text", "md"):
-        console.print(f"[red]Unknown format:[/] {fmt!r}. Valid values: text, md")
+        console.print(
+            f"[red]Unknown format:[/] '{neutralize(fmt)}'. Valid values: text, md", soft_wrap=True, highlight=False
+        )
         raise typer.Exit(code=2)
     if on is not None:
         _drift_on_host(on, kas_yaml, manifest, workspace, show_json, fmt, show_all)

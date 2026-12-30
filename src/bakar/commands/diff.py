@@ -71,7 +71,9 @@ def diff(
             new_col = d.new_sha[:8] if d.new_sha is not None else "-"
             count_col = f"+{d.commit_count}" if d.commit_count is not None else ""
             marker = "unchanged" if d.old_sha == d.new_sha else "changed"
-            console.print(f"{d.layer}  {old_col}  {new_col}  {count_col}  {marker}")
+            console.print(
+                f"{neutralize(d.layer)}  {old_col}  {new_col}  {count_col}  {marker}", soft_wrap=True, highlight=False
+            )
         raise typer.Exit(code=0)
 
     stacks = []
