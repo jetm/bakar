@@ -185,7 +185,7 @@ show_hashes = true   # always print layer SHAs after build/sync
 [dispatch]
 # worktree_root = "/srv/bakar/worktrees"
 # layer_repo_dir = "/srv/bakar/layers"
-snapshot_untracked_cap_mb = 50   # largest untracked content, in MiB, a dispatch snapshot may carry
+snapshot_untracked_cap_mb = 50   # largest size of uncommitted new files, in MiB, a dispatch snapshot may carry
 ```
 
 ## vendors.toml

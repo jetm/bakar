@@ -438,7 +438,7 @@ def _build_catalog() -> tuple[Feature, ...]:
         guide=_guide("remote-dispatch"),
         persistent=False,
         settings=(
-            FeatureSetting("dispatch.snapshot_untracked_cap_mb", "Untracked snapshot cap (MB)", "int"),
+            FeatureSetting("dispatch.snapshot_untracked_cap_mb", "Snapshot cap for uncommitted new files (MB)", "int"),
             FeatureSetting("dispatch.worktree_root", "Remote worktree root", "path"),
             FeatureSetting("dispatch.layer_repo_dir", "Remote layer repository directory", "path"),
         ),
