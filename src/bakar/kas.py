@@ -27,12 +27,12 @@ from __future__ import annotations
 
 import json
 import re
-import xml.dom.minidom
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import yaml
+from defusedxml import minidom
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -133,7 +133,7 @@ def parse_manifest(manifest_path: Path, bblayers_map: dict[str, set[str]] | None
     emitted - host-tooling repos like ``variscite-bsp-base`` (``sources/base``)
     or ``var-host-docker-containers`` are skipped entirely.
     """
-    doc = xml.dom.minidom.parse(str(manifest_path))
+    doc = minidom.parse(str(manifest_path))
     projects = doc.getElementsByTagName("project")
 
     data: OrderedDict[str, dict[str, Any]] = OrderedDict()
