@@ -57,7 +57,7 @@ class BuildtoolsInstallAction:
     workspace's oe-core checkout. The script path is resolved by the plan
     builder and passed in; this action never resolves a workspace itself.
 
-    ``release_key`` (from :func:`bakar.diagnostics.resolve_oe_core_release_key`)
+    ``release_key`` (from :func:`bakar.buildtools.resolve_oe_core_release_key`)
     scopes both the default install dir and detection to one oe-core release,
     so a toolchain built for scarthgap is never mistaken for satisfying a
     wrynose build. None (the default) keeps the pre-release-scoping behavior:
@@ -125,7 +125,7 @@ class BuildtoolsConfigPersistAction:
 
     ``release_key`` mirrors :class:`BuildtoolsInstallAction`: when set, the
     persist targets ``[build.buildtools_dirs]`` (via
-    :func:`~bakar.user_config.set_buildtools_dir_for_release`) instead of the
+    :func:`~bakar.settings_edit.set_buildtools_dir_for_release`) instead of the
     flat ``[build] buildtools_dir`` key, so distinct releases coexist.
     """
 

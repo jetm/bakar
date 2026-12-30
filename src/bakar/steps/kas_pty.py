@@ -1,15 +1,13 @@
 """PTY and Live-UI orchestration for the kas build step.
 
 Split out of :mod:`bakar.steps.kas_build`, which imports ``_run_pty_with_ui``,
-``_PlainFrameController`` and a few helpers from here. The test suite patches
-``kas_build._run_pty_with_ui`` and ``kas_build.subprocess.Popen`` expecting those
-patches to reach this module's code. ``subprocess`` is a shared singleton module
-object, so patching an attribute on it works regardless of which module imported
-it. A patch on a NAME bound in ``kas_build``'s own namespace
-(``_run_pty_with_ui``) does not propagate here automatically.
-``_PLAIN_STATUS_INTERVAL`` is defined here, so tests patch it on this module
-(``kas_pty._PLAIN_STATUS_INTERVAL``) and ``_PlainFrameController._loop`` reads it
-as a plain module global.
+``_PlainFrameController`` and a few helpers from here. ``run_build`` and
+``run_shell_live`` call the name bound in ``kas_build``, so a test that fakes the
+whole launch patches ``kas_build._run_pty_with_ui``; patching it here does not
+reach them. A test that fakes only the child process patches
+``kas_pty.subprocess.Popen``. ``_PLAIN_STATUS_INTERVAL`` is defined here, so
+tests patch it on this module (``kas_pty._PLAIN_STATUS_INTERVAL``) and
+``_PlainFrameController._loop`` reads it as a plain module global.
 
 ``_build_env`` lives in :mod:`bakar.steps.kas_env` and is read through the module
 object, so a test patches it there.

@@ -9,7 +9,7 @@ signatures from :mod:`bakar.fork_race_signatures`.
 The aggregate result lands in ``summary.json`` next to the per-run
 logs; both files live under
 ``<bsp>/build/runs/<run-id>/stress-parse/``. The CLI consumer in
-:mod:`bakar.cli` exits non-zero when any iteration tripped a
+:mod:`bakar.commands.stress_parse` exits non-zero when any iteration tripped a
 signature.
 """
 
@@ -324,7 +324,7 @@ def run(ctx: StressParseContext) -> dict:
     (or ``step_fail``) event per iteration via ``log``.
 
     ``overlay_source`` is the path to the static tuning overlay; passed
-    through to :func:`bakar.steps.kas_build.run_shell_capture`
+    through to :func:`bakar.steps.kas_shell.run_shell_capture`
     on every iteration so each parse-only run carries the same tuning
     block as a real build. ``extra_overlays`` are additional kas YAML
     overlays (BYO colon-separated overlays plus cfg's opt-in tuning
