@@ -332,7 +332,7 @@ def run_noninteractive(
     if unknown_disables:
         raise _fail(f"unknown feature {unknown_disables[0]!r}; valid features: {', '.join(FEATURE_IDS)}")
     selected = (set(enabled) | set(features)) - set(disables)
-    errors, sel_warnings = validate_selection(selected, enabled)
+    errors, sel_warnings = validate_selection(selected)
     for message in sel_warnings:
         _say(f"warning: {message}", style="yellow")
     if errors:

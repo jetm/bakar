@@ -158,7 +158,7 @@ def _select_features(
     while True:
         answer = _ask(questionary.checkbox("Select features:", choices=choices))
         selected = set(answer) | pinned
-        errors, warnings = validate_selection(selected, enabled)
+        errors, warnings = validate_selection(selected)
         for message in warnings:
             _say(f"warning: {message}", style="yellow")
         if not errors:
@@ -280,7 +280,7 @@ def run_feature_step(workspace: Path) -> None:
                 _drop_values(feature, values, inputs)
             else:
                 _prompt_feature(feature, values, inputs, raw)
-        errors, warnings = validate_selection(selected, enabled)
+        errors, warnings = validate_selection(selected)
         for message in warnings:
             _say(f"warning: {message}", style="yellow")
         if errors:

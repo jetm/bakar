@@ -65,11 +65,8 @@ def derive_enabled(raw: Mapping[str, object], *, central_node_units_enabled: boo
     return frozenset(enabled)
 
 
-def validate_selection(selected: Collection[str], enabled: Collection[str] = ()) -> tuple[list[str], list[str]]:
-    """Return ``(errors, warnings)`` for a selection.
-
-    ``enabled`` is not read: the selection already holds what stays enabled.
-    """
+def validate_selection(selected: Collection[str]) -> tuple[list[str], list[str]]:
+    """Return ``(errors, warnings)`` for a selection."""
     errors: list[str] = []
     warnings: list[str] = []
     chosen = set(selected)
