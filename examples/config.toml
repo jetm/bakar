@@ -58,7 +58,11 @@
 # exceeds the threshold, preventing CPU/IO/memory contention from
 # degrading build performance. The config value overrides any env var so
 # that machine-calibrated thresholds are applied consistently.
-# Run `bakar doctor --psi-calibrate` to get recommended values for this host.
+# Set psi_autocalibrate to have bakar sample /proc/pressure during a build and
+# write the pressure_max_* keys to ~/.config/bakar/config.toml after it
+# succeeds. It sets missing keys and later only raises them; delete the keys
+# to recalibrate from scratch.
+# psi_autocalibrate   = true # default: false
 # pressure_max_cpu    = 80   # no default; PSI throttling disabled unless set
 # pressure_max_io     = 80   # no default; PSI throttling disabled unless set
 # pressure_max_memory = 50   # no default; PSI throttling disabled unless set
