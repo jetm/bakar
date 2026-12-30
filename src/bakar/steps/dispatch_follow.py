@@ -40,6 +40,9 @@ _DISPATCH_START_RE = re.compile(r"^BAKAR_DISPATCH_START=(\d{8}-\d{6})")
 _DISPATCH_UNIT_RE = re.compile(r"^BAKAR_DISPATCH_UNIT=(\S+)")
 _DISPATCH_LOG_RE = re.compile(r"^BAKAR_DISPATCH_LOG=(\S+)")
 _DISPATCH_RC_RE = re.compile(r"^BAKAR_DISPATCH_RC=(\d+)")
+# The follower's own marker behind a line its tail left unfinished. Only for the
+# final line of a follower that ran to its end, where the script's echo put it.
+_DISPATCH_GLUED_RC_RE = re.compile(r"BAKAR_DISPATCH_RC=(\d+)$")
 _DISPATCH_WARN_RE = re.compile(r"^BAKAR_DISPATCH_WARN=(\S+)")
 
 
@@ -170,8 +173,9 @@ def build_follow_script(unit: str, log: str) -> str:
             "wait $tail_pid 2>/dev/null",
             f"rc=$(cat {q_log}.rc 2>/dev/null)",
             # The sentinel must start a line, and the log may end without a newline.
-            # $() strips a trailing newline, so the test is non-empty only then.
-            f'[ -n "$(tail -c1 {q_log} 2>/dev/null)" ] && echo',
+            # $() strips a trailing newline, so the test is non-empty only then. It
+            # drops a NUL too, hence the tr.
+            f'[ -n "$(tail -c1 {q_log} 2>/dev/null | tr "\\0" 0)" ] && echo',
             # A missing, empty or non-numeric sentinel all mean the same thing:
             # the build's exit status is unknown. Defaulting to a number here
             # reported "the build exited 255" for a sentinel that was merely
@@ -213,15 +217,20 @@ def _follow_remote_log(host: str, unit: str, log: str) -> tuple[int, list[str], 
             dispatch_ssh._echo(pending)
             captured.append(pending)
         pending = line
+    status = proc.wait()
     if pending is not None:
         match = _DISPATCH_RC_RE.search(pending)
+        if match is None and status == 0:
+            match = _DISPATCH_GLUED_RC_RE.search(pending)
         if match:
             # Transport, not build output: consume it rather than echoing it.
             rc = int(match.group(1))
+            if cut := pending[: match.start()]:
+                dispatch_ssh._echo(f"{cut}\n")
+                captured.append(f"{cut}\n")
         elif not _DISPATCH_LOST_RE.search(pending):
             dispatch_ssh._echo(pending)
             captured.append(pending)
-    proc.wait()
     if rc is None:
         return _FOLLOW_LOST_RC, list(captured), False
     return rc, list(captured), True

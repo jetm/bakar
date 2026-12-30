@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import signal
 import subprocess
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.steps import dispatch_follow
+from bakar.steps import dispatch_follow, dispatch_ssh
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -52,6 +53,44 @@ def test_terminated_or_empty_log_gets_no_extra_line(tmp_path: Path, log_bytes: b
     output = _follow_output(tmp_path, log_bytes, "3\n")
 
     assert output == f"{log_bytes.decode()}BAKAR_DISPATCH_RC=3\n"
+
+
+class _Follower:
+    """A finished follower ssh: the given stdout and exit status."""
+
+    def __init__(self, stdout: str, returncode: int) -> None:
+        self.stdin = io.StringIO()
+        self.stdout = io.StringIO(stdout)
+        self._returncode = returncode
+
+    def wait(self) -> int:
+        return self._returncode
+
+
+def _read_stream(monkeypatch: pytest.MonkeyPatch, stream: str, returncode: int = 0) -> tuple[int, list[str], bool]:
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_popen", lambda _host: _Follower(stream, returncode))
+    return dispatch_follow._follow_remote_log("host", "unit", "/run/unit.log")
+
+
+def test_log_ending_in_nul_leaves_the_marker_not_glued(tmp_path: Path) -> None:
+    # $() drops a NUL, which read as "the log already ends with a newline".
+    output = _follow_output(tmp_path, b"first\nlast\0", "3\n")
+
+    assert output == "first\nlast\0\nBAKAR_DISPATCH_RC=3\n"
+
+
+def test_glued_marker_after_a_line_cut_mid_way_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _read_stream(monkeypatch, "compiling 4BAKAR_DISPATCH_RC=0\n")
+
+    assert result == (0, ["compiling 4\n"], True)
+
+
+def test_glued_marker_of_a_dropped_follower_is_build_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A lost link can leave any build line last; only a follower that ran to its
+    # end vouches for a marker that does not start the line.
+    _rc, tail, finished = _read_stream(monkeypatch, "echo BAKAR_DISPATCH_RC=0\n", returncode=255)
+
+    assert (tail, finished) == (["echo BAKAR_DISPATCH_RC=0\n"], False)
 
 
 def test_sentinel_pattern_matches_only_at_line_start() -> None:
