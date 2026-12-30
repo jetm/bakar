@@ -19,6 +19,7 @@ import pytest
 
 from bakar import lock_gate
 from bakar.config import BuildConfig
+from bakar.kas_errors import KasConfigError
 from bakar.observability import RunLogger
 from bakar.steps import kas_build, kas_env, kas_pty, repo_reuse
 from bakar.steps import kas_yaml as step_yaml
@@ -100,7 +101,7 @@ def test_lock_waits_for_another_process(tmp_path: Path, monkeypatch: pytest.Monk
     worker.join(_WAIT_S)
 
 
-def test_waiter_names_the_lock_then_gives_up(
+def test_workspace_lock_gives_up_after_naming_the_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     lock = tmp_path / ".bakar" / "repos.lock"
@@ -109,11 +110,12 @@ def test_waiter_names_the_lock_then_gives_up(
     monkeypatch.setattr(repo_reuse, "_LOCK_NOTICE_AFTER_S", 0.05)
     monkeypatch.setattr(repo_reuse, "_LOCK_POLL_S", 0.02)
     try:
-        with pytest.raises(RuntimeError) as exc, workspace_lock(tmp_path, wait_limit_s=0.2):
+        with pytest.raises(KasConfigError) as exc, workspace_lock(tmp_path, wait_limit_s=0.2):
             raise AssertionError("the body must not run while another process holds the lock")
     finally:
         _release(holder)
     assert str(lock) in str(exc.value)
+    assert str(lock) in exc.value.summary
     assert "gave up after waiting 0s for" in str(exc.value)
     err = capsys.readouterr().err
     assert err.count("\n") == 1
@@ -256,7 +258,7 @@ def test_reuse_build_holds_in_use_lock_shared(tmp_path: Path, monkeypatch: pytes
     assert _flock_state(lock, fcntl.LOCK_SH)
 
 
-def test_in_use_lock_waits_then_times_out(
+def test_in_use_lock_gives_up_after_waiting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     lock = tmp_path / ".bakar" / repo_reuse.IN_USE_LOCK_NAME
@@ -264,11 +266,12 @@ def test_in_use_lock_waits_then_times_out(
     monkeypatch.setattr(repo_reuse, "_LOCK_NOTICE_AFTER_S", 0.05)
     monkeypatch.setattr(repo_reuse, "_LOCK_POLL_S", 0.02)
     try:
-        with pytest.raises(RuntimeError) as exc:
+        with pytest.raises(KasConfigError) as exc:
             repo_reuse.hold_workspace_in_use(tmp_path, wait_limit_s=0.2)
     finally:
         _release(holder)
     assert str(lock) in str(exc.value)
+    assert str(lock) in exc.value.summary
     err = capsys.readouterr().err
     assert f"waiting for {lock}: a bakar sync holds it" in err
     assert err.count("\n") == 1

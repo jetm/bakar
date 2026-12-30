@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import yaml
 
 from bakar.gitutil import git_stdout
+from bakar.kas_errors import KasConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -98,7 +99,7 @@ def workspace_lock(workspace: Path, *, wait_limit_s: float = LOCK_WAIT_LIMIT_S) 
     and stops after ``wait_limit_s`` instead of hanging behind a holder whose
     clone is waiting on a credential prompt.
 
-    Raises RuntimeError naming the lock file when the wait runs out.
+    Raises KasConfigError naming the lock file when the wait runs out.
     """
     lock_dir = workspace / ".bakar"
     lock_dir.mkdir(parents=True, exist_ok=True)
@@ -113,7 +114,7 @@ def workspace_lock(workspace: Path, *, wait_limit_s: float = LOCK_WAIT_LIMIT_S) 
             except BlockingIOError:
                 waited = time.monotonic() - start
                 if waited >= wait_limit_s:
-                    raise RuntimeError(
+                    raise KasConfigError(
                         f"gave up after waiting {waited:.0f}s for {lock_path}: another bakar build on this "
                         "workspace still holds it (its kas dump may be stuck cloning a repository)"
                     ) from None
@@ -145,7 +146,7 @@ def hold_workspace_in_use(workspace: Path, *, wait_limit_s: float = LOCK_WAIT_LI
     exclusively, does. A killed process releases it with its file descriptor.
     A second call for the same workspace is a no-op.
 
-    Raises RuntimeError naming the lock file when a sync holds it past
+    Raises KasConfigError naming the lock file when a sync holds it past
     ``wait_limit_s``.
     """
     key = workspace.resolve()
@@ -165,7 +166,7 @@ def hold_workspace_in_use(workspace: Path, *, wait_limit_s: float = LOCK_WAIT_LI
             except BlockingIOError:
                 waited = time.monotonic() - start
                 if waited >= wait_limit_s:
-                    raise RuntimeError(
+                    raise KasConfigError(
                         f"gave up after waiting {waited:.0f}s for {lock_path}: a bakar sync still holds it"
                     ) from None
                 if not noticed and waited >= _LOCK_NOTICE_AFTER_S:
