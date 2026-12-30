@@ -137,6 +137,27 @@ def test_failure_without_error_marker_quotes_first_line(tmp_path: Path) -> None:
     assert "usage: kas dump [-h]" in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "2026-10-15 - ERROR    - Cannot fetch https://bob:hunter2@host/r.git\n",
+        "fatal: unable to access 'https://bob:hunter2@host/r.git/'\n",
+        # A colour sequence glued to the scheme must not hide the password from the mask.
+        "2026-10-15 - ERROR    - Cannot fetch \x1b[31mhttps://bob:hunter2@host/r.git\x1b[0m\n",
+    ],
+    ids=["error-line", "first-line", "colour"],
+)
+def test_failure_masks_password_in_the_quoted_line(tmp_path: Path, stderr: str) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+    rec = _Recorder(returncode=1, stderr=stderr)
+    with patch.object(kas_pins.subprocess, "run", rec), pytest.raises(ReleaseRoutingError) as exc:
+        kas_pins.read_merged_config(kas_yaml, checkout=checkout)
+    message = str(exc.value)
+    assert "hunter2" not in message
+    assert "https://***@host/r.git" in message
+    assert "\x1b" not in message
+
+
 def test_kas_not_installed_is_a_routing_error(tmp_path: Path) -> None:
     checkout, kas_yaml = _layout(tmp_path)
     with (

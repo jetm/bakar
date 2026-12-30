@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import bsp_detect, kas_read, kas_wrapper
+from bakar import bsp_detect, fmt, kas_read, kas_wrapper, log_text
 from bakar.gitutil import git_stdout
 from bakar.release_workspace import ReleaseRoutingError, release_key_from_merged
 
@@ -136,7 +136,9 @@ def _missing_repos(stderr: str) -> str:
 
 
 def _first_error_line(stderr: str) -> str:
-    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    # Cleaned before the mask: a colour sequence right before a URL scheme hides the password from it.
+    cleaned = (fmt.mask_url_userinfo(log_text.clean_text(line)).strip() for line in stderr.splitlines())
+    lines = [line for line in cleaned if line]
     # kas logs INFO/WARNING lines before the ERROR that explains the exit.
     for line in lines:
         if "ERROR" in line:
