@@ -352,9 +352,11 @@ def test_cache_docs_mask_urls() -> None:
     down = ClusterReport(reachable=False, error=f"sccache failed: {_SECRET_URL}")
     doc = cluster_doc(down, _SECRET_URL)
     assert doc["scheduler_url"] == "http://***@hub:10600"
+    assert doc["error"] is not None
     assert "hunter2" not in doc["error"]
     local = daemon_doc(daemon)
     assert local is not None
+    assert local["cache_location"] is not None
     assert "hunter2" not in local["cache_location"]
 
 

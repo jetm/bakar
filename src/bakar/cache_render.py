@@ -10,14 +10,49 @@ surfaces share one rendering with no duplication.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from rich.text import Text
 
 from bakar.fmt import mask_endpoint, mask_url_userinfo
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from bakar.probes import BuildDaemonReport, CcacheReport, ClusterReport
+
+
+class CapacityDoc(TypedDict):
+    num_servers: int
+    num_cpus: int
+    in_progress: int
+    servers: list | None
+
+
+class ClusterDoc(TypedDict):
+    reachable: bool
+    scheduler_url: str | None
+    error: str | None
+    capacity: CapacityDoc | None
+
+
+class DaemonDoc(TypedDict):
+    error: str | None
+    cache_hits: int
+    cache_misses: int
+    distributed: int
+    dist_errors: int
+    cache_location: str | None
+    per_node: dict[str, int]
+    hits_by_lang: dict[str, int]
+    misses_by_lang: dict[str, int]
+    verdict: str
+
+
+class CcacheDoc(TypedDict):
+    cache_hits: int
+    cache_misses: int
+    hit_rate: float
 
 
 def mask_cluster_error(error: object, url: str | None) -> str:
@@ -34,7 +69,7 @@ def mask_cluster_error(error: object, url: str | None) -> str:
     return mask_url_userinfo(text)
 
 
-def cluster_doc(report: ClusterReport, url: str | None) -> dict[str, Any]:
+def cluster_doc(report: ClusterReport, url: str | None) -> ClusterDoc:
     cap = report.capacity
     return {
         "reachable": report.reachable,
@@ -53,7 +88,7 @@ def cluster_doc(report: ClusterReport, url: str | None) -> dict[str, Any]:
     }
 
 
-def daemon_doc(report: BuildDaemonReport) -> dict[str, Any] | None:
+def daemon_doc(report: BuildDaemonReport) -> DaemonDoc | None:
     if not report.running:
         return None
     return {
@@ -70,7 +105,7 @@ def daemon_doc(report: BuildDaemonReport) -> dict[str, Any] | None:
     }
 
 
-def ccache_doc(report: CcacheReport) -> dict[str, Any] | None:
+def ccache_doc(report: CcacheReport) -> CcacheDoc | None:
     if not report.available:
         return None
     return {
@@ -80,7 +115,7 @@ def ccache_doc(report: CcacheReport) -> dict[str, Any] | None:
     }
 
 
-def render_cluster(cluster: dict[str, Any]) -> list[Text]:
+def render_cluster(cluster: Mapping[str, Any]) -> list[Text]:
     """Render the cluster doc (shape from :func:`cluster_doc`) as Text lines.
 
     Returns the "cluster: ..." summary plus one dim per-node line each, or a
@@ -110,7 +145,7 @@ def render_cluster(cluster: dict[str, Any]) -> list[Text]:
     return parts
 
 
-def _daemon_local_count(daemon: dict[str, Any]) -> int:
+def _daemon_local_count(daemon: Mapping[str, Any]) -> int:
     """Locally-compiled (non-distributed) count, clamped to 0.
 
     sccache's ``cache_misses`` counter includes both locally-compiled and
@@ -121,7 +156,7 @@ def _daemon_local_count(daemon: dict[str, Any]) -> int:
     return max(daemon["cache_misses"] - daemon["distributed"], 0)
 
 
-def _daemon_lang_rates(daemon: dict[str, Any]) -> list[tuple[str, int, int, float]]:
+def _daemon_lang_rates(daemon: Mapping[str, Any]) -> list[tuple[str, int, int, float]]:
     """Per-language (lang, hits, misses, hit_rate_pct) rows, sorted by lang name."""
     hits_by_lang = daemon.get("hits_by_lang") or {}
     misses_by_lang = daemon.get("misses_by_lang") or {}
@@ -133,7 +168,7 @@ def _daemon_lang_rates(daemon: dict[str, Any]) -> list[tuple[str, int, int, floa
     return rows
 
 
-def render_sccache_cache(daemon: dict[str, Any] | None) -> Text:
+def render_sccache_cache(daemon: Mapping[str, Any] | None) -> Text:
     """Render the build-daemon doc (shape from :func:`daemon_doc`) as one Text."""
     if daemon is None:
         return Text("daemon: no sccache daemon running", style="dim")
@@ -157,7 +192,7 @@ def render_sccache_cache(daemon: dict[str, Any] | None) -> Text:
     return line
 
 
-def render_ccache_cache(ccache: dict[str, Any] | None) -> Text:
+def render_ccache_cache(ccache: Mapping[str, Any] | None) -> Text:
     """Render the ccache doc (shape from :func:`ccache_doc`) as one Text."""
     if ccache is None:
         return Text("ccache: stats unavailable", style="dim")
@@ -166,7 +201,7 @@ def render_ccache_cache(ccache: dict[str, Any] | None) -> Text:
     return line
 
 
-def render_cluster_plain(cluster: dict[str, Any]) -> list[str]:
+def render_cluster_plain(cluster: Mapping[str, Any]) -> list[str]:
     """Plain-text sibling of :func:`render_cluster` (no markup/color, same fields)."""
     lines: list[str] = []
     cap = cluster["capacity"]
@@ -186,7 +221,7 @@ def render_cluster_plain(cluster: dict[str, Any]) -> list[str]:
     return lines
 
 
-def render_sccache_cache_plain(daemon: dict[str, Any] | None) -> str:
+def render_sccache_cache_plain(daemon: Mapping[str, Any] | None) -> str:
     """Plain-text sibling of :func:`render_sccache_cache` (no markup/color, same fields)."""
     if daemon is None:
         return "daemon: no sccache daemon running"
@@ -205,7 +240,7 @@ def render_sccache_cache_plain(daemon: dict[str, Any] | None) -> str:
     return "\n".join(lines)
 
 
-def render_ccache_cache_plain(ccache: dict[str, Any] | None) -> str:
+def render_ccache_cache_plain(ccache: Mapping[str, Any] | None) -> str:
     """Plain-text sibling of :func:`render_ccache_cache` (no markup/color, same fields)."""
     if ccache is None:
         return "ccache: stats unavailable"
