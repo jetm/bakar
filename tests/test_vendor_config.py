@@ -37,12 +37,10 @@ def test_valid_full_entry() -> None:
         default_image="arago-base-tisdk-image",
         default_manifest="ti-11.00.09.04.xml",
         default_branch="main",
-        branch_by_manifest_prefix={"ti-11": "main"},
         tuning_overlay="meta-ti-overrides",
     )
     assert entry.family == "ti"
     assert entry.default_machine == "am62x-var-som"
-    assert entry.branch_by_manifest_prefix == {"ti-11": "main"}
 
 
 @pytest.mark.parametrize("family", ["nxp", "ti", "generic", "bbsetup"])
@@ -253,6 +251,15 @@ def test_load_vendors_removed_key_warning_shown_once_per_process(tmp_path: Path)
         for _ in range(3):
             load_vendors(config_file)
     assert len([w for w in record if "'container_image'" in str(w.message)]) == 1
+
+
+def test_load_vendors_removed_branch_prefix_key_warns_and_loads(tmp_path: Path) -> None:
+    config_file = tmp_path / "vendors.toml"
+    config_file.write_text(f'[[vendors]]\n{_VENDOR_BASE}branch_by_manifest_prefix = {{"imx-6" = "lf-6"}}\n')
+    with pytest.warns(UserWarning, match="removed key 'branch_by_manifest_prefix' is ignored"):
+        entries = load_vendors(config_file)
+    assert [e.name for e in entries] == ["v"]
+    assert not hasattr(entries[0], "branch_by_manifest_prefix")
 
 
 def test_load_vendors_tuning_overlay_still_valid_without_warning(tmp_path: Path) -> None:

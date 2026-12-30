@@ -304,7 +304,6 @@ An absent file produces an empty vendor list.
 | `default_image` | string | no | Default image target. |
 | `default_manifest` | string | no | Default manifest filename. |
 | `default_branch` | string | no | Default repo branch. |
-| `branch_by_manifest_prefix` | `{string: string}` | no | Map manifest filename prefix → repo branch. Lets one vendor entry cover multiple release trains. |
 
 ### Example
 
@@ -320,9 +319,6 @@ default_image    = "my-custom-image"
 default_manifest = "my-board-6.12.0.xml"
 default_branch   = "lf-6.12.y-var01"
 repo_url         = "https://github.com/MyOrg/bsp-platform.git"
-
-# Optional: different branch per manifest prefix
-# branch_by_manifest_prefix = {"my-board-6.6" = "lf-6.6.y", "my-board-6.12" = "lf-6.12.y"}
 ```
 
 ---

@@ -12,8 +12,8 @@ ManifestFamily = Literal["nxp", "ti", "qcom"]
 
 _VALID_FAMILIES = frozenset(get_args(BspFamily))
 _MAX_REGEX_LEN = 200
-# Keys dropped with kas-container support; leftovers warn and are ignored.
-_REMOVED_VENDOR_KEYS = ("container_image", "kas_container_image")
+# Keys dropped with kas-container support, plus one no code read; leftovers warn and are ignored.
+_REMOVED_VENDOR_KEYS = ("container_image", "kas_container_image", "branch_by_manifest_prefix")
 
 
 @dataclass
@@ -27,7 +27,6 @@ class VendorEntry:
     default_image: str | None = None
     default_manifest: str | None = None
     default_branch: str | None = None
-    branch_by_manifest_prefix: dict[str, str] | None = None
     tuning_overlay: str | None = None
 
     def __post_init__(self) -> None:
