@@ -12,7 +12,7 @@ The build flow dispatches to five user-visible step seams:
 Sync and setup_env both call ``subprocess.run`` from their respective step
 modules. Because every step module's ``subprocess`` attribute points at the
 same stdlib module object, ``patch("bakar.steps.repo.subprocess.run", ...)``
-and ``patch("bakar.steps.setup_env.subprocess.run", ...)`` mutate the SAME
+and ``patch("bakar.steps.qcom_setup_env.subprocess.run", ...)`` mutate the SAME
 function reference - the later patch silently overwrites the earlier one. A
 single ``patch("subprocess.run", router)`` that dispatches on ``argv[0]`` is
 the correct seam: it captures every subprocess call across step modules and

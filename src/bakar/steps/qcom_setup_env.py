@@ -33,9 +33,33 @@ class SetupScriptMissingError(SetupEnvError, FileNotFoundError):
     """The setup script is not in the synced tree."""
 
 
-def _fail(log: RunLogger, error: SetupEnvError, reason: str, **fields: object) -> SetupEnvError:
-    log.step_fail("setup_env", reason=reason, error=str(error), **fields)
+def fail(
+    log: RunLogger, error: SetupEnvError, reason: str, *, step: str = "setup_env", **fields: object
+) -> SetupEnvError:
+    """Record ``step`` as failed and return ``error`` for the caller to raise."""
+    log.step_fail(step, reason=reason, error=str(error), **fields)
     return error
+
+
+def source_setup_script(log: RunLogger, script: Path, source: str, *, cwd: Path, env: dict[str, str]) -> None:
+    """Run the shell text ``source``, which sources ``script``, showing its output live.
+
+    A non-zero exit fails ``setup_env`` with the status and the masked tail of stderr.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        captured = Path(tmp) / "stderr"
+        # tee, not a captured pipe: a prompt the script writes to stderr must show while it waits.
+        command = (
+            f"{{ {{ {source}; }} 2>&1 1>&3 3>&- | tee {shlex.quote(str(captured))} >&2 3>&-; "
+            'exit "${PIPESTATUS[0]}"; } 3>&1'
+        )
+        result = subprocess.run(["bash", "-c", command], cwd=cwd, env=env, check=False)  # pragma: no cover
+        stderr = captured.read_text(encoding="utf-8", errors="replace") if captured.is_file() else ""
+    if result.returncode != 0:
+        lines = [mask_url_userinfo(clean_text(line)) for line in stderr.splitlines()]
+        tail = [line for line in lines if line.strip()][-_STDERR_TAIL_LINES:]
+        failed = SetupEnvError("\n".join([f"{script} exited with status {result.returncode}", *tail]))
+        raise fail(log, failed, "script-failed", script=str(script), returncode=result.returncode)
 
 
 def run(cfg: BuildConfig, log: RunLogger) -> None:
@@ -47,24 +71,11 @@ def run(cfg: BuildConfig, log: RunLogger) -> None:
             f"{script} missing - did repo sync complete? "
             "The script is a repo-sync linkfile produced by the QLI manifest checkout."
         )
-        raise _fail(log, missing, "script-missing", script=str(script))
+        raise fail(log, missing, "script-missing", script=str(script))
     env = qcom_env(cfg)
     source = f"{qcom_buildtools_prefix(log, step='setup_env')}. {shlex.quote(str(script))}"
-    with tempfile.TemporaryDirectory() as tmp:
-        captured = Path(tmp) / "stderr"
-        # tee, not a captured pipe: a prompt the script writes to stderr must show while it waits.
-        command = (
-            f"{{ {{ {source}; }} 2>&1 1>&3 3>&- | tee {shlex.quote(str(captured))} >&2 3>&-; "
-            'exit "${PIPESTATUS[0]}"; } 3>&1'
-        )
-        result = subprocess.run(["bash", "-c", command], cwd=qcom, env=env, check=False)  # pragma: no cover
-        stderr = captured.read_text(encoding="utf-8", errors="replace") if captured.is_file() else ""
-    if result.returncode != 0:
-        lines = [mask_url_userinfo(clean_text(line)) for line in stderr.splitlines()]
-        tail = [line for line in lines if line.strip()][-_STDERR_TAIL_LINES:]
-        failed = SetupEnvError("\n".join([f"{script} exited with status {result.returncode}", *tail]))
-        raise _fail(log, failed, "script-failed", script=str(script), returncode=result.returncode)
+    source_setup_script(log, script, source, cwd=qcom, env=env)
     if not cfg.bblayers_conf.is_file():
         failed = SetupEnvError(f"{cfg.bblayers_conf} missing after setup-environment; check the script output above.")
-        raise _fail(log, failed, "no-bblayers", script=str(script))
+        raise fail(log, failed, "no-bblayers", script=str(script))
     log.step_ok("setup_env", bblayers=str(cfg.bblayers_conf))

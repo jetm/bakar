@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from bakar.steps.qcom_setup_env import SetupEnvError, fail
+
 if TYPE_CHECKING:
     from bakar.config import BuildConfig
     from bakar.observability import RunLogger
@@ -20,6 +22,10 @@ if TYPE_CHECKING:
 _MACHINE_RE = re.compile(r"^\s*MACHINE\s*\??=", re.MULTILINE)
 _DISTRO_RE = re.compile(r"^\s*DISTRO\s*\??=", re.MULTILINE)
 _DL_DIR_RE = re.compile(r"^\s*DL_DIR\b", re.MULTILINE)
+
+
+class LocalConfMissingError(SetupEnvError, FileNotFoundError):
+    """``oe-layertool-setup.sh`` left no ``local.conf``."""
 
 
 def _set_or_replace(text: str, key: str, value: str, key_re: re.Pattern[str]) -> str:
@@ -48,7 +54,8 @@ def run(cfg: BuildConfig, log: RunLogger) -> None:
     log.step_start("ti_setup_env", machine=cfg.machine, distro=cfg.distro)
     local_conf = cfg.bsp_root / "build" / "conf" / "local.conf"
     if not local_conf.is_file():
-        raise FileNotFoundError(f"{local_conf} missing - did oe-layertool-setup.sh complete?")
+        missing = LocalConfMissingError(f"{local_conf} missing - did oe-layertool-setup.sh complete?")
+        raise fail(log, missing, "no-local-conf", step="ti_setup_env")
 
     text = local_conf.read_text(encoding="utf-8")
     text = _set_or_replace(text, "MACHINE", cfg.machine, _MACHINE_RE)
@@ -60,5 +67,6 @@ def run(cfg: BuildConfig, log: RunLogger) -> None:
     local_conf.write_text(text)
 
     if not cfg.bblayers_conf.is_file():
-        raise RuntimeError(f"{cfg.bblayers_conf} missing; oe-layertool-setup.sh did not write bblayers.conf.")
+        failed = SetupEnvError(f"{cfg.bblayers_conf} missing; oe-layertool-setup.sh did not write bblayers.conf.")
+        raise fail(log, failed, "no-bblayers", step="ti_setup_env")
     log.step_ok("ti_setup_env", local_conf=str(local_conf))
