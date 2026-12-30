@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from bakar import detach_records
@@ -9,8 +10,6 @@ from bakar.bsp_detect import is_bbsetup_workspace
 from bakar.observability import run_id_epoch
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from bakar.config import BuildConfig
 
 RunFamily = Literal["nxp", "ti", "qcom", "generic", "bbsetup"]
@@ -153,6 +152,17 @@ def registered_run_root(run_dir: Path) -> Path:
 def registered_run_entry(run_dir: Path) -> tuple[Path, RunFamily]:
     """A registered run as a ``(run_dir, family)`` pair; the registry records no family, so ``generic``."""
     return (run_dir, "generic")
+
+
+def _unit_run(unit: str) -> tuple[str | None, Path | None]:
+    """Latest registered (run_id, run_dir) of ``unit``; (None, None) before registration."""
+    regs = detach_records.read_registrations(unit)
+    for rec in reversed(regs):
+        run_id = rec.get("run_id")
+        if isinstance(run_id, str) and run_id:
+            raw_dir = rec.get("run_dir")
+            return run_id, Path(raw_dir) if isinstance(raw_dir, str) and raw_dir else None
+    return None, None
 
 
 def _run_started_epoch(run_dir: Path) -> float | None:

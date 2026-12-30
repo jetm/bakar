@@ -821,6 +821,12 @@ RELOCATED_FEED_CONFIG_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.commands.status``. It reads them as
+# ``_run_roots.name``, so a stale patch raises.
+RELOCATED_UNIT_RUN_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.commands.status", "_unit_run"),
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -1103,6 +1109,15 @@ def test_relocated_feed_config_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_FEED_CONFIG_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_unit_run_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_UNIT_RUN_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1449,6 +1464,25 @@ def test_feed_describe_does_not_import_feed_command() -> None:
     found = [line for line, name in imported if name == "bakar.commands.feed"]
 
     assert not found, f"_feed_describe imports the feed command on lines {found}"
+
+
+def test_triage_does_not_import_status() -> None:
+    """``status`` imports ``triage``, so ``triage`` must not import it back.
+
+    Reads the AST because ``sys.modules`` cannot show an import inside a function
+    body, which is how this cycle was held open.
+    """
+    source = Path(import_module("bakar.commands.triage").__file__ or "").read_text(encoding="utf-8")
+    imported: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.extend((node.lineno, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
+            imported.append((node.lineno, node.module or ""))
+    found = [line for line, name in imported if name == "bakar.commands.status"]
+
+    assert not found, f"triage imports the status command on lines {found}"
 
 
 @pytest.mark.parametrize("module", ["_cache_prune", "_cache_reset"])

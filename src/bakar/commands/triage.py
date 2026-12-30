@@ -12,6 +12,7 @@ from rich.markup import escape
 
 from bakar import detach_records
 from bakar.bsp_detect import is_meta_avocado_yaml, layer_repo_of
+from bakar.commands import _run_roots
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
@@ -358,10 +359,8 @@ def triage(
         )
 
     if effective_run_id is not None and detach_records.is_unit_name(effective_run_id):
-        from bakar.commands.status import _unit_run
-
         unit = effective_run_id
-        unit_run_id, _unit_dir = _unit_run(unit)
+        unit_run_id, _unit_dir = _run_roots._unit_run(unit)
         if unit_run_id is None:
             console.print(f"[red]Unit {unit} has no registered run yet[/]")
             raise typer.Exit(code=1)

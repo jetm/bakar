@@ -18,7 +18,7 @@ from typing import Annotated, Any
 import typer
 
 from bakar import detach_records, observability
-from bakar.commands import _hints, _remote_query
+from bakar.commands import _hints, _remote_query, _run_roots
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, _find_workspace_from_cwd
 from bakar.commands._run_roots import _find_run
@@ -144,17 +144,6 @@ def _find_foreground(handle: str | None, workspace: Path | None) -> Path | None:
     return found[0] if found else None
 
 
-def _unit_run(unit: str) -> tuple[str | None, Path | None]:
-    """Latest registered (run_id, run_dir) of ``unit``; (None, None) before registration."""
-    regs = detach_records.read_registrations(unit)
-    for rec in reversed(regs):
-        run_id = rec.get("run_id")
-        if isinstance(run_id, str) and run_id:
-            raw_dir = rec.get("run_dir")
-            return run_id, Path(raw_dir) if isinstance(raw_dir, str) and raw_dir else None
-    return None, None
-
-
 def _unit_log(unit: str) -> str | None:
     try:
         return str(detach_records.unit_paths(unit).log)
@@ -250,7 +239,7 @@ def _resolve(handle: str | None, workspace: Path | None) -> _Resolved | None:
     if handle is not None and detach_records.is_unit_name(handle):
         unit = handle
         by_unit = True
-        run_id, run_dir = _unit_run(unit)
+        run_id, run_dir = _run_roots._unit_run(unit)
         # An unregistered unit is only real while systemd still knows it or a
         # sentinel exists; otherwise the handle resolves to nothing.
         if (
@@ -266,7 +255,7 @@ def _resolve(handle: str | None, workspace: Path | None) -> _Resolved | None:
             return None
     elif handle is not None and (found_unit := detach_records.find_unit_for_run(handle)) is not None:
         unit = found_unit
-        run_id, run_dir = _unit_run(unit)
+        run_id, run_dir = _run_roots._unit_run(unit)
         for rec in detach_records.read_registrations(unit):
             if rec.get("run_id") == handle:
                 run_id = handle
