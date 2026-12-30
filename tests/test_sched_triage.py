@@ -330,3 +330,69 @@ def test_sched_triage_report_prints_ipv6_addresses(tmp_path, monkeypatch) -> Non
     assert result.exit_code == 0, result.output
     assert "chosen per node: [fd00::1]:10501 1" in result.output
     assert "per node: [fd00::2]:10501 1" in result.output
+
+
+def _status_line(inflight: int, *cores: int) -> str:
+    servers = ", ".join(f'("10.0.0.{i + 1}:10501", 0, {c})' for i, c in enumerate(cores))
+    return f"dist-status poll: {inflight} in-progress jobs; servers [{servers}]"
+
+
+def test_mutation_gap_admission_ceiling_defaults_to_zero() -> None:
+    """With no polls the report carries an admission ceiling of 0."""
+    assert parse_dist_status([]).admission_ceiling == 0
+
+
+def test_mutation_gap_sixteen_concurrent_jobs_is_the_mid_bucket() -> None:
+    """The low bucket stops below 16 concurrent jobs."""
+    line = (
+        "dist-alloc: job 1 -> ServerId(10.0.0.1:10501) (now 9/32 jobs, load 0.28); "
+        "candidates [(ServerId(10.0.0.1:10501), 0.25, 8, 32), (ServerId(10.0.0.2:10501), 0.25, 8, 32)]"
+    )
+    stats = parse_dist_alloc([line])
+    assert stats.total_by_bucket == {"mid": 1}
+
+
+def test_mutation_gap_equally_loaded_candidate_is_not_a_misroute() -> None:
+    """Only a strictly less loaded candidate makes the choice a misroute."""
+    line = (
+        "dist-alloc: job 1 -> ServerId(10.0.0.1:10501) (now 5/32 jobs, load 0.156); "
+        "candidates [(ServerId(10.0.0.1:10501), 0.125, 4, 32), (ServerId(10.0.0.2:10501), 0.125, 4, 32)]"
+    )
+    assert parse_dist_alloc([line]).misroutes == 0
+
+
+def test_mutation_gap_status_counters_start_at_zero() -> None:
+    """A half-busy poll counts as neither idle, under an eighth nor near saturation."""
+    stats = parse_dist_status([_status_line(32, 64)])
+    assert stats.idle_pct == 0.0
+    assert stats.under_eighth_pct == 0.0
+    assert stats.near_sat_pct == 0.0
+
+
+def test_mutation_gap_poll_without_cores_is_skipped() -> None:
+    """A poll that lists no server has no ceiling to measure against."""
+    assert parse_dist_status([_status_line(3)]).samples == 0
+
+
+def test_mutation_gap_under_eighth_divides_the_ceiling_by_eight() -> None:
+    """With 72 cores, 8 in flight is below 72/8 but not below 72/9."""
+    assert parse_dist_status([_status_line(8, 72)]).under_eighth_pct == 100.0
+
+
+def test_mutation_gap_near_saturation_includes_seven_eighths_exactly() -> None:
+    """A 7-core server admits 8, so 7 in flight is exactly 7/8 and counts once."""
+    stats = parse_dist_status([_status_line(7, 7)])
+    assert stats.admission_ceiling == 8
+    assert stats.near_sat_pct == 100.0
+
+
+def test_mutation_gap_conditioned_util_handles_a_poll_without_servers() -> None:
+    """A poll with no cores contributes zero utilisation instead of dividing by zero."""
+    poll = PollSample(ts=5.0, inflight=2, per_server_jobs={}, per_server_cores={})
+    assert conditioned_util([poll], [])["idle"].mean_util_pct == 0.0
+
+
+def test_mutation_gap_conditioned_util_counts_a_single_core() -> None:
+    """One core is enough to compute utilisation."""
+    poll = PollSample(ts=5.0, inflight=1, per_server_jobs={"pc1": 1}, per_server_cores={"pc1": 1})
+    assert conditioned_util([poll], [])["idle"].mean_util_pct == 100.0
