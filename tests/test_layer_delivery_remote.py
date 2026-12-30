@@ -10,6 +10,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -17,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from bakar.release_workspace import ReleaseRoutingError
+from bakar.steps import layer_delivery_remote
 from bakar.steps.layer_delivery_remote import (
     EXIT_BUILD_RUNNING,
     EXIT_DIRTY,
@@ -171,7 +173,9 @@ def test_same_commit_is_noop(workspace: Path, tmp_path: Path):
     res = _run(workspace, root, commit)
     assert res.returncode == 0, res.stderr
     assert "already at" in res.stdout
-    assert _marker(root / "wt1" / "meta-avocado") == before
+    # The marker is written again, so only the time of the delivery may differ.
+    after = _marker(root / "wt1" / "meta-avocado")
+    assert {**after, "delivered_at": before["delivered_at"]} == before
 
 
 def test_new_commit_moves_worktree_without_build_dir(workspace: Path, tmp_path: Path):
@@ -1101,3 +1105,143 @@ def test_an_unusable_checkout_dirname_is_refused(dirname: str):
     fields = MarkerFields(source_host=HOST, source_path=SRC, name="wt1", commit="abc", snapshot=False)
     with pytest.raises(ReleaseRoutingError):
         ensure_worktree_script(DeliveryTarget(workspace="/w", worktree_root="/r", checkout_dirname=dirname), fields)
+
+
+def _gitdir(path: Path) -> Path:
+    return Path(_git("-C", path, "rev-parse", "--absolute-git-dir"))
+
+
+def _block_marker_write(gitdir: Path) -> Path:
+    """Make the marker's temporary path a directory, so writing the new marker fails."""
+    blocker = gitdir / f"{MARKER_FILENAME}.tmp"
+    blocker.mkdir()
+    return blocker
+
+
+def test_atomic_marker_open_handle_keeps_the_whole_previous_marker(workspace: Path, tmp_path: Path):
+    repo = workspace / "meta-avocado"
+    root = tmp_path / "wts"
+    first = _head(repo)
+    assert _run(workspace, root, first).returncode == 0
+    marker = _gitdir(root / "wt1" / "meta-avocado") / MARKER_FILENAME
+    before = marker.read_text()
+    second = _commit(repo, "b.txt", "b\n")
+    with marker.open(encoding="utf-8") as fh:
+        res = _run(workspace, root, second)
+        assert res.returncode == 0, res.stderr
+        assert fh.read() == before
+    assert parse_marker(marker.read_text())["commit"] == second
+
+
+def test_atomic_marker_failed_write_leaves_the_existing_marker_complete(tmp_path: Path):
+    marker = tmp_path / MARKER_FILENAME
+    marker.write_text("previous\n")
+    res = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'ulimit -f 0; printf %s "{}" | python3 -c "$0" "$1"',
+            layer_delivery_remote._MARKER_WRITE_PY,
+            str(marker),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode != 0
+    assert "File too large" in res.stderr
+    assert marker.read_text() == "previous\n"
+
+
+@pytest.mark.parametrize("text", ["", '{"source_host": "lap'])
+def test_atomic_marker_cut_off_input_does_not_replace_the_marker(tmp_path: Path, text: str):
+    """The producer of the pipe can die before it has written the whole marker."""
+    marker = tmp_path / MARKER_FILENAME
+    marker.write_text("previous\n")
+    res = subprocess.run(
+        [sys.executable, "-c", layer_delivery_remote._MARKER_WRITE_PY, str(marker)],
+        input=text,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode != 0
+    assert marker.read_text() == "previous\n"
+
+
+def test_atomic_marker_move_with_a_failed_write_is_recorded_by_the_next_dispatch(workspace: Path, tmp_path: Path):
+    repo = workspace / "meta-avocado"
+    root = tmp_path / "wts"
+    first = _head(repo)
+    assert _run(workspace, root, first).returncode == 0
+    dest = root / "wt1" / "meta-avocado"
+    second = _commit(repo, "b.txt", "b\n")
+    blocker = _block_marker_write(_gitdir(dest))
+    res = _run(workspace, root, second)
+    assert res.returncode != 0
+    assert _head(dest) == second
+    assert _marker(dest)["commit"] == first
+    blocker.rmdir()
+    res = _run(workspace, root, second)
+    assert res.returncode == 0, res.stderr
+    assert "already at" in res.stdout
+    assert _marker(dest)["commit"] == second
+
+
+def test_atomic_marker_first_delivery_with_a_failed_write_is_completed(workspace: Path, tmp_path: Path):
+    repo = workspace / "meta-avocado"
+    root = tmp_path / "wts"
+    first = _head(repo)
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(f'#!/bin/sh\nmkdir "$(git rev-parse --absolute-git-dir)/{MARKER_FILENAME}.tmp"\n')
+    hook.chmod(0o755)
+    res = _run(workspace, root, first)
+    assert res.returncode != 0
+    gitdir = _gitdir(root / "wt1" / "meta-avocado")
+    assert not (gitdir / MARKER_FILENAME).exists()
+    pending = root / ".wt1.pending"
+    record = pending.read_text()
+    assert parse_marker(record)["commit"] == first
+
+    # The recovery writes through the same program: it keeps the record until the marker is in place.
+    assert _run(workspace, root, first).returncode != 0
+    assert not (gitdir / MARKER_FILENAME).exists()
+    assert pending.read_text() == record
+
+    (gitdir / f"{MARKER_FILENAME}.tmp").rmdir()
+    res = _run(workspace, root, first)
+    assert res.returncode == 0, res.stderr
+    assert _marker(root / "wt1" / "meta-avocado")["commit"] == first
+    assert pending.stat().st_size == 0
+    assert not list(gitdir.glob("*.tmp"))
+
+
+def test_atomic_marker_script_on_stdin_leaves_no_temporary_file(workspace: Path, tmp_path: Path):
+    """The script can arrive on bash's standard input, which the marker write must not consume."""
+    repo = workspace / "meta-avocado"
+    root = tmp_path / "wts"
+    dest = root / "wt1" / "meta-avocado"
+
+    def deliver(commit: str) -> str:
+        res = subprocess.run(
+            ["bash", "-s"],
+            input=_script(workspace, root, commit),
+            env={**os.environ, **_GIT_ENV},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert res.returncode == 0, res.stderr
+        assert _marker(dest)["commit"] == commit
+        assert not list(_gitdir(dest).glob("*.tmp"))
+        return res.stdout
+
+    first = _head(repo)
+    assert "delivered" in deliver(first)
+    assert "moved" in deliver(_commit(repo, "b.txt", "b\n"))
+    _interrupt_after_add(root, _head(dest))
+    assert "already at" in deliver(_head(dest))

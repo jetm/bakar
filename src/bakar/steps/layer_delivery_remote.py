@@ -76,6 +76,20 @@ if want_commit is not None and got_commit != want_commit:
 """
 
 
+# Replaces the marker at argv[1] with the text on standard input as a whole, so a
+# full disk or a dropped connection leaves the previous marker or none. The
+# caller must redirect standard input: the script itself can arrive on it.
+_MARKER_WRITE_PY = """\
+import json, os, sys
+path = sys.argv[1]
+text = sys.stdin.buffer.read()
+json.loads(text)  # input cut off upstream must not replace a good marker
+with open(path + ".tmp", "wb") as fh:
+    fh.write(text)
+os.replace(path + ".tmp", path)
+"""
+
+
 # Takes the shared build lock on an fd the build inherits, then refuses to start
 # when another dispatch moved the worktree between delivery and the build. The
 # lock is taken with flock on an fd rather than with flock wrapping the build:
@@ -255,7 +269,7 @@ build_lock_file={q(build_lock_path(worktree_root, name))}
 write_marker() {{
     local gitdir
     gitdir=$(git -C "$dest" rev-parse --absolute-git-dir 8>&- 9>&-)
-    printf '%s' "$marker" > "$gitdir/{MARKER_FILENAME}"
+    printf '%s' "$marker" | python3 -c {q(_MARKER_WRITE_PY)} "$gitdir/{MARKER_FILENAME}" 8>&- 9>&-
     # The pending record has done its job; emptying it stops a stale one from
     # vouching for some later worktree at this path.
     if [ -s "$pending" ]; then : > "$pending"; fi
@@ -315,7 +329,7 @@ if [ ! -r "$marker_path" ]; then
     head_now=$(git -C "$dest" rev-parse --verify -q HEAD 8>&- 9>&-) || head_now=""
     if [ -s "$pending" ] && python3 -c {q(_MARKER_CHECK_PY)} \\
             "$pending" "$src_host" "$src_paths" "$head_now" 8>&- 9>&-; then
-        cat -- "$pending" > "$marker_path"
+        python3 -c {q(_MARKER_WRITE_PY)} "$marker_path" < "$pending" 8>&- 9>&-
         : > "$pending"
     else
         echo "bakar: $dest has no readable marker at $marker_path" >&2
@@ -334,6 +348,8 @@ fi
 head=$(git -C "$dest" rev-parse HEAD 8>&- 9>&-)
 want=$(git -C "$dest" rev-parse --verify "$commit^{{commit}}" 8>&- 9>&-)
 if [ "$head" = "$want" ]; then
+    # An earlier move may have checked out and then failed to write the marker.
+    write_marker
     echo "bakar: $dest already at $commit"
     exit 0
 fi
