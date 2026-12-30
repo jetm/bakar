@@ -31,7 +31,7 @@ from bakar.config import BSPSpec, ResolveRequest
 from bakar.fmt import mask_url_userinfo, neutralize
 from bakar.observability import RunLogger
 from bakar.steps.ti_layertool import _build_layertool_cmd, _record_active_config
-from bakar.workspace import detect, keep_default_origin
+from bakar.workspace import detect, keep_default_origin, manifest_repair_advice
 
 if TYPE_CHECKING:
     from bakar.bsp_model import BspModel
@@ -59,19 +59,23 @@ def _print_dry_run(cfg, family) -> None:
     state = detect(cfg)
     if state.manifest_blocks_sync:
         console.print(f"[red]a real sync would be blocked:[/] {neutralize(state.manifest_error)}", highlight=False)
+        # Not wrapped: the advice holds commands to copy.
+        advice = neutralize(manifest_repair_advice(cfg, state))
+        console.print(f"[yellow]fix:[/] {advice}", highlight=False, soft_wrap=True)
         raise typer.Exit(code=2)
     if not state.needs_repo_sync:
         command = "(already synced)"
     elif family == "ti":
-        layertool = " ".join(_build_layertool_cmd(cfg, force_init=state.needs_full_reinit))
+        layertool = shlex.join(_build_layertool_cmd(cfg, force_init=state.needs_full_reinit))
         command = f"cd {shlex.quote(str(cfg.bsp_root / 'oe-layertool'))} && {layertool}"
     else:
         nproc = os.environ.get("NPROC", str(os.cpu_count() or 8))
-        steps = f"repo sync -j {nproc} --force-sync --no-clone-bundle"
+        steps = f"repo sync -j {shlex.quote(nproc)} --force-sync --no-clone-bundle"
         # The condition the real sync runs ``repo init`` on.
         if state.needs_full_reinit or not state.repo_initialized:
             config_name = " --config-name" if family == "nxp" else ""
-            init = f"repo init -u {cfg.repo_url} -b {cfg.repo_branch} -m {cfg.manifest}{config_name}"
+            url, branch, manifest = (shlex.quote(v) for v in (cfg.repo_url, cfg.repo_branch, cfg.manifest))
+            init = f"repo init -u {url} -b {branch} -m {manifest}{config_name}"
             steps = f"{init} && {steps}"
         command = f"cd {shlex.quote(str(cfg.bsp_root))} && {steps}"
     # Preview prose is for a human, so it goes to the diagnostic stream with

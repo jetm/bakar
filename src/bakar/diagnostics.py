@@ -115,6 +115,7 @@ from bakar.worktree import meta_avocado_checkout, meta_avocado_worktree
 
 if TYPE_CHECKING:
     from bakar.bsp_model import BspModel
+    from bakar.workspace import WorkspaceState
 
 
 class Severity(StrEnum):
@@ -698,16 +699,17 @@ def check_forks_linux_imx(cfg: BuildConfig) -> CheckResult:
     return _ok("forks-linux-imx", Severity.INFO, "present (PREMIRROR will use it)")
 
 
-def _unreadable_manifest(cfg: BuildConfig, error: str) -> CheckResult:
-    """The blocking row for a manifest that cannot be read, with how to restore it."""
-    # Never advise deleting .repo: it holds every layer's git data.
-    restore = f"git -C {shlex.quote(str(cfg.bsp_root / '.repo' / 'manifests'))} checkout -- "
-    init = f"repo init -b {shlex.quote(cfg.repo_branch)} -m {shlex.quote(cfg.manifest)}"
-    hint = (
-        f"Restore the file with `{restore}{shlex.quote(cfg.manifest)}`. "
-        f"If the committed manifest itself is broken, run `{init}` in {shlex.quote(str(cfg.bsp_root))}."
-    )
-    return _fail("manifest", Severity.BLOCK, error, fix_hint=hint)
+def _manifest_difference_hint(cfg: BuildConfig, state: WorkspaceState) -> str:
+    """What becomes of a non-blocking difference; promises a sync only when this run does one."""
+    from bakar.workspace import manifest_repair_advice
+
+    if cfg.kas_yaml_override is not None:
+        return "A build from your own kas YAML does not sync, so the difference stays."
+    if not cfg.skip_sync:
+        return "`bakar build` will force a full re-sync to reconcile."
+    if state.manifest_blocks_sync:
+        return manifest_repair_advice(cfg, state)
+    return "With `--skip-sync` the difference stays until `bakar sync` runs."
 
 
 def check_manifest_consistency(cfg: BuildConfig) -> CheckResult:
@@ -716,22 +718,30 @@ def check_manifest_consistency(cfg: BuildConfig) -> CheckResult:
     Imported inside the function to keep the workspace/diagnostics
     dependency direction one-way.
     """
-    from bakar.workspace import ManifestReadError, detect, parse_manifest_pins, repo_url_difference
+    from bakar.workspace import (
+        ManifestReadError,
+        detect,
+        manifest_repair_advice,
+        parse_manifest_pins,
+        repo_url_difference,
+    )
 
     state = detect(cfg)
-    # With no sync to fetch or replace it, an NXP build needs the manifest as it is,
-    # missing included. A Qualcomm build and the user's own kas YAML never read it.
-    if cfg.skip_sync and cfg.bsp_family == "nxp" and cfg.kas_yaml_override is None:
-        try:
-            parse_manifest_pins(cfg.manifest_path)
-        except ManifestReadError as exc:
-            return _unreadable_manifest(cfg, str(exc))
+    error = state.manifest_error if state.manifest_blocks_sync else None
+    if cfg.skip_sync:
+        # No sync will run, so only a build that reads the manifest needs it: an NXP
+        # one, which then needs it as it is, missing included. A Qualcomm one does not.
+        error = None
+        if cfg.bsp_family == "nxp":
+            try:
+                parse_manifest_pins(cfg.manifest_path)
+            except ManifestReadError as exc:
+                error = str(exc)
+    # A build from the user's own kas YAML neither syncs nor reads the manifest.
+    if error is not None and cfg.kas_yaml_override is None:
+        return _fail("manifest", Severity.BLOCK, error, fix_hint=manifest_repair_advice(cfg, state))
     if not state.repo_initialized:
         return _skip("manifest", Severity.INFO, ".repo/ missing (first run)")
-    # A build from the user's own kas YAML neither syncs nor reads the manifest.
-    error = state.manifest_error
-    if error is not None and state.manifest_blocks_sync and cfg.kas_yaml_override is None:
-        return _unreadable_manifest(cfg, error)
     issues: list[str] = []
     if state.manifest_error is not None:
         issues.append(state.manifest_error)
@@ -749,7 +759,7 @@ def check_manifest_consistency(cfg: BuildConfig) -> CheckResult:
         issues.append(f"{len(state.missing_projects)} manifest project(s) not checked out (e.g. {sample})")
     if state.repo_broken:
         issues.append(".repo/manifest.xml unreadable")
-    hints = ["`bakar build` will force a full re-sync to reconcile."] if issues or state.new_repo_url else []
+    hints = [_manifest_difference_hint(cfg, state)] if issues or state.new_repo_url else []
     url = repo_url_difference(cfg)
     if url is not None:
         issues.append(f"repo URL {url.masked()}")

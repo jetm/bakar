@@ -191,7 +191,7 @@ def _sync_step_lines(cfg: BuildConfig, kas_arg: str) -> list[str]:
     if cfg.bsp_family == "ti":
         from bakar.steps.ti_layertool import _build_layertool_cmd
 
-        layertool = " ".join(_build_layertool_cmd(cfg))
+        layertool = shlex.join(_build_layertool_cmd(cfg))
         layertool_dir = cfg.workspace / "ti" / "oe-layertool"
         return [f"(cd {shlex.quote(str(layertool_dir))} && {layertool})"]
     return [f"kas checkout {shlex.quote(kas_arg)}"]
@@ -245,7 +245,7 @@ def generate_dry_run_script(
         build_cmd += ["--target", args.target]
     if args.keep_going:
         build_cmd += ["--", "-k"]
-    build_line = " ".join(shlex.quote(part) if " " in part else part for part in build_cmd)
+    build_line = shlex.join(build_cmd)
 
     lines: list[str] = [
         "#!/usr/bin/env bash",

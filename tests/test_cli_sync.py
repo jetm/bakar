@@ -1670,6 +1670,7 @@ def _commit_manifest(cfg: BuildConfig) -> None:
 @pytest.mark.parametrize("family", ["nxp", "qcom"])
 def test_manifest_read_error_blocks_the_doctor_check(tmp_path: Path, family: str) -> None:
     cfg = _repo_checkout(tmp_path, family, None)
+    _commit_manifest(cfg)
     _truncate_manifest(cfg)
 
     result = check_manifest_consistency(cfg)
@@ -1677,7 +1678,7 @@ def test_manifest_read_error_blocks_the_doctor_check(tmp_path: Path, family: str
     assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
     assert result.message.startswith(f"cannot read manifest {cfg.manifest_path}: ")
     hint = result.fix_hint or ""
-    assert f"git -C {cfg.bsp_root / '.repo' / 'manifests'} checkout -- {cfg.manifest}" in hint
+    assert f"git -C {cfg.bsp_root / '.repo' / 'manifests'} checkout HEAD -- {cfg.manifest}" in hint
     assert f"repo init -b {cfg.repo_branch} -m {cfg.manifest}` in {cfg.bsp_root}" in hint
     assert not any(word in hint.lower() for word in ("delete", "remove", "rm "))
 
@@ -1751,7 +1752,7 @@ def test_skip_sync_blocks_a_manifest_no_sync_will_replace(tmp_path: Path, damage
     result = check_manifest_consistency(cfg)
 
     assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
-    assert "checkout -- " in (result.fix_hint or "")
+    assert "`bakar sync`" in (result.fix_hint or "")
 
 
 def test_skip_sync_leaves_a_qualcomm_build_alone(tmp_path: Path) -> None:
@@ -1760,6 +1761,135 @@ def test_skip_sync_leaves_a_qualcomm_build_alone(tmp_path: Path) -> None:
     _commit_manifest(cfg)
 
     assert check_manifest_consistency(cfg).severity is Severity.INFO
+
+
+def _damage_manifest(cfg: BuildConfig, fault: str) -> None:
+    """Bring the manifest into the state ``fault`` names."""
+    if fault == "git-failed":
+        _truncate_manifest(cfg)
+        return
+    if fault == "committed":
+        _truncate_manifest(cfg)
+    elif fault in ("untracked", "absent"):
+        cfg.manifest_path.rename(cfg.manifest_path.with_name("other.xml"))
+    _commit_manifest(cfg)
+    if fault in ("edited", "untracked"):
+        _truncate_manifest(cfg)
+    elif fault == "deleted":
+        cfg.manifest_path.unlink()
+
+
+@pytest.mark.parametrize("skip_sync", [False, True])
+@pytest.mark.parametrize("fault", ["edited", "deleted", "untracked", "absent", "committed", "git-failed"])
+def test_manifest_advice_names_a_way_out_for_each_fault(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], fault: str, *, skip_sync: bool
+) -> None:
+    cfg = replace(_repo_checkout(tmp_path, "nxp", None), skip_sync=skip_sync)
+    _damage_manifest(cfg, fault)
+    checkout = cfg.bsp_root / ".repo" / "manifests"
+    restore = f"`git -C {checkout} checkout HEAD -- {cfg.manifest}`"
+    init = f"`repo init -b {cfg.repo_branch} -m {cfg.manifest}` in {cfg.bsp_root}"
+
+    result = check_manifest_consistency(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
+    hint = result.fix_hint or ""
+    assert (restore in hint) is (fault in ("edited", "deleted", "git-failed"))
+    assert init in hint
+    assert ("not committed" in hint) is (fault == "untracked")
+    assert ("git could not tell" in hint) is (fault == "git-failed")
+    # A sync is blocked by the same file.
+    assert "bakar sync" not in hint
+    assert not any(word in hint.lower() for word in ("delete", "remove", "rm "))
+
+    with pytest.raises(typer.Exit):
+        _print_dry_run(cfg, "nxp")
+    assert hint in capsys.readouterr().err
+
+
+def test_manifest_advice_command_restores_a_staged_edit(tmp_path: Path) -> None:
+    """``git checkout --`` alone would bring the staged broken file back."""
+    cfg = _repo_checkout(tmp_path, "nxp", None)
+    _damage_manifest(cfg, "edited")
+    subprocess.run(["git", "-C", str(cfg.manifest_path.parent), "add", "-A"], check=True)
+    command = (check_manifest_consistency(cfg).fix_hint or "").split("`")[1]
+
+    subprocess.run(command.split(), check=True, capture_output=True)
+
+    assert cfg.manifest_path.read_text() == "<manifest/>\n"
+
+
+@pytest.mark.parametrize("fault", ["edited", "deleted", "untracked", "absent", "committed"])
+@pytest.mark.parametrize("switch", ["url", "branch"])
+def test_manifest_advice_under_skip_sync_names_the_sync_for_another_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, switch: str, fault: str
+) -> None:
+    if switch == "url":
+        monkeypatch.setenv("BAKAR_REPO_URL", _NEW)
+    cfg = replace(_repo_checkout(tmp_path, "nxp", _FORK), skip_sync=True)
+    if switch == "branch":
+        cfg = replace(cfg, repo_branch="another-branch")
+    _damage_manifest(cfg, fault)
+
+    result = check_manifest_consistency(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
+    hint = result.fix_hint or ""
+    assert "`bakar sync`" in hint
+    assert "drop `--skip-sync`" in hint
+    assert "repo init" not in hint
+    # A sync does not get past a file changed in the checkout.
+    assert ("checkout HEAD --" in hint) is (fault == "edited")
+    assert ("move it elsewhere" in hint) is (fault == "untracked")
+
+
+@pytest.mark.parametrize("branch", [None, "another-branch"])
+def test_manifest_advice_does_not_block_a_qualcomm_skip_sync_build(tmp_path: Path, branch: str | None) -> None:
+    cfg = replace(_repo_checkout(tmp_path, "qcom", None), skip_sync=True)
+    cfg = replace(cfg, repo_branch=branch or cfg.repo_branch)
+    _damage_manifest(cfg, "edited")
+
+    result = check_manifest_consistency(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.INFO)
+    assert "cannot read manifest" in result.message
+    assert "checkout HEAD --" in (result.fix_hint or "")
+
+
+@pytest.mark.parametrize("family", ["nxp", "qcom"])
+@pytest.mark.parametrize("form", ["sync", "skip-sync", "kas"])
+def test_manifest_advice_promises_a_sync_only_when_one_runs(tmp_path: Path, family: str, form: str) -> None:
+    cfg = replace(
+        _repo_checkout(tmp_path, family, None),
+        repo_branch="another-branch",
+        skip_sync=form == "skip-sync",
+        kas_yaml_override=tmp_path / "my.yml" if form == "kas" else None,
+    )
+
+    result = check_manifest_consistency(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.INFO)
+    hint = result.fix_hint or ""
+    assert ("force a full re-sync" in hint) is (form == "sync")
+    assert ("stays until `bakar sync`" in hint) is (form == "skip-sync")
+
+
+def test_manifest_advice_probe_takes_no_optional_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = _repo_checkout(tmp_path, "nxp", None)
+    _damage_manifest(cfg, "edited")
+    calls: list[tuple[str, ...]] = []
+
+    def _git(_repo: Path, *args: str) -> str:
+        calls.append(args)
+        return "x"
+
+    monkeypatch.setattr("bakar.workspace.git_stdout", _git)
+
+    detect(cfg)
+
+    statuses = [args for args in calls if "status" in args]
+    assert statuses
+    assert all(args[0] == "--no-optional-locks" for args in statuses)
 
 
 def test_manifest_read_error_does_not_block_a_build_from_a_kas_yaml(tmp_path: Path) -> None:

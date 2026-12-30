@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
@@ -288,6 +289,24 @@ def keep_default_origin(cfg: BuildConfig) -> tuple[BuildConfig, str | None]:
 
 # -- state -------------------------------------------------------------------
 
+# ``absent``: neither in the checkout nor in its commit. ``git-failed``: git could not say.
+ManifestFault = Literal["edited", "deleted", "untracked", "absent", "committed", "git-failed"]
+
+
+def _find_manifest_fault(manifest_path: Path) -> ManifestFault:
+    """Say how an unreadable manifest relates to the commit checked out in ``.repo/manifests``."""
+    directory, name = manifest_path.parent, manifest_path.name
+    committed = git_stdout(directory, "ls-tree", "HEAD", "--", name)
+    # Without the option, status can take the index lock of a checkout ``repo`` is working in.
+    status = git_stdout(directory, "--no-optional-locks", "status", "--porcelain", "--", name)
+    if committed is None or status is None:
+        return "git-failed"
+    if not manifest_path.exists():
+        return "deleted" if committed else "absent"
+    if not committed:
+        return "untracked"
+    return "edited" if status.strip() else "committed"
+
 
 @dataclass(frozen=True)
 class WorkspaceState:
@@ -322,9 +341,8 @@ class WorkspaceState:
     # to sync: ``repo sync`` parses the same file first, and a forced one deletes
     # ``build/conf`` before it fails.
     manifest_error: str | None = None
-    # The unreadable manifest differs from the committed one, so ``repo init`` would
-    # keep the broken file or refuse to check out over it.
-    manifest_edited: bool = False
+    # How the unreadable manifest relates to the commit (set with ``manifest_error``)
+    manifest_fault: ManifestFault | None = None
 
     @property
     def repo_broken(self) -> bool:
@@ -360,15 +378,21 @@ class WorkspaceState:
         return self.repo_broken or self.manifest_mismatch or self.branch_mismatch or self.new_repo_url is not None
 
     @property
+    def switches_source(self) -> bool:
+        """The next sync takes the manifest from another branch or repo URL."""
+        return self.branch_mismatch or self.new_repo_url is not None
+
+    @property
     def manifest_blocks_sync(self) -> bool:
         """The requested manifest cannot be read and ``repo init`` would not replace it.
 
         A new repo URL or branch can bring a readable manifest, so neither is blocked
-        unless the file was changed in the checkout.
+        unless the file was changed in the checkout: ``repo init`` would keep the
+        broken file or refuse to check out over it.
         """
         if self.manifest_error is None:
             return False
-        return self.manifest_edited or (self.new_repo_url is None and not self.branch_mismatch)
+        return self.manifest_fault != "committed" or not self.switches_source
 
     @property
     def needs_repo_sync(self) -> bool:
@@ -414,6 +438,44 @@ class WorkspaceState:
         return reasons
 
 
+def manifest_repair_advice(cfg: BuildConfig, state: WorkspaceState) -> str:
+    """How to get a readable manifest in this state, as plain text.
+
+    Never advises deleting ``.repo``: it holds every layer's git data.
+    """
+    checkout = shlex.quote(str(cfg.bsp_root / ".repo" / "manifests"))
+    manifest = shlex.quote(cfg.manifest)
+    if state.switches_source or state.manifest_fault is None:
+        fetch = "run `bakar sync` for this manifest and branch"
+        if cfg.skip_sync:
+            fetch += ", or drop `--skip-sync`"
+    else:
+        # ``bakar sync`` is blocked by the same file here.
+        init = f"repo init -b {shlex.quote(cfg.repo_branch)} -m {manifest}"
+        fetch = f"run `{init}` in {shlex.quote(str(cfg.bsp_root))}"
+    restore = f"`git -C {checkout} checkout HEAD -- {manifest}`"
+    after = f"Then {fetch}" if state.switches_source else f"If the committed manifest itself is broken, {fetch}"
+    match state.manifest_fault:
+        case None:
+            return f"To fetch the manifest, {fetch}."
+        case "committed":
+            return f"The committed manifest itself is broken. To fetch a fixed one, {fetch}."
+        case "absent":
+            return f"The commit in {checkout} has no such file. To fetch it, {fetch}."
+        case "untracked":
+            return (
+                f"The file is not committed in {checkout}, so git cannot restore it. "
+                f"Fix it, or move it elsewhere and {fetch}."
+            )
+        case "git-failed":
+            return (
+                f"git could not tell whether the file was changed. Run `git -C {checkout} status` to see why, "
+                f"then restore the file with {restore}. {after}."
+            )
+        case "edited" | "deleted":
+            return f"Restore the file with {restore}. {after}."
+
+
 def detect(cfg: BuildConfig) -> WorkspaceState:
     """Inspect the workspace and return a state snapshot.
 
@@ -454,15 +516,13 @@ def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir
     drift: tuple[tuple[str, str, str], ...] = ()
     missing: tuple[str, ...] = ()
     manifest_error: str | None = None
-    manifest_edited = False
+    manifest_fault: ManifestFault | None = None
     if sources_populated and (tracked or cfg.manifest_path.is_file()):
         try:
             pins = parse_manifest_pins(cfg.manifest_path)
         except ManifestReadError as exc:
             manifest_error = str(exc)
-            status = git_stdout(cfg.manifest_path.parent, "status", "--porcelain", "--", cfg.manifest_path.name)
-            # No answer from git counts as changed: blocking is the safe side.
-            manifest_edited = status is None or bool(status.strip())
+            manifest_fault = _find_manifest_fault(cfg.manifest_path)
         else:
             drift = tuple(find_sha_drift(root, pins))
             if family == "nxp":
@@ -482,7 +542,7 @@ def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir
         new_repo_url=new_url,
         sync_incomplete=(root / SYNC_INCOMPLETE_MARKER).is_file(),
         manifest_error=manifest_error,
-        manifest_edited=manifest_edited,
+        manifest_fault=manifest_fault,
     )
 
 

@@ -15,6 +15,7 @@ on minimal CI images.
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 from dataclasses import replace
@@ -504,3 +505,62 @@ def test_manifest_build_script_with_skip_sync_has_no_sync_step(
 
     assert "# bsp_family: nxp" in script
     assert "repo sync" not in script
+
+
+def test_script_build_argv_is_quoted(tmp_path: Path) -> None:
+    """A build argument with a shell metacharacter and no space stays one word."""
+    cfg, kas_yaml, overlay = _prepare(tmp_path, "bbsetup")
+    script = generate_dry_run_script(cfg, KasBuildArgs(kas_yaml=kas_yaml, overlay_source=overlay, target="a;b"))
+
+    assert "--target 'a;b'" in script.split("# Build step\n")[1], script
+
+
+def test_script_ti_layertool_argv_is_quoted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A workspace or downloads path with a space stays one word on the layertool line."""
+    monkeypatch.setenv("DL_DIR", "/srv/my downloads")
+    workspace = tmp_path / "my ws"
+    cfg, kas_yaml, overlay = _prepare(workspace, "ti", "processor-sdk-config_var1.txt")
+    script = _script(cfg, kas_yaml, overlay)
+
+    words = shlex.split(script.split("# Sync step\n")[1].splitlines()[0])
+    assert words[words.index("-b") + 1] == str(workspace / "ti")
+    assert words[words.index("-d") + 1] == "/srv/my downloads)"
+
+
+def test_sync_preview_ti_paths_are_quoted(runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The TI preview of a workspace whose path holds a space can be pasted into a shell."""
+    manifest = "processor-sdk-scarthgap-chromium-11.00.09.04-config_var01.txt"
+    workspace = tmp_path / "my ws"
+    ti = workspace / "ti"
+    (ti / "sources" / "oe-core").mkdir(parents=True)
+    (ti / "sources" / "oe-core" / "oe-init-build-env").write_text("")
+    (ti / "oe-layertool").mkdir()
+    (ti / "oe-layertool" / "oe-layertool-setup.sh").write_text("")
+    (ti / "build" / "conf").mkdir(parents=True)
+    (ti / "build" / "conf" / "local.conf").write_text("")
+    (ti / "build" / "conf" / "bblayers.conf").write_text("")
+    (ti / "conf").mkdir()
+    (ti / "conf" / "active-config.txt").write_text("other.txt")
+    (workspace / ".bakar.toml").write_text("")
+    monkeypatch.chdir(workspace)
+
+    result = runner.invoke(app, ["sync", "--manifest", manifest, "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    command = next(ln for ln in result.stderr.splitlines() if ln.startswith("command: "))
+    words = shlex.split(command.removeprefix("command: "))
+    assert words[:2] == ["cd", str(ti / "oe-layertool")]
+    assert words[words.index("-b") + 1] == str(ti)
+
+
+def test_sync_preview_repo_init_values_are_quoted(
+    runner: CliRunner, fake_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.invalid/m.git?a=1&b=2"
+    monkeypatch.chdir(fake_workspace)
+    monkeypatch.setenv("BAKAR_REPO_URL", url)
+
+    result = runner.invoke(app, ["sync", "--manifest", "imx-6.6.52-2.2.2.xml", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert f"repo init -u {shlex.quote(url)} -b " in result.stderr
