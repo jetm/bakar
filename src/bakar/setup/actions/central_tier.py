@@ -1,4 +1,4 @@
-"""Provision the central cross-node coordination tier for ``bakar setup``.
+"""Provision the central cross-node coordination tier for ``bakar init``.
 
 :class:`CentralTierAction` stands up the shared Rust/PostgreSQL hashserv +
 prserv (see ``hashserv/docs/integration.md``) and records their endpoints in
@@ -119,14 +119,21 @@ def _ensure_db_op(pg_host: str, pg_port: int, dbname: str) -> RunCommand:
     catalog as the dataset's own role and only creates the database when the
     connect fails - re-running setup is then a no-op rather than a failure.
 
+    psql's stderr is held back, because a missing database fails the probe on a
+    normal first run. It is printed, with the password variable, only when
+    ``createdb`` fails too; the exit status stays that of ``createdb``.
+
     The argv is printed in plans and errors, so it names the password variable
     and leaves the expansion to the shell.
     """
+    var = _PASSWORD_VARS[dbname]
+    hint = f"The psql password comes from {var} (the role name when unset or empty)."
     guard = (
-        f'PGPASSWORD="${{{_PASSWORD_VARS[dbname]}:-{dbname}}}" '
+        f'err=$(PGPASSWORD="${{{var}:-{dbname}}}" '
         f"psql -h {shlex.quote(pg_host)} -p {pg_port} -U {dbname} "
-        f"-d {dbname} -tAc 'SELECT 1' >/dev/null 2>&1 "
-        f"|| createdb -h {shlex.quote(pg_host)} -p {pg_port} -O {dbname} {dbname}"
+        f"-d {dbname} -tAc 'SELECT 1' 2>&1 >/dev/null) "
+        f"|| createdb -h {shlex.quote(pg_host)} -p {pg_port} -O {dbname} {dbname} "
+        f"|| {{ rc=$?; printf 'psql: %s\\n%s\\n' \"$err\" {shlex.quote(hint)} >&2; exit $rc; }}"
     )
     # The units enabled in the privileged step connect to these databases on
     # start, so they must exist first.

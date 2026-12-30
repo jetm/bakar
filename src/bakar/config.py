@@ -265,11 +265,11 @@ class BuildConfig:
     # means localhost-only (single-node default); set to a cluster-reachable IP
     # so other nodes can share one hashserv/prserv. See user_config.cluster_bind_host.
     cluster_bind_host: str | None = field(default=None)
-    # Central cross-node tier endpoints (host:port), user-configured; the `bakar
-    # setup` action that would provision them (CentralTierAction) is not wired to
-    # any caller. When set, the build points BB_HASHSERVE / PRSERV_HOST at
-    # the shared Rust/PostgreSQL services and skips the per-workspace bitbake
-    # daemons; None keeps the per-workspace daemon path. See user_config.bb_hashserve.
+    # Central cross-node tier endpoints (host:port), set by hand or by the
+    # central-node feature of `bakar init` (CentralTierAction). When set, the
+    # build points BB_HASHSERVE / PRSERV_HOST at the shared Rust/PostgreSQL
+    # services and skips the per-workspace bitbake daemons; None keeps the
+    # per-workspace daemon path. See user_config.bb_hashserve.
     bb_hashserve: str | None = field(default=None)
     prserv_host: str | None = field(default=None)
     # Explicit cluster-mode opt-in (default off); the single gating signal for the

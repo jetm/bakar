@@ -1,4 +1,4 @@
-"""Tests for the central cross-node tier provisioning of ``bakar setup``.
+"""Tests for the central cross-node tier provisioning of ``bakar init``.
 
 Covers :class:`CentralTierAction` and the ``central_*`` lifecycle helpers on
 :mod:`bakar.hashserv` / :mod:`bakar.prserv`. The action stands up the shared
@@ -319,6 +319,39 @@ def test_password_defaults_to_role_name(role, empty, tmp_path) -> None:
         env[_PASSWORD_VARS[role]] = ""
     # A successful login means the database exists, so createdb must not run.
     assert _run_bootstrap(tmp_path, _bootstrap_argv(role), env) == {"psql": role}
+
+
+@pytest.mark.parametrize("role", ["hashserv", "prserv"])
+@pytest.mark.parametrize("createdb_rc", [0, 3])
+def test_psql_failure_names_stderr_and_password_variable(role, createdb_rc, tmp_path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fakes = {
+        "psql": "#!/bin/sh\necho 'FATAL: password authentication failed' >&2\nexit 2\n",
+        "createdb": f"#!/bin/sh\nexit {createdb_rc}\n",
+    }
+    for name, body in fakes.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+
+    result = subprocess.run(
+        _bootstrap_argv(role),
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", _PASSWORD_VARS[role]: _SECRET},
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+        start_new_session=True,
+    )
+
+    assert result.returncode == createdb_rc
+    assert _SECRET not in result.stdout + result.stderr
+    # A database that createdb could make is the normal first run, so stay quiet.
+    failed = createdb_rc != 0
+    assert ("password authentication failed" in result.stderr) is failed
+    assert (_PASSWORD_VARS[role] in result.stderr) is failed
 
 
 @pytest.mark.parametrize(
