@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bakar.feed import layout as feed_layout
-from bakar.feed_import_args import ImportRefused
+from bakar.feed.import_args import ImportRefused
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

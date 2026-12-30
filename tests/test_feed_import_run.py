@@ -1,4 +1,4 @@
-"""Tests for ``bakar.feed_import.import_directory`` with a stand-in renderer."""
+"""Tests for ``bakar.feed.importer.import_directory`` with a stand-in renderer."""
 
 from __future__ import annotations
 
@@ -7,11 +7,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import feed_import
 from bakar.feed import channel_root
-from bakar.feed_import import ImportRequest, import_directory
-from bakar.feed_import_args import ImportRefused
-from bakar.feed_import_guard import IMPORT_MARKER
+from bakar.feed import importer as feed_import
+from bakar.feed.import_args import ImportRefused
+from bakar.feed.import_guard import IMPORT_MARKER
+from bakar.feed.importer import ImportRequest, import_directory
 from tests._feed_import_render import FakeRender
 from tests._feed_import_src import add_stray_rpm, build_source, corrupt_rpm
 
@@ -31,7 +31,7 @@ def _tree(root: Path) -> dict[str, bytes | None]:
 @pytest.fixture
 def render(monkeypatch: pytest.MonkeyPatch) -> FakeRender:
     fake = FakeRender()
-    monkeypatch.setattr("bakar.feed_import.feed.render_repo", fake)
+    monkeypatch.setattr("bakar.feed.importer.feed.render_repo", fake)
     return fake
 
 

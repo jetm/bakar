@@ -39,8 +39,6 @@ from bakar import (
     feed_compose,
     feed_compose_source,
     feed_describe,
-    feed_import,
-    feed_import_args,
     feed_index,
     feed_lock,
     feed_merge,
@@ -58,6 +56,8 @@ from bakar.commands._feed_describe import DescribeError, describe_build
 from bakar.commands._helpers import WorkspaceOption
 from bakar.commands._workspace import _resolve_daemon_cfg, invoking_cwd
 from bakar.diagnostics import Status, markup_safe
+from bakar.feed import import_args as feed_import_args
+from bakar.feed import importer as feed_import
 from bakar.feed import layout as feed_layout
 from bakar.fmt import fmt_bytes_iec, neutralize
 

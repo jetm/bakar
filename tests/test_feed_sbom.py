@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_sbom import SBOM_DIR, publish_sbom
+from bakar.feed.sbom import SBOM_DIR, publish_sbom
 from bakar.sbom_publish import find_image_sboms
 
 if TYPE_CHECKING:

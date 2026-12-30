@@ -1,4 +1,4 @@
-"""Argument checks for ``bakar feed import`` (``bakar.feed_import_args``)."""
+"""Argument checks for ``bakar feed import`` (``bakar.feed.import_args``)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from bakar.feed_import_args import (
+from bakar.feed.import_args import (
     DEFAULT_LAYOUT,
     ImportRefused,
     resolve_label,

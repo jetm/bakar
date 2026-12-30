@@ -1,4 +1,4 @@
-"""Tests for ``bakar.feed_import_source.scan_source``."""
+"""Tests for ``bakar.feed.import_source.scan_source``."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_import_args import ImportRefused
-from bakar.feed_import_source import read_listing, scan_source
+from bakar.feed.import_args import ImportRefused
+from bakar.feed.import_source import read_listing, scan_source
 from tests._feed_import_src import (
     SUMS_NAME,
     Source,

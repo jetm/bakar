@@ -15,8 +15,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from bakar.feed import layout as feed_layout
+from bakar.feed.import_args import ImportRefused, validate_segment
 from bakar.feed_compose_source import ComposeError, SourcePackage, read_source
-from bakar.feed_import_args import ImportRefused, validate_segment
 from bakar.feed_selfcontained import SelfContainedError, write_repository
 
 if TYPE_CHECKING:

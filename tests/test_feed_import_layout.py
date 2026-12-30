@@ -1,4 +1,4 @@
-"""Tests for the ``layout="self-contained"`` path of ``bakar.feed_import.import_directory``."""
+"""Tests for the ``layout="self-contained"`` path of ``bakar.feed.importer.import_directory``."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ import pytest
 
 from bakar import feed_selfcontained
 from bakar.feed import channel_root
-from bakar.feed_import import ImportRequest, import_directory
-from bakar.feed_import_args import ImportRefused
-from bakar.feed_import_guard import IMPORT_MARKER
+from bakar.feed.import_args import ImportRefused
+from bakar.feed.import_guard import IMPORT_MARKER
+from bakar.feed.importer import ImportRequest, import_directory
 from tests._feed_import_render import FakeRender
 from tests._feed_import_src import build_source
 
@@ -35,7 +35,7 @@ def _failing_createrepo(repo_dir: Path, pkglist: Path, timeout: float) -> None:
 @pytest.fixture
 def run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(feed_selfcontained, "_run_createrepo", _fake_createrepo)
-    monkeypatch.setattr("bakar.feed_import.feed.render_repo", FakeRender())
+    monkeypatch.setattr("bakar.feed.importer.feed.render_repo", FakeRender())
 
 
 def _request(tmp_path: Path, source: Path, **over) -> ImportRequest:
@@ -160,7 +160,7 @@ def _real_source(root: Path, name: str) -> Path:
 
 @_NEEDS_TOOLS
 def test_conversion_reports_orphaned_pool_entries(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr("bakar.feed_import.feed.render_repo", FakeRender())
+    monkeypatch.setattr("bakar.feed.importer.feed.render_repo", FakeRender())
     import_directory(_request(tmp_path, _real_source(tmp_path / "s1", "pa"), layout="pooled"))
     pooled = len(list((_chan(tmp_path) / "_pkgs").rglob("*.rpm")))
     assert pooled == 1

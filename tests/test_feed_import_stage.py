@@ -1,4 +1,4 @@
-"""Tests for ``bakar.feed_import_source.stage_rpms``."""
+"""Tests for ``bakar.feed.import_source.stage_rpms``."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_import_args import ImportRefused
-from bakar.feed_import_source import read_listing, stage_rpms
+from bakar.feed.import_args import ImportRefused
+from bakar.feed.import_source import read_listing, stage_rpms
 from tests._feed_import_src import build_source, corrupt_rpm, symlink_rpm
 
 if TYPE_CHECKING:

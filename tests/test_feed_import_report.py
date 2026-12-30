@@ -8,7 +8,7 @@ import pytest
 
 from bakar import feed_retention
 from bakar.feed import channel_root
-from bakar.feed_import import ImportRequest, import_directory
+from bakar.feed.importer import ImportRequest, import_directory
 from tests._feed_import_render import FakeRender
 from tests._feed_import_src import build_source
 
@@ -23,7 +23,7 @@ NAMES2 = ("a", "b")
 @pytest.fixture(autouse=True)
 def render(monkeypatch: pytest.MonkeyPatch) -> FakeRender:
     fake = FakeRender()
-    monkeypatch.setattr("bakar.feed_import.feed.render_repo", fake)
+    monkeypatch.setattr("bakar.feed.importer.feed.render_repo", fake)
     return fake
 
 

@@ -16,8 +16,10 @@ import pytest
 from typer.testing import CliRunner
 
 from bakar import feed as feed_mod
-from bakar import feed_import, feed_import_args, feed_lock
+from bakar import feed_lock
 from bakar.commands import app
+from bakar.feed import import_args as feed_import_args
+from bakar.feed import importer as feed_import
 
 if TYPE_CHECKING:
     from pathlib import Path

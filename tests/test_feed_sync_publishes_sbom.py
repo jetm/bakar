@@ -24,7 +24,7 @@ import pytest
 
 from bakar import feed as feed_mod
 from bakar import feed_selfcontained
-from bakar.feed_sbom import SBOM_DIR
+from bakar.feed.sbom import SBOM_DIR
 from tests._feed_sync_fakes import fake_createrepo
 
 pytestmark = pytest.mark.unit

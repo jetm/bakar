@@ -10,7 +10,7 @@ import pytest
 
 from bakar import feed_retention
 from bakar.feed import channel_root
-from bakar.feed_import import ImportRequest, import_directory
+from bakar.feed.importer import ImportRequest, import_directory
 
 if TYPE_CHECKING:
     from pathlib import Path

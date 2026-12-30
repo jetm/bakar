@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.feed import MIRROR_MARKER
-from bakar.feed_import_args import ImportRefused
-from bakar.feed_import_guard import IMPORT_MARKER, check_layout, check_ownership, write_marker
+from bakar.feed.import_args import ImportRefused
+from bakar.feed.import_guard import IMPORT_MARKER, check_layout, check_ownership, write_marker
 
 if TYPE_CHECKING:
     from pathlib import Path

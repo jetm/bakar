@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_import_guard import IMPORT_MARKER, check_ownership, marker_text, read_layout, write_marker
+from bakar.feed.import_guard import IMPORT_MARKER, check_ownership, marker_text, read_layout, write_marker
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from bakar import feed, feed_retention, feed_selfcontained
 from bakar.feed import layout as feed_layout
-from bakar.feed_import_args import (
+from bakar.feed.import_args import (
     DEFAULT_LAYOUT,
     ImportRefused,
     resolve_label,
@@ -20,8 +20,8 @@ from bakar.feed_import_args import (
     validate_repo,
     validate_segment,
 )
-from bakar.feed_import_guard import IMPORT_MARKER, check_layout, check_ownership, marker_text, write_marker
-from bakar.feed_import_source import read_listing, scan_source, stage_rpms
+from bakar.feed.import_guard import IMPORT_MARKER, check_layout, check_ownership, marker_text, write_marker
+from bakar.feed.import_source import read_listing, scan_source, stage_rpms
 
 _GC_KEEP = 3  # the --keep default of `bakar feed gc`
 _RENDER_TIMEOUT_S = 1800
