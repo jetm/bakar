@@ -38,6 +38,7 @@ from bakar import lock_gate, proc_tree
 from bakar.bsp_model import get_model
 from bakar.build_layout import GENERATED_BUILD_YAML
 from bakar.config import BuildConfig
+from bakar.kas_errors import KasConfigError
 from bakar.native_ledger import CaptureResult
 from bakar.observability import RunLogger
 from bakar.steps import kas_env, kas_overlay, kas_pty
@@ -2327,6 +2328,22 @@ def test_regenerate_yaml_artifact_line_goes_to_stderr(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "INFO     artifact:" in captured.err
+
+
+def test_regenerate_yaml_gen_kas_step_fail_on_unreadable_manifest(tmp_path: Path) -> None:
+    """A manifest ``gen_kas`` cannot read closes the step as failed, not left open."""
+    cfg = _make_nxp_cfg(tmp_path)
+    _seed_build_dir(cfg)
+    cfg.manifest_path.unlink(missing_ok=True)
+
+    with RunLogger(runs_dir=cfg.runs_dir) as log, pytest.raises(KasConfigError) as excinfo:
+        regenerate_yaml(cfg, log, bsp=get_model("nxp"))
+
+    events = [json.loads(line) for line in log.events_path.read_text(encoding="utf-8").splitlines()]
+    gen_kas = [e for e in events if e.get("step") == "gen_kas"]
+    assert [e["event"] for e in gen_kas] == ["step_start", "step_fail"]
+    assert gen_kas[-1]["reason"] == "kas-config"
+    assert gen_kas[-1]["error"] == excinfo.value.summary
 
 
 # ---------------------------------------------------------------------------

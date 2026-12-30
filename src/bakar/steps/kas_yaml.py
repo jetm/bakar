@@ -625,7 +625,11 @@ def regenerate_yaml(cfg: BuildConfig, log: RunLogger, *, bsp: BspModel) -> None:
         template=bsp.kas_template,
         skip_manifest=(bsp.manifest_kind != "repo-xml"),
     )
-    write_yaml(opts)
+    try:
+        write_yaml(opts)
+    except KasConfigError as exc:
+        log.step_fail("gen_kas", reason="kas-config", error=exc.summary)
+        raise
     log.step_ok("gen_kas", yaml=str(output))
     artifact = f"{cfg.resolved_tmpdir}/deploy/images/{cfg.machine}/{cfg.image}-{cfg.machine}.wic"
     # stderr, not stdout: this is a human-facing announcement, and stdout is
