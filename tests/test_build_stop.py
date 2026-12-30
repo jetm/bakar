@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -2958,9 +2959,10 @@ class _Procs:
         self.started: list[subprocess.Popen[bytes]] = []
         self.children: list[tuple[int, int]] = []
 
-    def _start(self, script: str, *argv: str) -> subprocess.Popen[bytes]:
+    def _start(self, script: str, *argv: str, argv0: str = "bash") -> subprocess.Popen[bytes]:
         proc = subprocess.Popen(
-            ["bash", "-c", f"{script}echo $!; read -r _", *argv],
+            [argv0, "-c", f"{script}echo $!; read -r _", *argv],
+            executable=shutil.which("bash"),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             start_new_session=True,
@@ -2977,7 +2979,7 @@ class _Procs:
     def server(self, run_dir: Path) -> tuple[subprocess.Popen[bytes], tuple[int, int]]:
         """A server and the (pid, start ticks) of a task below it that ignores SIGINT."""
         lock = str(run_dir.parent.parent / "bitbake.lock")
-        proc = self._start("sleep 600 & ", "/x/bin/bitbake-server", lock)
+        proc = self._start("sleep 600 & ", "/x/bin/bitbake-server", lock, argv0="/x/bin/bitbake-server")
         assert proc.stdout is not None
         pid = int(proc.stdout.readline())
         start = proc_tree.proc_start_ticks(pid)

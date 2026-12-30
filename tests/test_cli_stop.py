@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 from typing import TYPE_CHECKING, Any
@@ -1929,7 +1930,8 @@ def start_survivor(monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | 
     def _start(*run_dirs: Path) -> subprocess.Popen[bytes]:
         lock = run_dirs[0].parent.parent / "bitbake.lock"
         proc = subprocess.Popen(
-            ["bash", "-c", "read -r _", "/x/bin/bitbake-server", str(lock)],
+            ["/x/bin/bitbake-server", "-c", "read -r _", "/x/bin/bitbake-server", str(lock)],
+            executable=shutil.which("bash"),
             stdin=subprocess.PIPE,
             start_new_session=True,
         )
