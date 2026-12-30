@@ -2694,13 +2694,11 @@ def check_kas_yaml_syntax(cfg: BuildConfig, *, read_only: bool = False) -> Check
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
         return _skip(name, Severity.BLOCK, f"kas unavailable: {exc}")
     if out.returncode != 0:
-        stderr_lines = [line.replace(wrapper_path, str(kas_yaml)) for line in out.stderr.splitlines()]
-        # kas emits INFO/WARNING lines before ERROR lines; find the first ERROR.
-        error_line = next((line for line in stderr_lines if " - ERROR" in line), None)
-        first_line = error_line or next(
-            (line for line in stderr_lines if line.strip()),
-            "kas dump exited non-zero with empty stderr",
-        )
+        from bakar.steps.kas_pins import error_record
+
+        record = error_record(out.stderr) or "kas dump exited non-zero with empty stderr"
+        record = record.replace(wrapper_path, str(kas_yaml))
+        first_line = record.partition("\n")[0]
         # Git repo state errors (branch/commit mismatch) are not YAML syntax
         # problems. Skip so a stale commit reference does not block an
         # otherwise-valid build; the sync step will reconcile the state.
@@ -2726,7 +2724,7 @@ def check_kas_yaml_syntax(cfg: BuildConfig, *, read_only: bool = False) -> Check
             )
         else:
             hint = f"Edit {kas_yaml} and re-run; see `kas dump {kas_yaml}` for the full parser error."
-        return _fail(name, Severity.BLOCK, f"{kas_yaml}: {first_line.strip()}", fix_hint=hint)
+        return _fail(name, Severity.BLOCK, f"{kas_yaml}: {record}", fix_hint=hint)
     unread = " (includes from other repositories not read in a dry run)" if read_only else ""
     return _ok(name, Severity.BLOCK, f"{kas_yaml} parses cleanly{unread}")
 
@@ -4348,6 +4346,14 @@ def group_results(results: list[CheckResult]) -> list[tuple[str, list[CheckResul
     return grouped
 
 
+def _failed_check_severity(name: str, cfg: BuildConfig) -> Severity:
+    """The severity of a check that crashed or timed out, which has no verdict of its own."""
+    # These runs never block on the manifest, so not knowing its state must not block them either.
+    if name == "manifest" and (cfg.kas_yaml_override is not None or (cfg.bsp_family == "qcom" and cfg.skip_sync)):
+        return Severity.WARN
+    return _CHECK_SEVERITY.get(name, Severity.WARN)
+
+
 def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     cfg: BuildConfig,
     bsp: BspModel | None = None,
@@ -4585,14 +4591,14 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
         if thread.is_alive():
             result = CheckResult(
                 name=resolved_name,
-                severity=_CHECK_SEVERITY.get(resolved_name, Severity.WARN),
+                severity=_failed_check_severity(resolved_name, cfg),
                 status=Status.FAIL,
                 message=(f"did not finish within {check_deadline:g}s (a filesystem it reads may be unresponsive)"),
             )
         elif "exc" in slot:
             result = CheckResult(
                 name=resolved_name,
-                severity=_CHECK_SEVERITY.get(resolved_name, Severity.WARN),
+                severity=_failed_check_severity(resolved_name, cfg),
                 status=Status.FAIL,
                 message=f"check crashed: {slot['exc']!r}",
             )

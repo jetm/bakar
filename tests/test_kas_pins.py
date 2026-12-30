@@ -6,15 +6,24 @@ import dataclasses
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 import yaml
 
 from bakar import bsp_detect, gitutil, kas_wrapper
+from bakar.bsp_model import get_model
+from bakar.config import BSPSpec, ResolveRequest
+from bakar.config_resolve import resolve
+from bakar.diagnostics import Severity, Status, check_kas_yaml_syntax, run_all
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_pins
+
+if TYPE_CHECKING:
+    from bakar.vendor_config import ManifestFamily
 
 
 @pytest.fixture(autouse=True)
@@ -1056,3 +1065,82 @@ def test_garbage_dump_stdout_raises_a_single_line_release_routing_error(tmp_path
 
     assert "\n" not in str(exc.value)
     assert "kas dump" in str(exc.value)
+
+
+_MULTI_LINE_ERROR = (
+    "2026-10-15 10:00:00 - INFO     - kas 5.5 started\n"
+    "2026-10-15 10:00:00 - ERROR    - Error loading m.yml: while parsing a block mapping\n"
+    '  in "m.yml", line 3, column 1\n'
+    "expected <block end>, fetching \x1b[31mhttps://bob:hunter2@host/r.git\x1b[0m\n"
+    "\n"
+    "2026-10-15 10:00:00 - INFO     - unrelated later record\n"
+)
+
+
+def _assert_cause_lines(message: str) -> None:
+    assert "while parsing a block mapping" in message
+    assert 'in "m.yml", line 3, column 1' in message
+    assert "expected <block end>, fetching https://***@host/r.git" in message
+    assert "hunter2" not in message
+    assert "\x1b" not in message
+    assert "unrelated later record" not in message
+    assert "kas 5.5 started" not in message
+
+
+def test_pin_read_keeps_the_cause_lines(tmp_path: Path) -> None:
+    checkout, kas_yaml = _layout(tmp_path)
+
+    _assert_cause_lines(_failure(kas_yaml, checkout, _fails(_MULTI_LINE_ERROR)))
+
+
+def test_doctor_check_keeps_the_cause_lines(tmp_path: Path) -> None:
+    kas_yaml = tmp_path / "m.yml"
+    kas_yaml.write_text("header:\n  version: 16\n")
+    cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family="nxp", spec=BSPSpec(manifest="m.xml")))
+    cfg = dataclasses.replace(cfg, kas_yaml_override=kas_yaml)
+
+    with patch.object(subprocess, "run", _fails(_MULTI_LINE_ERROR)):
+        result = check_kas_yaml_syntax(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
+    _assert_cause_lines(result.message)
+
+
+@pytest.mark.parametrize("fault", ["crash", "timeout"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("nxp", "kas", Severity.WARN),
+        ("qcom", "kas", Severity.WARN),
+        ("qcom", "skip-sync", Severity.WARN),
+        ("qcom", "sync", Severity.BLOCK),
+        ("nxp", "skip-sync", Severity.BLOCK),
+        ("nxp", "sync", Severity.BLOCK),
+    ],
+    ids=lambda case: f"{case[0]}-{case[1]}",
+)
+def test_a_failed_manifest_check_blocks_only_a_build_that_reads_the_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str, case: tuple[ManifestFamily, str, Severity]
+) -> None:
+    family, form, severity = case
+    release = threading.Event()
+
+    def _fault(_cfg: object) -> None:
+        if fault == "crash":
+            raise RuntimeError("boom")
+        release.wait(5)
+
+    monkeypatch.setattr("bakar.workspace.detect", _fault)
+    cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family=family, spec=BSPSpec(manifest="m.xml")))
+    cfg = dataclasses.replace(
+        cfg,
+        skip_sync=form == "skip-sync",
+        kas_yaml_override=tmp_path / "m.yml" if form == "kas" else None,
+    )
+
+    try:
+        (result,) = run_all(cfg, get_model(family), only={"manifest"}, deadline=0.2)
+    finally:
+        release.set()
+
+    assert (result.status, result.severity) == (Status.FAIL, severity)

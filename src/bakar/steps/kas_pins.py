@@ -18,6 +18,7 @@ that an overlay that names ``meta-avocado`` cannot move it.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -40,6 +41,8 @@ _DUMP_TIMEOUT_S = 120
 _GIT_READ_TIMEOUT_S = 60
 # The repository name meta_avocado_wrapper_text gives the checkout.
 _OWN_REPO = "meta-avocado"
+# The start of a kas log record ("<date> <time> - LEVEL - msg"), which ends the one before it.
+_LOG_RECORD = re.compile(r"^\d{4}-\d{2}-\d{2}(?: [\d:,.]+)? - [A-Z]+\s+- ")
 # Name prefix of the throwaway wrapper written into a build's bsp_root.
 PROBE_PREFIX = ".reuse-probe-"
 # Appended when kas's error names a path under the throwaway KAS_WORK_DIR: only a
@@ -135,15 +138,25 @@ def _missing_repos(stderr: str) -> str:
     return ""
 
 
-def _first_error_line(stderr: str) -> str:
+def error_record(stderr: str) -> str:
+    """Return kas's ERROR record with its cause lines, masked and cleaned; "" for a silent stderr.
+
+    The record runs from the first ERROR line to the next log record. Without
+    an ERROR line, the first non-blank line is returned.
+    """
     # Cleaned before the mask: a colour sequence right before a URL scheme hides the password from it.
-    cleaned = (fmt.mask_url_userinfo(log_text.clean_text(line)).strip() for line in stderr.splitlines())
+    cleaned = (fmt.mask_url_userinfo(log_text.clean_text(line)).rstrip() for line in stderr.splitlines())
     lines = [line for line in cleaned if line]
     # kas logs INFO/WARNING lines before the ERROR that explains the exit.
-    for line in lines:
-        if "ERROR" in line:
-            return line
-    return lines[0] if lines else "(no stderr)"
+    start = next((i for marker in (" - ERROR", "ERROR") for i, line in enumerate(lines) if marker in line), None)
+    if start is None:
+        return lines[0].strip() if lines else ""
+    record = [lines[start].strip()]
+    for line in lines[start + 1 :]:
+        if _LOG_RECORD.match(line):
+            break
+        record.append(line)
+    return "\n".join(record)
 
 
 def _failure_context(checkout: Path, extra_files: Sequence[Path]) -> str:
@@ -284,9 +297,9 @@ def _parse_dump(
                 f"{kas_yaml} includes files from repositories other than its own checkout ({missing}); "
                 "the release cannot be read without fetching them"
             )
-        line = _first_error_line(out.stderr).replace(str(wrapper), str(kas_yaml))
-        hint = _WORK_DIR_HINT if any(w in line for w in work_dir_names) else ""
-        raise ReleaseRoutingError(f"kas dump of {kas_yaml}{context} failed: {line}{hint}")
+        record = (error_record(out.stderr) or "(no stderr)").replace(str(wrapper), str(kas_yaml))
+        hint = _WORK_DIR_HINT if any(w in record for w in work_dir_names) else ""
+        raise ReleaseRoutingError(f"kas dump of {kas_yaml}{context} failed: {record}{hint}")
 
     try:
         config = kas_read.parse_kas_yaml(out.stdout, source="kas dump")
