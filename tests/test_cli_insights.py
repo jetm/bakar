@@ -20,7 +20,7 @@ import pickle
 import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -33,6 +33,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from typer.testing import CliRunner as _CliRunner
+
+    from bakar.config import BuildConfig
 
 pytestmark = pytest.mark.unit
 
@@ -625,14 +627,15 @@ def test_native_seed_dirs_absent_directory_gives_nothing(tmp_path: Path) -> None
     assert insights_module._native_seed_dirs(tmp_path) == []
 
 
-def _natives_cfg(tmp_path: Path) -> SimpleNamespace:
-    return SimpleNamespace(
+def _natives_cfg(tmp_path: Path, bitbake_bin_path: Path | None = None) -> BuildConfig:
+    fake = SimpleNamespace(
         sstate_dir=str(tmp_path),
         resolved_tmpdir=tmp_path / "tmp",
         bsp_root=tmp_path / "bsp",
         build_dir_name="build",
-        bitbake_bin_path=tmp_path / "bitbake" / "bin" / "bitbake",
+        bitbake_bin_path=bitbake_bin_path or tmp_path / "bitbake" / "bin" / "bitbake",
     )
+    return cast("BuildConfig", fake)
 
 
 def _capture_natives_kwargs(monkeypatch: pytest.MonkeyPatch) -> dict[str, NativesInputs]:
@@ -665,8 +668,7 @@ def test_natives_for_finds_bitbake_at_the_workspace_top_for_a_generic_layout(
 ) -> None:
     # meta-avocado resolves cfg against build-<machine>, whose own bitbake/bin does not exist.
     captured = _capture_natives_kwargs(monkeypatch)
-    cfg = _natives_cfg(tmp_path)
-    cfg.bitbake_bin_path = tmp_path / "build-x" / "bitbake" / "bin"
+    cfg = _natives_cfg(tmp_path, tmp_path / "build-x" / "bitbake" / "bin")
     insights_module._natives_for(cfg, tmp_path, {}, tmp_path / "ws")
     assert captured["inputs"].bitbake_lib == tmp_path / "ws" / "bitbake" / "lib"
     insights_module._natives_for(cfg, tmp_path, {})

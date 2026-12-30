@@ -88,6 +88,8 @@ from bakar.steps import kas_build
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from bakar.config import BuildConfig
+
 _SIZE_SUFFIXES: dict[str, int] = {
     "b": 1,
     "kb": 1024,
@@ -646,7 +648,7 @@ def _insights_on_host(
     raise typer.Exit(code=code)
 
 
-def _natives_for(cfg, run_dir: Path, artifact: dict, lib_workspace: Path | None = None) -> NativesReport:
+def _natives_for(cfg: BuildConfig, run_dir: Path, artifact: dict, lib_workspace: Path | None = None) -> NativesReport:
     sstate_dir = native_ledger.effective_sstate_dir(cfg.sstate_dir)
     if sstate_dir is None:
         return NativesReport(error="no sstate directory is configured (set SSTATE_DIR or the sstate_dir config key)")
