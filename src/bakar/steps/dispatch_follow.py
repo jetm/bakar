@@ -169,6 +169,9 @@ def build_follow_script(unit: str, log: str) -> str:
             "kill $tail_pid 2>/dev/null",
             "wait $tail_pid 2>/dev/null",
             f"rc=$(cat {q_log}.rc 2>/dev/null)",
+            # The sentinel must start a line, and the log may end without a newline.
+            # $() strips a trailing newline, so the test is non-empty only then.
+            f'[ -n "$(tail -c1 {q_log} 2>/dev/null)" ] && echo',
             # A missing, empty or non-numeric sentinel all mean the same thing:
             # the build's exit status is unknown. Defaulting to a number here
             # reported "the build exited 255" for a sentinel that was merely
