@@ -17,13 +17,14 @@ matching kas.log excerpt plus the bitbake recipe log that triggered it.
 from __future__ import annotations
 
 import calendar
+import contextlib
 import json
 import logging
 import os
 import time
 import traceback
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +79,21 @@ def run_id_epoch(name: str) -> float | None:
         return float(calendar.timegm(time.strptime(prefix, RUN_ID_TS_FORMAT)))
     except ValueError, OverflowError:
         return None
+
+
+_issued_run_ids: set[str] = set()
+
+
+def _new_run_id(now: datetime) -> str:
+    """Run id for ``now``, moved on a second at a time past ids this process already issued.
+
+    Two releases of one build can start within a second, and a shared id would
+    share a run directory.
+    """
+    while (run_id := f"{now:{RUN_ID_TS_FORMAT}}-{os.getpid()}") in _issued_run_ids:
+        now += timedelta(seconds=1)
+    _issued_run_ids.add(run_id)
+    return run_id
 
 
 def _exit_code_for(exc: BaseException) -> int:
@@ -143,7 +159,7 @@ class RunLogger:
     # no reader of the suffix) must slice the first 15 chars rather than
     # strptime the whole string - see commands/_run_roots.py's
     # _run_started_epoch and steps/kas_artifacts.py's _find_oe_eventlog.
-    run_id: str = field(default_factory=lambda: f"{datetime.now(UTC):{RUN_ID_TS_FORMAT}}-{os.getpid()}")
+    run_id: str = field(default_factory=lambda: _new_run_id(datetime.now(UTC)))
     # Monotonic stamp at construction (start of the `bakar` run, before doctor),
     # so the build UI's global timer can count from the command invocation.
     start_monotonic: float = field(default_factory=time.monotonic)
@@ -252,10 +268,14 @@ class RunLogger:
                     self._console_error(exc_type.__name__, f"{exc_type.__name__}: {message}\n")
         else:
             self._emit("run_end", exit_code=self.exit_status)
+        # A close flushes what a full disk refused earlier. Raising here would
+        # replace the run's own outcome with a traceback.
         if self._events_fh is not None:
-            self._events_fh.close()
+            with contextlib.suppress(OSError):
+                self._events_fh.close()
         for h in list(self._logger.handlers):
-            h.close()
+            with contextlib.suppress(OSError):
+                h.close()
             self._logger.removeHandler(h)
 
     def _emit(self, event: str, **fields: Any) -> None:

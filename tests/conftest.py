@@ -374,6 +374,18 @@ def _restore_global_options():
     _state._GLOBAL_OPTIONS, _state._USER_CONFIG = saved
 
 
+@pytest.fixture(autouse=True)
+def _reset_issued_run_ids():
+    """Forget the run ids earlier tests issued in this process.
+
+    ``RunLogger`` moves a repeated id a second ahead, so a worker that builds
+    many loggers within a second would date a later test's run in the future.
+    """
+    from bakar import observability
+
+    observability._issued_run_ids.clear()
+
+
 def home_constants(home: Path) -> list[tuple[str, str, Path]]:
     """Every module-level constant derived from the home, as ``(module, attr, value)``."""
     state = home / ".local" / "state" / "bakar"

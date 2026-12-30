@@ -53,7 +53,9 @@ def test_two_loggers_append_two(_runtime: Path, tmp_path: Path, monkeypatch: pyt
     detach_records.consume_registration_env()
     with RunLogger(tmp_path / "a"), RunLogger(tmp_path / "b"):
         pass
-    assert len(_lines(_runtime)) == 2
+    recs = _lines(_runtime)
+    assert len(recs) == 2
+    assert recs[0]["run_id"] != recs[1]["run_id"]
 
 
 def test_no_unit_writes_no_registry(_runtime: Path, tmp_path: Path) -> None:
