@@ -85,6 +85,8 @@ from bakar.triage import write_error_report
 from bakar.user_config import user_config_path
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from bakar.config import BuildConfig
     from bakar.observability import RunLogger
 
@@ -149,6 +151,85 @@ def _record_build_config(cfg: BuildConfig, log: RunLogger) -> None:
         log.warn(f"could not record build config: {neutralize(str(exc))}")
 
 
+@dataclass(slots=True)
+class _HostSamplers:
+    """Host-side PSI and disk-usage samplers that run beside a build on one 5s cadence."""
+
+    disk_dir: Path
+    stop_event: threading.Event = field(default_factory=threading.Event)
+    # Per-dim peaks of /proc/pressure, from which the recommended pressure_max_*
+    # values are written after the build. Empty when PSI is not sampled.
+    psi_peaks: dict[str, float] = field(default_factory=dict)
+    # Raw time-series samples for post-hoc reporting (bakar insights --pressure),
+    # persisted as a sibling file (RunLogger.psi_samples_path) - not folded into
+    # the normalized bitbake-events.json artifact. Kept separate from psi_peaks,
+    # which only tracks the per-dim max for auto-calibration.
+    psi_samples: list[dict[str, Any]] = field(default_factory=list)
+    # Disk-usage samples for the run's build directory, persisted as a sibling
+    # file (RunLogger.disk_samples_path) - see bakar.insights_disk.
+    disk_samples: list[dict[str, Any]] = field(default_factory=list)
+    _threads: list[threading.Thread] = field(default_factory=list)
+
+    def start(self, *, psi: bool) -> None:
+        """Start the disk sampler, and the PSI sampler when ``psi`` is set and the host has PSI."""
+        if psi and read_psi_avg10("cpu") is not None:
+            self.psi_peaks = dict.fromkeys(PSI_DIMS, 0.0)
+            self._start_thread(self._psi_loop)
+        self._start_thread(self._disk_loop)
+
+    def stop(self) -> None:
+        """Signal the samplers and wait up to 5s for each."""
+        self.stop_event.set()
+        for thread in self._threads:
+            thread.join(timeout=5)
+
+    def _start_thread(self, loop: Callable[[], None]) -> None:
+        thread = threading.Thread(target=loop, daemon=True)
+        thread.start()
+        self._threads.append(thread)
+
+    def _psi_loop(self) -> None:  # pragma: no cover
+        while not self.stop_event.wait(timeout=5):
+            sample: dict[str, Any] = {"ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            for dim in PSI_DIMS:
+                value = read_psi_avg10(dim)
+                sample[dim] = value
+                if value is not None and value > self.psi_peaks[dim]:
+                    self.psi_peaks[dim] = value
+            self.psi_samples.append(sample)
+
+    def _disk_loop(self) -> None:  # pragma: no cover
+        while not self.stop_event.wait(timeout=5):
+            try:
+                used_bytes = shutil.disk_usage(self.disk_dir).used
+            except OSError:
+                continue
+            self.disk_samples.append({"time": time.time(), "used_bytes": used_bytes})
+
+
+def _clear_to_start(cfg: BuildConfig, log: RunLogger, step: str) -> bool:
+    """Check the cache mount, then clear stale bitbake locks.
+
+    Returns False when either refuses the build, after recording ``step`` as failed.
+    """
+    refusal = kas_shell.cache_mount_refusal(cfg)
+    if refusal is not None:
+        log.step_fail(step, reason=refusal)
+        return False
+
+    try:
+        lock_outcome = clear_stale_bitbake_locks(cfg)
+    except LockHeldByPeerError as exc:
+        log.step_fail(step, reason=peer_lock_reason(exc), exit_code=1)
+        return False
+    for removed_path in lock_outcome.removed:
+        log.warn(f"removed stale bitbake lock: {neutralize(removed_path)} (owning process was gone)")
+    if lock_outcome.refusal is not None:
+        log.step_fail(step, reason=_lock_refusal_message(lock_outcome.refusal))
+        return False
+    return True
+
+
 def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None, show_layers: bool = False) -> int:
     """Run `kas build <kas_yaml>:<overlay>` with the measurement harness.
 
@@ -187,20 +268,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
         log.step_skip(step, reason="dry-run")
         return 0
 
-    refusal = kas_shell.cache_mount_refusal(cfg)
-    if refusal is not None:
-        log.step_fail(step, reason=refusal)
-        return 1
-
-    try:
-        lock_outcome = clear_stale_bitbake_locks(cfg)
-    except LockHeldByPeerError as exc:
-        log.step_fail(step, reason=peer_lock_reason(exc), exit_code=1)
-        return 1
-    for removed_path in lock_outcome.removed:
-        log.warn(f"removed stale bitbake lock: {neutralize(removed_path)} (owning process was gone)")
-    if lock_outcome.refusal is not None:
-        log.step_fail(step, reason=_lock_refusal_message(lock_outcome.refusal))
+    if not _clear_to_start(cfg, log, step):
         return 1
 
     build_stop.check_unclean_stop(cfg.bsp_root, log.console, build_dir_name=cfg.build_dir_name)
@@ -232,50 +300,8 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
             f"{kas_dryrun._friendly_overlay_path(Path(kas_arg), cfg.workspace)}"
         )
 
-    stop_event = threading.Event()
-
-    # PSI auto-calibration: sample host /proc/pressure peaks during the build so
-    # the recommended pressure_max_* can be written afterwards.
-    psi_peaks: dict[str, float] = {}
-    # Raw time-series samples for post-hoc reporting (bakar insights --pressure),
-    # persisted as a sibling file (RunLogger.psi_samples_path) - not folded into
-    # the normalized bitbake-events.json artifact. Kept separate from psi_peaks,
-    # which only tracks the per-dim max for auto-calibration.
-    psi_samples: list[dict[str, Any]] = []
-    psi_sampler: threading.Thread | None = None
-    if cfg.psi_autocalibrate and read_psi_avg10("cpu") is not None:
-        psi_peaks = dict.fromkeys(PSI_DIMS, 0.0)
-
-        def psi_loop() -> None:  # pragma: no cover
-            while not stop_event.wait(timeout=5):
-                sample: dict[str, Any] = {"ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
-                for dim in PSI_DIMS:
-                    value = read_psi_avg10(dim)
-                    sample[dim] = value
-                    if value is not None and value > psi_peaks[dim]:
-                        psi_peaks[dim] = value
-                psi_samples.append(sample)
-
-        psi_sampler = threading.Thread(target=psi_loop, daemon=True)  # pragma: no cover
-        psi_sampler.start()
-
-    # Host-side disk-usage samples for the run's build directory, persisted as
-    # a sibling file (RunLogger.disk_samples_path) - see bakar.insights_disk.
-    # Sampled on the same 5s cadence as psi_loop above so the two host-side
-    # samplers share one cadence rather than inventing an independent one.
-    disk_samples: list[dict[str, Any]] = []
-    disk_sample_dir = cfg.bsp_root / "build"
-
-    def disk_loop() -> None:  # pragma: no cover
-        while not stop_event.wait(timeout=5):
-            try:
-                used_bytes = shutil.disk_usage(disk_sample_dir).used
-            except OSError:
-                continue
-            disk_samples.append({"time": time.time(), "used_bytes": used_bytes})
-
-    disk_sampler = threading.Thread(target=disk_loop, daemon=True)  # pragma: no cover
-    disk_sampler.start()
+    samplers = _HostSamplers(disk_dir=cfg.bsp_root / "build")
+    samplers.start(psi=cfg.psi_autocalibrate)
 
     cmd: list[str] = []
     exe = "kas"
@@ -319,7 +345,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
                         cfg=cfg,
                         log=log,
                         ui=ui,
-                        stop_event=stop_event,
+                        stop_event=samplers.stop_event,
                         show_layers=show_layers,
                         output_mode=ctx.output_mode,
                         scope_unit=build_scope.unit_from_command(cmd),
@@ -344,7 +370,7 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
         if rc == 0:
             deploy = cfg.resolved_tmpdir / "deploy" / "images" / _built_machine(cfg)
             log.step_ok(step, deploy_dir=str(deploy), exit_code=rc)
-            _autocalibrate_psi(cfg, psi_peaks, log)
+            _autocalibrate_psi(cfg, samplers.psi_peaks, log)
         else:
             build_error = _build_fail_error(rc, stall_tasks, ui.first_error)
             log.step_fail(
@@ -422,13 +448,10 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
                 )
                 if main_build:
                     write_error_report(log.run_dir, cfg, rc if rc is not None else -1, machine=_built_machine(cfg))
-        stop_event.set()
-        if psi_sampler is not None:
-            psi_sampler.join(timeout=5)
-        disk_sampler.join(timeout=5)
+        samplers.stop()
         if main_build:
-            log.persist_psi_samples(psi_samples)
-            log.persist_disk_samples(disk_samples)
+            log.persist_psi_samples(samplers.psi_samples)
+            log.persist_disk_samples(samplers.disk_samples)
         # Last statement of the finally so the build output ends with it.
         if native_summary is not None and native_summary.executed >= 1:
             log.console.print(
