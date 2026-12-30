@@ -1562,3 +1562,66 @@ def test_a_release_killed_by_a_signal_is_a_failure_and_not_a_stop(
     """bakar interrupts a build itself when a task fails; the next release is still built."""
     _stub_build(monkeypatch, 130, stop=False)
     assert _fan_out(runner, monkeypatch) == (1, {"6.6.52": "failed", "6.12.0": "failed"})
+
+
+# ---------------------------------------------------------------------------
+# A TI workspace cannot be cleaned without the sync that sets it up again
+# ---------------------------------------------------------------------------
+
+
+_TI_CONFIGS = [
+    "processor-sdk-scarthgap-chromium-11.00.09.04-config_var01.txt",
+    "processor-sdk-scarthgap-non-chromium-11.00.09.04-config_var02.txt",
+]
+
+
+@pytest.mark.parametrize("flags", [[], ["--dry-run"]])
+def test_ti_clean_skip_sync_is_refused_and_removes_nothing(
+    runner: _CliRunner,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+) -> None:
+    """Only the sync writes TI's ``local.conf``, so a clean without it could never be built again."""
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    reached: list[object] = []
+    monkeypatch.setattr(build_cmd, "_run_manifest_build", lambda *a, **kw: reached.append(a))
+    conf = workspace / "ti" / "build" / "conf" / "local.conf"
+    conf.parent.mkdir(parents=True)
+    conf.write_text("keep")
+
+    result = runner.invoke(app, ["build", "-f", _TI_CONFIGS[0], "--clean", "--skip-sync", *flags])
+
+    assert result.exit_code == 2, result.output
+    assert "--clean cannot be combined with --skip-sync" in " ".join(result.output.split())
+    assert conf.read_text() == "keep"
+    assert reached == []
+
+
+def test_ti_preset_clean_skip_sync_is_refused_for_each_release(
+    runner: _CliRunner,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The multi-release fan-out has its own clean path and refuses there too."""
+    import bakar.commands._build_flavors as flavors_cmd
+    from bakar.preset_config import PresetEntry
+
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    preset = PresetEntry(
+        name="ti-all",
+        family="ti",
+        machine="am62x-var-som",
+        manifests=_TI_CONFIGS,
+        branches=["scarthgap", "scarthgap"],
+    )
+    _stub_preset_loader(monkeypatch, [preset])
+    removed: list[object] = []
+    monkeypatch.setattr(flavors_cmd, "_clean_build_dir", removed.append)
+    monkeypatch.setattr(flavors_cmd, "_run_manifest_build", lambda *a, **kw: removed.append("built"))
+
+    result = runner.invoke(app, ["build", "--preset", "ti-all", "--clean", "--skip-sync"])
+
+    assert result.exit_code == 1, result.output
+    assert " ".join(result.output.split()).count("--clean cannot be combined with --skip-sync") == 2
+    assert removed == []

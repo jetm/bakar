@@ -560,6 +560,20 @@ def _watch_interrupts() -> Generator[_Interrupts]:
         signal.signal(signal.SIGINT, previous)
 
 
+def _refuse_ti_clean_skip_sync(family: str, *, clean: bool, skip_sync: bool) -> None:
+    """Exit 2 for ``--clean --skip-sync`` on TI, before anything is removed.
+
+    TI's build configuration is written by the sync, so a cleaned build directory
+    could not be set up again without one.
+    """
+    if family == "ti" and clean and skip_sync:
+        console.print(
+            "[red]--clean cannot be combined with --skip-sync[/] on a TI workspace: the clean removes the build "
+            "configuration that only the sync writes back. Drop --skip-sync or --clean."
+        )
+        raise typer.Exit(code=2)
+
+
 def _build_dir_key(cfg: BuildConfig) -> Path:
     """The directory ``cfg`` builds in, links resolved, for comparing releases."""
     build_dir = cfg.bsp_root / cfg.build_dir_name
@@ -650,6 +664,7 @@ def _run_single_preset_release(
     run_dir: Path | None = None
     try:
         # Inside the try: a refused or incomplete clean fails this release only.
+        _refuse_ti_clean_skip_sync(family, clean=ctx.clean, skip_sync=ctx.skip_sync)
         # A directory an earlier release cleaned holds that release's output by now.
         clean = ctx.clean and not ctx.dry_run
         # Equal to or around: removing this directory would take that release's output along.

@@ -36,6 +36,7 @@ from bakar.commands._build_flavors import (
     _is_multi_release,
     _open_run_record,
     _preset_completer,
+    _refuse_ti_clean_skip_sync,
     _ReleaseCtx,
     _ReleaseStoppedError,
     _run_bbsetup_build,
@@ -693,6 +694,7 @@ def build(
 
     cfg = replace(cfg, skip_sync=skip_sync)
     # Each of these can exit 2, so they run before --clean removes anything.
+    _refuse_ti_clean_skip_sync(family, clean=clean, skip_sync=skip_sync)
     feed_request = _resolve_feed_request(
         cfg, feed=feed, dry_run=dry_run, release=feed_release, channel=feed_channel, clean=clean
     )
