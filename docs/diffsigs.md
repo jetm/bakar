@@ -109,8 +109,9 @@ bakar diffsigs busybox do_compile meta-avocado/kas/machine/qemux86-64.yml --on p
   is stopped: the host command may keep running and keep holding the shared build
   lock until it ends.
 - **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
-  the host. A refusal while delivering the snapshot (for example untracked key material, the
-  untracked-size cap, a failed workspace check, blocked pins) exits 1 and names
+  the host. A refusal while delivering the snapshot (for example uncommitted key
+  material or new files over the size cap, a failed workspace
+  check, blocked pins) exits 1 and names
   its reason. Otherwise the exit status is the host command's own, passed through
   unchanged. The host answers with a copy of your own bakar, installed on first
   use (see [dispatch.md](dispatch.md)). When no copy can be used, the host's own

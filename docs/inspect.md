@@ -139,9 +139,10 @@ bakar inspect busybox my-project.yml --on pc2 --json | jq .identity
   lock until it ends.
 - **Exit codes.** An argument refusal, a failed preflight, or an unreachable
   host (ssh error or timeout, which names the host) exits 2. A refusal while
-  delivering the snapshot (for example untracked key material, the untracked-size cap, a
-  failed workspace check, blocked pins) exits 1 and names its reason. Otherwise
-  the exit status is the host command's own, passed through unchanged. The
+  delivering the snapshot (for example uncommitted key material or new files over
+  the size cap, a failed workspace check, blocked pins) exits 1
+  and names its reason. Otherwise the exit status is the host command's own,
+  passed through unchanged. The
   host answers with a copy of your own bakar, installed on first use (see
   [dispatch.md](dispatch.md)). When no copy can be used, the host's own bakar
   answers: a different version, or none, exits 2, and a different content hash

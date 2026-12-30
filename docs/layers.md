@@ -246,8 +246,9 @@ bakar layers status meta-avocado/kas/machine/qemux86-64.yml --on pc2
   is stopped: the host command may keep running and keep holding the shared build
   lock until it ends.
 - **Exit codes.** A transport failure (ssh error or timeout) exits 2 and names
-  the host. A refusal while delivering the snapshot (for example untracked key material, the
-  untracked-size cap, a failed workspace check, blocked pins) exits 1 and names
+  the host. A refusal while delivering the snapshot (for example uncommitted key
+  material or new files over the size cap, a failed workspace
+  check, blocked pins) exits 1 and names
   its reason. Otherwise the exit status is the host command's own, passed through
   unchanged. This is a breaking change: a failed container capture on the host
   now ends the command with the capture's status instead of 0. The host answers

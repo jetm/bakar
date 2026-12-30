@@ -41,6 +41,7 @@ bakar dump my-project.yml | yq '.repos | keys'
 - `dump` leaves no run directory: it uses an ephemeral one, so `build/runs/` is not polluted.
 - The output reflects the merged kas YAML plus the bakar tuning overlay. This is the exact config that `bakar build` would pass to kas-container.
 - Without `--output`, the resolved YAML is printed to stdout. All other bakar output (progress lines) goes to stderr, so piping works cleanly.
+- A failed dump keeps the `--output` target: an existing file is replaced only when kas exits 0. A target that is not a regular file (a pipe, a device), or that you may not write, is opened directly instead.
 
 ## Running on a build host
 
@@ -62,9 +63,10 @@ bakar dump my-project.yml --on pc2 > resolved.yml
   lock until it ends.
 - **Exit codes.** An argument refusal, a failed preflight, or an unreachable
   host (ssh error or timeout, which names the host) exits 2. A refusal while
-  delivering the snapshot (for example untracked key material, the untracked-size cap, a
-  failed workspace check, blocked pins) exits 1 and names its reason. Otherwise
-  the exit status is the host command's own, passed through unchanged. The
+  delivering the snapshot (for example uncommitted key material or new files over
+  the size cap, a failed workspace check, blocked pins) exits 1
+  and names its reason. Otherwise the exit status is the host command's own,
+  passed through unchanged. The
   host answers with a copy of your own bakar, installed on first use (see
   [dispatch.md](dispatch.md)). When no copy can be used, the host's own bakar
   answers: a different version, or none, exits 2, and a different content hash
