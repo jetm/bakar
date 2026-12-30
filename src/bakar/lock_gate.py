@@ -133,6 +133,11 @@ class LockClearOutcome:
     note: str = ""
 
 
+def marker_path(build_dir: Path) -> Path:
+    """Path to the ownership marker of the TOPDIR ``build_dir``."""
+    return build_dir / _LOCK_MARKER_FILENAME
+
+
 def lock_marker_path(cfg: BuildConfig) -> Path:
     """Path to the ownership marker for ``cfg``'s TOPDIR.
 
@@ -140,7 +145,7 @@ def lock_marker_path(cfg: BuildConfig) -> Path:
     TOPDIR, not a hardcoded ``"build"`` (qcom's BUILDDIR is
     ``build-<distro>``; see :attr:`BuildConfig.build_dir_name`).
     """
-    return cfg.bsp_root / cfg.build_dir_name / _LOCK_MARKER_FILENAME
+    return marker_path(cfg.bsp_root / cfg.build_dir_name)
 
 
 def read_marker(cfg: BuildConfig) -> tuple[Literal["absent", "unreadable", "empty", "garbled", "owner"], str | None]:
@@ -168,7 +173,7 @@ def marker_names_another_host(build_dir: Path) -> bool:
     Takes a directory because a build start also looks at build directories
     other than its own, for which it has no ``BuildConfig``.
     """
-    owner = _classify_marker(build_dir / _LOCK_MARKER_FILENAME)[1]
+    owner = _classify_marker(marker_path(build_dir))[1]
     return owner is not None and owner != socket.gethostname()
 
 

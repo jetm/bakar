@@ -177,6 +177,24 @@ def test_is_candidate_live_malformed_record_is_false(tmp_path: Path, nfs_probe: 
     assert run_discovery.is_candidate_live(candidate) is False
 
 
+# --- workspace_topdirs: the TOPDIR of every scanned root --------------------
+
+
+def test_workspace_topdirs_cover_every_root(tmp_path: Path) -> None:
+    """Every root the workspace scan covers contributes its TOPDIR, the
+    directory that holds ``runs`` and the ownership marker."""
+    (tmp_path / "build-a").mkdir()
+    (tmp_path / "qcom" / "build-x").mkdir(parents=True)
+
+    assert run_discovery.workspace_topdirs(tmp_path) == [
+        tmp_path / "nxp" / "build",
+        tmp_path / "ti" / "build",
+        tmp_path / "build",
+        tmp_path / "build-a" / "build",
+        tmp_path / "qcom" / "build-x",
+    ]
+
+
 # --- workspace-wide live-build discovery (task 2.1) -------------------------
 
 

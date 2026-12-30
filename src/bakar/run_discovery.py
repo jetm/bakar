@@ -141,6 +141,15 @@ def _workspace_roots(workspace: Path) -> list[RunRoot]:
     return roots
 
 
+def workspace_topdirs(workspace: Path) -> list[Path]:
+    """The TOPDIR of every root :func:`_workspace_roots` scans for ``workspace``.
+
+    A TOPDIR holds ``runs`` and the ownership marker. The nxp, ti and plain
+    ``build`` entries are listed whether or not they exist on disk.
+    """
+    return [root.runs_dir.parent for root in _workspace_roots(workspace)]
+
+
 def enumerate_workspace_runs(path: Path, *, user_config: UserConfig | None = None) -> RunScan:
     """Enumerate every candidate run directory across accessible roots.
 
