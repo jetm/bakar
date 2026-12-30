@@ -16,6 +16,7 @@ sync.py is skipped, avoiding the need to patch setup_env too).
 
 from __future__ import annotations
 
+import functools
 import subprocess
 from dataclasses import replace
 from types import SimpleNamespace
@@ -29,7 +30,6 @@ from bakar.bsp_model import get_model
 from bakar.commands import app
 from bakar.commands._build_flavors import (
     _preview_sync_and_setup,
-    _refuse_manifest_without_sync,
     _sync_and_setup,
 )
 from bakar.commands.sync import _print_dry_run
@@ -1699,15 +1699,25 @@ def test_manifest_read_error_does_not_block_a_switch_to_another_source(
     assert check_manifest_consistency(cfg).severity is Severity.BLOCK
 
 
-def test_skip_sync_refuses_an_unreadable_manifest(tmp_path: Path) -> None:
-    cfg = _repo_checkout(tmp_path, "nxp", None)
-    _refuse_manifest_without_sync(cfg)
+@pytest.mark.parametrize("damage", ["truncated", "missing"])
+def test_skip_sync_blocks_a_manifest_no_sync_will_replace(tmp_path: Path, damage: str) -> None:
+    cfg = replace(_repo_checkout(tmp_path, "nxp", None), skip_sync=True, repo_branch="another-branch")
+    if damage == "truncated":
+        _truncate_manifest(cfg)
+        _commit_manifest(cfg)
+
+    result = check_manifest_consistency(cfg)
+
+    assert (result.status, result.severity) == (Status.FAIL, Severity.BLOCK)
+    assert "checkout -- " in (result.fix_hint or "")
+
+
+def test_skip_sync_leaves_a_qualcomm_build_alone(tmp_path: Path) -> None:
+    cfg = replace(_repo_checkout(tmp_path, "qcom", None), skip_sync=True, repo_branch="another-branch")
     _truncate_manifest(cfg)
+    _commit_manifest(cfg)
 
-    with pytest.raises(typer.Exit) as exit_info:
-        _refuse_manifest_without_sync(cfg)
-
-    assert exit_info.value.exit_code == 2
+    assert check_manifest_consistency(cfg).severity is Severity.INFO
 
 
 def test_manifest_read_error_does_not_block_a_build_from_a_kas_yaml(tmp_path: Path) -> None:
@@ -1764,10 +1774,14 @@ def test_manifest_read_error_stops_sync_before_the_sync_step(
 
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_build_skip_sync_refuses_an_unreadable_manifest_before_clean(
-    runner: CliRunner, tmp_path: Path, *, dry_run: bool
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, dry_run: bool
 ) -> None:
+    # The suite stubs the doctor out; this test is about one of its checks.
+    monkeypatch.setattr("bakar.commands._helpers.run_all", functools.partial(run_all, only={"manifest"}))
     cfg = _repo_checkout(tmp_path, "nxp", None)
     _truncate_manifest(cfg)
+    # Committed, so only --skip-sync stands between a branch switch and the clean.
+    _commit_manifest(cfg)
     kept = cfg.bsp_root / cfg.build_dir_name / "kept"
     kept.parent.mkdir(parents=True, exist_ok=True)
     kept.write_text("")
@@ -1776,5 +1790,5 @@ def test_build_skip_sync_refuses_an_unreadable_manifest_before_clean(
     result = runner.invoke(app, [*argv, "--dry-run"] if dry_run else argv)
 
     assert result.exit_code == 2, result.output
-    assert "cannot build with --skip-sync" in result.output
+    assert "cannot read manifest" in result.output
     assert kept.exists()

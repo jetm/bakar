@@ -432,6 +432,8 @@ class BuildConfig:
     repo_url: str
     repo_branch: str
     kas_yaml_override: Path | None = field(default=None)
+    # ``build --skip-sync``: no sync will run, so the build reads the workspace as it is.
+    skip_sync: bool = False
     # Build-tuning fields sourced from config.toml [build]. These carry the
     # user-supplied values down to _build_env() which emits them into the
     # kas environment; env-var precedence is applied there, not here.
@@ -1382,6 +1384,7 @@ def resolve(request: ResolveRequest) -> BuildConfig:
         kas_yaml_override=kas_yaml.resolve() if kas_yaml is not None else None,
         dl_dir=user_config.dl_dir if user_config else None,
         sstate_dir=user_config.sstate_dir if user_config else None,
+        skip_sync=False,
         **_sstate_mirror_fields(
             user_config.sstate_mirrors if user_config else None,
             user_config.sstate_dir if user_config else None,

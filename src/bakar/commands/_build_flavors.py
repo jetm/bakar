@@ -401,17 +401,6 @@ def _sync_and_setup(cfg: BuildConfig, log: RunLogger, ctx: _BuildCtx, bsp: BspMo
         log.step_skip("setup_env", reason="bblayers.conf present")
 
 
-def _refuse_manifest_without_sync(cfg: BuildConfig) -> None:
-    """Exit 2 under ``--skip-sync`` when the manifest cannot be read.
-
-    The doctor gate lets such a manifest pass when a sync will switch the repo URL
-    or branch, and here no sync runs. Call this before anything is removed.
-    """
-    if cfg.kas_yaml_override is None and (error := detect(cfg).manifest_error) is not None:
-        console.print(f"[red]cannot build with --skip-sync:[/] {neutralize(error)}", highlight=False, soft_wrap=True)
-        raise typer.Exit(code=2)
-
-
 def _preview_sync_and_setup(cfg: BuildConfig, log: RunLogger, ctx: _BuildCtx) -> None:
     """Say which of the steps of :func:`_sync_and_setup` a real build would run; run none."""
     # Lazy: importing the module registers the sync command, ahead of build when done from here.
@@ -639,6 +628,7 @@ def _run_single_preset_release(
         cfg = replace(cfg, sccache_scheduler_url=ctx.sccache_scheduler)
     if ctx.no_capture_graph:
         cfg = replace(cfg, capture_graph=False)
+    cfg = replace(cfg, skip_sync=ctx.skip_sync)
 
     overlay_source = _overlay_for(bsp)
     extra_overlays = _combine_overlays_with_tuning(user_extras, cfg)
@@ -662,8 +652,6 @@ def _run_single_preset_release(
         # Inside the try: a refused or incomplete clean fails this release only.
         # A directory an earlier release cleaned holds that release's output by now.
         clean = ctx.clean and not ctx.dry_run
-        if ctx.skip_sync:
-            _refuse_manifest_without_sync(cfg)
         # Equal to or around: removing this directory would take that release's output along.
         if clean and any(done.is_relative_to(_build_dir_key(cfg)) for done in ctx.cleaned_dirs):
             console.print(

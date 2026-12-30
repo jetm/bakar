@@ -36,7 +36,6 @@ from bakar.commands._build_flavors import (
     _is_multi_release,
     _open_run_record,
     _preset_completer,
-    _refuse_manifest_without_sync,
     _ReleaseCtx,
     _ReleaseStoppedError,
     _run_bbsetup_build,
@@ -692,6 +691,7 @@ def build(
             Path(dry_run_script).write_text(script)
         raise typer.Exit(code=0)
 
+    cfg = replace(cfg, skip_sync=skip_sync)
     # Each of these can exit 2, so they run before --clean removes anything.
     feed_request = _resolve_feed_request(
         cfg, feed=feed, dry_run=dry_run, release=feed_release, channel=feed_channel, clean=clean
@@ -699,8 +699,6 @@ def build(
     cve_request = _resolve_cve_request(cve=cve, dry_run=dry_run)
     sbom_request = _resolve_sbom_request(cfg, sbom=sbom, dry_run=dry_run)
 
-    if skip_sync:
-        _refuse_manifest_without_sync(cfg)
     if clean and not dry_run:
         _refuse_if_build_live(cfg, warn=False)
         _refuse_clean_if_blocked(cfg, bsp)
