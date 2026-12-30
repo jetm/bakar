@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -15,6 +15,8 @@ from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from bakar.observability import RunLogger
 
 
 @pytest.fixture(autouse=True)
@@ -315,13 +317,14 @@ def test_dry_run_gate_leaves_the_link_check_out(tmp_path: Path, monkeypatch: pyt
 
     monkeypatch.setattr(_helpers, "run_all", fake_run_all)
     monkeypatch.setattr(_helpers, "_print_diagnosis", lambda *_a, **_k: None)
-    log = types.SimpleNamespace(
+    fake_log = types.SimpleNamespace(
         run_dir=tmp_path,
         step_start=lambda *_a, **_k: None,
         step_ok=lambda *_a, **_k: None,
         check_start=lambda *_a, **_k: None,
         check_end=lambda *_a, **_k: None,
     )
+    log = cast("RunLogger", fake_log)
     _helpers._run_doctor_gate(_cfg(None, None), log, None, dry_run=True)
     _helpers._run_doctor_gate(_cfg(None, None), log, None)
     assert seen == [{"dl-mirror-links"}, None]

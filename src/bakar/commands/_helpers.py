@@ -74,6 +74,7 @@ if TYPE_CHECKING:
     from bakar.bsp_model import BspModel
     from bakar.config import BuildConfig, ResolveRequest
     from bakar.layers import LayerHash
+    from bakar.observability import RunLogger
     from bakar.vendor_config import BspFamily
 
 __all__ = [
@@ -308,7 +309,7 @@ def _print_diagnosis(results: list[CheckResult]) -> None:
             console.print(f"[yellow]fix[/] [bold]{markup_safe(r.name)}[/]: {markup_safe(fix_hint)}")
 
 
-def _run_doctor_gate(cfg: BuildConfig, log, bsp: BspModel | None, *, dry_run: bool = False) -> None:
+def _run_doctor_gate(cfg: BuildConfig, log: RunLogger, bsp: BspModel | None, *, dry_run: bool = False) -> None:
     """Run pre-flight checks; raise typer.Exit(2) on any blocking failure.
 
     A dry run leaves out ``dl-mirror-links``, whose only work is to create

@@ -12,7 +12,7 @@ import shlex
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import typer
 
@@ -30,6 +30,10 @@ from bakar.steps import kas_build as step_kas
 # is the same module at runtime. TC001 is ignored for this package precisely so
 # this import can stay here.
 from bakar.steps.kas_build import KasBuildContext
+
+if TYPE_CHECKING:
+    from bakar.config import BuildConfig
+    from bakar.observability import RunLogger
 
 # The recipe in meta-avocado-sbom. EXCLUDE_FROM_WORLD, so naming it explicitly
 # is the only way to reach it.
@@ -99,7 +103,7 @@ def _resolve_cve_request(*, cve: bool, dry_run: bool) -> bool:
     return True
 
 
-def _generate_cve_report(cfg, log, request: _CveRequest, machine: str) -> None:
+def _generate_cve_report(cfg: BuildConfig, log: RunLogger, request: _CveRequest, machine: str) -> None:
     """Run ``avocado-cve-report`` against the finished build.
 
     Skips rather than fails when the build carries no cve-check results. That is
@@ -154,7 +158,7 @@ class _SbomRequest:
     workspace: Path
 
 
-def _resolve_sbom_request(cfg, *, sbom: bool, dry_run: bool) -> _SbomRequest | None:
+def _resolve_sbom_request(cfg: BuildConfig, *, sbom: bool, dry_run: bool) -> _SbomRequest | None:
     """Return the SBOM request for this build, or None when ``--sbom`` must not run.
 
     The missing-prerequisite case EXITS rather than returning None, which is the
@@ -187,7 +191,7 @@ def _resolve_sbom_request(cfg, *, sbom: bool, dry_run: bool) -> _SbomRequest | N
     return _SbomRequest(workspace=cfg.workspace)
 
 
-def _filter_image_sbom(cfg, log, request: _SbomRequest) -> list[Path]:
+def _filter_image_sbom(cfg: BuildConfig, log: RunLogger, request: _SbomRequest) -> list[Path]:
     """Filter the build's per-image SPDX into a publishable inventory.
 
     Does not fail the build on any outcome, matching ``_sync_feed`` and
@@ -280,7 +284,7 @@ class _FeedRequest:
 
 
 def _resolve_feed_request(
-    cfg,
+    cfg: BuildConfig,
     *,
     feed: bool,
     dry_run: bool,
@@ -347,7 +351,7 @@ def _resolve_feed_request(
     return _FeedRequest(kas_yaml=cfg.kas_yaml, release=release, channel=channel)
 
 
-def _sync_feed(cfg, log, request: _FeedRequest, *, sboms: list[Path] | None = None) -> None:
+def _sync_feed(cfg: BuildConfig, log: RunLogger, request: _FeedRequest, *, sboms: list[Path] | None = None) -> None:
     """Stage the finished build into the feed, then rewrite ``targets.json``.
 
     Failures here do not fail the build. The build itself succeeded and its

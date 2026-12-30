@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from rich.console import Console
@@ -12,6 +13,9 @@ from rich.console import Console
 from bakar.commands import _post_build, _query_on, _tree_removal
 from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.steps.kas_lock import GateVerdict
+
+if TYPE_CHECKING:
+    from bakar.config import BuildConfig
 
 HOSTILE = "[/x] [build]"
 
@@ -36,7 +40,7 @@ def test_post_build_feed_preflight_prints_markup_shaped_result(monkeypatch: pyte
     monkeypatch.setattr(_post_build.feed_ops, "default_release_channel", lambda cfg, r, c: ("rel", "chan", False))
     monkeypatch.setattr(_post_build.feed_ops, "preflight_results", lambda *a, **k: [result])
     monkeypatch.setattr(_post_build.feed_preflight, "blocking", lambda results: True)
-    cfg = SimpleNamespace(kas_yaml=Path("x.yml"))
+    cfg = cast("BuildConfig", SimpleNamespace(kas_yaml=Path("x.yml")))
     with pytest.raises(_post_build.typer.Exit):
         _post_build._resolve_feed_request(cfg, feed=True, dry_run=False, release=None, channel=None)
     assert buf.getvalue().count(HOSTILE) == 3
