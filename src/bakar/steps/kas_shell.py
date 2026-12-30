@@ -408,22 +408,31 @@ def _run_kas_into(target: Path, cmd: list[str], cfg: BuildConfig, timeout: float
 
     A target that is no regular file (a pipe, a device), or that may not be
     written, is opened directly: the first cannot be replaced, and replacing the
-    second would get around its permissions. So is one whose directory takes no
-    sibling; a mount point takes the sibling's content instead of its name.
+    second would get around its permissions. Where the directory takes no
+    sibling, or the target is a mount point, the captured content is copied into
+    the target instead of renamed over it.
     """
     partial = None
     if not target.exists() or (target.is_file() and os.access(target, os.W_OK)):
         real = target.resolve()  # a linked target stays a link
-        with suppress(PermissionError):
+        sibling = True
+        try:
             fd, name = tempfile.mkstemp(dir=real.parent, prefix=".bakar-capture.", suffix=".tmp")
-            partial = Path(name)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+                raise
+            sibling = False
+            fd, name = tempfile.mkstemp(prefix=".bakar-capture.", suffix=".tmp")
+        partial = Path(name)
     if partial is None:
         with target.open("wb") as fh:
             return _run_kas_child(cmd, cfg, timeout, stdout=fh, env=env)
     try:
         with os.fdopen(fd, "wb") as fh:
             rc = _run_kas_child(cmd, cfg, timeout, stdout=fh, env=env)
-        if rc == 0:
+        if rc == 0 and not sibling:
+            shutil.copyfile(partial, real)
+        elif rc == 0:
             if real.exists():
                 shutil.copymode(real, partial)
             else:

@@ -24,7 +24,7 @@ from bakar.commands._helpers import (
     _workspace_from_cwd,
     resolve_global_config,
 )
-from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
+from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live, _refuse_ti_clean_local_commits
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.fmt import mask_url_userinfo, neutralize
 from bakar.observability import RunLogger
@@ -332,6 +332,7 @@ def _sync_impl(ctx: _SyncCtx) -> None:
         # The full pre-flight runs after the removal, so judge what it can first.
         _refuse_if_build_live(cfg, warn=False)
         _doctor_gate._refuse_clean_if_blocked(cfg, bsp)
+        _refuse_ti_clean_local_commits(cfg, family, clean=True)
         # Not ``gated``: the checks take long enough for a build to start.
         _clean_build_dir(cfg)
 

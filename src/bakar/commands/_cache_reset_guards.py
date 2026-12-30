@@ -111,9 +111,16 @@ def _refused_wipe_target(target: Path, protected: list[Path]) -> str | None:
 
 
 def _holds_checkouts(path: Path) -> bool:
-    """Whether a direct child of *path* is a git checkout; True when it cannot be listed."""
+    """Whether a directory up to two levels below *path* is a git checkout; True when one cannot be listed.
+
+    Two levels reach ``layers/<repo>``. ``build/`` is the build's own output.
+    """
     try:
-        return any((child / ".git").exists() for child in path.iterdir())
+        children = [c for c in path.iterdir() if c.name != "build" and c.is_dir()]
+        return any(
+            (child / ".git").exists() or any((below / ".git").exists() for below in child.iterdir())
+            for child in children
+        )
     except OSError:
         return True
 

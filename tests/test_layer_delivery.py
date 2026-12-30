@@ -915,3 +915,13 @@ def test_key_that_a_clean_filter_hides_is_not_as_committed(tmp_path: Path) -> No
     assert _git(repo, "show", "HEAD:device.key") == "sealed"
 
     assert files_not_as_committed([key]) == ([key], [])
+
+
+def test_line_ending_conversion_does_not_make_a_committed_key_uncommitted(tmp_path: Path) -> None:
+    repo = tmp_path / "layer"
+    _make_repo(repo)
+    (repo / ".gitattributes").write_text("*.pem text eol=crlf\n")
+    _git(repo, "add", ".gitattributes")
+    key = _commit_file(repo, "test.pem", b"public\r\n")
+
+    assert files_not_as_committed([key]) == ([], [])

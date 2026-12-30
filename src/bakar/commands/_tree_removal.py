@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import typer
+from rich.markup import escape
 
 from bakar import bounded_probe
 from bakar.diagnostics import markup_safe
@@ -365,3 +366,13 @@ def _clean_build_dir(cfg: BuildConfig, *, gated: bool = False) -> None:
     # published during the delete finds none of the old tree.
     if items:
         _remove_trees_or_exit(items)
+
+
+def _refuse_ti_clean_local_commits(cfg: BuildConfig, family: str, *, clean: bool) -> None:
+    """Exit 2 for a TI ``--clean`` whose sync would refuse, before the build directory is gone."""
+    from bakar.commands import console
+    from bakar.steps.ti_layertool import local_commits_refusal
+
+    if family == "ti" and clean and (message := local_commits_refusal(cfg)):
+        console.print(f"[red]{escape(message)}[/]", soft_wrap=True, highlight=False, emoji=False)
+        raise typer.Exit(code=2)

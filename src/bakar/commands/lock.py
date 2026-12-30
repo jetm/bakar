@@ -119,7 +119,7 @@ def _move_lockfile_beside_kas_yaml(cfg: BuildConfig) -> None:
         console.print(f"lockfile: {neutralize(target)}", soft_wrap=True, highlight=False, emoji=False)
 
 
-def _set_aside_leftover_lockfile(cfg: BuildConfig) -> None:
+def _set_aside_leftover_lockfile(cfg: BuildConfig) -> tuple[Path, Path] | None:
     """Rename a lockfile already in the build directory, which `kas lock` would read as its own.
 
     A lock run moves its lockfile away, so one found there is from an earlier
@@ -128,7 +128,7 @@ def _set_aside_leftover_lockfile(cfg: BuildConfig) -> None:
     generated = cfg.bsp_root / build_layout.GENERATED_BUILD_YAML
     source = generated.with_name(kas_lockfile_name(generated))
     if cfg.bsp_family != "generic" or cfg.kas_yaml.resolve().parent == cfg.bsp_root.resolve() or not source.is_file():
-        return
+        return None
     aside = source.with_name(f"{source.name}.old")
     source.replace(aside)
     console.print(
@@ -137,6 +137,7 @@ def _set_aside_leftover_lockfile(cfg: BuildConfig) -> None:
         highlight=False,
         emoji=False,
     )
+    return source, aside
 
 
 @app.command("lock")
@@ -193,7 +194,8 @@ def lock(
         raise typer.Exit(code=proc.returncode)
 
     overlay_source = _overlay_for(bsp)
-    _set_aside_leftover_lockfile(cfg)
+    leftover = _set_aside_leftover_lockfile(cfg)
+    rc = None
     # lock is not a build: use an ephemeral run dir so it does not leave a
     # bogus build/runs/<ts>/ entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
@@ -208,6 +210,10 @@ def lock(
         except FileNotFoundError:
             console.print("[red]kas not found[/]; install kas and put it on PATH")
             raise typer.Exit(code=2) from None
+        finally:
+            # No new lockfile was written, so later builds still need the old pins.
+            if rc != 0 and leftover is not None:
+                leftover[1].replace(leftover[0])
     if rc == 0:
         _move_lockfile_beside_kas_yaml(cfg)
     raise typer.Exit(code=rc)

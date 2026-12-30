@@ -146,9 +146,16 @@ def _paths_with_other_bytes(checkout: Path, paths: list[str]) -> list[str]:
     """Return the ``paths`` whose bytes on disk are not the blob HEAD holds.
 
     ``git diff`` runs the clean filter first, so a file git-crypt decrypted reads as
-    unchanged while a copy of the disk carries the plaintext. A symlink is left to the
-    diff: a copy carries the link, not what it points at.
+    unchanged while a copy of the disk carries the plaintext. Only paths with a
+    ``filter`` attribute are compared, LFS left out: line-ending conversion hides
+    nothing, and an LFS file on disk is the content that was committed. A symlink is
+    left to the diff: a copy carries the link, not what it points at.
     """
+    attrs = _git(checkout, "check-attr", "-z", "filter", "--", *paths, text=False).stdout.split(b"\0")
+    plain = (b"unspecified", b"unset", b"lfs")
+    paths = [os.fsdecode(path) for path, value in zip(attrs[::3], attrs[2::3], strict=False) if value not in plain]
+    if not paths:
+        return []
     tree = _git(checkout, "--literal-pathspecs", "ls-tree", "-r", "-z", "HEAD", "--", *paths, text=False).stdout
     blobs: dict[str, str] = {}
     for entry in tree.split(b"\0"):

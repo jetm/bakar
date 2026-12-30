@@ -2645,16 +2645,17 @@ def test_full_linked_build_dir_without_a_build_is_kept(
     assert (real / "tmp" / "obj").exists()
 
 
-def test_full_linked_kas_work_dir_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("clone", ["poky", "layers/poky"])
+def test_full_linked_kas_work_dir_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clone: str) -> None:
     """A kas work directory has ``build/conf`` beside its layer checkouts, which must survive."""
     _guard_env(tmp_path, monkeypatch)
     link, real = _linked_build(tmp_path, "build/conf/bblayers.conf")
-    (real / "poky" / ".git").mkdir(parents=True)
+    (real / clone / ".git").mkdir(parents=True)
 
     result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(link), "-y"])
 
     assert result.exit_code == 1, result.output
-    assert (real / "poky" / ".git").is_dir()
+    assert (real / clone / ".git").is_dir()
     assert (real / "tmp" / "obj").exists()
 
 

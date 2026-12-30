@@ -13,11 +13,13 @@ shared ``app``.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import pytest
 
 import bakar.commands.dump as dump_module
 from bakar.cli import app
+from bakar.steps import kas_shell
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -175,3 +177,16 @@ def test_dump_manifest_stack_lands_overlay_in_extra_overlays(
     ((call,),) = [(c,) for c in stub.calls]
     assert overlay in call["extra_overlays"]
     assert call["kas_yaml"] == machine
+
+
+def test_a_failed_capture_keeps_the_file_in_a_read_only_directory(tmp_path, monkeypatch) -> None:
+    out = tmp_path / "ro" / "out.yml"
+    out.parent.mkdir()
+    out.write_text("previous")
+    out.parent.chmod(0o500)
+    monkeypatch.setattr(kas_shell, "_run_kas_child", lambda *_a, **_k: 1)
+    try:
+        assert kas_shell._run_kas_into(out, ["kas"], MagicMock(), None, {}) == 1
+    finally:
+        out.parent.chmod(0o700)
+    assert out.read_text() == "previous"

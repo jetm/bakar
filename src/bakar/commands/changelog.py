@@ -34,7 +34,7 @@ import bakar.commands._app as _state
 from bakar import pin_state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, _dispatch_bsp, _resolve_workspace
-from bakar.config import BSPSpec, ResolveRequest
+from bakar.config import DEFAULT_NXP_MANIFEST, BSPSpec, ResolveRequest
 from bakar.config_resolve import resolve
 from bakar.fmt import neutralize
 from bakar.workspace import ManifestReadError, parse_manifest_pins, read_repo_manifest_include
@@ -263,7 +263,12 @@ def changelog(
     # A manifest that was named or synced is the source; otherwise the workspace is pinned by a lockfile.
     has_manifest = manifest is not None or cfg.manifest_path.parent.is_dir()
     ref_manifest = cfg.manifest_path if has_manifest else None
-    if manifest is None and (synced := read_repo_manifest_include(bsp_root / ".repo")):
+    # Only over the built-in default: BAKAR_MANIFEST and the config files still name it.
+    if (
+        manifest is None
+        and cfg.manifest == DEFAULT_NXP_MANIFEST
+        and (synced := read_repo_manifest_include(bsp_root / ".repo"))
+    ):
         ref_manifest = bsp_root / ".repo" / "manifests" / synced
 
     # Resolve pins for both states

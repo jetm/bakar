@@ -108,7 +108,7 @@ from bakar.commands._post_build import (
     _SbomRequest,  # noqa: F401
     _sync_feed,  # noqa: F401
 )
-from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
+from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live, _refuse_ti_clean_local_commits
 from bakar.config import BSPSpec, BuildConfig, ResolveRequest
 from bakar.feed import ready as feed_ready
 from bakar.feed.ready import overlay_name
@@ -798,6 +798,7 @@ def build(
     # Each of these can exit 2, so they run before --clean removes anything.
     # A kas file build never syncs: kas writes its own configuration.
     _refuse_ti_clean_skip_sync(family, clean=clean and not byo_form, skip_sync=skip_sync)
+    _refuse_ti_clean_local_commits(cfg, family, clean=clean and not byo_form and not dry_run)
     feed_request = _resolve_feed_request(
         cfg, feed=feed, dry_run=dry_run, release=feed_release, channel=feed_channel, clean=clean
     )

@@ -600,7 +600,9 @@ def stop(
             raise typer.Exit(code=1)
         runs = cfg.runs_dir.iterdir() if cfg.runs_dir.is_dir() else ()
         holder = lock_marker.other_marker_holder(lock_gate.lock_marker_path(cfg))
-        if holder is not None and not any(launch_record.is_build_running(d)[0] for d in runs):
+        states = (launch_record.is_build_running(d) for d in runs)
+        # The group alone is not the build: its leader must still be the recorded one.
+        if holder is not None and not any(alive and leader_ok for alive, _pgid, leader_ok in states):
             console.print(
                 f"[yellow]not stopping[/]: another bakar command (pid {holder}) uses {neutralize(cfg.runs_dir.parent)}",
                 soft_wrap=True,

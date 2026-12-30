@@ -23,9 +23,12 @@ already matches.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
+from bakar.pin_state import _parse_ti_config
 from bakar.steps.qcom_setup_env import SetupEnvError, fail
 from bakar.workspace import missing_ti_conf
 
@@ -34,6 +37,9 @@ if TYPE_CHECKING:
 
     from bakar.config import BuildConfig
     from bakar.observability import RunLogger
+
+
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def _record_active_config(cfg: BuildConfig, *, complete: bool = True) -> None:
@@ -97,17 +103,46 @@ def _strip_dl_dir(local_conf: Path) -> None:
         local_conf.write_text(new + ("\n" if not new.endswith("\n") else ""))
 
 
-def _layers_with_local_commits(sources: Path) -> list[str]:
+def _config_pins(cfg: BuildConfig) -> list[str]:
+    """Return the commits the requested and the recorded TI config pin."""
+    ti_root = cfg.workspace / "ti"
+    tracked = ti_root / "conf" / "active-config.txt"
+    names = [cfg.manifest]
+    if tracked.is_file():
+        names.append(tracked.read_text(encoding="utf-8").strip())
+    pins: set[str] = set()
+    for name in names:
+        config = ti_root / "oe-layertool" / "configs" / "variscite" / name
+        if name and config.is_file():
+            # An unreadable config excludes nothing, which only refuses more.
+            with suppress(ValueError, OSError):
+                pins.update(sha for sha in _parse_ti_config(config).values() if _FULL_SHA.fullmatch(sha))
+    return sorted(pins)
+
+
+def _layers_with_local_commits(sources: Path, pins: list[str]) -> list[str]:
     """Return the layers under ``sources`` whose HEAD holds commits no remote or tag has."""
     if not sources.is_dir():
         return []
-    args = ("rev-list", "-n1", "HEAD", "--not", "--remotes", "--tags")
+    # A pin upstream rebased away is on no remote, yet nobody here made it.
+    args = ("rev-list", "-n1", "--ignore-missing", "HEAD", "--not", "--remotes", "--tags", *pins)
     return [
         layer.name
         for layer in sorted(sources.iterdir())
         if (layer / ".git").exists()
         and subprocess.run(["git", "-C", str(layer), *args], capture_output=True, text=True, check=False).stdout.strip()
     ]
+
+
+def local_commits_refusal(cfg: BuildConfig) -> str | None:
+    """Why the layer script must not run over ``cfg``'s layers, or None."""
+    sources = cfg.workspace / "ti" / "sources"
+    if not (local := _layers_with_local_commits(sources, _config_pins(cfg))):
+        return None
+    return (
+        f"not running oe-layertool-setup.sh: local commits in {', '.join(local)} under {sources} "
+        "would be left out of the build. Push them, or move those layers aside, then run again."
+    )
 
 
 def populate(
@@ -158,11 +193,7 @@ def populate(
     cmd = _build_layertool_cmd(cfg, force_init=force_init)
     # Without -r the script merges upstream into the checked-out branch and then detaches
     # every layer at its pin, so the build would silently leave local commits out.
-    if not force_init and (local := _layers_with_local_commits(ti_root / "sources")):
-        message = (
-            f"not running oe-layertool-setup.sh: local commits in {', '.join(local)} under {ti_root / 'sources'} "
-            "would be left out of the build. Push them, or move those layers aside, then run again."
-        )
+    if not force_init and (message := local_commits_refusal(cfg)):
         raise fail(log, SetupEnvError(message), message, step="ti_layertool")
     # Before the script: it moves the layers one by one, so a failure leaves them matching neither config.
     _record_active_config(cfg, complete=False)

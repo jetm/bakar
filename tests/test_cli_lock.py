@@ -294,6 +294,22 @@ def test_leftover_build_dir_lockfile_is_set_aside_before_kas_locks(
     assert (build_dir / "avocado-bakar.lock.yml.old").is_file()
 
 
+def test_failed_lock_puts_the_leftover_lockfile_back(
+    runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kas_yaml = _meta_avocado_yaml(tmp_path)
+    build_dirs = _fake_kas_lock(monkeypatch, stack={"repos": {"poky": _FLOATING}}, locked={"poky": "a" * 40})
+    assert _lock(runner, tmp_path, kas_yaml).exit_code == 0
+    leftover = build_dirs[0] / "avocado-bakar.lock.yml"
+    leftover.write_text(yaml.safe_dump(_pins(poky="f" * 40)), encoding="utf-8")
+    monkeypatch.setattr("bakar.commands.lock.kas_shell.run_kas_subcommand", lambda *_a, **_k: 1)
+
+    result = _lock(runner, tmp_path, kas_yaml)
+
+    assert result.exit_code == 1, result.output
+    assert leftover.is_file()
+
+
 def test_failed_lock_moves_nothing_beside_the_file(
     runner: _CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
