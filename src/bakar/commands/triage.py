@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.markup import escape
 
 from bakar import build_layout, detach_records
 from bakar.bsp_detect import is_meta_avocado_yaml, layer_repo_of
@@ -95,24 +94,27 @@ def _print_structured_failures(failures: list[dict], workspace: Path, translate_
     for failure in failures:
         recipe = failure.get("recipe") or "?"
         task = failure.get("task") or "?"
-        console.print(f"[red]✗[/] recipe [bold]{escape(str(recipe))}[/] task [bold]{escape(str(task))}[/] failed")
+        console.print(
+            f"[red]✗[/] recipe [bold]{markup_safe(str(recipe))}[/] task [bold]{markup_safe(str(task))}[/] failed",
+            soft_wrap=True,
+        )
 
         log = read_failure_log(failure.get("logfile"), workspace, translate_root=translate_root)
         if log.state == "outside":
-            console.print(f"[dim]logfile outside workspace, not read: {escape(str(log.path))}[/]")
+            console.print(f"[dim]logfile outside workspace, not read: {markup_safe(str(log.path))}[/]", soft_wrap=True)
         elif log.state == "unreadable":
-            console.print(f"[dim]logfile (unreadable on host): {escape(str(log.path))}[/]")
+            console.print(f"[dim]logfile (unreadable on host): {markup_safe(str(log.path))}[/]", soft_wrap=True)
         elif log.state == "read":
             assert log.path is not None
-            console.print(f"[bold]task log:[/] {escape(str(log.path))}")
-            console.print(f"[dim]{escape(log.path.name)} (tail):[/]")
+            console.print(f"[bold]task log:[/] {markup_safe(str(log.path))}", soft_wrap=True)
+            console.print(f"[dim]{markup_safe(log.path.name)} (tail):[/]", soft_wrap=True)
             for line in log.tail:
                 sys.stderr.write(f"  {line.rstrip()}\n")
             sys.stderr.flush()
             if log.suggestions:
                 console.print("[cyan]suggestions:[/]")
                 for s in log.suggestions:
-                    console.print(f"  - {escape(s)}")
+                    console.print(f"  - {markup_safe(s)}", soft_wrap=True)
 
 
 def _resolve_triage_dirs(
@@ -149,7 +151,7 @@ def _resolve_triage_dirs(
                 else None
             )
         except ReleaseRoutingError as exc:
-            console.print(f"[red]{escape(str(exc))}[/]")
+            console.print(f"[red]{markup_safe(str(exc))}[/]", soft_wrap=True)
             raise typer.Exit(code=2) from exc
         if build_dir is not None:
             build_root = _resolve_workspace(None, kas_yaml=resolved, family="generic", strict_routing=False) / build_dir
@@ -363,7 +365,7 @@ def triage(
         unit = effective_run_id
         unit_run_id, _unit_dir = _run_roots._unit_run(unit)
         if unit_run_id is None:
-            console.print(f"[red]Unit {unit} has no registered run yet[/]")
+            console.print(f"[red]Unit {markup_safe(unit)} has no registered run yet[/]", soft_wrap=True)
             raise typer.Exit(code=1)
         print(f"bakar triage: unit {unit} -> latest registered run {unit_run_id}", file=sys.stderr)
         effective_run_id = unit_run_id
@@ -384,14 +386,17 @@ def triage(
         report_root = translation_workspace = registered_run_root(registered)
     if found is None:
         if effective_run_id:
-            console.print(f"[red]Run {effective_run_id} not found under {not_found_label}[/]")
+            console.print(
+                f"[red]Run {markup_safe(effective_run_id)} not found under {markup_safe(not_found_label)}[/]",
+                soft_wrap=True,
+            )
         else:
-            console.print(f"[yellow]No runs found under {not_found_label}.[/]")
+            console.print(f"[yellow]No runs found under {markup_safe(not_found_label)}.[/]", soft_wrap=True)
         raise typer.Exit(code=1)
 
     run_dir, _label = found
     if not output_json:
-        console.print(f"[bold]::[/] triage {escape(run_dir.name)}")
+        console.print(f"[bold]::[/] triage {markup_safe(run_dir.name)}", soft_wrap=True)
 
     # Structured-failure-first: when the normalized artifact is present, name
     # the failing recipe/task and print the recorded logfile excerpt instead
@@ -435,14 +440,18 @@ def triage(
         console.print("[yellow]■[/] run was stopped by bakar stop - cancelled on purpose, not a failure to diagnose")
     elif report.failing_step:
         console.print(
-            f"[red]✗[/] step [bold]{escape(report.failing_step)}[/] failed: "
-            f"{markup_safe(report.fail_reason or 'no reason recorded')}"
+            f"[red]✗[/] step [bold]{markup_safe(report.failing_step)}[/] failed: "
+            f"{markup_safe(report.fail_reason or 'no reason recorded')}",
+            soft_wrap=True,
         )
     elif report.excluded_post_build_failure:
         # The build itself succeeded - this step_fail is correctly excluded
         # from failure attribution - but "no step_fail events found" would be
         # false of the file, and would hide that the post-build capture hung.
-        console.print(f"[green]build succeeded[/] - [yellow]{report.excluded_post_build_failure}[/]")
+        console.print(
+            f"[green]build succeeded[/] - [yellow]{markup_safe(report.excluded_post_build_failure)}[/]",
+            soft_wrap=True,
+        )
     else:
         console.print("[green]no step_fail events found[/]")
 
@@ -452,13 +461,13 @@ def triage(
             sys.stderr.write(f"  {line.rstrip()}\n")
         sys.stderr.flush()
     if report.recipe_log:
-        console.print(f"[bold]bitbake recipe log:[/] {escape(str(report.recipe_log))}")
+        console.print(f"[bold]bitbake recipe log:[/] {markup_safe(str(report.recipe_log))}", soft_wrap=True)
         if report.recipe_log_tail:
-            console.print(f"[dim]{escape(report.recipe_log.name)} (tail):[/]")
+            console.print(f"[dim]{markup_safe(report.recipe_log.name)} (tail):[/]", soft_wrap=True)
             for line in report.recipe_log_tail:
                 sys.stderr.write(f"  {line.rstrip()}\n")
             sys.stderr.flush()
     if report.suggestions:
         console.print("[cyan]suggestions:[/]")
         for s in report.suggestions:
-            console.print(f"  - {s}")
+            console.print(f"  - {markup_safe(s)}", soft_wrap=True)

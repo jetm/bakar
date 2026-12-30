@@ -98,7 +98,7 @@ def _excluded_post_build_failure_note(events_path: Path) -> str | None:
     fail = last_run_event(events_path, lambda rec: rec.get("event") == "step_fail")
     if fail is None or fail.get("step") not in _POST_BUILD_STEPS:
         return None
-    return f"{fail.get('step')} failed: {fail.get('reason')}"
+    return f"{fail.get('step')} failed: {step_fail_text(fail) or 'no reason recorded'}"
 
 
 @dataclass(frozen=True)
