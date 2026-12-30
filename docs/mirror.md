@@ -53,6 +53,7 @@ The tarball is created with `tar --owner oe:0 --group oe:0 --mtime <committer-da
 ## Notes
 
 - Requires `git` and `tar` on `PATH`.
+- The tarball gets its `git2_*.tar.gz` name only when it is complete. `tar` writes to a hidden `.tmp` file in the output directory, so a failed or interrupted run leaves an earlier tarball unchanged.
 - The temporary bare clone is removed after the tarball is written, including on failure.
 
 ## See also

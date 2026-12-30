@@ -7,7 +7,8 @@ The pipeline is:
 
 1. ``git clone --bare --mirror <url> <tempdir>/<project>``
 2. read the last committer date via ``git log --all -1 --format=%cD``
-3. ``tar -czf <dest> --owner oe:0 --group oe:0 --mtime <date> .`` from the clone
+3. ``tar -czf <partial> --owner oe:0 --group oe:0 --mtime <date> .`` from the clone,
+   then rename ``<partial>`` to the final name
 4. remove the temporary clone directory
 
 The committer-date ``--mtime`` makes the tarball byte-stable across re-runs of
@@ -17,9 +18,11 @@ BitBake expects in a ``git2_*`` premirror tarball.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlparse
@@ -111,6 +114,9 @@ def mirror(
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / mirror_tarball_name(git_url)
 
+    # BitBake takes any file with the final name for a finished mirror, so tar writes
+    # elsewhere. tar creates the file itself: mkstemp would make it owner-only.
+    partial = dest_dir / f".{dest.name}.{uuid.uuid4().hex}.tmp"
     tmp = Path(tempfile.mkdtemp(prefix="bakar-mirror-"))
     try:
         clone_dir = tmp / _project_name(git_url)
@@ -139,7 +145,7 @@ def mirror(
             [
                 "tar",
                 "-czf",
-                str(dest),
+                str(partial),
                 "--owner",
                 "oe:0",
                 "--group",
@@ -156,7 +162,9 @@ def mirror(
         if tar.returncode != 0:
             console.print(f"[red]tar failed[/]\n{escape(tar.stderr.strip())}")
             raise typer.Exit(code=tar.returncode)
+        os.replace(partial, dest)
     finally:
+        partial.unlink(missing_ok=True)
         shutil.rmtree(tmp, ignore_errors=True)
 
     console.print(f"[green]wrote[/] {dest}")
