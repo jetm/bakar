@@ -13,15 +13,13 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
+from bakar.commands import _doctor_gate
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
     _dispatch_bsp,
     _overlay_for,
-    _print_layer_hashes,
-    _refuse_clean_if_blocked,
-    _run_doctor_gate,
     _tuning_extra_overlays,
     _workspace_from_cwd,
     resolve_global_config,
@@ -96,7 +94,7 @@ def _run_sync_body(
     effective_show_layers: bool,
 ) -> None:
     """Execute the sync steps inside an active RunLogger context."""
-    _run_doctor_gate(cfg, log, bsp)
+    _doctor_gate._run_doctor_gate(cfg, log, bsp)
 
     cfg = _keep_default_origin(cfg)
     state = detect(cfg)
@@ -121,7 +119,7 @@ def _run_sync_body(
         log.step_skip("setup_env", reason="bblayers.conf present")
 
     if effective_show_layers:
-        _print_layer_hashes(cfg)
+        _doctor_gate._print_layer_hashes(cfg)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -333,7 +331,7 @@ def _sync_impl(ctx: _SyncCtx) -> None:
     if ctx.clean:
         # The full pre-flight runs after the removal, so judge what it can first.
         _refuse_if_build_live(cfg, warn=False)
-        _refuse_clean_if_blocked(cfg, bsp)
+        _doctor_gate._refuse_clean_if_blocked(cfg, bsp)
         # Not ``gated``: the checks take long enough for a build to start.
         _clean_build_dir(cfg)
 

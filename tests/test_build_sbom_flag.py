@@ -258,7 +258,7 @@ def unfiltered_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[st
     for name in ("_run_bbsetup_build", "_run_manifest_build", "_clean_build_dir"):
         monkeypatch.setattr(build_mod, name, lambda *_a, _name=name, **_kw: calls.append(_name))
     monkeypatch.setattr(build_mod, "_run_single_preset_release", lambda *_a, **_kw: calls.append("release") or 0)
-    monkeypatch.setattr(build_mod, "_refuse_clean_if_blocked", lambda *_a, **_kw: None)
+    monkeypatch.setattr("bakar.commands._doctor_gate._refuse_clean_if_blocked", lambda *_a, **_kw: None)
     return calls
 
 

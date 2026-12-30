@@ -12,14 +12,12 @@ from typing import TYPE_CHECKING, Annotated, Literal, NoReturn
 import typer
 
 import bakar.commands._app as _state
+from bakar.commands import _doctor_gate
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
     _find_workspace_from_cwd,
-    _print_layer_hashes,
-    _render_sstate_lines,
-    _SstateRender,
     _workspace_from_cwd,
 )
 from bakar.commands._run_roots import (
@@ -252,11 +250,11 @@ def report(
         console.print(f"image size: {summary.image_size} bytes")
     if summary.build_revision is not None:
         console.print(f"build_revision: {summary.build_revision}")
-    _print_layer_hashes(cfg, hashes=summary.layers)
+    _doctor_gate._print_layer_hashes(cfg, hashes=summary.layers)
     if effective_show_sstate:
-        _render_sstate_lines(
+        _doctor_gate._render_sstate_lines(
             console,
-            render=_SstateRender(
+            render=_doctor_gate._SstateRender(
                 wanted=summary.sstate_wanted,
                 local=summary.sstate_local,
                 mirrors=summary.sstate_mirrors,

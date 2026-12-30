@@ -16,7 +16,7 @@ from rich.table import Table
 import bakar.commands._app as _state
 from bakar import build_layout, feed_ready
 from bakar.bsp_detect import is_meta_avocado_yaml
-from bakar.commands import _build_dispatch, _detach_cmd, _helpers, _hints
+from bakar.commands import _build_dispatch, _detach_cmd, _doctor_gate, _helpers, _hints
 from bakar.commands._app import app, console
 
 # Re-exported, not merely imported. ``build()`` below calls every one of these
@@ -85,7 +85,6 @@ from bakar.commands._helpers import (
     _dispatch_bsp,
     _dispatch_from_yaml,
     _overlay_for,
-    _refuse_clean_if_blocked,
     _resolve_workspace,
     _uninitialized_bbsetup_dir,
     _workspace_from_cwd,
@@ -720,7 +719,7 @@ def build(
 
     if clean and not dry_run:
         _refuse_if_build_live(cfg, warn=False)
-        _refuse_clean_if_blocked(cfg, bsp)
+        _doctor_gate._refuse_clean_if_blocked(cfg, bsp)
         # Not ``gated``: the checks can take minutes and a build may have started meanwhile.
         _clean_build_dir(cfg)
 

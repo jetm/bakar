@@ -9,12 +9,12 @@ from typing import Annotated
 import typer
 
 import bakar.commands._app as _state
+from bakar.commands import _doctor_gate
 from bakar.commands._app import app
 from bakar.commands._helpers import (
     WorkspaceOption,
     _bbsetup_workspace,
     _normalize_dispatch,
-    _print_diagnosis,
     _resolve_workspace,
     resolve_global_config,
 )
@@ -62,7 +62,7 @@ def doctor(
         if output_json:
             _print_json(results)
         else:
-            _print_diagnosis(results)
+            _doctor_gate._print_diagnosis(results)
         if any_blocking_failure(results):
             raise typer.Exit(code=2)
         return
@@ -81,7 +81,7 @@ def doctor(
     if output_json:
         _print_json(results)
     else:
-        _print_diagnosis(results)
+        _doctor_gate._print_diagnosis(results)
     if any_blocking_failure(results):
         raise typer.Exit(code=2)
 

@@ -36,7 +36,7 @@ def _stub_doctor_checks():
     tests stay host-independent - real checks BLOCK on disk-free / git config."""
     from unittest.mock import patch
 
-    with patch("bakar.commands._helpers.run_all", return_value=[]):
+    with patch("bakar.commands._doctor_gate.run_all", return_value=[]):
         yield
 
 

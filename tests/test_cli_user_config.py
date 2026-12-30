@@ -17,7 +17,7 @@ import pytest
 
 import bakar.commands._app as app_module
 import bakar.commands._build_flavors as flavors_module
-import bakar.commands._helpers as helpers_module
+import bakar.commands._doctor_gate as _doctor_gate
 import bakar.commands.build as build_module
 from bakar.cli import app
 from bakar.layers import LayerHash
@@ -66,11 +66,11 @@ def _stub_build_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     steps become no-ops. ``collect_layer_hashes`` is left to individual tests
     to override (default: no layers).
     """
-    monkeypatch.setattr(helpers_module, "run_all", lambda cfg, bsp, **kw: [])
+    monkeypatch.setattr(_doctor_gate, "run_all", lambda cfg, bsp, **kw: [])
     monkeypatch.setattr(flavors_module, "detect", lambda cfg: _synced_state())
     monkeypatch.setattr(build_module.step_override, "apply", lambda cfg, log=None, **kw: None)
     monkeypatch.setattr(step_yaml, "regenerate_yaml", lambda cfg, log, *, bsp: None)
-    monkeypatch.setattr(helpers_module, "collect_layer_hashes", lambda cfg: [])
+    monkeypatch.setattr(_doctor_gate, "collect_layer_hashes", lambda cfg: [])
     # Reset cached vendors so the _main callback does not short-circuit on a
     # stale value from another test.
     monkeypatch.setattr(app_module, "_VENDORS", None)
@@ -142,7 +142,7 @@ def test_show_layers_flag_prints_table(
     """``--show-layers`` renders the ``layers:`` table from the sentinel."""
     _set_user_config(monkeypatch, UserConfig())
     sentinel = [LayerHash(repo="poky", short_hash="deadbee", branch="scarthgap")]
-    monkeypatch.setattr(helpers_module, "collect_layer_hashes", lambda cfg: sentinel)
+    monkeypatch.setattr(_doctor_gate, "collect_layer_hashes", lambda cfg: sentinel)
     result = _invoke_build(runner, nxp_workspace, "--show-layers")
     assert result.exit_code == 0, result.output
     assert "Layers (" in result.output
@@ -156,7 +156,7 @@ def test_config_show_hashes_prints_table_without_flag(
     """``[layers] show_hashes = true`` prints the table with no flag passed."""
     _set_user_config(monkeypatch, UserConfig(show_hashes=True))
     sentinel = [LayerHash(repo="meta-imx", short_hash="7890abc", branch="lf-6.12.y")]
-    monkeypatch.setattr(helpers_module, "collect_layer_hashes", lambda cfg: sentinel)
+    monkeypatch.setattr(_doctor_gate, "collect_layer_hashes", lambda cfg: sentinel)
     result = _invoke_build(runner, nxp_workspace)
     assert result.exit_code == 0, result.output
     assert "Layers (" in result.output
@@ -170,7 +170,7 @@ def test_no_flag_no_config_omits_layers_table(
     """Neither the flag nor the config key: no ``layers:`` table is printed."""
     _set_user_config(monkeypatch, UserConfig())
     sentinel = [LayerHash(repo="poky", short_hash="deadbee", branch="scarthgap")]
-    monkeypatch.setattr(helpers_module, "collect_layer_hashes", lambda cfg: sentinel)
+    monkeypatch.setattr(_doctor_gate, "collect_layer_hashes", lambda cfg: sentinel)
     result = _invoke_build(runner, nxp_workspace)
     assert result.exit_code == 0, result.output
     assert "Layers (" not in result.output

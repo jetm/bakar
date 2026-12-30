@@ -55,7 +55,7 @@ pytestmark = pytest.mark.unit
 def _stub_doctor_checks():
     """Doctor always runs now; stub ``run_all`` to an empty (all-pass) list so these
     tests stay host-independent - real checks BLOCK on disk-free / git config."""
-    with patch("bakar.commands._helpers.run_all", return_value=[]):
+    with patch("bakar.commands._doctor_gate.run_all", return_value=[]):
         yield
 
 
@@ -607,7 +607,7 @@ def test_sync_skip_label_follows_family(monkeypatch: pytest.MonkeyPatch, family:
         requested_manifest="m.xml",
     )
     monkeypatch.setattr("bakar.commands.sync.detect", lambda cfg: synced)
-    monkeypatch.setattr("bakar.commands.sync._run_doctor_gate", lambda *a, **k: None)
+    monkeypatch.setattr("bakar.commands._doctor_gate._run_doctor_gate", lambda *a, **k: None)
     log = MagicMock()
     _run_sync_body(MagicMock(), log, bsp=MagicMock(), family=family, effective_show_layers=False)
     skipped = [c.args[0] for c in log.step_skip.call_args_list]
@@ -1936,7 +1936,7 @@ def test_manifest_read_error_stops_sync_before_the_sync_step(
     def _only_the_manifest_check(cfg: BuildConfig, bsp: Any, **kwargs: Any) -> list[CheckResult]:
         return run_all(cfg, bsp, only={"manifest"}, on_check=kwargs["on_check"])
 
-    with patch("bakar.commands._helpers.run_all", _only_the_manifest_check):
+    with patch("bakar.commands._doctor_gate.run_all", _only_the_manifest_check):
         result = runner.invoke(app, ["sync", "--manifest", _NXP_MANIFEST])
 
     assert result.exit_code == 2, result.output
@@ -1959,7 +1959,7 @@ def test_build_skip_sync_refuses_an_unreadable_manifest_before_clean(
 
     # The suite stubs the doctor out; this test is about one of its checks. ``patch``,
     # not ``monkeypatch``: monkeypatch would restore the suite's stub after its teardown.
-    with patch("bakar.commands._helpers.run_all", functools.partial(run_all, only={"manifest"})):
+    with patch("bakar.commands._doctor_gate.run_all", functools.partial(run_all, only={"manifest"})):
         result = runner.invoke(app, [*argv, "--dry-run"] if dry_run else argv)
 
     assert result.exit_code == 2, result.output

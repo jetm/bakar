@@ -176,7 +176,7 @@ def test_machine_precedence_ladder_through_the_cli(case, tmp_path, monkeypatch) 
         patch("bakar.commands._app.load_vendors", return_value=[]),
         # The doctor gate is host-state dependent and would abort the run
         # before resolve()'s result is observable; it is not what is under test.
-        patch("bakar.commands._helpers.run_all", return_value=[]),
+        patch("bakar.commands._doctor_gate.run_all", return_value=[]),
         patch("bakar.config_resolve.resolve", side_effect=_capturing_resolve(captured)),
     ):
         result = CliRunner().invoke(app, argv)

@@ -22,7 +22,7 @@ lets the test assert the dispatched argv directly.
 both a sync and a setup_env regenerate, so the pipeline runs both step
 seams unconditionally. Doctor always runs now; an autouse fixture stubs
 ``run_all`` to an empty pass list for the ordering and flag tests, while the
-doctor-gating tests below patch ``bakar.commands._helpers.run_all`` directly
+doctor-gating tests below patch ``bakar.commands._doctor_gate.run_all`` directly
 to inject a BLOCK finding.
 """
 
@@ -54,7 +54,7 @@ def _stub_doctor_checks():
     """Doctor always runs now; stub ``run_all`` to an empty pass list so the
     ordering/flag tests stay host-independent. The doctor-gating tests below
     re-patch ``run_all`` inside their own ``with`` block, which takes precedence."""
-    with patch("bakar.commands._helpers.run_all", return_value=[]):
+    with patch("bakar.commands._doctor_gate.run_all", return_value=[]):
         yield
 
 
@@ -345,7 +345,7 @@ def test_build_hide_doctor_report_does_not_bypass_block_finding(
     run_build_mock = MagicMock(return_value=0)
 
     with (
-        patch("bakar.commands._helpers.run_all", run_all_mock),
+        patch("bakar.commands._doctor_gate.run_all", run_all_mock),
         patch("bakar.commands.build.step_kas.run_build", run_build_mock),
     ):
         result = runner.invoke(
@@ -375,7 +375,7 @@ def test_build_without_skip_doctor_aborts_on_block_finding(
     run_build_mock = MagicMock(return_value=0)
 
     with (
-        patch("bakar.commands._helpers.run_all", return_value=_make_block_fail()),
+        patch("bakar.commands._doctor_gate.run_all", return_value=_make_block_fail()),
         patch("bakar.commands.build.step_kas.run_build", run_build_mock),
     ):
         result = runner.invoke(

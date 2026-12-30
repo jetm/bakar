@@ -52,7 +52,7 @@ def test_missing_bitbake_bin_is_named_in_triage_status_and_console(
     # The toolchain step is not what this test is about; the bin check follows it.
     monkeypatch.setattr(kas_env, "_provision_buildtools", lambda cfg, passthrough: None)
 
-    with patch("bakar.commands._helpers.run_all", return_value=[]):
+    with patch("bakar.commands._doctor_gate.run_all", return_value=[]):
         rc = main()
 
     out = capsys.readouterr()

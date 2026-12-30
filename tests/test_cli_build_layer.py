@@ -158,7 +158,7 @@ def launched(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[kas_build.
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", fake_pty)
     monkeypatch.setattr(kas_env, "_provision_buildtools", lambda cfg, passthrough: None)
     monkeypatch.setattr(kas_build, "_capture_dependency_graph", lambda ctx, log: None)
-    monkeypatch.setattr("bakar.commands._helpers.run_all", lambda *a, **k: [])
+    monkeypatch.setattr("bakar.commands._doctor_gate.run_all", lambda *a, **k: [])
     return seen
 
 

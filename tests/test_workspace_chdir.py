@@ -41,7 +41,7 @@ def _stub_doctor_checks() -> None:  # ty: ignore[invalid-generator-return-type]
     """Stub doctor's ``run_all`` so build stays host-independent (real checks BLOCK)."""
     from unittest.mock import patch
 
-    with patch("bakar.commands._helpers.run_all", return_value=[]):
+    with patch("bakar.commands._doctor_gate.run_all", return_value=[]):
         yield
 
 

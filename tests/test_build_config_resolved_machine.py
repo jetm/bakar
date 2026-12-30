@@ -26,7 +26,7 @@ import bakar.commands.stop as stop
 from bakar import run_discovery, task_timings
 from bakar.bsp_detect import machine_from_yaml
 from bakar.cli import app
-from bakar.commands import _build_flavors, _post_build
+from bakar.commands import _build_flavors, _doctor_gate, _post_build
 from bakar.config import ResolveRequest
 from bakar.config_resolve import resolve
 from bakar.observability import RunLogger
@@ -106,7 +106,8 @@ def test_bbsetup_records_the_generated_kas_machine(
 def _spy_finish(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     finish = MagicMock()
     monkeypatch.setattr(_build_flavors, "_finish_build", finish)
-    for name in ("_run_doctor_gate", "_make_kas_ctx", "step_kas", "step_override", "step_yaml", "step_qcom_build"):
+    monkeypatch.setattr(_doctor_gate, "_run_doctor_gate", MagicMock())
+    for name in ("_make_kas_ctx", "step_kas", "step_override", "step_yaml", "step_qcom_build"):
         monkeypatch.setattr(_build_flavors, name, MagicMock())
     monkeypatch.setattr(_build_flavors, "_tuning_extra_overlays", lambda _cfg: [])
     monkeypatch.setattr(
@@ -186,7 +187,7 @@ def test_the_machine_flag_of_a_kas_file_build_reaches_kas(
     kas = tmp_path / "my.yml"
     kas.write_text("header:\n  version: 14\nmachine: qemux86-64\n")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("bakar.commands._helpers.run_all", lambda *_a, **_k: [])
+    monkeypatch.setattr("bakar.commands._doctor_gate.run_all", lambda *_a, **_k: [])
 
     result = CliRunner().invoke(app, ["build", str(kas), *flag, "--dry-run"])
 
@@ -360,7 +361,8 @@ def test_failed_cve_report_hint_repeats_the_users_stack(
         monkeypatch.setenv("KAS_MACHINE", exported)
     tuning = tmp_path / "bakar-tuning-extra.yml"
     monkeypatch.setattr(build, "_combine_overlays_with_tuning", lambda extras, _cfg: [*extras, tuning])
-    for name in ("_run_doctor_gate", "_make_kas_ctx", "step_kas", "step_override"):
+    monkeypatch.setattr(_doctor_gate, "_run_doctor_gate", MagicMock())
+    for name in ("_make_kas_ctx", "step_kas", "step_override"):
         monkeypatch.setattr(_build_flavors, name, MagicMock())
     finish = MagicMock()
     monkeypatch.setattr(_build_flavors, "_finish_build", finish)

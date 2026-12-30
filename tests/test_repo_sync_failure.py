@@ -34,7 +34,7 @@ def test_failed_repo_sync_reports_error_and_records_step_fail(
         raise subprocess.CalledProcessError(1, argv)
 
     with (
-        patch("bakar.commands._helpers.run_all", return_value=[]),
+        patch("bakar.commands._doctor_gate.run_all", return_value=[]),
         patch("bakar.steps.repo.subprocess.run", side_effect=_boom),
     ):
         rc = main()
@@ -82,7 +82,7 @@ def test_failed_repo_init_masks_url_password_everywhere(
     monkeypatch.setattr(RepoSyncError, "__init__", _record)
 
     with (
-        patch("bakar.commands._helpers.run_all", return_value=[]),
+        patch("bakar.commands._doctor_gate.run_all", return_value=[]),
         patch("bakar.steps.repo.subprocess.run", side_effect=_boom),
     ):
         rc = main()

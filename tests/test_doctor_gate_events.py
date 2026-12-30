@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 import bakar.diagnostics as diagnostics
-from bakar.commands._helpers import _run_doctor_gate
+from bakar.commands._doctor_gate import _run_doctor_gate
 from bakar.config import BuildConfig
 from bakar.diagnostics import CheckResult, Severity, Status
 from bakar.observability import RunLogger

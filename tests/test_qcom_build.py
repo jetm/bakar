@@ -848,14 +848,14 @@ def _run_dispatch(family: str, tmp_path: Path) -> MagicMock:
     log = MagicMock()
 
     with (
-        patch("bakar.commands._build_flavors._run_doctor_gate", parent.run_doctor_gate),
+        patch("bakar.commands._doctor_gate._run_doctor_gate", parent.run_doctor_gate),
         patch("bakar.commands._build_flavors.detect", return_value=_synced_state()),
         patch("bakar.commands.build.step_override.apply", parent.step_override_apply),
         patch("bakar.steps.kas_yaml.regenerate_yaml", parent.regenerate_yaml),
         patch("bakar.commands.build.step_kas.run_build", parent.run_build),
         patch("bakar.commands.build.step_qcom_build.run", parent.qcom_run),
         patch("bakar.commands._build_flavors._tuning_extra_overlays", return_value=[]),
-        patch("bakar.commands._build_flavors._print_layer_hashes", parent.print_layer_hashes),
+        patch("bakar.commands._doctor_gate._print_layer_hashes", parent.print_layer_hashes),
         patch("bakar.commands.build.console", parent.console),
         patch("bakar.commands._build_flavors.console", parent.console),
     ):

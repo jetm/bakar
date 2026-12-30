@@ -307,7 +307,7 @@ def test_linked_names_are_neutralized(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_dry_run_gate_leaves_the_link_check_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import types
 
-    from bakar.commands import _helpers
+    from bakar.commands import _doctor_gate
 
     seen: list[object] = []
 
@@ -315,8 +315,8 @@ def test_dry_run_gate_leaves_the_link_check_out(tmp_path: Path, monkeypatch: pyt
         seen.append(kw.get("exclude"))
         return []
 
-    monkeypatch.setattr(_helpers, "run_all", fake_run_all)
-    monkeypatch.setattr(_helpers, "_print_diagnosis", lambda *_a, **_k: None)
+    monkeypatch.setattr(_doctor_gate, "run_all", fake_run_all)
+    monkeypatch.setattr(_doctor_gate, "_print_diagnosis", lambda *_a, **_k: None)
     fake_log = types.SimpleNamespace(
         run_dir=tmp_path,
         step_start=lambda *_a, **_k: None,
@@ -325,8 +325,8 @@ def test_dry_run_gate_leaves_the_link_check_out(tmp_path: Path, monkeypatch: pyt
         check_end=lambda *_a, **_k: None,
     )
     log = cast("RunLogger", fake_log)
-    _helpers._run_doctor_gate(_cfg(None, None), log, None, dry_run=True)
-    _helpers._run_doctor_gate(_cfg(None, None), log, None)
+    _doctor_gate._run_doctor_gate(_cfg(None, None), log, None, dry_run=True)
+    _doctor_gate._run_doctor_gate(_cfg(None, None), log, None)
     assert seen == [{"dl-mirror-links"}, None]
 
 

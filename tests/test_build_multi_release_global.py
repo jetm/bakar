@@ -44,7 +44,7 @@ def _hermetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (ws / "nxp").mkdir(parents=True)
     (ws / ".bakar.toml").write_text("")
     monkeypatch.chdir(ws)
-    with patch("bakar.commands._helpers.run_all", return_value=[]):
+    with patch("bakar.commands._doctor_gate.run_all", return_value=[]):
         yield
 
 
@@ -122,7 +122,7 @@ def test_multi_release_skip_sync_reaches_sync_step_and_doctor(
         return 0
 
     monkeypatch.setattr("bakar.commands._build_flavors._dispatch_bsp", lambda manifest: ("nxp", bsp))
-    monkeypatch.setattr("bakar.commands._helpers.run_all", fake_run_all)
+    monkeypatch.setattr("bakar.commands._doctor_gate.run_all", fake_run_all)
     monkeypatch.setattr("bakar.steps.bitbake_override.apply", lambda cfg, log: None)
     monkeypatch.setattr("bakar.steps.kas_yaml.regenerate_yaml", lambda cfg, log, **kwargs: None)
     monkeypatch.setattr(step_kas, "run_build", fake_run_build)

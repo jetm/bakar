@@ -42,7 +42,7 @@ pytestmark = pytest.mark.unit
 def _stub_doctor_checks():
     """Doctor gates every build; stub ``run_all`` to an all-pass list so these
     tests assert exit-status propagation rather than the host's disk-free state."""
-    with patch("bakar.commands._helpers.run_all", return_value=[]):
+    with patch("bakar.commands._doctor_gate.run_all", return_value=[]):
         yield
 
 

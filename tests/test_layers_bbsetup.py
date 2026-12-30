@@ -175,7 +175,7 @@ def test_bare_layers_prints_hash_listing(tmp_path: Path) -> None:
             ),
         ),
         patch("bakar.commands.layers.collect_layer_hashes", return_value=fake_hash),
-        patch("bakar.commands.layers._print_layer_hashes") as mock_print,
+        patch("bakar.commands._doctor_gate._print_layer_hashes") as mock_print,
     ):
         result = runner.invoke(app, ["layers"])
 

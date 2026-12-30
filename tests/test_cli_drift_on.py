@@ -27,7 +27,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture(autouse=True)
 def _stub_doctor_checks(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("bakar.commands._helpers.run_all", lambda *a, **k: [])
+    monkeypatch.setattr("bakar.commands._doctor_gate.run_all", lambda *a, **k: [])
 
 
 def _host(monkeypatch: pytest.MonkeyPatch, ws: Path) -> list[str]:
@@ -165,7 +165,7 @@ def test_drift_on_unreachable_host_exits_2(
 
     cfg = UserConfig(workspaces_releases={"wrynose": str(lay.ws)})
     monkeypatch.setattr("bakar.commands._app.load_user_config", lambda *a, **k: cfg)
-    monkeypatch.setattr("bakar.commands._helpers.run_all", lambda *a, **k: [])
+    monkeypatch.setattr("bakar.commands._doctor_gate.run_all", lambda *a, **k: [])
     monkeypatch.setattr(
         dispatch_ssh,
         "_ssh_bash_capture",

@@ -16,7 +16,7 @@ import bakar.commands._app as _state
 from bakar import diagnostics, mounts
 from bakar.cli import app
 from bakar.commands import _build_flavors as _flavors
-from bakar.commands import _helpers, _tree_removal
+from bakar.commands import _doctor_gate, _tree_removal
 from bakar.commands import build as build_cmd
 from bakar.commands import sync as sync_cmd
 from bakar.config import BuildConfig
@@ -137,7 +137,7 @@ def test_check_left_for_after_the_clean_does_not_refuse_it(
 
 
 def test_after_clean_checks_are_exactly_the_tested_ones() -> None:
-    assert sorted(_AFTER_CLEAN) == sorted(_helpers._AFTER_CLEAN_CHECKS)
+    assert sorted(_AFTER_CLEAN) == sorted(_doctor_gate._AFTER_CLEAN_CHECKS)
 
 
 def test_running_build_wins_over_a_blocking_check(
@@ -164,7 +164,7 @@ def test_build_that_starts_during_the_early_pass_keeps_its_directory(
         live.append(4242)
         return []
 
-    monkeypatch.setattr(_helpers, "run_all", slow_checks)
+    monkeypatch.setattr(_doctor_gate, "run_all", slow_checks)
     monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: live[0] if live else None)
 
     result = runner.invoke(app, ["build", str(kas_yaml), "--clean"])
@@ -182,7 +182,7 @@ def test_early_pass_leaves_a_stale_lock_alone(tmp_path: Path, monkeypatch: pytes
     lock.write_text("999999\n")  # below pid_max: a larger number reads as a server mid-startup
     monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (diagnostics.check_bitbake_locks,))
 
-    _helpers._refuse_clean_if_blocked(cfg, None)
+    _doctor_gate._refuse_clean_if_blocked(cfg, None)
 
     assert lock.exists()
     # The same list without the exclusion does delete it.
@@ -223,7 +223,7 @@ def test_real_checks_block_alike_with_and_without_a_build_directory(tmp_path: Pa
     _write_bblayers(outside, linked.workspace)
     (linked.workspace / "build").symlink_to(outside, target_is_directory=True)
 
-    exclude = _helpers._AFTER_CLEAN_CHECKS
+    exclude = _doctor_gate._AFTER_CLEAN_CHECKS
     expected = _blocking_names(absent, exclude)
 
     assert _blocking_names(present, exclude) == expected
@@ -238,9 +238,9 @@ def test_tmpdir_only_keeps_the_layer_list_check(tmp_path: Path, monkeypatch: pyt
     _write_bblayers(tmp_path / "build", tmp_path)
     monkeypatch.setattr(diagnostics, "SHARED_CHECKS", (diagnostics.check_override_syntax,))
 
-    _helpers._refuse_clean_if_blocked(cfg, None)
+    _doctor_gate._refuse_clean_if_blocked(cfg, None)
     with pytest.raises(typer.Exit) as exc:
-        _helpers._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
+        _doctor_gate._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
 
     assert exc.value.exit_code == 2
 
@@ -256,7 +256,7 @@ def bbsetup_ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(build_cmd, "_bbsetup_workspace", lambda _ws: setup_dir)
     monkeypatch.setattr(_flavors, "translate_bbsetup_config", lambda *_a, **_kw: {"machine": "qemux86-64"})
     monkeypatch.setattr(_flavors, "write_bbsetup_yaml", lambda *_a, **_kw: None)
-    monkeypatch.setattr(_flavors, "_run_doctor_gate", lambda *_a, **_kw: None)
+    monkeypatch.setattr(_doctor_gate, "_run_doctor_gate", lambda *_a, **_kw: None)
     monkeypatch.setattr(_flavors.step_kas, "run_build", lambda *_a, **_kw: 0)
     monkeypatch.setattr(_flavors, "_finish_build", lambda *_a, **_kw: None)
 
@@ -323,7 +323,7 @@ def test_bbsetup_build_that_starts_during_the_early_pass_keeps_its_tmpdir(
         live.append(4242)
         return []
 
-    monkeypatch.setattr(_helpers, "run_all", slow_checks)
+    monkeypatch.setattr(_doctor_gate, "run_all", slow_checks)
     monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: live[0] if live else None)
 
     result = runner.invoke(app, ["build", "--clean"])
@@ -561,7 +561,7 @@ def test_sync_build_that_starts_during_the_early_pass_keeps_its_directory(
         live.append(4242)
         return []
 
-    monkeypatch.setattr(_helpers, "run_all", slow_checks)
+    monkeypatch.setattr(_doctor_gate, "run_all", slow_checks)
     monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: live[0] if live else None)
 
     result = runner.invoke(app, _SYNC_CLEAN)
@@ -736,7 +736,7 @@ def test_link_above_the_removed_tree_is_followed(tmp_path: Path, mount_table: Ca
     mount_table(nfs)
 
     with pytest.raises(typer.Exit) as exc:
-        _helpers._refuse_clean_if_blocked(cfg, None)
+        _doctor_gate._refuse_clean_if_blocked(cfg, None)
 
     assert exc.value.exit_code == 2
 
@@ -883,7 +883,7 @@ def test_full_device_refuses_when_the_removal_frees_nothing(
     full_mounts(tmp_path)
 
     with pytest.raises(typer.Exit) as exc:
-        _helpers._refuse_clean_if_blocked(_cfg(tmp_path), None)
+        _doctor_gate._refuse_clean_if_blocked(_cfg(tmp_path), None)
 
     assert exc.value.exit_code == 2
 
@@ -901,10 +901,10 @@ def test_tmpdir_removal_skips_the_device_only_for_a_real_tmpdir(
     full_mounts(tmp_path)
 
     if not linked:
-        _helpers._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
+        _doctor_gate._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
         return
     with pytest.raises(typer.Exit):
-        _helpers._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
+        _doctor_gate._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
 
 
 @pytest.fixture
@@ -924,9 +924,9 @@ def test_early_pass_reports_a_broken_cache_entry_and_keeps_it(tmp_path: Path, br
     cfg = _cfg(tmp_path)
 
     (early,) = diagnostics.run_all(
-        cfg, None, exclude=_helpers._AFTER_CLEAN_CHECKS, removed_tree=cfg.bsp_root / cfg.build_dir_name
+        cfg, None, exclude=_doctor_gate._AFTER_CLEAN_CHECKS, removed_tree=cfg.bsp_root / cfg.build_dir_name
     )
-    _helpers._refuse_clean_if_blocked(cfg, None)
+    _doctor_gate._refuse_clean_if_blocked(cfg, None)
 
     assert (early.status, early.severity) == (Status.FAIL, Severity.WARN)
     assert str(broken_entry) in early.message
@@ -941,7 +941,7 @@ def test_early_pass_reports_a_broken_cache_entry_and_keeps_it(tmp_path: Path, br
 def test_broken_shared_cache_entry_refuses_the_clean(tmp_path: Path, broken_entry: Path) -> None:
     """A cluster node never repairs a peer's entry, so the full gate would block too."""
     with pytest.raises(typer.Exit) as exc:
-        _helpers._refuse_clean_if_blocked(replace(_cfg(tmp_path), cluster=True), None)
+        _doctor_gate._refuse_clean_if_blocked(replace(_cfg(tmp_path), cluster=True), None)
 
     assert exc.value.exit_code == 2
     assert broken_entry.is_dir()
@@ -956,7 +956,7 @@ def test_broken_cache_entry_the_gate_cannot_remove_refuses_the_clean(
     path.chmod(0o000 if locked == "unlistable" else 0o500)
     try:
         with pytest.raises(typer.Exit) as exc:
-            _helpers._refuse_clean_if_blocked(_cfg(tmp_path), None)
+            _doctor_gate._refuse_clean_if_blocked(_cfg(tmp_path), None)
     finally:
         path.chmod(0o700)
 
@@ -981,7 +981,7 @@ def ceilings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_early_pass_writes_no_ceiling_record(tmp_path: Path, ceilings: Path, tmpdir_only: bool) -> None:
     cfg = replace(_cfg(tmp_path), cluster=True)
 
-    _helpers._refuse_clean_if_blocked(cfg, None, tmpdir_only=tmpdir_only)
+    _doctor_gate._refuse_clean_if_blocked(cfg, None, tmpdir_only=tmpdir_only)
 
     assert not ceilings.exists()
     # The full gate after the clean writes it.
@@ -995,7 +995,7 @@ def test_ceiling_mismatch_refuses_the_clean_and_writes_no_record(tmp_path: Path,
     peer.write_text('{"node": "peer-node", "ceiling": "2.41"}')
 
     with pytest.raises(typer.Exit) as exc:
-        _helpers._refuse_clean_if_blocked(replace(_cfg(tmp_path), cluster=True), None)
+        _doctor_gate._refuse_clean_if_blocked(replace(_cfg(tmp_path), cluster=True), None)
 
     assert exc.value.exit_code == 2
     assert list(ceilings.iterdir()) == [peer]

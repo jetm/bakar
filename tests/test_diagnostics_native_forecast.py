@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar import diagnostics, native_provenance
-from bakar.commands._helpers import _print_diagnosis
+from bakar.commands._doctor_gate import _print_diagnosis
 from bakar.config import BuildConfig
 
 if TYPE_CHECKING:

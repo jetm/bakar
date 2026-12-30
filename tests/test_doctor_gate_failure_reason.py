@@ -11,7 +11,7 @@ import typer
 
 import bakar.commands._app as app_state
 import bakar.diagnostics as diagnostics
-from bakar.commands._helpers import _run_doctor_gate
+from bakar.commands._doctor_gate import _run_doctor_gate
 from bakar.commands.status import _failure
 from bakar.config import BuildConfig
 from bakar.diagnostics import CheckResult, Severity, Status

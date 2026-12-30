@@ -69,7 +69,7 @@ def test_standard_banner_keeps_family_tag(
         patch("bakar.commands.build._dispatch_from_yaml", return_value=("nxp", None)),
         patch("bakar.commands.build._resolve_workspace", return_value=tmp_path),
         patch("bakar.commands.build.resolve_global_config", return_value=_fake_cfg(tmp_path)),
-        patch("bakar.commands._build_flavors._run_doctor_gate"),
+        patch("bakar.commands._doctor_gate._run_doctor_gate"),
         patch("bakar.commands._build_common.RunLogger", _runlogger_cm()),
         patch("bakar.commands.build.step_kas.run_build", MagicMock(return_value=0)),
         patch("bakar.steps.kas_dryrun.dry_run_preview_lines", return_value=[]),
@@ -98,7 +98,7 @@ def test_multi_release_banner_keeps_family_tag(
         patch("bakar.commands._app._PRESETS", [preset]),
         patch("bakar.commands.build._resolve_workspace", return_value=tmp_path),
         patch("bakar.commands.build._run_single_preset_release", return_value=0),
-        patch("bakar.commands._build_flavors._run_doctor_gate"),
+        patch("bakar.commands._doctor_gate._run_doctor_gate"),
     ):
         runner.invoke(app, ["build", "--preset", "multi"])
 
@@ -123,7 +123,7 @@ def test_bbsetup_banner_keeps_literal_tag(
         patch("bakar.config_resolve.resolve", return_value=_fake_cfg(setup_dir)),
         patch("bakar.commands._build_flavors.translate_bbsetup_config", return_value={"machine": "qemux86-64"}),
         patch("bakar.commands._build_flavors.write_bbsetup_yaml"),
-        patch("bakar.commands._build_flavors._run_doctor_gate"),
+        patch("bakar.commands._doctor_gate._run_doctor_gate"),
         patch("bakar.commands._build_common.RunLogger", _runlogger_cm()),
         patch("bakar.commands.build.step_kas.run_build", MagicMock(return_value=0)),
         patch("bakar.steps.kas_dryrun.dry_run_preview_lines", return_value=[]),

@@ -12,11 +12,11 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
+from bakar.commands import _doctor_gate
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
     _normalize_dispatch,
-    _print_layer_hashes,
     _resolve_workspace,
     failed_capture_tail,
     resolve_global_config,
@@ -83,7 +83,7 @@ def layers(
         console.print("no layers yet; run `bakar build` or `bakar sync` first")
         raise typer.Exit(code=0)
 
-    _print_layer_hashes(cfg, hashes=hashes)
+    _doctor_gate._print_layer_hashes(cfg, hashes=hashes)
 
 
 # ---------------------------------------------------------------------------

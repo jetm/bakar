@@ -25,7 +25,7 @@ from rich.console import Console
 
 import bakar.commands.report as report_module
 from bakar.cli import app
-from bakar.commands._helpers import _render_sstate_lines, _SstateRender
+from bakar.commands._doctor_gate import _render_sstate_lines, _SstateRender
 from bakar.report import ReportSummary, _parse_sstate_summary
 from bakar.user_config import UserConfig
 from tests.conftest import make_report_summary

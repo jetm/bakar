@@ -27,6 +27,7 @@ from rich.markup import escape
 
 import bakar.commands._app as _state
 from bakar import bounded_probe, bsp_detect, build_layout, feed_ops, lock_gate, run_records
+from bakar.commands import _doctor_gate
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
 from bakar.commands._feed_ready_build import verify_narrowing
@@ -36,9 +37,6 @@ from bakar.commands._helpers import (
     _dispatch_bsp,
     _dispatch_from_yaml,
     _overlay_for,
-    _print_layer_hashes,
-    _refuse_clean_if_blocked,
-    _run_doctor_gate,
     _tuning_extra_overlays,
     resolve_global_config,
     split_kas_yaml_arg,
@@ -166,7 +164,7 @@ def _run_bbsetup_build(
         # so this clean deletes the tree the build writes.
         tmp_dir = cfg.resolved_tmpdir
         _refuse_if_cache_inside(cfg, tmp_dir)
-        _refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
+        _doctor_gate._refuse_clean_if_blocked(cfg, None, tmpdir_only=True)
         # The live-build gate only warns here, and the full pre-flight, which blocks on it,
         # runs after the removal.
         refusal = lock_gate.lock_mutation_guard(cfg)
@@ -214,7 +212,7 @@ def _run_bbsetup_build(
         # Dry-run: kas never writes build/conf/bblayers.conf, so print best-effort
         # from any pre-existing conf (same as BYO dry-run).
         if effective_show_layers:
-            _print_layer_hashes(cfg)
+            _doctor_gate._print_layer_hashes(cfg)
         for line in kas_dryrun.dry_run_preview_lines(cfg, bbsetup_args):
             # stderr, like the kas path's identical preview loop in
             # ``steps/kas_build.py``: preview prose is human-facing and stdout is
@@ -229,7 +227,7 @@ def _run_bbsetup_build(
     with _open_run_logger(cfg) as log:
         log.info(f"build mode=bbsetup bsp=bbsetup yaml={cfg.kas_yaml} overlay={overlay_source}")
 
-        _run_doctor_gate(cfg, log, None)
+        _doctor_gate._run_doctor_gate(cfg, log, None)
 
         write_bbsetup_yaml(
             setup_dir,
@@ -314,13 +312,13 @@ def _run_byo_build(
 
     Called inside an active RunLogger context from ``build()``.
     """
-    _run_doctor_gate(cfg, log, ctx.bsp, dry_run=ctx.dry_run)
+    _doctor_gate._run_doctor_gate(cfg, log, ctx.bsp, dry_run=ctx.dry_run)
 
     # BYO skips sync/setup-env, so kas generates bblayers.conf during run_build.
     # Layer hashes are only on disk once the build has run; only --dry-run can
     # print up front (best effort from any pre-existing conf).
     if ctx.effective_show_layers and ctx.dry_run:
-        _print_layer_hashes(cfg)
+        _doctor_gate._print_layer_hashes(cfg)
 
     if not ctx.dry_run:
         if ctx.family == "generic":
@@ -437,12 +435,12 @@ def _run_manifest_build(
 
     Called inside an active RunLogger context from ``build()``.
     """
-    _run_doctor_gate(cfg, log, ctx.bsp, dry_run=ctx.dry_run)
+    _doctor_gate._run_doctor_gate(cfg, log, ctx.bsp, dry_run=ctx.dry_run)
 
     # A dry run never reaches run_build's live layer panel; print best-effort
     # from any pre-existing bblayers.conf up front (mirrors the BYO path).
     if ctx.effective_show_layers and ctx.dry_run:
-        _print_layer_hashes(cfg)
+        _doctor_gate._print_layer_hashes(cfg)
 
     assert ctx.bsp is not None
     if ctx.dry_run:
@@ -721,7 +719,7 @@ def _run_single_preset_release(
             )
         elif clean:
             _refuse_if_build_live(cfg, warn=False)
-            _refuse_clean_if_blocked(cfg, bsp)
+            _doctor_gate._refuse_clean_if_blocked(cfg, bsp)
             # Not ``gated``: the checks can take minutes and a build may have started meanwhile.
             _clean_build_dir(cfg)
             # Resolved again: a link is gone now, and this is the directory the build creates.

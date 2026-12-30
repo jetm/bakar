@@ -1370,7 +1370,7 @@ def _render(result: CheckResult) -> str:
     """
     from rich.console import Console
 
-    from bakar.commands._helpers import _print_diagnosis
+    from bakar.commands._doctor_gate import _print_diagnosis
 
     buffer = io.StringIO()
     console = Console(file=buffer, width=400, force_terminal=False)
@@ -1951,7 +1951,7 @@ def test_an_undecodable_filename_does_not_kill_the_doctor_gate(monkeypatch: pyte
 
     from rich.console import Console
 
-    from bakar.commands._helpers import _print_diagnosis
+    from bakar.commands._doctor_gate import _print_diagnosis
 
     stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", write_through=True)
     console = Console(file=stream, width=400, force_terminal=False)

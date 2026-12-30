@@ -2622,7 +2622,7 @@ def test_byo_feed_ready_refusal_persists_exit_status(tmp_path: Path) -> None:
     )
     with (
         RunLogger(runs_dir=cfg.runs_dir) as log,
-        patch.object(flavors, "_run_doctor_gate"),
+        patch("bakar.commands._doctor_gate._run_doctor_gate"),
         patch.object(flavors, "_make_kas_ctx", return_value=_capture_ctx(cfg, log)),
         patch.object(flavors, "verify_narrowing", return_value=NarrowingResult("nope", None)),
         patch.object(flavors.step_artifacts, "persist_run_artifacts") as persist,

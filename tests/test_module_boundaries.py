@@ -525,6 +525,54 @@ RELOCATED_HELPER_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.commands._helpers`` into ``_doctor_gate``. Commands
+# read them as ``_doctor_gate.name``, so a stale patch raises instead of letting a
+# test run the real host checks.
+RELOCATED_DOCTOR_GATE_SYMBOLS: list[tuple[str, str]] = [
+    *(
+        ("bakar.commands._helpers", name)
+        for name in (
+            "_PASS_NOTE_MIN_CHARS",
+            "_print_diagnosis",
+            "_run_doctor_gate",
+            "_AFTER_CLEAN_CHECKS",
+            "_refuse_clean_if_blocked",
+            "_print_layer_hashes",
+            "_SstateRender",
+            "_render_sstate_lines",
+            "_print_sstate_summary",
+            # imports that left with them
+            "typer",
+            "Table",
+            "CheckEvent",
+            "CheckResult",
+            "Severity",
+            "Status",
+            "any_blocking_failure",
+            "blocking_failures",
+            "doctor_failure_text",
+            "group_results",
+            "markup_safe",
+            "run_all",
+            "collect_layer_hashes",
+        )
+    ),
+    # Former by-name importers.
+    ("bakar.commands._build_common", "_print_sstate_summary"),
+    ("bakar.commands._build_flavors", "_print_layer_hashes"),
+    ("bakar.commands._build_flavors", "_refuse_clean_if_blocked"),
+    ("bakar.commands._build_flavors", "_run_doctor_gate"),
+    ("bakar.commands.build", "_refuse_clean_if_blocked"),
+    ("bakar.commands.doctor", "_print_diagnosis"),
+    ("bakar.commands.layers", "_print_layer_hashes"),
+    ("bakar.commands.report", "_print_layer_hashes"),
+    ("bakar.commands.report", "_render_sstate_lines"),
+    ("bakar.commands.report", "_SstateRender"),
+    ("bakar.commands.sync", "_print_layer_hashes"),
+    ("bakar.commands.sync", "_refuse_clean_if_blocked"),
+    ("bakar.commands.sync", "_run_doctor_gate"),
+]
+
 # Names that moved off ``bakar.commands.clean_cache``, the command that deletes
 # data. It reads them through ``_cache_prune``, ``_cache_reset`` and the modules split
 # out of that, so a stale patch raises instead of letting a test scan the host or
@@ -1107,6 +1155,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/commands/_tree_removal.py",
     "src/bakar/commands/_run_roots.py",
     "src/bakar/commands/_global_flags.py",
+    "src/bakar/commands/_doctor_gate.py",
     "src/bakar/commands/_cache_prune.py",
     "src/bakar/commands/_cache_reset.py",
     "src/bakar/commands/_cache_reset_guards.py",
@@ -1266,6 +1315,15 @@ def test_relocated_helper_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_HELPER_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_doctor_gate_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_DOCTOR_GATE_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1845,6 +1903,7 @@ def _run_time_imports(module_path: str) -> set[str]:
         ("bakar.commands._feed_config", "bakar.commands.feed"),
         ("bakar.commands._feed_describe", "bakar.commands.feed"),
         ("bakar.commands._run_roots", "bakar.commands.status"),
+        ("bakar.commands._doctor_gate", "bakar.commands._helpers"),
         ("bakar.commands.triage", "bakar.commands.status"),
         ("bakar.eventlog", "bakar.eventlog_normalize"),
         ("bakar.build_layout", "bakar.config"),

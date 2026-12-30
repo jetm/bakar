@@ -25,11 +25,11 @@ from typing import TYPE_CHECKING
 import pytest
 import typer
 
+from bakar.commands._doctor_gate import _print_diagnosis
 from bakar.commands._helpers import (
     _bsp_from_cwd,
     _dispatch_bsp,
     _dispatch_from_yaml,
-    _print_diagnosis,
     _workspace_from_cwd,
     failed_capture_tail,
 )

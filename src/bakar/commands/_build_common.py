@@ -16,9 +16,9 @@ from rich.console import Console
 
 import bakar.commands._app as _state
 import bakar.commands._hints as _hints
+from bakar.commands import _doctor_gate
 from bakar.commands._app import console
 from bakar.commands._global_flags import global_output_mode_override
-from bakar.commands._helpers import _print_sstate_summary
 from bakar.commands._post_build import (
     _CveRequest,
     _FeedRequest,
@@ -129,7 +129,7 @@ def _finish_build(
     # elsewhere).
     deploy = cfg.resolved_tmpdir / "deploy" / "images" / machine
     if _state._USER_CONFIG is not None and _state._USER_CONFIG.show_sstate_summary:
-        _print_sstate_summary(log.run_dir / "kas.log")
+        _doctor_gate._print_sstate_summary(log.run_dir / "kas.log")
     console.print(
         f"[bold green]build succeeded[/] in {fmt_duration(time.monotonic() - log.start_monotonic)} (run {log.run_id})"
     )

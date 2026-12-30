@@ -100,7 +100,7 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_calls: Callable[[],
 def no_extras(monkeypatch: pytest.MonkeyPatch) -> None:
     """Leave out the family checks, which need the real host."""
     real = diagnostics.run_all
-    monkeypatch.setattr("bakar.commands._helpers.run_all", lambda cfg, _bsp=None, **kw: real(cfg, None, **kw))
+    monkeypatch.setattr("bakar.commands._doctor_gate.run_all", lambda cfg, _bsp=None, **kw: real(cfg, None, **kw))
 
 
 def _plant_stale_locks(build: Path) -> None:

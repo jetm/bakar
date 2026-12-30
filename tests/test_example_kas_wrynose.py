@@ -22,7 +22,7 @@ pytestmark = pytest.mark.unit
 def _stub_doctor_checks():
     """Doctor always runs now; stub ``run_all`` to an empty (all-pass) list so these
     tests stay host-independent - real checks BLOCK on disk-free / git config."""
-    with patch("bakar.commands._helpers.run_all", return_value=[]):
+    with patch("bakar.commands._doctor_gate.run_all", return_value=[]):
         yield
 
 

@@ -70,7 +70,7 @@ REPACKED: list[Case] = [
     # shrink. ``_render_sstate_lines`` keeps ``console`` positional.
     Case("bakar.build_stop", "_graceful_wait", "_graceful_wait", "_WaitCtx", None, "ctx"),
     Case(
-        "bakar.commands._helpers",
+        "bakar.commands._doctor_gate",
         "_render_sstate_lines",
         "_render_sstate_lines",
         "_SstateRender",
@@ -207,7 +207,7 @@ def test_every_repacked_callable_is_covered() -> None:
         ("bakar.commands.sync", "sync"),
         ("bakar.commands.stress_parse", "stress_parse"),
         ("bakar.commands._build_flavors", "_run_single_preset_release"),
-        ("bakar.commands._helpers", "_render_sstate_lines"),
+        ("bakar.commands._doctor_gate", "_render_sstate_lines"),
         ("bakar.steps.stress_parse", "run"),
         ("bakar.steps.kas_build", "_run_pty_with_ui"),
         ("bakar.build_stop", "_graceful_wait"),

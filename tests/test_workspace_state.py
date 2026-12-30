@@ -261,7 +261,7 @@ def test_sync_ti_changed_config_reruns_the_script_and_setup(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     cfg = _ti_cfg(tmp_path, recorded=_TI_OLD)
-    monkeypatch.setattr("bakar.commands.sync._run_doctor_gate", lambda *_a, **_k: None)
+    monkeypatch.setattr("bakar.commands._doctor_gate._run_doctor_gate", lambda *_a, **_k: None)
 
     _run_sync_body(cfg, MagicMock(), bsp=get_model("ti"), family="ti", effective_show_layers=False)
 
@@ -316,7 +316,7 @@ def _ti_build_steps(cfg: BuildConfig, bsp: BspModel) -> None:
 @pytest.fixture(params=[_ti_sync_body, _ti_build_steps], ids=["sync", "build"])
 def ti_run(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Callable[[BuildConfig, BspModel], None]:
     """The sync and setup steps of each command that has them."""
-    monkeypatch.setattr("bakar.commands.sync._run_doctor_gate", lambda *_a, **_k: None)
+    monkeypatch.setattr("bakar.commands._doctor_gate._run_doctor_gate", lambda *_a, **_k: None)
     return request.param
 
 

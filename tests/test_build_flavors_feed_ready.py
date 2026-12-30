@@ -41,7 +41,7 @@ def _run(tmp_path: Path, ctx, narrowing: NarrowingResult):
     # A real dataclass, because the probe context is derived from it with replace().
     kas_ctx = KasBuildContext(cfg, MagicMock(), cfg.kas_yaml, ctx.overlay_source)
     with (
-        patch.object(flavors, "_run_doctor_gate"),
+        patch("bakar.commands._doctor_gate._run_doctor_gate"),
         patch.object(flavors, "_make_kas_ctx", return_value=kas_ctx),
         patch.object(flavors, "_finish_build"),
         patch.object(flavors, "verify_narrowing", return_value=narrowing) as probe,
