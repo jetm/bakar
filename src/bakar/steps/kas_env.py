@@ -19,6 +19,7 @@ from bakar import hashserv, prserv, sccache_server
 from bakar.buildtools import BUILDTOOLS_DIR_ENV, detect_buildtools, resolve_oe_core_release_key
 from bakar.detach_records import BUILD_ENV_PREFIXES
 from bakar.fmt import neutralize
+from bakar.log_text import join_bounded, one_line
 from bakar.steps import hub_mount
 from bakar.steps.kas_overlay import _derive_parallelism_plan
 
@@ -29,11 +30,13 @@ if TYPE_CHECKING:
 
 
 class BuildtoolsMissingError(RuntimeError):
-    """A host build was requested but no pinned buildtools-extended toolchain is present.
+    """A host build was requested but the pinned buildtools-extended toolchain is unusable.
 
     Raised before bitbake is invoked so the build fails loudly instead of
-    silently falling back to the system ``/usr/bin/gcc``. The message names the
-    missing toolchain and how to point bakar at it.
+    silently falling back to the system ``/usr/bin/gcc``. Either the toolchain
+    is not present, and the message names it and how to point bakar at it, or
+    its ``environment-setup-*`` script failed, and the message gives the
+    script, its exit status and what it wrote on standard error.
     """
 
 
@@ -59,8 +62,15 @@ def _capture_sourced_env(env_script: Path) -> dict[str, str]:
         ["bash", "-c", f". {shlex.quote(str(env_script))} && env -0"],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
+    if result.returncode != 0:
+        # The script's own explanation is the only thing that says what to fix.
+        said = join_bounded([one_line(result.stderr)], limit=1000) or "no error output"
+        raise BuildtoolsMissingError(
+            f"buildtools environment script {one_line(str(env_script))} failed "
+            f"with exit status {result.returncode}: {said}"
+        )
     captured: dict[str, str] = {}
     for entry in result.stdout.split("\0"):
         key, sep, value = entry.partition("=")

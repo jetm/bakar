@@ -10,7 +10,7 @@ import pytest
 from bakar.config import BuildConfig
 from bakar.detach import forwarded_env
 from bakar.detach_records import BUILD_ENV_PREFIXES
-from bakar.steps.kas_env import _build_env
+from bakar.steps.kas_env import BuildtoolsMissingError, _build_env, _capture_sourced_env
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
@@ -373,3 +373,38 @@ def test_build_env_keeps_the_documented_names(tmp_path: Path, monkeypatch: pytes
 
     assert {name: env.get(name) for name in exact} == exact
     assert env["PATH"].endswith("/probe/bin")
+
+
+# ---------------------------------------------------------------------------
+# A failing buildtools environment script
+# ---------------------------------------------------------------------------
+
+
+def test_buildtools_stderr_of_a_failing_script_is_in_a_one_line_error(tmp_path: Path) -> None:
+    """The path, the exit status and the script's own explanation reach the error."""
+    script = tmp_path / "environment-setup-probe"
+    script.write_text("echo 'sysroot is incomplete' >&2\necho 'unset LD_LIBRARY_PATH' >&2\nreturn 3\n")
+
+    with pytest.raises(BuildtoolsMissingError) as exc:
+        _capture_sourced_env(script)
+
+    message = str(exc.value)
+    assert str(script) in message
+    assert "exit status 3" in message
+    assert "sysroot is incomplete unset LD_LIBRARY_PATH" in message
+    assert len(message.splitlines()) == 1
+
+
+def test_buildtools_stderr_that_is_empty_says_no_error_output(tmp_path: Path) -> None:
+    script = tmp_path / "environment-setup-silent"
+    script.write_text("return 1\n")
+
+    with pytest.raises(BuildtoolsMissingError, match="no error output"):
+        _capture_sourced_env(script)
+
+
+def test_buildtools_stderr_does_not_stop_a_working_script_giving_its_variables(tmp_path: Path) -> None:
+    script = tmp_path / "environment-setup-works"
+    script.write_text("echo noise >&2\nexport OECORE_PROBE=value\n")
+
+    assert _capture_sourced_env(script)["OECORE_PROBE"] == "value"
