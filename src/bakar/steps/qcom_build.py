@@ -14,10 +14,8 @@ from __future__ import annotations
 
 import contextlib
 import shlex
-import signal
 import subprocess
 import sys
-import threading
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -51,10 +49,7 @@ def _end_abandoned_build(proc: subprocess.Popen[Any], run_dir: Path) -> bool:
     SIGINT is ignored meanwhile: one more Ctrl-C would cancel the kill and leave
     the build running. Returns False when something survived the kill.
     """
-    previous = None
-    if threading.current_thread() is threading.main_thread():
-        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
-    try:
+    with build_stop.sigint_ignored():
         # stderr may be what broke the stream, and the kill must still run.
         with contextlib.suppress(OSError):
             print("ending the build; this takes a few seconds", file=sys.stderr)
@@ -68,9 +63,6 @@ def _end_abandoned_build(proc: subprocess.Popen[Any], run_dir: Path) -> bool:
                 return False
             time.sleep(0.1)
         return True
-    finally:
-        if previous is not None:
-            signal.signal(signal.SIGINT, previous)
 
 
 def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> int:

@@ -18,6 +18,8 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -317,6 +319,112 @@ def test_escalate_host_skips_the_grace_sleep_when_nothing_was_signalled(
     slow, which is the failure this test exists to catch.
     """
     assert build_stop._escalate_host(None, None) == []
+
+
+# --- a further Ctrl-C while the build is being killed -----------------------
+
+
+def _interrupt_self(_seconds: float = 0) -> None:
+    os.kill(os.getpid(), signal.SIGINT)
+
+
+@pytest.mark.parametrize("entry", ["ladder", "graceful_wait"])
+def test_second_interrupt_does_not_cancel_the_sigkill(monkeypatch: pytest.MonkeyPatch, entry: str) -> None:
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: True)
+    monkeypatch.setattr(build_stop.time, "sleep", _interrupt_self)
+    calls = _record_killpg(monkeypatch)
+    before = signal.getsignal(signal.SIGINT)
+
+    try:
+        if entry == "ladder":
+            build_stop._escalate_host(4242)
+        else:
+            ctx = build_stop._WaitCtx(
+                liveness=lambda: build_stop._ALIVE,
+                escalate=lambda: build_stop._escalate_host(4242),
+                target_desc="pgid 4242",
+                console_out=Console(file=io.StringIO()),
+                sleep=_interrupt_self,
+                install_signal=True,
+            )
+            assert build_stop._graceful_wait(ctx=ctx) == "escalated"
+    except KeyboardInterrupt:
+        pytest.fail("a second Ctrl-C cancelled the kill")
+
+    assert calls == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_second_interrupt_still_ends_a_child_that_ignores_sigterm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready = tmp_path / "ready"
+    child = subprocess.Popen(
+        ["bash", "-c", 'trap "" TERM INT; : > "$1"; while :; do sleep 0.1; done', "bash", str(ready)],
+        start_new_session=True,
+    )
+    timers = [threading.Timer(delay, _interrupt_self) for delay in (0.1, 0.25)]
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        assert os.getpgid(child.pid) == child.pid
+        deadline = time.monotonic() + 5
+        while not ready.exists():
+            assert time.monotonic() < deadline, "the child never set its trap"
+            time.sleep(0.01)
+        monkeypatch.setattr(build_stop, "_STOP_TERM_SECONDS", 0.5)
+
+        try:
+            for timer in timers:
+                timer.start()
+            build_stop._escalate_host(child.pid)
+            for timer in timers:
+                timer.join()
+        except KeyboardInterrupt:
+            pytest.fail("a second Ctrl-C cancelled the kill")
+
+        assert child.wait(timeout=5) == -signal.SIGKILL
+        assert signal.getsignal(signal.SIGINT) is before
+    finally:
+        for timer in timers:
+            timer.cancel()
+        if child.poll() is None and os.getpgid(child.pid) == child.pid:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait(timeout=5)
+
+
+def test_second_interrupt_protection_is_left_out_off_the_main_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda _pgid: True)
+    monkeypatch.setattr(build_stop.time, "sleep", lambda _s: None)
+    calls = _record_killpg(monkeypatch)
+    before = signal.getsignal(signal.SIGINT)
+    errors: list[Exception] = []
+
+    def run() -> None:
+        try:
+            build_stop._escalate_host(4242)
+        except Exception as exc:  # noqa: BLE001 - the assertion below reports it
+            errors.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join(timeout=10)
+
+    assert errors == []
+    assert calls == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_second_interrupt_handler_is_put_back_when_the_kill_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(_pgid: int, _sig: int) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(proc_tree, "_killpg", boom)
+    before = signal.getsignal(signal.SIGINT)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        build_stop._escalate_host(4242)
+
+    assert signal.getsignal(signal.SIGINT) is before
 
 
 def test_escalate_process_tree_still_reaches_a_detached_cooker_when_the_leader_is_gone(

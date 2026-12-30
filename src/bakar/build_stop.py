@@ -15,13 +15,14 @@ import contextlib
 import os
 import signal
 import socket
+import threading
 import time
 
 # Runtime, not TYPE_CHECKING-guarded: these names annotate fields of
 # ``_WaitCtx``, and a guarded import leaves ``get_type_hints`` on that
 # dataclass raising ``NameError``. That is why the noqas sit here rather than
 # the imports moving back.
-from collections.abc import Callable  # noqa: TC003
+from collections.abc import Callable, Generator  # noqa: TC003
 from dataclasses import dataclass
 from pathlib import Path  # noqa: TC003
 from typing import TYPE_CHECKING
@@ -246,8 +247,30 @@ def _short_cmd(cmdline: str, limit: int = 60) -> str:
     return trimmed if len(trimmed) <= limit else trimmed[: limit - 3] + "..."
 
 
+@contextlib.contextmanager
+def sigint_ignored() -> Generator[None]:
+    """Ignore SIGINT for the duration of the block, in the main thread only.
+
+    ``signal.signal`` raises ``ValueError`` in any other thread, so the block
+    runs unprotected there.
+    """
+    previous = None
+    if threading.current_thread() is threading.main_thread():
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        # None also stands for a handler that was not installed from Python.
+        if previous is not None:
+            signal.signal(signal.SIGINT, previous)
+
+
+@sigint_ignored()
 def _escalate_host(pgid: int | None, run_dir: Path | None = None) -> list[_KilledProc]:
     """SIGTERM->SIGKILL the whole scoped process set for this build.
+
+    A further Ctrl-C does not cancel it: SIGINT is ignored until it returns, and
+    it ends within its own grace period.
 
     Three targeting layers, unioned so a wedged, detached cooker cannot survive:
 
