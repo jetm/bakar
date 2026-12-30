@@ -803,3 +803,14 @@ def test_parse_reason_for_undecodable_text_at_a_ref(runner: CliRunner, tmp_path:
     text = " ".join(result.output.split())
     assert "bad.lock.yml" in text
     assert "can't decode" in text
+
+
+@pytest.mark.parametrize("value", ["[bold]md", "md[/]"])
+def test_changelog_unknown_format_verbatim(runner: CliRunner, tmp_path: Path, value: str) -> None:
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
+
+    result = _invoke_changelog(runner, tmp_path, other, other, "--format", value)
+
+    assert result.exit_code == 2, result.output
+    assert f"Unknown format: '{value}'" in result.output

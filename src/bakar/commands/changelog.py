@@ -244,7 +244,7 @@ def changelog(
     from/to states.
     """
     if fmt not in ("text", "md"):
-        console.print(f"[red]Unknown format:[/] {fmt!r}. Valid values: text, md")
+        console.print(f"[red]Unknown format:[/] {neutralize(repr(fmt))}. Valid values: text, md", highlight=False)
         raise typer.Exit(code=2)
 
     family, _bsp = _dispatch_bsp(manifest)
