@@ -9,10 +9,13 @@ from :mod:`bakar.probes`; tests patch ``bakar.steps.kas_overlay.probe_cluster``.
 
 from __future__ import annotations
 
+import contextlib
+import filecmp
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -333,6 +336,66 @@ _CACHE_CLASSIFY_LAYER_NAME = "meta-bakar-cache-classify"
 _MOLD_LAYER_NAME = "meta-bakar-mold"
 
 
+def _replace_if_changed(source: Path, target: Path, staging: Path) -> None:
+    """Swap ``source`` in at ``target`` unless content and mode already match.
+
+    The temp file is made in ``staging``, outside the layer, so a concurrent
+    preparation does not prune it as a file gone from the source.
+    """
+    if (
+        target.is_file()
+        and not target.is_symlink()
+        and target.stat().st_mode == source.stat().st_mode
+        and filecmp.cmp(source, target, shallow=False)
+    ):
+        return
+    if target.is_dir() and not target.is_symlink():
+        shutil.rmtree(target)
+    handle, name = tempfile.mkstemp(dir=staging, prefix=".layer-", suffix=".tmp")
+    os.close(handle)
+    temp = Path(name)
+    try:
+        shutil.copy2(source, temp)
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _write_changed(source: Path, dest: Path) -> set[Path]:
+    """Bring ``dest`` up to date with ``source``; return the relative paths ``source`` holds."""
+    wanted: set[Path] = set()
+    dest.mkdir(parents=True, exist_ok=True)
+    for root, dirs, files in source.walk(follow_symlinks=True):
+        if "__pycache__" in dirs:
+            dirs.remove("__pycache__")
+        relative = root.relative_to(source)
+        for name in dirs:
+            target = dest / relative / name
+            if target.is_symlink() or target.is_file():
+                target.unlink(missing_ok=True)
+            target.mkdir(exist_ok=True)
+        for name in files:
+            _replace_if_changed(root / name, dest / relative / name, dest.parent)
+        wanted.update(relative / name for name in (*dirs, *files))
+    return wanted
+
+
+def _prune_gone(dest: Path, wanted: set[Path]) -> None:
+    """Delete what ``dest`` holds beyond ``wanted``, leaving interpreter caches alone."""
+    for root, dirs, files in dest.walk(top_down=False):
+        relative = root.relative_to(dest)
+        if "__pycache__" in relative.parts:
+            continue
+        for name in files:
+            if relative / name not in wanted:
+                (root / name).unlink(missing_ok=True)
+        for name in dirs:
+            if name != "__pycache__" and relative / name not in wanted:
+                # A directory that still holds a cache stays.
+                with contextlib.suppress(OSError):
+                    (root / name).rmdir()
+
+
 def materialize_layer(cfg: BuildConfig, name: str) -> Path:
     """Copy the bundled ``<name>`` layer into ``<base>/.bakar/`` and return the dest.
 
@@ -344,17 +407,23 @@ def materialize_layer(cfg: BuildConfig, name: str) -> Path:
     ``.bakar``; for every other family KAS_WORK_DIR == ``bsp_root`` and the two
     coincide.
 
-    Overwrites on every call so the layer tracks the packaged source
-    byte-for-byte. Returns the destination directory (not a ``bsp_root``-relative
+    Brings the destination up to the packaged source byte-for-byte without
+    removing it first: a live build may be reading the layer, so only changed
+    files are swapped in and only files gone from the source are deleted.
+    Returns the destination directory (not a ``bsp_root``-relative
     path, unlike :func:`materialize_overlay`), which each tuning overlay
     references by the relative path ``.bakar/<name>``.
+
+    Raises:
+        OSError: the destination is a symlink.
     """
     source = build_layout._overlay_dir() / name
     base = cfg.kas_work_dir
     dest = base / ".bakar" / name
-    if dest.exists():
-        shutil.rmtree(dest)
-    shutil.copytree(source, dest)
+    if dest.is_symlink():
+        msg = f"refusing to write through a linked layer directory: {dest}"
+        raise OSError(msg)
+    _prune_gone(dest, _write_changed(source, dest))
     return dest
 
 

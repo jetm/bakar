@@ -8,10 +8,13 @@ literal (host absolute path).
 
 from __future__ import annotations
 
+import os
+import shutil
 from typing import TYPE_CHECKING
 
 import pytest
 
+from bakar import build_layout
 from bakar.config import BuildConfig
 from bakar.steps.kas_build import _inject_literal_mold
 from bakar.steps.kas_overlay import materialize_layer
@@ -42,6 +45,93 @@ def _cfg(
         # Parametrized str passed where a Literal is declared.
         mold_mode=mold_mode,  # ty: ignore[invalid-argument-type]
     )
+
+
+def _fake_layer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the materializer at a writable bundled layer and return its source dir."""
+    source = tmp_path / "bundled" / "meta-fake"
+    (source / "conf").mkdir(parents=True)
+    (source / "conf" / "layer.conf").write_text("same\n", encoding="utf-8")
+    (source / "classes").mkdir()
+    (source / "classes" / "a.bbclass").write_text("old\n", encoding="utf-8")
+    monkeypatch.setattr(build_layout, "_overlay_dir", lambda: tmp_path / "bundled")
+    return source
+
+
+@pytest.mark.unit
+def test_materialize_layer_held_open_keeps_unchanged_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second preparation leaves the dirs and unchanged files a live build holds in place."""
+    _fake_layer(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
+    dest = materialize_layer(cfg, "meta-fake")
+    conf = dest / "conf" / "layer.conf"
+    os.utime(conf, ns=(1, 1))
+
+    held = os.open(dest / "conf", os.O_RDONLY)
+    try:
+        before = conf.stat()
+        materialize_layer(cfg, "meta-fake")
+        assert os.fstat(held).st_nlink > 0
+        after = conf.stat()
+    finally:
+        os.close(held)
+
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+
+@pytest.mark.unit
+def test_materialize_layer_held_open_file_is_replaced_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A changed file is swapped in, so a reader of the old one still sees all of it."""
+    source = _fake_layer(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
+    dest = materialize_layer(cfg, "meta-fake")
+    (source / "classes" / "a.bbclass").write_text("new\n", encoding="utf-8")
+
+    with (dest / "classes" / "a.bbclass").open(encoding="utf-8") as held:
+        materialize_layer(cfg, "meta-fake")
+        assert held.read() == "old\n"
+
+    assert (dest / "classes" / "a.bbclass").read_text(encoding="utf-8") == "new\n"
+    assert sorted(p.name for p in dest.parent.iterdir()) == ["meta-fake"]
+
+
+@pytest.mark.unit
+def test_materialize_layer_held_open_removes_only_gone_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Files and dirs gone from the source are deleted; interpreter caches are left alone."""
+    source = _fake_layer(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
+    dest = materialize_layer(cfg, "meta-fake")
+    cache = dest / "conf" / "__pycache__" / "m.pyc"
+    cache.parent.mkdir()
+    cache.write_bytes(b"x")
+    shutil.rmtree(source / "classes")
+
+    materialize_layer(cfg, "meta-fake")
+
+    assert not (dest / "classes").exists()
+    assert (dest / "conf" / "layer.conf").is_file()
+    assert cache.is_file()
+
+
+@pytest.mark.unit
+def test_materialize_layer_held_open_never_writes_through_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A linked subdirectory is replaced; the files behind the link are untouched."""
+    _fake_layer(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
+    dest = materialize_layer(cfg, "meta-fake")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("keep\n", encoding="utf-8")
+    shutil.rmtree(dest / "classes")
+    (dest / "classes").symlink_to(outside)
+
+    materialize_layer(cfg, "meta-fake")
+
+    assert sorted(p.name for p in outside.iterdir()) == ["keep"]
+    assert not (dest / "classes").is_symlink()
+    assert (dest / "classes" / "a.bbclass").is_file()
 
 
 @pytest.mark.unit
