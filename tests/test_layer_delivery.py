@@ -15,6 +15,7 @@ from bakar.steps.layer_delivery import (
     DeliveryError,
     SnapshotPreview,
     delivered_name,
+    files_not_as_committed,
     held_back_kas_files,
     is_kas_config,
     layer_delivery_name,
@@ -900,3 +901,17 @@ def test_submodule_warning_skips_empty_and_ignored_directories(tmp_path: Path) -
     _git(repo, "submodule", "deinit", "-q", "-f", "vendored")
     _make_repo(repo / "ignored.txt")
     assert undelivered_repos(repo) == []
+
+
+def test_key_that_a_clean_filter_hides_is_not_as_committed(tmp_path: Path) -> None:
+    """git-crypt: HEAD holds what the clean filter wrote, the disk holds the plaintext."""
+    repo = tmp_path / "layer"
+    _make_repo(repo)
+    _git(repo, "config", "filter.hide.clean", "sed s/private/sealed/")
+    _git(repo, "config", "filter.hide.smudge", "sed s/sealed/private/")
+    (repo / ".gitattributes").write_text("*.key filter=hide\n")
+    _git(repo, "add", ".gitattributes")
+    key = _commit_file(repo, "device.key", b"private\n")
+    assert _git(repo, "show", "HEAD:device.key") == "sealed"
+
+    assert files_not_as_committed([key]) == ([key], [])

@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 RSYNC_EXCLUDES: tuple[str, ...] = (
     "/build/",
     "/build-*/",
+    "/qcom/build-*/",
     "/*/build/",
     "/ccache/",
     "**/tmp/",

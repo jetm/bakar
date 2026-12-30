@@ -142,6 +142,28 @@ def _paths_differing_from_head(checkout: Path) -> list[str]:
     return [os.fsdecode(raw) for raw in out.split(b"\0") if raw]
 
 
+def _paths_with_other_bytes(checkout: Path, paths: list[str]) -> list[str]:
+    """Return the ``paths`` whose bytes on disk are not the blob HEAD holds.
+
+    ``git diff`` runs the clean filter first, so a file git-crypt decrypted reads as
+    unchanged while a copy of the disk carries the plaintext. A symlink is left to the
+    diff: a copy carries the link, not what it points at.
+    """
+    tree = _git(checkout, "--literal-pathspecs", "ls-tree", "-r", "-z", "HEAD", "--", *paths, text=False).stdout
+    blobs: dict[str, str] = {}
+    for entry in tree.split(b"\0"):
+        meta, _, name = entry.partition(b"\t")
+        if name:
+            blobs[os.fsdecode(name)] = meta.split()[2].decode()
+    return [
+        path
+        for path, blob in blobs.items()
+        if (checkout / path).is_file()
+        and not (checkout / path).is_symlink()
+        and _git(checkout, "hash-object", "--no-filters", "--", path).stdout.strip() != blob
+    ]
+
+
 def _paths_removed_from_index(checkout: Path) -> list[str]:
     """Return the paths HEAD holds, the user's index no longer does, and the disk still has.
 
@@ -229,8 +251,9 @@ def files_not_as_committed(files: Iterable[Path]) -> tuple[list[Path], list[str]
                 listing = _git(checkout, "ls-files", "-z", env=env, text=False).stdout
             committed = {os.fsdecode(raw) for raw in listing.split(b"\0")}
             # The diff reads every file of the checkout, so it runs only when its answer matters.
-            if any(str(p.relative_to(checkout)) in committed for p in paths):
+            if tracked := [rel for p in paths if (rel := str(p.relative_to(checkout))) in committed]:
                 committed.difference_update(_paths_differing_from_head(checkout))
+                committed.difference_update(_paths_with_other_bytes(checkout, tracked))
         except DeliveryError as exc:
             errors.append(str(exc))
             committed = set()

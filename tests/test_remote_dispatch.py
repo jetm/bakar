@@ -3515,3 +3515,7 @@ def test_host_local_variable_is_not_forwarded(fake_sp: FakeSubprocess, monkeypat
     script = fake_sp.last_proc.stdin.buffer
     assert "KAS_CONTAINER_IMAGE=img" in script
     assert "KAS_REPO_REF_DIR" not in script
+
+
+def test_a_qualcomm_build_tree_is_not_mirrored() -> None:
+    assert "/qcom/build-*/" in RSYNC_EXCLUDES
