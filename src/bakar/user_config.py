@@ -172,7 +172,7 @@ class UserConfig:
     # BAKAR_BUILDTOOLS_DIR env var so host builds survive into a new shell.
     buildtools_dir: str | None = None
     # Per-release buildtools-extended installs, keyed by the oe-core Yocto
-    # release codename (see diagnostics.resolve_oe_core_release_key). A toolchain
+    # release codename (see buildtools.resolve_oe_core_release_key). A toolchain
     # built against one Yocto release must not silently satisfy a build
     # against a different one, so this coexists with (and takes priority
     # over, when a release_key is supplied) the single flat buildtools_dir

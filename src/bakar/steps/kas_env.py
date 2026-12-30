@@ -112,7 +112,7 @@ def _provision_buildtools(cfg: BuildConfig, passthrough: dict[str, str]) -> None
 
     Host builds must run against the pinned ``buildtools-extended`` gcc, never
     the rolling Arch system gcc. Detect the toolchain via
-    :func:`bakar.diagnostics.detect_buildtools`; if it is absent, raise
+    :func:`bakar.buildtools.detect_buildtools`; if it is absent, raise
     :class:`BuildtoolsMissingError` naming it instead of letting bitbake fall
     back to ``/usr/bin/gcc``. When present via the env-script path, source the
     script and merge its PATH/sysroot/compiler exports into ``passthrough``;

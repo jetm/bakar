@@ -157,7 +157,7 @@ class BuildConfig:
     disk_free_threshold_gb: float = 50.0
     # Abort the build when every running task's log has been silent this many
     # seconds (a wedged task). 0 disables the stall guard. Read by
-    # _run_pty_with_ui's watchdog in steps/kas_build.py.
+    # _run_pty_with_ui's watchdog in steps/kas_pty.py.
     stall_abort_secs: int = 2700
     # `bakar stop`'s graceful SIGINT wait auto-escalates to SIGTERM->SIGKILL
     # after this many seconds. The 30s default bounds the wait so a wedged
@@ -168,7 +168,7 @@ class BuildConfig:
     stop_grace_seconds: int = 30
     # SIGINT the build as soon as any task fails, instead of waiting for every
     # already-running task to drain on its own schedule. Read by
-    # _run_pty_with_ui's error watchdog in steps/kas_build.py.
+    # _run_pty_with_ui's error watchdog in steps/kas_pty.py.
     stop_on_error: bool = True
     # Transient systemd scope. When True (the default) `bakar build` and the
     # live `bakar bitbake` path run kas inside a `systemd-run
@@ -196,7 +196,7 @@ class BuildConfig:
     journal: bool = True
     journal_interval: int = 300
     # Post-build `bitbake -g` dependency-graph capture (see
-    # ``steps/kas_build._capture_dependency_graph``). On by default; `[build]
+    # ``steps/kas_graph_capture._capture_dependency_graph``). On by default; `[build]
     # capture_graph = false` or `bakar build --no-capture-graph` declines it.
     # Declining returns before the cooker-idle wait too, so it costs no waiting.
     capture_graph: bool = True
@@ -393,8 +393,7 @@ class BuildConfig:
 
         It is the workspace-relative ``bsp_root/build_dir_name/<tmp_leaf>``.
         ``tmp_leaf`` is ``tmp-glibc`` for the qcom family and ``tmp`` for every
-        other, mirroring the build-dir layout each family produces (see the
-        ``tmp_name`` split in ``commands/build.py``).
+        other, mirroring the build-dir layout each family produces.
 
         Unlike :attr:`hashserv_state_key`, this never honors an env ``TMPDIR``:
         that is a universal POSIX temp path exported by CI runners and shells,
@@ -641,7 +640,7 @@ class BuildConfig:
 
 @dataclass(slots=True, kw_only=True)
 class BSPSpec:
-    """BSP target fields passed to :func:`resolve`."""
+    """BSP target fields passed to :func:`bakar.config_resolve.resolve`."""
 
     machine: str | None = None
     distro: str | None = None
@@ -652,7 +651,7 @@ class BSPSpec:
 
 @dataclass(frozen=True, kw_only=True)
 class ResolveRequest:
-    """The ten :func:`resolve` inputs, packed into one argument.
+    """The ten :func:`bakar.config_resolve.resolve` inputs, packed into one argument.
 
     ``kw_only=True`` keeps the guard the old ``def resolve(*, ...)`` signature
     carried: ten fields, seven of them defaulting to ``None``, are exactly the
