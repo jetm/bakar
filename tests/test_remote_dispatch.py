@@ -3520,7 +3520,7 @@ def _assert_staged_key_refused(ws: Path, fake_sp: FakeSubprocess, capsys: pytest
     err = capsys.readouterr().err
     assert f"  server.pem in {repo}\n" in err
     assert "the mirror sends git's object store" in err
-    assert "git prune --expire=now" in err
+    assert "git gc --prune=now" in err
     assert "drops every unreachable object" in err
     assert err.rstrip().endswith("Nothing was sent.")
     return err

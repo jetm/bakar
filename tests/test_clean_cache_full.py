@@ -2969,6 +2969,29 @@ def test_link_to_a_removed_sibling_build_dir_is_no_leftover(
     assert link.is_symlink()
 
 
+@pytest.mark.parametrize("content", [None, "runs"], ids=["empty", "runs-only"])
+def test_link_to_a_sibling_this_reset_removes_is_no_leftover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+) -> None:
+    """A sibling without a BitBake configuration is still removed, which leaves the link naming nothing."""
+    _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    build = ws / "build-a"
+    build.mkdir()
+    if content is not None:
+        (build / content).mkdir()
+    link = ws / "build-latest"
+    link.symlink_to("build-a")
+    monkeypatch.chdir(ws)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert not build.exists()
+    assert "leftover" not in result.output
+    assert link.is_symlink()
+
+
 def test_build_link_to_a_file_stays_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _guard_env(tmp_path, monkeypatch)
     ws = _workspace(tmp_path / "ws")
@@ -3146,6 +3169,23 @@ def test_remote_link_to_another_build_dir_of_the_reset_is_no_leftover(tmp_path: 
     link.symlink_to("build-a")
 
     out = _run_node_reset(tmp_path, [link, build] if link_first else [build, link])
+
+    assert (out.returncode, out.stderr) == (0, "")
+    assert link.is_symlink()
+    assert not build.exists()
+
+
+@pytest.mark.parametrize("there", [True, False], ids=["removed-by-this-run", "already-gone"])
+def test_remote_link_to_a_removed_sibling_is_no_leftover(tmp_path: Path, *, there: bool) -> None:
+    """``build-latest -> build-a`` holds nothing on a node once ``build-a`` is gone."""
+    ws = _workspace(tmp_path / "ws")
+    build = ws / "build-a"
+    if there:
+        build.mkdir()
+    link = ws / "build-latest"
+    link.symlink_to("build-a")
+
+    out = _run_node_reset(tmp_path, [build, link])
 
     assert (out.returncode, out.stderr) == (0, "")
     assert link.is_symlink()

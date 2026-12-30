@@ -244,6 +244,11 @@ def _build_dir_desc(b: Path, targets: _ResetTargets) -> str:
 
 def _wipe_build_dir(b: Path, targets: _ResetTargets) -> int:
     if b in targets.kept_links:
+        # Judged again here: the reset may have removed the sibling this link names a moment ago.
+        ws = targets.workspace
+        if ws is not None and b.parent == ws and not b.exists() and _leads_to_a_removed_sibling(b, ws):
+            _cache_reset_guards._log(f"{neutralize(b)} names a build directory that is gone; nothing left there")
+            return 0
         return _cache_reset_wipe._keep_linked_dir(b)
     _sweep_dead_trash(b.parent)
     _cache_reset_guards._log(f"wiping local build dir {b} ...")

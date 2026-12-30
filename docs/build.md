@@ -1022,11 +1022,11 @@ workspace at the same absolute path as the local machine.
    mirror sends it too. A key staged in any mirrored repository, submodule or
    linked worktree is refused as well, also when the file is no longer on disk:
    the mirror sends git's object store, where the content stays until git prunes
-   it. After unstaging the key, `git prune --expire=now` in that repository
-   removes it, but drops every other unreachable object there too, also work you
-   could still recover. bakar does not find a key that was unstaged without that
-   prune, stashed, or committed once: it still travels with the objects, so
-   rotate it.
+   it. After unstaging the key, `git gc --prune=now` in that repository removes
+   it, also from a pack (`git prune` alone does not), but drops every other
+   unreachable object there too, also work you could still recover. bakar does not
+   find a key that was unstaged without that, stashed, or committed once: it
+   still travels with the objects, so rotate it.
 
    An unlocked git-crypt repository is refused too, because its key lies in the
    git directory (`git-crypt/keys/`) and would be copied to the host. Run

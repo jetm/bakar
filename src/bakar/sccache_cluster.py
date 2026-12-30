@@ -163,9 +163,15 @@ refused() {
   done
   return 1
 }
+to_removed_sibling() {
+  [ ! -e "$1" ] || return 1
+  t=$(readlink -m -- "$1") || return 1
+  case ${t##*/} in build-*) ;; *) return 1 ;; esac
+  [ ! -L "$t" ] && [ "${t%/*}" = "$(readlink -m -- "${1%/*}")" ]
+}
 wipe_link() {
   if [ "$3" = keep ]; then
-    if is_empty "$1"; then return 0; fi
+    if is_empty "$1" || to_removed_sibling "$1"; then return 0; fi
     printf "kept %q -> %q" "$1" "$(readlink -- "$1")"
     echo ": the target holds no BitBake configuration or is a source checkout"
     return 1

@@ -224,8 +224,8 @@ def _refuse_mirrored_keys(ws_root: Path) -> bool:
             f"files staged in git repositories in {ws_root} look like key material and are not committed:",
             *(f"  {path} in {repo.relative_to(ws_root)}" for repo, path in staged),
             "They need not be on disk: the mirror sends git's object store, and a staged key's content stays there "
-            "until git prunes it. Unstage them and run `git prune --expire=now` in that repository, "
-            "which drops every unreachable object there, also work you could still recover, "
+            "until git prunes it. Unstage them and run `git gc --prune=now` in that repository, "
+            "which drops every unreachable object there, packed ones too, also work you could still recover, "
             "or, when they hold no secret, commit them after review.",
         ]
     if index_errors:
