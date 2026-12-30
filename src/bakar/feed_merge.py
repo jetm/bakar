@@ -24,19 +24,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from bakar import feed_layout
 from bakar.feed_compose_source import ComposeError, PrimaryEntry, package_path, primary_entries
 from bakar.feed_mirror_paths import UnsafePathError, validate_repo_path
 from bakar.feed_selfcontained import SelfContainedError, write_repository
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-
-_REPODATA = "repodata"
-_INDEX = "repomd.xml"
-_SNAPSHOTS = "snapshots"
-_POINTERS = "target"
-_POINTER = "snapshots-latest.json"
-_SIDE_PREFIX = ".next-"
 
 # Where links to already published packages go inside a staged repository. The
 # renderer drops the location from the metadata, so the name reaches no client.
@@ -97,29 +91,33 @@ def _announced_snapshot(channel_dir: Path, repo: str) -> Path | None:
     Raises when a pointer cannot be read, because "none" would then be a guess.
     """
     try:
-        machines = list((channel_dir / _POINTERS).iterdir())
+        machines = list((channel_dir / feed_layout.TARGET_DIR).iterdir())
     except FileNotFoundError:
         return None
     found: list[tuple[str, str]] = []
     for machine in machines:
         try:
-            text = (machine / _POINTER).read_text(encoding="utf-8")
+            text = (machine / feed_layout.LATEST_POINTER).read_text(encoding="utf-8")
         except FileNotFoundError, NotADirectoryError:
             continue
         data = json.loads(text)
         snapshot = str(data["id"])
         if snapshot in {"", ".", ".."} or "/" in snapshot:
-            raise ValueError(f"{machine / _POINTER} names no snapshot")
-        if _present(channel_dir / _SNAPSHOTS / snapshot / repo / _REPODATA / _INDEX):
+            raise ValueError(f"{machine / feed_layout.LATEST_POINTER} names no snapshot")
+        held = channel_dir / feed_layout.SNAPSHOTS_DIR / snapshot / repo
+        if _present(held / feed_layout.REPODATA_DIR / feed_layout.REPOMD):
             found.append((str(data.get("created", "")), snapshot))
-    return channel_dir / _SNAPSHOTS / max(found)[1] / repo if found else None
+    return channel_dir / feed_layout.SNAPSHOTS_DIR / max(found)[1] / repo if found else None
 
 
 def _refusal(channel_dir: Path, repo: str, reason: object) -> FeedMergeError:
     repo_dir = channel_dir / repo
     try:
         copy = _announced_snapshot(channel_dir, repo)
-        holds = _present(repo_dir / _REPODATA / _INDEX) or next(repo_dir.rglob("*.rpm"), None) is not None
+        holds = (
+            _present(repo_dir / feed_layout.REPODATA_DIR / feed_layout.REPOMD)
+            or next(repo_dir.rglob("*.rpm"), None) is not None
+        )
     except OSError, ValueError, KeyError, TypeError:
         where = "bakar cannot tell which announced snapshot holds it"
     else:
@@ -143,18 +141,19 @@ def _held_by_a_snapshot(channel_dir: Path, repo: str) -> bool:
     """Whether a snapshot lists packages of ``repo``; an empty copy is nothing that could be lost."""
     # Not a glob: that skips a directory it cannot read, and the repository would pass for new.
     try:
-        snapshots = list((channel_dir / _SNAPSHOTS).iterdir())
+        snapshots = list((channel_dir / feed_layout.SNAPSHOTS_DIR).iterdir())
     except FileNotFoundError:
         return False
     return any(
-        _present(snapshot / repo / _REPODATA / _INDEX) and _entries(snapshot / repo, repo) for snapshot in snapshots
+        _present(snapshot / repo / feed_layout.REPODATA_DIR / feed_layout.REPOMD) and _entries(snapshot / repo, repo)
+        for snapshot in snapshots
     )
 
 
 def _refuse_dead_links(channel_dir: Path, repo: str) -> None:
     """Refuse a link that points nowhere on the way to the list: it reads like "never published"."""
     path = channel_dir
-    for part in (*repo.split("/"), _REPODATA):
+    for part in (*repo.split("/"), feed_layout.REPODATA_DIR):
         path /= part
         if path.is_symlink():
             path.stat()
@@ -204,13 +203,13 @@ def read_published(channel_dir: Path, repo: str) -> Published:
         raise FeedMergeError(f"{exc}. Nothing was staged") from None
     try:
         _refuse_dead_links(channel_dir, repo)
-        if not _present(repo_dir / _REPODATA / _INDEX):
-            if not _present(repo_dir / _REPODATA):
+        if not _present(repo_dir / feed_layout.REPODATA_DIR / feed_layout.REPOMD):
+            if not _present(repo_dir / feed_layout.REPODATA_DIR):
                 # A reset deletes the repository's directory. One left without metadata was emptied
                 # or its disk is not there, unless a publish across disks stopped while filling it.
                 # An empty snapshot copy, which every sync writes for an extension repository, holds
                 # nothing to lose.
-                stopped = _present(repo_dir / f".{_REPODATA}.part")
+                stopped = _present(repo_dir / f".{feed_layout.REPODATA_DIR}.part")
                 if _present(repo_dir) and not stopped and _held_by_a_snapshot(channel_dir, repo):
                     raise FeedMergeError(
                         f"cannot read what repository {repo!r} publishes at {repo_dir}: its metadata is gone "
@@ -233,7 +232,7 @@ def read_published(channel_dir: Path, repo: str) -> Published:
 
 def side_path(repo: str) -> str:
     """Return where ``repo`` is rendered before it is published: same depth, so the same pool locations."""
-    return f"{_SIDE_PREFIX}{repo}"
+    return f"{feed_layout.SIDE_PREFIX}{repo}"
 
 
 def clear_side(channel_dir: Path) -> None:
@@ -244,7 +243,7 @@ def clear_side(channel_dir: Path) -> None:
     """
     try:
         for entry in channel_dir.iterdir():
-            if not entry.name.startswith(_SIDE_PREFIX):
+            if not entry.name.startswith(feed_layout.SIDE_PREFIX):
                 continue
             if entry.is_symlink():
                 entry.unlink()
@@ -275,17 +274,17 @@ def _move_metadata(source: Path, destination: Path) -> None:
     """Move the files of ``source`` into ``destination``, the index last."""
     # The other names carry their content hash, so nothing the old index names is overwritten.
     for entry in source.iterdir():
-        if entry.name != _INDEX:
+        if entry.name != feed_layout.REPOMD:
             _move(entry, destination / entry.name)
-    _move(source / _INDEX, destination / _INDEX)
+    _move(source / feed_layout.REPOMD, destination / feed_layout.REPOMD)
 
 
 def publish(channel_dir: Path, repo: str) -> None:
     """Move the checked metadata at ``side_path(repo)`` to ``repo``; readers see the old list or the new one."""
-    new = channel_dir / side_path(repo) / _REPODATA
-    live = channel_dir / repo / _REPODATA
+    new = channel_dir / side_path(repo) / feed_layout.REPODATA_DIR
+    live = channel_dir / repo / feed_layout.REPODATA_DIR
     try:
-        if not (new / _INDEX).is_file():
+        if not (new / feed_layout.REPOMD).is_file():
             raise FeedMergeError(f"cannot publish {live.parent}: {new} has no index")
         if _present(live):
             _move_metadata(new, live)
@@ -304,7 +303,7 @@ def publish(channel_dir: Path, repo: str) -> None:
             return
         # On another disk the directory is filled beside its place: half of one there
         # would read as damage and refuse every later sync.
-        filled = live.with_name(f".{_REPODATA}.part")
+        filled = live.with_name(f".{feed_layout.REPODATA_DIR}.part")
         filled.mkdir(exist_ok=True)
         _move_metadata(new, filled)
         filled.rename(live)
@@ -373,7 +372,7 @@ def _repair(pooled: Path, staged: Path) -> None:
 def _pooled_path(channel_dir: Path, entry: PrimaryEntry, subpath: str) -> Path:
     """Return the pool file ``entry`` of the repository at ``subpath`` names, also for a repository in a snapshot."""
     top, _, rest = subpath.partition("/")
-    if top == _SNAPSHOTS:
+    if top == feed_layout.SNAPSHOTS_DIR:
         # package_path accepts no path below snapshots/. Two levels up, the same
         # repository in the channel names the same pool file with two fewer "../".
         if not entry.href.startswith("../../"):
@@ -472,7 +471,7 @@ def ensure_extension(repo_dir: Path) -> str | None:
         except FileNotFoundError:
             held = False
         if held:
-            if (repo_dir / _REPODATA / _INDEX).is_file():
+            if (repo_dir / feed_layout.REPODATA_DIR / feed_layout.REPOMD).is_file():
                 return recovered
             left = f"{repo_dir} holds files but no index, so clients cannot read it; run createrepo_c on it"
         elif _present(old):

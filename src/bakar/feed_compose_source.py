@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
+from bakar import feed_layout
 from bakar.feed_mirror_meta import (
     DEFAULT_OPEN_SIZE_CAP,
     MetadataError,
@@ -45,11 +46,6 @@ _RPM_NS = "http://linux.duke.edu/metadata/rpm"
 _XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _PACKAGE_TAG = f"{{{_COMMON_NS}}}package"
 _METADATA_TAG = f"{{{_COMMON_NS}}}metadata"
-
-_REPODATA = "repodata"
-_REPOMD = "repomd.xml"
-_POOL = "_pkgs"
-_SNAPSHOTS = "snapshots"
 
 
 class ComposeError(Exception):
@@ -184,7 +180,7 @@ def _find_repositories(channel_dir: Path, wanted: frozenset[str] | None = None) 
         here = Path(dirpath)
         kept: list[str] = []
         for name in sorted(dirnames):
-            if name in (_POOL, _SNAPSHOTS) or name.startswith("."):
+            if name in (feed_layout.POOL_DIR, feed_layout.SNAPSHOTS_DIR) or name.startswith("."):
                 continue
             child = here / name
             if not in_scope(child.relative_to(channel_dir).as_posix()):
@@ -193,15 +189,16 @@ def _find_repositories(channel_dir: Path, wanted: frozenset[str] | None = None) 
                 raise ComposeError(f"{child} is a symlink; refusing to follow it")
             kept.append(name)
         dirnames[:] = kept
-        if here.name == _REPODATA and _REPOMD in filenames:
+        if here.name == feed_layout.REPODATA_DIR and feed_layout.REPOMD in filenames:
             repos.append(here.parent)
     return sorted(repos)
 
 
 def _wanted(machines: Iterable[str]) -> frozenset[str]:
-    wanted = {"sdk/all"}
+    wanted = {feed_layout.SDK_ALL_REPO}
     for machine in machines:
-        wanted.update((f"sdk/{machine}", f"target/{machine}", f"target/{machine}-ext"))
+        target = f"{feed_layout.TARGET_DIR}/{machine}"
+        wanted.update((f"{feed_layout.SDK_DIR}/{machine}", target, f"{target}{feed_layout.EXT_SUFFIX}"))
     return frozenset(wanted)
 
 
@@ -211,11 +208,11 @@ def primary_xml(repo_dir: Path, repo: str) -> bytes:
     A symlinked ``repodata`` or metadata file is refused. ``repo_dir`` itself is
     the caller's to vouch for.
     """
-    repodata = repo_dir / _REPODATA
+    repodata = repo_dir / feed_layout.REPODATA_DIR
     if _is_link(repodata):
         raise ComposeError(f"repository {repo!r}: {repodata} is a symlink")
     try:
-        index = parse_repomd(_read_file(repodata / _REPOMD, label=f"repository {repo!r}"))
+        index = parse_repomd(_read_file(repodata / feed_layout.REPOMD, label=f"repository {repo!r}"))
         meta = index.primary
         name = confine_metadata_href(meta.href)
     except (MetadataError, UnsafePathError) as exc:
@@ -260,7 +257,7 @@ def package_path(channel_dir: Path, entry: PrimaryEntry, repo: str, *, linked_po
     current = channel_dir
     for part in relative.parts:
         current = current / part
-        if _is_link(current) and not (linked_pool and current == channel_dir / _POOL):
+        if _is_link(current) and not (linked_pool and current == channel_dir / feed_layout.POOL_DIR):
             raise ComposeError(f"{label}: {current} is a symlink; refusing to follow it")
     try:
         mode = current.lstat().st_mode

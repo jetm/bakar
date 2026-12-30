@@ -17,17 +17,16 @@ import re
 from pathlib import Path, PurePosixPath
 from urllib.parse import SplitResult, urlsplit
 
+from bakar import feed_layout
+
 _SCHEMES = ("http", "https")
-_POOL = "_pkgs"
-_SNAPSHOTS = "snapshots"
-_REPODATA = "repodata"
 # The first segment of a repository path may not be a channel-level directory:
 # the pool and the snapshot tree are shared by every repository in the channel.
-_RESERVED_ROOTS = frozenset({_POOL, _SNAPSHOTS})
+_RESERVED_ROOTS = frozenset({feed_layout.POOL_DIR, feed_layout.SNAPSHOTS_DIR})
 # Files the mirror itself publishes into repodata/, last and atomically. A source
 # index naming one of them as an ordinary metadata entry would overwrite the
 # pointer before the data it points at has been verified.
-_PUBLISH_TARGETS = frozenset({"repomd.xml", "repomd.xml.asc", "repomd.xml.key"})
+_PUBLISH_TARGETS = frozenset({feed_layout.REPOMD, feed_layout.REPOMD_SIGNATURE, feed_layout.REPOMD_KEY})
 _PARTIAL_SUFFIX = ".part"
 _PACKAGE_SUFFIX = ".rpm"
 _REPO_SEGMENT = re.compile(r"[A-Za-z0-9_+~.-]+")
@@ -106,7 +105,7 @@ def confine_metadata_href(href: str) -> str:
     if "\x00" in href or "\\" in href:
         raise UnsafePathError(f"metadata href {href!r} contains a NUL or backslash")
     head, sep, name = href.partition("/")
-    if head != _REPODATA or not sep:
+    if head != feed_layout.REPODATA_DIR or not sep:
         raise UnsafePathError(f"metadata href {href!r} is not of the form repodata/<name>")
     if name in ("", ".", "..") or "/" in name:
         raise UnsafePathError(f"metadata href {href!r} does not name one file directly under repodata/")
@@ -140,11 +139,13 @@ def confine_package_href(href: str, *, repo: str, base: str | None = None) -> Pu
     if normalized == ".." or normalized.startswith("../"):
         raise UnsafePathError(f"package location {href!r} in {repo!r} escapes the channel")
     parts = PurePosixPath(normalized).parts
-    if _REPODATA in parts:
+    if feed_layout.REPODATA_DIR in parts:
         raise UnsafePathError(f"package location {href!r} in {repo!r} lands in a repodata/ directory")
-    in_pool = len(parts) > 1 and parts[0] == _POOL
+    in_pool = len(parts) > 1 and parts[0] == feed_layout.POOL_DIR
     in_repo = (
-        len(parts) > len(repo_parts) and parts[: len(repo_parts)] == repo_parts and parts[len(repo_parts)] != _SNAPSHOTS
+        len(parts) > len(repo_parts)
+        and parts[: len(repo_parts)] == repo_parts
+        and parts[len(repo_parts)] != feed_layout.SNAPSHOTS_DIR
     )
     if not (in_pool or in_repo):
         raise UnsafePathError(f"package location {href!r} in {repo!r} resolves to {normalized!r}, outside {repo!r}")
