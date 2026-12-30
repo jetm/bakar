@@ -158,13 +158,38 @@ def _resolve_capture_target(ctx: KasBuildContext, log: RunLogger) -> str | None:
     any file in the stack. Reading the top-level YAML directly would get the
     common case right and the layered one silently wrong.
 
-    The dump is assembled by ``run_kas_subcommand`` through the same
-    ``_build_kas_arg`` the build uses, so a layer entry in a release workspace
-    re-dumps with the reuse overlay and pin in its file list, never as a bare
-    dump against the shared workspace.
+    The build hands over the kas argument it ran from (``ctx.kas_arg``). A single
+    file there is already the flattened dump the build prepared, so it is read
+    directly; a colon-joined stack has not been resolved yet and is dumped to a
+    temporary file.
     """
     if ctx.target:
         return ctx.target
+    if ctx.kas_arg is not None and ":" not in ctx.kas_arg:
+        try:
+            resolved = yaml.safe_load(Path(ctx.kas_arg).read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - target resolution must not crash a completed build
+            log.warn(f"dependency graph: could not resolve the build target ({exc})")
+            return None
+    else:
+        resolved = _dump_config(ctx, log)
+    if not isinstance(resolved, dict):
+        return None
+    target = resolved.get("target")
+    # kas allows a list of targets; graph the first, and say so rather than
+    # silently graphing one of several as though it were the whole build.
+    if isinstance(target, list):
+        if not target:
+            return None
+        if len(target) > 1:
+            count = len(target)
+            log.info(f"dependency graph: configuration builds {count} targets; graphing {escape(target[0])}")
+        target = target[0]
+    return target if isinstance(target, str) and target else None
+
+
+def _dump_config(ctx: KasBuildContext, log: RunLogger) -> object:
+    """Return the configuration ``kas dump`` resolves, or None after a warning."""
     with tempfile.NamedTemporaryFile(suffix=".yml", delete=False) as fh:
         dump_path = Path(fh.name)
     try:
@@ -181,25 +206,12 @@ def _resolve_capture_target(ctx: KasBuildContext, log: RunLogger) -> str | None:
         if rc != 0:
             log.warn(f"dependency graph: kas dump exited {rc}; cannot resolve the build target")
             return None
-        resolved = yaml.safe_load(dump_path.read_text())
+        return yaml.safe_load(dump_path.read_text())
     except Exception as exc:  # noqa: BLE001 - target resolution must not crash a completed build
         log.warn(f"dependency graph: could not resolve the build target ({exc})")
         return None
     finally:
         dump_path.unlink(missing_ok=True)
-    if not isinstance(resolved, dict):
-        return None
-    target = resolved.get("target")
-    # kas allows a list of targets; graph the first, and say so rather than
-    # silently graphing one of several as though it were the whole build.
-    if isinstance(target, list):
-        if not target:
-            return None
-        if len(target) > 1:
-            count = len(target)
-            log.info(f"dependency graph: configuration builds {count} targets; graphing {escape(target[0])}")
-        target = target[0]
-    return target if isinstance(target, str) and target else None
 
 
 def _capture_dependency_graph(ctx: KasBuildContext, log: RunLogger) -> dict[str, str] | None:

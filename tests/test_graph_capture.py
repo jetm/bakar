@@ -14,9 +14,16 @@ exists for.
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
+from bakar.config import BuildConfig
+from bakar.observability import RunLogger
 from bakar.steps import kas_graph_capture, kas_shell
 from bakar.steps.kas_build import GRAPH_ARTIFACTS, GRAPH_MARKER_NAME, graph_capture_command
 
@@ -181,7 +188,7 @@ def test_resolve_capture_target_reads_the_kas_dump_yaml_round_trip(monkeypatch) 
         return 0
 
     monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
-    ctx = type("Ctx", (), {"target": None})()
+    ctx = type("Ctx", (), {"target": None, "kas_arg": None})()
 
     # Ctx stands in for KasBuildContext.
     assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) == "core-image-minimal"  # ty: ignore[invalid-argument-type]
@@ -198,7 +205,7 @@ def test_resolve_capture_target_graphs_the_first_of_several_targets(monkeypatch)
         return 0
 
     monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
-    ctx = type("Ctx", (), {"target": None})()
+    ctx = type("Ctx", (), {"target": None, "kas_arg": None})()
     log = _FakeLog()
 
     # Ctx stands in for KasBuildContext.
@@ -214,7 +221,7 @@ def test_resolve_capture_target_returns_none_for_an_empty_target_list(monkeypatc
         return 0
 
     monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
-    ctx = type("Ctx", (), {"target": None})()
+    ctx = type("Ctx", (), {"target": None, "kas_arg": None})()
 
     # Ctx stands in for KasBuildContext.
     assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) is None  # ty: ignore[invalid-argument-type]
@@ -229,7 +236,7 @@ def test_resolve_capture_target_guards_a_non_dict_dump(monkeypatch) -> None:
         return 0
 
     monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
-    ctx = type("Ctx", (), {"target": None})()
+    ctx = type("Ctx", (), {"target": None, "kas_arg": None})()
 
     # Ctx stands in for KasBuildContext.
     assert kas_graph_capture._resolve_capture_target(ctx, _FakeLog()) is None  # ty: ignore[invalid-argument-type]
@@ -251,7 +258,7 @@ def test_resolve_capture_target_labels_its_dump_call_with_a_distinct_step_name(m
         return 0
 
     monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
-    ctx = type("Ctx", (), {"target": None})()
+    ctx = type("Ctx", (), {"target": None, "kas_arg": None})()
 
     # Ctx stands in for KasBuildContext.
     kas_graph_capture._resolve_capture_target(ctx, _FakeLog())  # ty: ignore[invalid-argument-type]
@@ -608,3 +615,83 @@ def test_keyboard_interrupt_during_cooker_idle_wait_is_also_swallowed(monkeypatc
 
     assert kas_build._capture_dependency_graph(ctx, log) is None
     assert any("interrupted" in w for w in log.warnings), log.warnings
+
+
+@pytest.mark.parametrize("flat", [True, False], ids=["generated-dump", "colon-stack"])
+def test_the_kas_config_is_prepared_once_for_the_build_and_its_capture(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flat: bool
+) -> None:
+    """The capture runs from the kas argument the build ran from.
+
+    Preparing it again takes the workspace lock, which another build can hold for
+    its whole clone, and rewrites the generated YAML the build ran from.
+    """
+    from bakar.steps import kas_build
+
+    kas_yaml = tmp_path / "build.yml"
+    kas_yaml.write_text("header:\n  version: 16\n", encoding="utf-8")
+    cfg = BuildConfig(
+        workspace=tmp_path,
+        bsp_family="generic",
+        machine="generic",
+        distro="generic",
+        image="generic",
+        manifest="",
+        repo_url="",
+        repo_branch="",
+        kas_yaml_override=kas_yaml,
+    )
+    topdir = cfg.bsp_root / cfg.build_dir_name
+    topdir.mkdir(parents=True)
+    dump = tmp_path / "avocado-bakar.yml"
+    dump.write_text("target: core-image-minimal\n", encoding="utf-8")
+    kas_arg = str(dump) if flat else "build.yml:.bakar/overlays/overlay.yml"
+    prepared: list[tuple[Any, ...]] = []
+    build_cmds: list[list[str]] = []
+    capture_cmds: list[list[str]] = []
+
+    def _prepare(*args: Any) -> str:
+        prepared.append(args)
+        return kas_arg
+
+    def _launch_build(pty: Any) -> Any:
+        build_cmds.append(pty.cmd)
+        return kas_build._PtyOutcome(rc=0)
+
+    def _kas_dump(cmd: list[str], *, stdout: Any, **_k: Any) -> subprocess.CompletedProcess[bytes]:
+        capture_cmds.append(cmd)
+        stdout.write(b"target: core-image-minimal\n")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    def _kas_shell(cmd: list[str], **_k: Any) -> Any:
+        capture_cmds.append(cmd)
+        for name in GRAPH_ARTIFACTS:
+            (topdir / name).write_text("graph")
+        return SimpleNamespace(pid=os.getpid(), returncode=0, wait=lambda timeout=None: 0)
+
+    fake_subprocess = SimpleNamespace(
+        run=_kas_dump, Popen=_kas_shell, STDOUT=subprocess.STDOUT, TimeoutExpired=subprocess.TimeoutExpired
+    )
+    monkeypatch.setattr(kas_shell, "subprocess", fake_subprocess)
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda _cfg: None)
+    monkeypatch.setattr(kas_shell.kas_env, "_build_env", lambda *_a, **_k: {})
+    monkeypatch.setattr(kas_shell.step_yaml, "_build_kas_arg", _prepare)
+    monkeypatch.setattr(kas_build, "_run_pty_with_ui", _launch_build)
+    monkeypatch.setattr(kas_build.build_scope, "wrap_build_command", lambda cmd, *_a, **_k: cmd)
+    monkeypatch.setattr(kas_graph_capture, "_wait_for_cooker_idle", lambda *_a, **_k: True)
+    # A coarse filesystem timestamp can put the artifacts' mtime before the capture start.
+    monkeypatch.setattr(kas_graph_capture, "time", SimpleNamespace(time=lambda: 0.0))
+
+    with RunLogger(runs_dir=tmp_path / "runs") as log:
+        ctx = kas_build.KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=tmp_path / "overlay.yml")
+        rc = kas_build.run_build(ctx)
+        marker = log.run_dir / GRAPH_MARKER_NAME
+
+    assert rc == 0
+    assert marker.exists()
+    assert len(prepared) == 1
+    assert build_cmds[0][:3] == ["kas", "build", kas_arg]
+    expected = ["shell"] if flat else ["dump", "shell"]
+    assert [cmd[:3] for cmd in capture_cmds] == [["kas", sub, kas_arg] for sub in expected]
+    # The caller's context can prepare another run, so it keeps no prepared argument.
+    assert ctx.kas_arg is None

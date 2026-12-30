@@ -231,8 +231,8 @@ def test_run_build_persist_tail_failure_does_not_duplicate_terminal_event(
 
 
 # ---------------------------------------------------------------------------
-# The post-build graph capture re-dumps the kas config; it must flatten the
-# overlays the build ran with, not just the base tuning overlay.
+# The context handed to the post-build graph capture must carry the overlays
+# the build ran with, not just the base tuning overlay.
 # ---------------------------------------------------------------------------
 
 

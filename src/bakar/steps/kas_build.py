@@ -115,6 +115,10 @@ class KasBuildContext:
     # dependency graph, bitbake-events.json and samples: they describe the
     # build the run dir is for, and a post-build run would overwrite them.
     step: str = "kas_build"
+    # Kas argument a build has already prepared. The kas_shell runners use it
+    # as is instead of preparing one; run_build and run_shell_live always
+    # prepare their own.
+    kas_arg: str | None = None
 
 
 def _record_build_paths(cfg: BuildConfig, log: RunLogger) -> None:
@@ -367,17 +371,17 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
         # clear_stale_bitbake_locks refuses on exactly that - which is what the
         # first real build hit, every time. Never raises, never changes rc.
         #
-        # The capture re-dumps the kas config, and that dump overwrites the
-        # generated YAML the build just ran from. It flattens ``ctx.extra_overlays``,
-        # which does not carry the build's tuning overlays (they arrive as this
-        # function's argument), so without them the file is left with the base
-        # overlay only - no mold, hashequiv, uninative or arch probes.
+        # The capture runs from the kas argument this build ran from. Preparing it
+        # again would wait on the workspace lock, up to its limit while another
+        # build clones, and overwrite the generated YAML. The overlays go along
+        # because ``ctx`` does not carry the build's tuning overlays (they arrive
+        # as this function's argument).
         #
         # A post-build run skips this and the persistence below: the run dir's
         # graph, bitbake-events.json and samples describe the main build, and
         # a failing CVE run's events would otherwise mark the run as failed.
         if rc == 0 and main_build:
-            _capture_dependency_graph(replace(ctx, extra_overlays=list(extra_overlays or [])), log)
+            _capture_dependency_graph(replace(ctx, extra_overlays=list(extra_overlays or []), kas_arg=kas_arg), log)
         # Normalize the raw bitbake event log into bitbake-events.json for both
         # outcomes. Best-effort: a no-op when bitbake wrote no event log.
         # Belt-and-braces alongside the RunLogger-side never-raises fix (task

@@ -126,6 +126,17 @@ def _kas_arg_for_step(log: RunLogger, step: str | None, *args: Any) -> str:
         return step_yaml._build_kas_arg(*args)
 
 
+def _ctx_kas_arg(ctx: KasBuildContext, step: str | None) -> str:
+    """The kas argument ``ctx`` already carries, else one prepared for ``step``.
+
+    Preparing takes the workspace lock and rewrites the generated YAML, so a run
+    that follows a build on the same configuration must not do it again.
+    """
+    if ctx.kas_arg is not None:
+        return ctx.kas_arg
+    return _kas_arg_for_step(ctx.log, step, ctx.cfg, ctx.kas_yaml, ctx.overlay_source, ctx.extra_overlays)
+
+
 def _finish_step(log: RunLogger, step: str, rc: int) -> None:
     """Log a step's terminal event, deriving pass/fail from its exit code.
 
@@ -163,7 +174,7 @@ def run_shell(
     ``bakar bitbake --task devshell`` passes a command and an interactive
     session must not hold a marker for its unbounded lifetime.
     """
-    cfg, log, kas_yaml, overlay_source = ctx.cfg, ctx.log, ctx.kas_yaml, ctx.overlay_source
+    cfg, log = ctx.cfg, ctx.log
     log.step_start("kas_shell", command=command)
     try:
         if take_lock_marker:
@@ -177,7 +188,7 @@ def run_shell(
             if lock_outcome.refusal is not None:
                 log.step_fail("kas_shell", reason=_lock_refusal_message(lock_outcome.refusal), exit_code=1)
                 return 1
-        kas_arg = _kas_arg_for_step(log, "kas_shell", cfg, kas_yaml, overlay_source, ctx.extra_overlays)
+        kas_arg = _ctx_kas_arg(ctx, "kas_shell")
         exe = "kas"
         cmd = [exe, "shell", kas_arg]
         if command is not None:
@@ -255,7 +266,7 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
     Ctrl-C at the terminal reaches a shared-group child and would not reach
     an isolated one.
     """
-    cfg, log, kas_yaml, overlay_source = ctx.cfg, ctx.log, ctx.kas_yaml, ctx.overlay_source
+    cfg, log = ctx.cfg, ctx.log
     stdout_path, stderr_path, step = capture.stdout_path, capture.stderr_path, capture.step
     timeout, isolate_process_group = capture.timeout, capture.isolate_process_group
     emit = capture.emit_events
@@ -290,7 +301,7 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
         return refused(_lock_refusal_message(lock_outcome.refusal))
 
     owned_step = step if emit else None
-    kas_arg = _kas_arg_for_step(log, owned_step, cfg, kas_yaml, overlay_source, ctx.extra_overlays)
+    kas_arg = _ctx_kas_arg(ctx, owned_step)
     exe = "kas"
     cmd = [exe, "shell", kas_arg, "-c", command]
     try:
@@ -446,11 +457,11 @@ def run_kas_subcommand(ctx: KasBuildContext, invocation: KasSubcommand) -> int:
     "could not run this" as a plain failure. ``subprocess.run``'s own
     ``timeout`` kills the direct child.
     """
-    cfg, log, kas_yaml, overlay_source = ctx.cfg, ctx.log, ctx.kas_yaml, ctx.overlay_source
+    cfg, log = ctx.cfg, ctx.log
     subcommand, extra_args, step = invocation.subcommand, invocation.extra_args, invocation.step
     capture_to, timeout = invocation.capture_to, invocation.timeout
     log.step_start(step, subcommand=subcommand)
-    kas_arg = _kas_arg_for_step(log, step, cfg, kas_yaml, overlay_source, ctx.extra_overlays)
+    kas_arg = _ctx_kas_arg(ctx, step)
     exe = "kas"
     cmd = [exe, subcommand, kas_arg, *extra_args]
     try:

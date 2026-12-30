@@ -25,7 +25,7 @@ def test_multi_target_notice_prints_a_bracketed_target_verbatim(monkeypatch, tmp
         return 0
 
     monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
-    ctx: Any = type("Ctx", (), {"target": None})()
+    ctx: Any = type("Ctx", (), {"target": None, "kas_arg": None})()
 
     with _logger(tmp_path)[0] as log:
         buf = cast("io.StringIO", log.console.file)
