@@ -16,7 +16,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 
@@ -179,6 +179,140 @@ def clean_cache(
     )
 
 
+@dataclass(frozen=True, kw_only=True)
+class _SstatePlan:
+    """A usable sstate directory and the files an age-based prune would delete from it."""
+
+    directory: Path
+    stale: list[Path]
+    total_bytes: int
+    stat_attr: str
+    cutoff_ts: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class _CcachePlan:
+    """A usable ccache directory and its size before eviction, when ccache reports one."""
+
+    directory: Path
+    before_kib: int | None
+
+
+def _refuse_prune(reason: str) -> NoReturn:
+    """Print why nothing is pruned and exit 2."""
+    console.print(
+        f"[red]refusing to prune:[/] {neutralize(reason)}; nothing was removed",
+        highlight=False,
+        soft_wrap=True,
+    )
+    raise typer.Exit(code=2)
+
+
+def _sstate_prune_dir(ctx: _CleanCacheCtx) -> Path | None:
+    """Return the sstate directory to prune, or None after saying why there is none.
+
+    Exits 2 for a directory that must not be pruned.
+    """
+    sstate_dir = _resolve_sstate_dir(ctx.sstate_dir)
+    # A typed path is relative to the shell; BitBake resolves a setting from the build directory.
+    if sstate_dir is not None and ctx.sstate_dir is None:
+        unplaceable = _tree_removal._unplaceable_reason(_cache_reset._sstate_setting(), sstate_dir)
+        if unplaceable is not None:
+            _refuse_prune(unplaceable)
+    if sstate_dir is None:
+        console.print(
+            "[red]SSTATE_DIR not set.[/] Export it as an env var or add "
+            "'sstate_dir = \"/path\"' under \\[build] in ~/.config/bakar/config.toml"
+        )
+        return None
+    if not sstate_dir.is_dir():
+        console.print(f"[red]SSTATE_DIR does not exist:[/] {neutralize(sstate_dir)}")
+        return None
+    ws = _cache_reset_guards._reset_workspace_from_cwd()
+    reason = _cache_reset_guards._refused_wipe_target(sstate_dir.resolve(), [ws] if ws is not None else [])
+    if reason is not None:
+        _refuse_prune(f"SSTATE_DIR {_cache_reset_guards._link_desc(sstate_dir)} is {reason}")
+    return sstate_dir
+
+
+def _plan_sstate(ctx: _CleanCacheCtx, cutoff_ts: float) -> _SstatePlan | None:
+    """Scan the sstate directory for stale files, or return None when there is no usable one."""
+    sstate_dir = _sstate_prune_dir(ctx)
+    if sstate_dir is None:
+        return None
+    use_atime = _cache_prune._atime_tracked(sstate_dir)
+    console.print(f"SSTATE_DIR : {neutralize(sstate_dir)}")
+    if use_atime:
+        time_label = "atime (last read)"
+    else:
+        console.print(
+            "[yellow]Warning:[/] this filesystem is mounted relatime or noatime, "
+            "so access times are not a reliable last-read signal (a backup or indexer "
+            "pass resets them). Falling back to [bold]mtime[/].\n"
+            "bitbake from OE-core 5.0 (scarthgap) on refreshes a file's mtime whenever it reuses it, so "
+            "there mtime is the last use. On older releases mtime is the creation date, and a file past "
+            "the threshold is removed even if reused recently."
+        )
+        time_label = "mtime (last use on OE-core 5.0+, creation date before)"
+    console.print(f"Time basis : {time_label}")
+    console.print(f"Threshold  : {ctx.older_than} days")
+    stat_attr = "st_atime" if use_atime else "st_mtime"
+    stale, total_bytes = _cache_prune._scan_stale_files(sstate_dir, stat_attr, cutoff_ts)
+    if stale:
+        console.print(
+            f"sstate     : [bold]{len(stale):,}[/] files older than {ctx.older_than} days, "
+            f"totalling [bold]{_fmt_size(total_bytes)}[/]"
+        )
+    else:
+        console.print(f"[green]sstate: Nothing to remove.[/] No files older than {ctx.older_than} days.")
+    return _SstatePlan(
+        directory=sstate_dir, stale=stale, total_bytes=total_bytes, stat_attr=stat_attr, cutoff_ts=cutoff_ts
+    )
+
+
+def _plan_ccache(ctx: _CleanCacheCtx) -> _CcachePlan | None:
+    """Return the ccache to evict from, or None after saying why it is skipped.
+
+    Exits 2 for a directory that must not be pruned.
+    """
+    ccache_dir = _resolve_ccache_dir(ctx.ccache_dir)
+    if ccache_dir is not None and ctx.ccache_dir is None:
+        unplaceable = _tree_removal._unplaceable_reason("ccache_dir", ccache_dir)
+        if unplaceable is not None:
+            _refuse_prune(unplaceable)
+    if ccache_dir is None:
+        console.print(
+            "[yellow]ccache:[/] no cache directory (not in a workspace and no "
+            "\\[build] ccache_shared / ccache_dir set); skipping. Pass --ccache-dir to target one."
+        )
+        return None
+    if not ccache_dir.is_dir():
+        console.print(f"[yellow]ccache:[/] {neutralize(ccache_dir)} absent; skipping.")
+        return None
+    if shutil.which("ccache") is None:
+        console.print("[yellow]ccache:[/] binary not on PATH; skipping.")
+        return None
+    before_kib = _cache_prune._ccache_size_kib(ccache_dir)
+    size_note = f" ({_fmt_size(before_kib * 1024)})" if before_kib is not None else ""
+    console.print(f"ccache     : {neutralize(ccache_dir)}{size_note}")
+    return _CcachePlan(directory=ccache_dir, before_kib=before_kib)
+
+
+def _evict_ccache(plan: _CcachePlan, older_than: int) -> bool:
+    """Evict entries older than *older_than* days, print the result, and return whether it worked."""
+    evict_error = _cache_prune._ccache_evict(plan.directory, older_than)
+    if evict_error is not None:
+        console.print(f"[red]ccache: eviction failed:[/] {neutralize(evict_error)}", highlight=False, soft_wrap=True)
+        return False
+    after = _cache_prune._ccache_size_kib(plan.directory)
+    if plan.before_kib is not None and after is not None:
+        freed_str = _fmt_size(max(0, plan.before_kib - after) * 1024)
+        console.print(f"[green]ccache: evicted[/] entries older than {older_than} days ([bold]{freed_str}[/] freed)")
+    else:
+        console.print(f"[green]ccache: evicted[/] entries older than {older_than} days")
+    return True
+
+
 def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
     """Body of ``clean-cache``, kept in this module so bare-name patches reach it."""
     if ctx.full:
@@ -200,103 +334,11 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
         console.print("[yellow]Nothing to do[/] (both --no-sstate and --no-ccache).")
         raise typer.Exit
 
-    # --- plan sstate ---
-    sstate_ok = False
-    sstate_effective: Path | None = None
-    stale: list[Path] = []
-    sstate_total = 0
-    stat_attr = "st_mtime"
+    # Both plans, with their refusals, come before the first delete.
     cutoff_ts = time.time() - ctx.older_than * 86_400
-    if ctx.sstate:
-        sstate_effective = _resolve_sstate_dir(ctx.sstate_dir)
-        # A typed path is relative to the shell; BitBake resolves a setting from the build directory.
-        if sstate_effective is not None and ctx.sstate_dir is None:
-            unplaceable = _tree_removal._unplaceable_reason(_cache_reset._sstate_setting(), sstate_effective)
-            if unplaceable is not None:
-                console.print(
-                    f"[red]refusing to prune:[/] {neutralize(unplaceable)}; nothing was removed",
-                    highlight=False,
-                    soft_wrap=True,
-                )
-                raise typer.Exit(code=2)
-        if sstate_effective is None:
-            console.print(
-                "[red]SSTATE_DIR not set.[/] Export it as an env var or add "
-                "'sstate_dir = \"/path\"' under \\[build] in ~/.config/bakar/config.toml"
-            )
-        elif not sstate_effective.is_dir():
-            console.print(f"[red]SSTATE_DIR does not exist:[/] {neutralize(sstate_effective)}")
-        else:
-            ws = _cache_reset_guards._reset_workspace_from_cwd()
-            reason = _cache_reset_guards._refused_wipe_target(
-                sstate_effective.resolve(), [ws] if ws is not None else []
-            )
-            if reason is not None:
-                refusal = f"SSTATE_DIR {_cache_reset_guards._link_desc(sstate_effective)} is {reason}"
-                console.print(
-                    f"[red]refusing to prune:[/] {neutralize(refusal)}; nothing was removed",
-                    highlight=False,
-                    soft_wrap=True,
-                )
-                raise typer.Exit(code=2)
-            use_atime = _cache_prune._atime_tracked(sstate_effective)
-            console.print(f"SSTATE_DIR : {neutralize(sstate_effective)}")
-            if use_atime:
-                time_label = "atime (last read)"
-            else:
-                console.print(
-                    "[yellow]Warning:[/] this filesystem is mounted relatime or noatime, "
-                    "so access times are not a reliable last-read signal (a backup or indexer "
-                    "pass resets them). Falling back to [bold]mtime[/].\n"
-                    "bitbake from OE-core 5.0 (scarthgap) on refreshes a file's mtime whenever it reuses it, so "
-                    "there mtime is the last use. On older releases mtime is the creation date, and a file past "
-                    "the threshold is removed even if reused recently."
-                )
-                time_label = "mtime (last use on OE-core 5.0+, creation date before)"
-            console.print(f"Time basis : {time_label}")
-            console.print(f"Threshold  : {ctx.older_than} days")
-            stat_attr = "st_atime" if use_atime else "st_mtime"
-            stale, sstate_total = _cache_prune._scan_stale_files(sstate_effective, stat_attr, cutoff_ts)
-            if stale:
-                console.print(
-                    f"sstate     : [bold]{len(stale):,}[/] files older than {ctx.older_than} days, "
-                    f"totalling [bold]{_fmt_size(sstate_total)}[/]"
-                )
-            else:
-                console.print(f"[green]sstate: Nothing to remove.[/] No files older than {ctx.older_than} days.")
-            sstate_ok = True
-
-    # --- plan ccache ---
-    ccache_ok = False
-    ccache_effective: Path | None = None
-    ccache_before: int | None = None
-    if ctx.ccache:
-        ccache_effective = _resolve_ccache_dir(ctx.ccache_dir)
-        if ccache_effective is not None and ctx.ccache_dir is None:
-            unplaceable = _tree_removal._unplaceable_reason("ccache_dir", ccache_effective)
-            if unplaceable is not None:
-                console.print(
-                    f"[red]refusing to prune:[/] {neutralize(unplaceable)}; nothing was removed",
-                    highlight=False,
-                    soft_wrap=True,
-                )
-                raise typer.Exit(code=2)
-        if ccache_effective is None:
-            console.print(
-                "[yellow]ccache:[/] no cache directory (not in a workspace and no "
-                "\\[build] ccache_shared / ccache_dir set); skipping. Pass --ccache-dir to target one."
-            )
-        elif not ccache_effective.is_dir():
-            console.print(f"[yellow]ccache:[/] {neutralize(ccache_effective)} absent; skipping.")
-        elif shutil.which("ccache") is None:
-            console.print("[yellow]ccache:[/] binary not on PATH; skipping.")
-        else:
-            ccache_before = _cache_prune._ccache_size_kib(ccache_effective)
-            size_note = f" ({_fmt_size(ccache_before * 1024)})" if ccache_before is not None else ""
-            console.print(f"ccache     : {neutralize(ccache_effective)}{size_note}")
-            ccache_ok = True
-
-    if not sstate_ok and not ccache_ok:
+    sstate_plan = _plan_sstate(ctx, cutoff_ts) if ctx.sstate else None
+    ccache_plan = _plan_ccache(ctx) if ctx.ccache else None
+    if sstate_plan is None and ccache_plan is None:
         raise typer.Exit(code=2)
 
     if ctx.dry_run:
@@ -305,9 +347,9 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
         return
 
     actions: list[str] = []
-    if sstate_ok and stale:
-        actions.append(f"delete {len(stale):,} sstate files ({_fmt_size(sstate_total)})")
-    if ccache_ok:
+    if sstate_plan is not None and sstate_plan.stale:
+        actions.append(f"delete {len(sstate_plan.stale):,} sstate files ({_fmt_size(sstate_plan.total_bytes)})")
+    if ccache_plan is not None:
         actions.append(f"evict ccache entries older than {ctx.older_than} days")
     if not actions:
         return
@@ -320,25 +362,13 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
             raise typer.Exit
 
     failed = False
-    if sstate_ok and stale and sstate_effective is not None:
-        failed = _prune_sstate(stale, sstate_effective, stat_attr, cutoff_ts) > 0
-
-    if ccache_ok and ccache_effective is not None:
-        evict_error = _cache_prune._ccache_evict(ccache_effective, ctx.older_than)
-        if evict_error is None:
-            after = _cache_prune._ccache_size_kib(ccache_effective)
-            if ccache_before is not None and after is not None:
-                freed_str = _fmt_size(max(0, ccache_before - after) * 1024)
-                console.print(
-                    f"[green]ccache: evicted[/] entries older than {ctx.older_than} days ([bold]{freed_str}[/] freed)"
-                )
-            else:
-                console.print(f"[green]ccache: evicted[/] entries older than {ctx.older_than} days")
-        else:
-            console.print(
-                f"[red]ccache: eviction failed:[/] {neutralize(evict_error)}", highlight=False, soft_wrap=True
-            )
-            failed = True
+    if sstate_plan is not None and sstate_plan.stale:
+        undeleted = _prune_sstate(
+            sstate_plan.stale, sstate_plan.directory, sstate_plan.stat_attr, sstate_plan.cutoff_ts
+        )
+        failed = undeleted > 0
+    if ccache_plan is not None and not _evict_ccache(ccache_plan, ctx.older_than):
+        failed = True
 
     if failed:
         raise typer.Exit(code=1)
