@@ -396,6 +396,57 @@ def test_ti_sync_with_an_existing_bblayers_still_runs_setup(
     _assert_ti_switched(tmp_path, calls)
 
 
+_CONF_FILES = ("local.conf", "bblayers.conf")
+
+
+@pytest.mark.parametrize("removed", [("local.conf",), ("bblayers.conf",), _CONF_FILES])
+def test_ti_missing_conf_reruns_the_script_and_setup(
+    tmp_path: Path,
+    ti_run: Callable[[BuildConfig, BspModel], None],
+    monkeypatch: pytest.MonkeyPatch,
+    removed: tuple[str, ...],
+) -> None:
+    """A clean removes the build directory and leaves the sources and the recorded config."""
+    cfg = _ti_cfg(tmp_path, recorded=_TI_NEW)
+    conf = cfg.bblayers_conf.parent
+    for name in removed:
+        (conf / name).unlink()
+    if removed == _CONF_FILES:
+        conf.rmdir()
+        conf.parent.rmdir()
+    calls: list[list[str]] = []
+
+    def _run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        conf.mkdir(parents=True, exist_ok=True)
+        (conf / "local.conf").write_text('MACHINE = "old-machine"\nDISTRO = "old-distro"\n')
+        (conf / "bblayers.conf").write_text("")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr("bakar.steps.ti_layertool.subprocess.run", _run)
+    state = detect(cfg)
+    assert state.needs_repo_sync
+    assert state.missing_conf == removed
+    # A re-init passes ``-r``, which resets the layers hard.
+    assert not state.needs_full_reinit
+
+    ti_run(cfg, get_model("ti"))
+
+    _assert_ti_switched(tmp_path, calls)
+    assert not detect(cfg).needs_repo_sync
+
+
+def test_build_ti_skip_sync_does_not_run_the_script_for_a_missing_conf(
+    tmp_path: Path, layertool_calls: list[list[str]]
+) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=_TI_NEW)
+    cfg.bblayers_conf.with_name("local.conf").unlink()
+
+    _sync_and_setup(cfg, MagicMock(), _flavor_ctx("ti", skip_sync=True), get_model("ti"))
+
+    assert layertool_calls == []
+
+
 def test_build_ti_skip_sync_does_not_complete_an_interrupted_sync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

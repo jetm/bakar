@@ -1631,6 +1631,9 @@ def test_sync_dry_run_ti_previews_what_the_real_sync_runs(
     marker.write_text("")
     (ti / "oe-layertool").mkdir()
     (ti / "oe-layertool" / "oe-layertool-setup.sh").write_text("")
+    (ti / "build" / "conf").mkdir(parents=True)
+    (ti / "build" / "conf" / "local.conf").write_text("")
+    (ti / "build" / "conf" / "bblayers.conf").write_text("")
     if recorded is not None:
         (ti / "conf").mkdir()
         (ti / "conf" / "active-config.txt").write_text(manifest if recorded == "same" else "other.txt")

@@ -26,6 +26,8 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
+from bakar.workspace import missing_ti_conf
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -103,8 +105,8 @@ def populate(
     """Run ``oe-layertool-setup.sh`` to populate ``ti/sources/``.
 
     Skips re-running the script when ``ti/sources/oe-core/oe-init-build-env``
-    already exists AND the tracked config matches ``cfg.manifest`` -
-    unless ``force_init`` is True.
+    and both ``build/conf`` files already exist AND the tracked config
+    matches ``cfg.manifest`` - unless ``force_init`` is True.
 
     Leaves the config recorded as incomplete: the caller records it with
     :func:`_record_active_config` once the setup step succeeded too.
@@ -126,7 +128,10 @@ def populate(
     sources_marker = ti_root / "sources" / "oe-core" / "oe-init-build-env"
     tracked = ti_root / "conf" / "active-config.txt"
     already_applied = (
-        sources_marker.is_file() and tracked.is_file() and tracked.read_text(encoding="utf-8").strip() == cfg.manifest
+        sources_marker.is_file()
+        and not missing_ti_conf(cfg)
+        and tracked.is_file()
+        and tracked.read_text(encoding="utf-8").strip() == cfg.manifest
     )
     if already_applied and not force_init:
         log.step_skip("ti_layertool", reason=f"{cfg.manifest} already applied")

@@ -34,8 +34,9 @@ clones layers directly into ``sources/`` against pinned SHAs read
 from a ``processor-sdk-...-config_var<N>.txt`` file. We track the
 last-applied config name in ``ti/conf/active-config.txt``; when the
 user flips configs the script runs again, without the ``-r`` that
-would reset the layers and drop local commits. SHA-level drift
-detection is out of scope for the TI path.
+would reset the layers and drop local commits. It also runs again when
+``local.conf`` or ``bblayers.conf`` is gone, as after a clean.
+SHA-level drift detection is out of scope for the TI path.
 """
 
 from __future__ import annotations
@@ -210,6 +211,12 @@ def _read_ti_recorded_config(ti_root: Path) -> str | None:
         return None
 
 
+def missing_ti_conf(cfg: BuildConfig) -> tuple[str, ...]:
+    """Return the build configuration files that ``oe-layertool-setup.sh`` writes and that are not there."""
+    conf_dir = cfg.bblayers_conf.parent
+    return tuple(name for name in ("local.conf", "bblayers.conf") if not (conf_dir / name).is_file())
+
+
 # Present under ``<ws>/<family>/`` from the start of a sync until one succeeds.
 SYNC_INCOMPLETE_MARKER = ".bakar-sync-incomplete"
 
@@ -297,6 +304,8 @@ class WorkspaceState:
     sha_drift: tuple[tuple[str, str, str], ...] = field(default_factory=tuple)
     # Config file the TI layers were last set up from (TI only; ``None`` when not recorded)
     recorded_config: str | None = None
+    # Missing files of ``build/conf``, as after a clean; the setup script writes them (TI only)
+    missing_conf: tuple[str, ...] = ()
     # Selected projects with no checkout (NXP only)
     missing_projects: tuple[str, ...] = ()
     # Set when an explicitly set repo URL is not the checkout's origin (NXP and Qualcomm)
@@ -362,7 +371,7 @@ class WorkspaceState:
         if self.bsp_family == "qcom" or not (self.repo_initialized and self.sources_populated):
             return True
         stale = self.needs_full_reinit or self.config_mismatch or self.sync_incomplete
-        return stale or bool(self.sha_drift) or bool(self.missing_projects)
+        return stale or bool(self.sha_drift or self.missing_projects or self.missing_conf)
 
     @property
     def needs_setup_env(self) -> bool:
@@ -493,4 +502,5 @@ def _detect_ti(cfg: BuildConfig) -> WorkspaceState:
         requested_branch=cfg.repo_branch,
         sha_drift=(),
         recorded_config=_read_ti_recorded_config(ti),
+        missing_conf=missing_ti_conf(cfg),
     )
