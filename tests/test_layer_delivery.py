@@ -830,8 +830,12 @@ def test_staged_key_material_removed_from_the_index_and_ignored_is_refused(tmp_p
     (repo / ".git" / "info" / "exclude").write_text(".env\n")
     (repo / ".env").write_text("TOKEN=s3cret\n")
 
-    with pytest.raises(DeliveryError, match=r"\.env"):
+    with pytest.raises(DeliveryError, match=r"\.env") as exc:
         snapshot_preview(repo, cap_mb=10)
+
+    assert "for a file HEAD holds, ignoring does not help: restore it, commit its removal or move it out; " in str(
+        exc.value
+    )
 
 
 @pytest.mark.parametrize("ignored", [False, True])

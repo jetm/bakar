@@ -3432,6 +3432,7 @@ def test_key_file_not_committed_as_is_refuses_the_mirror(
     err = capsys.readouterr().err
     assert str(path) in err
     assert "committed.pem" not in err
+    assert "Ignoring them in git does not help: the mirror sends ignored files too. Nothing was sent." in err
 
 
 def test_key_file_staged_but_not_committed_refuses_the_mirror(tmp_path: Path, fake_sp: FakeSubprocess) -> None:

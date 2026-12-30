@@ -2911,6 +2911,25 @@ def test_predates_stop_is_false_only_for_a_later_sessions_cooker(
     assert build_stop.predates_stop(run_dir, build_stop.run_records.read_stop_request(run_dir) or {}) is signalled
 
 
+@pytest.mark.parametrize(
+    ("starts", "signalled"),
+    [((0.0, 4e9), True), ((4e9, 0.0), True), ((4e9, 4e9), False), ((None, 4e9), False)],
+)
+def test_predates_stop_with_mixed_pids_is_true_when_any_server_is_older_than_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, starts: tuple[float | None, float], signalled: bool
+) -> None:
+    run_dir = tmp_path / "build" / "runs" / "20260101-000000-1"
+    run_dir.mkdir(parents=True)
+    build_stop.launch_record.write_launch_record(run_dir, pgid=2**30, mode="host")
+    assert build_stop.run_records.write_stop_request(run_dir)
+    started = dict(zip((4242, 4343), starts, strict=True))
+    found = build_stop.proc_tree._ScopedProcs(cooker=frozenset(started), all_pids=frozenset(started))
+    monkeypatch.setattr(build_stop.proc_tree, "_collect_build_pids", lambda *_a, **_k: found)
+    monkeypatch.setattr(build_stop.proc_tree, "_proc_started", lambda pid, *_a: started[pid])
+
+    assert build_stop.predates_stop(run_dir, build_stop.run_records.read_stop_request(run_dir) or {}) is signalled
+
+
 def test_stop_run_predates_stop_refusal_signals_nothing_and_keeps_the_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | None], None]
 ) -> None:
