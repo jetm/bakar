@@ -19,7 +19,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, TextIO, cast
 
-from bakar import feed_preflight, feed_refresh
+from bakar import feed_layout, feed_preflight, feed_refresh
 from bakar.diagnostics import Status, markup_safe
 from bakar.feed_serve import DEFAULT_BIND, DEFAULT_PORT, port_available, start_serving
 from bakar.steps.avocado_cli import (
@@ -115,7 +115,7 @@ def preflight_blocks(
 
 
 def _stages_for(root: str) -> tuple[str, ...]:
-    return _SDK_STAGES if root.split("/", 1)[0] == "sdk" else _TARGET_STAGES
+    return _SDK_STAGES if root.split("/", 1)[0] == feed_layout.SDK_DIR else _TARGET_STAGES
 
 
 def _repo_name(root: str) -> str:
@@ -138,7 +138,7 @@ def repo_package_count(path: Path) -> int:
     """
     if not path.is_dir():
         return 0
-    for primary in sorted((path / "repodata").glob("*primary.xml*")):
+    for primary in sorted((path / feed_layout.REPODATA_DIR).glob("*primary.xml*")):
         try:
             raw = primary.read_bytes()
             data = gzip.decompress(raw) if primary.suffix == ".gz" else raw

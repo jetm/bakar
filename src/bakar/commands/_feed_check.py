@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import typer
 
 from bakar import feed as feed_mod
-from bakar import feed_check
+from bakar import feed_check, feed_layout
 from bakar.commands._app import console
 from bakar.diagnostics import markup_safe
 from bakar.kas_read import KasYamlError, read_kas_yaml
@@ -80,7 +80,7 @@ def _distro(document: Mapping[str, object], target: str) -> Mapping[object, obje
 def _split_releasever(value: object) -> tuple[str, str]:
     """Split ``<release>/<channel>``, which may go on to pin ``/snapshots/<id>``."""
     parts = str(value).split("/")
-    if len(parts) == 4 and parts[2] == "snapshots":
+    if len(parts) == 4 and parts[2] == feed_layout.SNAPSHOTS_DIR:
         parts = parts[:2]
     if len(parts) != 2 or "{" in str(value) or not all(map(feed_mod.is_directory_name, parts)):
         raise _fail(f"cannot tell the channel from the release version {value!r}; pass --release and --channel")

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from bakar import feed_layout
 from bakar.feed_compose_source import ComposeError, SourcePackage, read_source
 from bakar.feed_import_args import ImportRefused, validate_segment
 from bakar.feed_selfcontained import SelfContainedError, write_repository
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-MARKER = ".bakar-compose.json"
+MARKER = feed_layout.COMPOSE_MARKER
 
 
 @dataclass(frozen=True, slots=True)

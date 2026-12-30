@@ -42,6 +42,7 @@ from bakar import (
     feed_import,
     feed_import_args,
     feed_index,
+    feed_layout,
     feed_lock,
     feed_merge,
     feed_mirror,
@@ -453,7 +454,7 @@ def refresh(
         feed_root=feed_root,
         sync_stage_root=feed_mod.resolve_stage_root(cfg),
         delta_root=feed_serve.delta_root_of(feed_root),
-        work_root=feed_root.parent / f"{feed_root.name}-delta-stage",
+        work_root=feed_root.parent / f"{feed_root.name}{feed_layout.DELTA_SUFFIX}-stage",
         release=release,
         channel=channel,
         base_release=base_release,
@@ -1116,7 +1117,7 @@ def _run_gc(feed_root: Path, release: str, channel: str, keep: int, confirm: boo
 
     if plan.foreign_snapshot_entries:
         console.print(
-            f"ignored under snapshots/: {', '.join(plan.foreign_snapshot_entries)} "
+            f"ignored under {feed_layout.SNAPSHOTS_DIR}/: {', '.join(plan.foreign_snapshot_entries)} "
             "(not snapshot ids, or symlinks) - left alone, and not counted against --keep"
         )
 
@@ -1145,7 +1146,7 @@ def _run_gc(feed_root: Path, release: str, channel: str, keep: int, confirm: boo
 
     if plan.unreadable_indexes:
         console.print(
-            f"skipped {len(plan.unreadable_indexes)} repository(ies) whose repomd.xml "
+            f"skipped {len(plan.unreadable_indexes)} repository(ies) whose {feed_layout.REPOMD} "
             "could not be read; their metadata was left alone"
         )
 

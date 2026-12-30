@@ -21,6 +21,7 @@ from bakar import (
     feed_consolidate,
     feed_delta,
     feed_filter,
+    feed_layout,
     feed_lock,
     feed_ops,
     feed_ready,
@@ -69,7 +70,7 @@ def _warn_of_old_named_delta(delta_root: Path) -> None:
         if channel in feed_refresh._NOT_A_CHANNEL:
             continue
         final = old.with_name(channel)
-        if (old / "delta.json").is_file() and not final.exists(follow_symlinks=False):
+        if (old / feed_layout.DELTA_RECORD).is_file() and not final.exists(follow_symlinks=False):
             console.print(
                 f"[yellow]{neutralize(final)} is missing and {neutralize(old.name)} holds a delta; "
                 f"if an interrupted refresh left it, restore it with: "

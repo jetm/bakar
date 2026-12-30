@@ -19,6 +19,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
+from bakar import feed_layout
 from bakar.feed_compose_source import ComposeError, PrimaryEntry, parse_primary
 from bakar.feed_mirror_meta import MetadataError, _decompressor, parse_repomd
 from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href
@@ -222,9 +223,10 @@ def default_fetch(url: str) -> bytes:
 
 
 def _repositories(machines: Sequence[str]) -> list[str]:
-    repos = ["sdk/all"]
+    repos = [feed_layout.SDK_ALL_REPO]
     for machine in machines:
-        repos += [f"sdk/{machine}", f"target/{machine}", f"target/{machine}-ext"]
+        target = f"{feed_layout.TARGET_DIR}/{machine}"
+        repos += [f"{feed_layout.SDK_DIR}/{machine}", target, f"{target}{feed_layout.EXT_SUFFIX}"]
     return repos
 
 
@@ -261,13 +263,13 @@ def fetch_public(
         repo_url = f"{root}/{release}/{channel}/{repo}"
         try:
             try:
-                repomd = fetch(f"{repo_url}/repodata/repomd.xml")
+                repomd = fetch(f"{repo_url}/{feed_layout.REPODATA_DIR}/{feed_layout.REPOMD}")
             except FetchNotFound:
                 continue
             answered += 1
             meta = parse_repomd(repomd).primary
             name = confine_metadata_href(meta.href)
-            raw = fetch(f"{repo_url}/repodata/{name}")
+            raw = fetch(f"{repo_url}/{feed_layout.REPODATA_DIR}/{name}")
             entries.extend(parse_primary(_decode_primary(raw, meta.href)))
         except ShadowSkipped, KeyboardInterrupt:
             raise
