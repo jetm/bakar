@@ -26,6 +26,7 @@ from rich.console import Console
 
 import bakar.commands.monitor as monitor_module
 import bakar.eventlog_normalize as eventlog_normalize_module
+from bakar import eventlog
 from bakar.cli import app
 from bakar.diagnostics import BuildDaemonReport, CcacheReport, ClusterReport
 from bakar.probes import ClusterCapacity
@@ -958,8 +959,9 @@ def test_recent_kas_errors_split_multibyte_first_line_reads_each_byte_once(tmp_p
 # ---------------------------------------------------------------------------
 # Event-log lines the reader could not fold
 # ---------------------------------------------------------------------------
-
-_UNFOLDABLE_LINE = "[" * 100_000 + "]" * 100_000 + "\n"
+# The failure is injected: whether real input makes the parser raise (deeply nested
+# JSON and RecursionError) depends on the C stack size of the host.
+_UNFOLDABLE_LINE = "unfoldable\n"
 _SKIP_NOTICE = "event line(s) could not be read"
 
 
@@ -971,6 +973,14 @@ def _monitor_over_event_log(
     *flags: str,
 ) -> Any:
     """Run ``monitor`` with stubbed probes and the real event-log reader."""
+    real_line = eventlog._recognized_line
+
+    def recognized_line(line: str, *args: Any) -> Any:
+        if line == _UNFOLDABLE_LINE:
+            raise TypeError("bad field")
+        return real_line(line, *args)
+
+    monkeypatch.setattr(eventlog, "_recognized_line", recognized_line)
     monkeypatch.setattr(monitor_module, "probe_cluster", lambda _url: _reachable_cluster())
     monkeypatch.setattr(monitor_module, "probe_build_daemon", _running_daemon)
     monkeypatch.setattr(monitor_module, "is_build_running", lambda _run_dir: (False, None, False))
