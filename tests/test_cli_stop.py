@@ -2085,3 +2085,15 @@ def test_stop_lists_a_cooker_without_a_stop_beside_a_survivor(
     assert "20260617-130000" in _plain(result.output)
     assert "20260617-140000" in _plain(result.output)
     assert survivor_calls == []
+
+
+def test_stop_run_accepts_the_cooker_without_a_stop_that_a_bare_stop_lists(
+    runner: _CliRunner, workspace: Path, survivor_calls: list[tuple[str, Path]]
+) -> None:
+    _stage_stopped_run(workspace, run_id="20260617-130000")
+    wedged = _stage_stopped_run(workspace, stem="build-qemuarm64", run_id="20260617-140000", stopped=False)
+
+    result = runner.invoke(app, ["stop", "--run", wedged.name])
+
+    assert result.exit_code == 0, result.output
+    assert survivor_calls == [("stop_run", wedged)]

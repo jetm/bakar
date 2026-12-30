@@ -481,7 +481,9 @@ def stop(
         # A single membership check against the live runs and the survivors in
         # _stop_matched_run answers whether the target is running.
         live_run_dirs = {c.run_dir for c in run_discovery.live_workspace_runs(ws, user_config=_state._USER_CONFIG)}
-        live_run_dirs.update(c.run_dir for c in _stopped_survivors(scan.candidates))
+        if survivors := _stopped_survivors(scan.candidates):
+            # The same set a bare stop lists, so every id it prints is accepted here.
+            live_run_dirs.update(c.run_dir for c in survivors + _wedged_runs(scan.candidates, survivors))
         stopped = _stop_matched_run(
             run_id,
             candidates=scan.candidates,
