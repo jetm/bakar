@@ -19,11 +19,40 @@ Attribution is opt-in, never a fallback: text matching no signature
 classifies as ``undetermined``. Guessing a phase would reproduce the
 original defect - a caller sent hunting through the wrong subsystem -
 with the added authority of a label.
+
+:class:`KasConfigError` is the one exception for a kas configuration that
+could not be prepared; the entry point prints it without a traceback.
 """
 
 from __future__ import annotations
 
 import re
+
+from bakar import fmt, log_text
+
+
+def _clean_and_mask(text: str) -> str:
+    # Cleaned first: a colour sequence right before a URL scheme hides the password from the mask.
+    return fmt.mask_url_userinfo("\n".join(log_text.clean_text(line) for line in text.splitlines()))
+
+
+class KasConfigError(RuntimeError):
+    """A kas configuration that could not be prepared.
+
+    ``str(exc)`` is the whole text for people. ``summary`` is one line of at
+    most 200 characters for the run's record, or the whole text with
+    ``whole=True``, for a refusal that lists what to repair.
+    """
+
+    def __init__(self, message: str, *, summary: str | None = None, whole: bool = False) -> None:
+        text = _clean_and_mask(message)
+        super().__init__(text)
+        if whole:
+            self.summary = text
+        else:
+            short = _clean_and_mask(summary or message)
+            self.summary = log_text.join_bounded([log_text.one_line(short)])
+
 
 CHECKOUT_SIGNATURES: list[re.Pattern[str]] = [
     # kas/repos.py:547-550 - the pinned commit is not on the pinned branch.

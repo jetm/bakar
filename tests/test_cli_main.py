@@ -390,3 +390,73 @@ def test_error_message_with_brackets_prints_verbatim(
     rc = main()
     assert rc == 1
     assert "missing [build] and [/x] tool" in _flat(capsys)
+
+
+def _main_raising(monkeypatch: pytest.MonkeyPatch, exc: Exception) -> int:
+    from bakar import cli
+
+    def _raise(**_kw: Any) -> int:
+        raise exc
+
+    monkeypatch.setattr(cli, "app", _raise)
+    monkeypatch.setattr(sys, "argv", ["bakar", "doctor"])
+    return main()
+
+
+def test_kas_config_error_prints_every_line_whole(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from bakar.kas_errors import KasConfigError
+
+    lines = ["kas could not prepare the configuration", "commit " + "a b " * 74 + "end!", "keep [brackets] :bug: 1.2"]
+    assert len(lines[1]) == 307
+    rc = _main_raising(monkeypatch, KasConfigError("\n".join(lines)))
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert captured.err == "Error: " + "\n".join(lines) + "\n"
+    assert captured.out == ""
+
+
+def test_kas_config_error_strips_control_characters_and_passwords(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from bakar.kas_errors import KasConfigError
+
+    # A colour sequence right before the scheme must not hide the password from the mask.
+    message = "\x1b[31mhttps://user:hunter2@host/repo\x1b[0m\x07\nsecond\x1b]0;title\x07 line\u202e"
+    error = KasConfigError(message, summary=message)
+    rc = _main_raising(monkeypatch, error)
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert captured.err == "Error: https://***@host/repo\nsecond line\n"
+    assert "hunter2" not in str(error) + error.summary
+
+
+def test_kas_config_error_runtime_error_still_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(RuntimeError, match="a mistake in the program"):
+        _main_raising(monkeypatch, RuntimeError("a mistake in the program"))
+
+
+def test_kas_config_error_summary_is_one_clean_bounded_line() -> None:
+    from bakar.kas_errors import KasConfigError
+
+    message = "\x1b[31mfirst\x1b[0m\nsecond " + "x" * 300 + "\nthird"
+    error = KasConfigError(message)
+    assert isinstance(error, RuntimeError)
+    assert error.summary.startswith("first second x")
+    assert "\n" not in error.summary
+    assert "\x1b" not in error.summary
+    assert len(error.summary) <= 200
+    assert str(error).splitlines()[2] == "third"
+    assert KasConfigError(message, summary="short\nsummary").summary == "short summary"
+
+
+def test_kas_config_error_whole_keeps_the_complete_text_in_the_summary() -> None:
+    from bakar.kas_errors import KasConfigError
+
+    message = "repair these:\n" + "\n".join(f"repository {n}: https://u:hunter2@host/{n}" for n in range(20))
+    error = KasConfigError(message, summary="ignored", whole=True)
+    assert error.summary == str(error)
+    assert error.summary == message.replace("u:hunter2", "***")

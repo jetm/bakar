@@ -64,6 +64,8 @@ from bakar.commands import app
 from bakar.commands._app import console
 from bakar.commands._on_refusals import on_refusal_message
 from bakar.hashserv import NetworkStateDirError
+from bakar.kas_errors import KasConfigError
+from bakar.log_text import clean_text
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps.kas_env import BitbakeBinMissingError, BuildtoolsMissingError
 from bakar.steps.repo import RepoSyncError
@@ -125,6 +127,11 @@ def main() -> int:
         # it cleanly - a read-only `bakar getvar`/`dump` on a workspace whose
         # daemon state sits on NFS must not dump a raw traceback either.
         console.print(f"Error: {exc}", markup=False)
+        return 1
+    except KasConfigError as exc:
+        text = "\n".join(clean_text(line) for line in str(exc).splitlines())
+        # soft_wrap: kas's lines hold commit ids and addresses. emoji=False: ``a:bug:b`` is text.
+        console.print(f"Error: {text}", soft_wrap=True, markup=False, highlight=False, emoji=False)
         return 1
     except RepoSyncError as exc:
         # step_fail("repo_sync") is already recorded by the repo step.
