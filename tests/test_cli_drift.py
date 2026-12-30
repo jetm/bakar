@@ -752,3 +752,16 @@ def test_drift_meta_avocado_prints_names_without_markup_or_control_characters(
     assert "meta-?[2Ky" in result.output
     assert "?[1Aaaaa" in result.output
     assert "\x1b" not in result.output
+
+
+def test_drift_ti_missing_config_advice(runner: CliRunner, tmp_path: Path) -> None:
+    name = "arago-scarthgap-config.txt"
+
+    result = runner.invoke(app, ["drift", "-f", name, "-w", str(tmp_path)], env={"COLUMNS": "400"})
+
+    assert result.exit_code == 2, result.output
+    assert str(tmp_path / "ti" / "oe-layertool" / "configs" / "variscite" / name) in result.output
+    # The config comes with the oe-layertool clone, which `bakar sync` does not make.
+    assert "bakar sync" not in result.output
+    assert "oe-layertool branch" in result.output
+    assert "master_var01" in result.output

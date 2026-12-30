@@ -18,7 +18,7 @@ bakar drift [KAS_YAML] [OPTIONS]
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--manifest` | `-f` | Manifest filename (NXP/TI). Use instead of `KAS_YAML` for NXP/TI workspaces. |
+| `--manifest` | `-f` | Manifest filename (NXP, Qualcomm) or oe-layertool config filename (TI). Use instead of `KAS_YAML` for those workspaces. |
 | `--workspace` | `-w` | Workspace root override |
 | `--all` | | Include sources with no drift (clean repos) |
 | `--json` | | Emit output as a JSON array |
@@ -32,6 +32,12 @@ bakar drift meta-avocado/kas/machine/qemux86-64.yml -w ~/bsp
 
 # NXP: compare manifest-pinned SHAs against checked-out HEADs
 bakar drift -f imx-6.6.52-2.2.2.xml -w ~/bsp/nxp
+
+# Qualcomm: compare against the manifest with its includes resolved
+bakar drift -f qcom-6.6.119-QLI.1.8-Ver.1.1.xml -w ~/bsp
+
+# TI: compare against the oe-layertool config
+bakar drift -f processor-sdk-scarthgap-chromium-11.00.09.04-config_var01.txt -w ~/bsp
 
 # Show all sources, including those with no drift
 bakar drift meta-avocado/kas/machine/qemux86-64.yml --all
@@ -54,7 +60,7 @@ meta-imx                          abc12345    def67890        +7  DRIFTED
 poky                              11223344    55667788        +2  DRIFTED
 ```
 
-Columns: source name, pinned SHA (8 chars), actual HEAD SHA (8 chars), commit distance ahead of the pin, and a status (`DRIFTED` or `clean`). The text and markdown output print names and SHAs literally: they are never read as markup, and a control character in them is shown as `?`.
+Columns: source name, pinned revision (a full SHA is cut to 8 chars; a TI tag or short SHA that no clone resolves is shown whole), actual HEAD SHA (8 chars, or `missing` for a pinned source with no clone), commit distance ahead of the pin, and a status (`DRIFTED`, `clean` or, for TI, `unknown`). The text and markdown output print names and SHAs literally: they are never read as markup, and a control character in them is shown as `?`.
 
 With `--all`, clean sources are included with an empty distance and a `clean` status:
 
@@ -83,17 +89,20 @@ With `--json`, output is a JSON array. Each object contains:
 **Pin reading by family:**
 
 - **NXP**: pin SHAs are read from the manifest XML (`--manifest/-f`) via `parse_manifest_pins`. Each `<project>` element's `revision` attribute is the pinned commit.
-- **TI**: the input is an oe-layertool `.txt` config, and `drift` does not read it yet. A TI workspace exits `2` with `drift does not read TI layer config files yet: <path>`, so no source is reported clean.
-- **BYO/bbsetup**: pin SHAs are read from the kas lockfile (`kas.lock` or the output of `kas lock --format json`). The lockfile must contain a top-level `repos` key with per-repo `commit` fields. When no lockfile is present, bakar falls back to the git HEAD of each source directory, which means drift reports zero distance for every source - the output is accurate but uninformative without a lockfile.
-- **meta-avocado kas files**: when the kas file sits inside a meta-avocado checkout, pins come from the commit fields of that kas file's merged kas configuration (the file plus everything it includes), not from a lockfile. Each pinned repository is compared with the clone in the workspace, which is the release-routed workspace unless `-w` names one. A pinned repository with no clone is reported as `missing` and counts as drift. A clone the build would refuse also counts as drift even when it sits at its pin: a dirty `bitbake`, or an entry with no usable commit pin (its `pinned` is null). A repository whose kas patches the reuse policy would leave unapplied is one too, reported with `drifted` true and distance 0; only a recipe or bbappend in the layer clears it, whatever `BAKAR_REPO_POLICY` says (see [build.md](build.md#repository-reuse-policy)). Drift pairs a diverged `openembedded-core` with a frozen `bitbake` only in host mode, as the build does, and resolves the mode the build's way, so the global `--host` and `--container` options (`bakar --container drift ...`) apply; in container mode a diverged `openembedded-core` counts as drift the build would refuse. A clone with commits the pin lacks shows `+N`; a clone that is an ancestor of its pin, the usual stale workspace, shows `-N` (behind). When the clone lacks the pinned commit, the distance is unknown (`?`), never zero. With `--json`, each object additionally carries `drifted` and `missing` booleans; other families keep the four keys above. A release that cannot be routed exits `2` with its message.
+- **Qualcomm**: the pins sit in included files, so they are read from what `repo manifest -o -` prints in `<workspace>/qcom`, with the includes resolved. `-m <manifest>` is added only when `-f` names a manifest other than the one the client includes, because it drops the client's local manifests. A project whose revision is not a full SHA has no pin. `drift` exits `2` when `<workspace>/qcom` is not a repo client, when `repo manifest` fails or prints something unreadable, or when no project is pinned to a commit.
+- **TI**: refs are read from the oe-layertool config (`ti/oe-layertool/configs/variscite/<name>.txt`), one `name,uri,branch,commit[,layers=...]` line per source. A commit of `HEAD` is not a pin. A tag or short SHA is resolved in the source's clone. A pinned source with no clone is reported as `missing`. A ref the clone cannot resolve, or a clone with no readable HEAD, is reported with status `unknown`. Both count as drift. `drift` exits `2` when the config is missing, unreadable, names no source or holds a commit that begins with `-`. The config is a file of the `ti/oe-layertool` clone (`varigit/oe-layersetup` at `master_var01`), so for a missing one check the filename and that branch.
+- **BYO/bbsetup**: pin SHAs are read from the lockfile `kas lock` writes next to the kas YAML (`<name>.lock.yml` for `<name>.yml`, pins under `overrides.repos`); a legacy `kas.lock` is still read. When no lockfile is present, bakar falls back to the git HEAD of each source directory, which means drift reports zero distance for every source - the output is accurate but uninformative without a lockfile.
+- **meta-avocado kas files**: when the kas file sits inside a meta-avocado checkout, pins come from the commit fields of that kas file's merged kas configuration (the file plus everything it includes), not from a lockfile. Each pinned repository is compared with the clone in the workspace, which is the release-routed workspace unless `-w` names one. A pinned repository with no clone is reported as `missing` and counts as drift. A clone the build would refuse also counts as drift even when it sits at its pin: a dirty `bitbake`, or an entry with no usable commit pin (its `pinned` is null). A repository whose kas patches the reuse policy would leave unapplied is one too, reported with `drifted` true and distance 0; only a recipe or bbappend in the layer clears it, whatever `BAKAR_REPO_POLICY` says (see [build.md](build.md#repository-reuse-policy)). Drift pairs a diverged `openembedded-core` with a frozen `bitbake` only in host mode, as the build does, and resolves the mode the build's way, so the global `--host` and `--container` options (`bakar --container drift ...`) apply; in container mode a diverged `openembedded-core` counts as drift the build would refuse. A clone with commits the pin lacks shows `+N`; a clone that is an ancestor of its pin, the usual stale workspace, shows `-N` (behind). When the clone lacks the pinned commit, the distance is unknown (`?`), never zero. A release that cannot be routed exits `2` with its message.
 
-**Drift computation:** for each source, bakar runs `git rev-parse HEAD` in the checked-out directory and `git rev-list <pinned>..<actual> --count` to measure how many commits the workspace has advanced past the pin. Only sources that have moved forward are reported by default.
+With `--json`, TI and meta-avocado objects additionally carry `drifted` and `missing` booleans; other families keep the four keys above. A TI object also carries `"pin_unknown": true` when its pin could not be compared, and its `pinned` is then the resolved commit if there is one, else the ref as written.
+
+**Drift computation:** outside meta-avocado, a source has drifted when its HEAD differs from its pin, ahead or behind. The distance is `git rev-list <pinned>..<actual> --count`, so a clone behind its pin shows `+0`; it is `?` when git cannot count it.
 
 **Exit codes:**
 
 - `0`: no drift - every source is at its pinned revision
-- `1`: drift detected - at least one source has advanced past its pin
-- `2`: the family could not be resolved, the pin input (manifest/lockfile) is missing or unreadable for the resolved family, or the workspace is a TI one
+- `1`: drift detected - at least one source is off its pin, missing or unknown
+- `2`: the family could not be resolved, or the pin input (manifest, TI config or lockfile) is missing or cannot be used
 
 ## Running on a build host
 

@@ -63,15 +63,35 @@ def _locate_lockfile(cfg_bsp_root: Path, kas_yaml: Path) -> Path | None:
     return None
 
 
+def _refuse_missing_manifest(family: str, path: Path) -> NoReturn:
+    """Name the NXP manifest or TI layer config that is not there, and exit 2."""
+    if family == "ti":
+        # The config is a file of the oe-layertool clone, which `bakar sync` does not make.
+        console.print(
+            f"[red]TI layer config not found:[/] {escape(str(path))}\n"
+            "Check the --manifest filename and the oe-layertool branch: "
+            "ti/oe-layertool is a clone of varigit/oe-layersetup at master_var01."
+        )
+    else:
+        console.print(
+            f"[red]Manifest not found:[/] {path}\nRun 'bakar sync' first or pass --manifest to name the manifest."
+        )
+    raise typer.Exit(code=2)
+
+
 @app.command("drift")
 def drift(
     kas_yaml: Annotated[
         Path | None,
-        typer.Argument(help="kas YAML (BYO/bbsetup). Omit when using --manifest/-f for NXP/TI."),
+        typer.Argument(help="kas YAML (BYO/bbsetup). Omit when using --manifest/-f for NXP, Qualcomm or TI."),
     ] = None,
     manifest: Annotated[
         str | None,
-        typer.Option("--manifest", "-f", help="Manifest filename (NXP/TI) or kas YAML path."),
+        typer.Option(
+            "--manifest",
+            "-f",
+            help="Manifest filename (NXP, Qualcomm), oe-layertool config filename (TI), or kas YAML path.",
+        ),
     ] = None,
     workspace: WorkspaceOption = None,
     show_json: Annotated[
@@ -97,17 +117,20 @@ def drift(
 
     - NXP: pins are read from the manifest XML (`--manifest/-f`).
     - Qualcomm: pins are read from the manifest with its includes resolved,
-      as `repo manifest` prints it in the workspace.
-    - TI: refs are read from the oe-layertool config (`--manifest/-f`). A
-      pinned source with no clone is missing, and a ref its clone cannot
-      resolve is unknown; both count as drift.
+      as `repo manifest` prints it in the workspace. A project whose revision
+      is not a full SHA has no pin.
+    - TI: refs are read from the oe-layertool config (`--manifest/-f`); a
+      source set to `HEAD` has no pin. A pinned source with no clone is
+      missing, and a ref or HEAD its clone cannot resolve is unknown; both
+      count as drift.
     - BYO/bbsetup: pins are read from the lockfile `kas lock` writes next
       to the kas YAML (`<name>.lock.yml` for `<name>.yml`; a legacy
       `kas.lock` is still read), falling back to each source's current git
       HEAD (zero drift reported).
 
     Exits 1 when any source has drifted, also with --all, --json or --format;
-    exits 0 when none has; exits 2 when the pin input is not found.
+    exits 0 when none has; exits 2 when the pin input is missing or cannot be
+    used.
 
     With `--on HOST` the pins come from a meta-avocado kas file read here and
     the clones are inspected read-only on the host's release workspace.
@@ -142,11 +165,7 @@ def drift(
     if family in pin_state.MANIFEST_PIN_FAMILIES:
         # repo resolves the Qualcomm manifest itself and names what it cannot read.
         if family != "qcom" and not cfg.manifest_path.is_file():
-            console.print(
-                f"[red]Manifest not found:[/] {cfg.manifest_path}\n"
-                f"Run 'bakar sync' first or pass --manifest to name the manifest."
-            )
-            raise typer.Exit(code=2)
+            _refuse_missing_manifest(family, cfg.manifest_path)
         try:
             raw_pins = pin_state.read_pins(family, manifest=cfg.manifest_path, workspace=cfg.bsp_root)
         except ValueError as exc:
