@@ -39,6 +39,7 @@ from bakar import (
     feed_filter,
     feed_refresh,
     feed_refresh_recipes,
+    launch_record,
     layers,
     observability,
     run_records,
@@ -143,6 +144,7 @@ class DescribeDeps:
     lock_probe: Callable[[Path], LockProbe] = probe_lock
     resolve_cfg: Callable[..., BuildConfig] = resolve_host_cfg
     resolve_provider: refresh.ResolveProvider = no_bitbake_provider
+    frontend_alive: Callable[[Path], bool] = run_records.frontend_alive
 
 
 def describe_build(
@@ -163,7 +165,7 @@ def describe_build(
         raise DescribeError(
             f"run {run_id} is a {family} build; remote refresh covers avocado release-workspace and layer builds only"
         )
-    state, exit_code = _run_state(run_dir)
+    state, exit_code = _run_state(run_dir, deps)
     recorded_machine = config.get("machine")
     machine = recorded_machine if isinstance(recorded_machine, str) else ""
     tmpdir, _sstate = run_records.last_build_paths(run_dir)
@@ -372,10 +374,30 @@ def _document(
     )
 
 
-def _run_state(run_dir: Path) -> tuple[str, int | None]:
-    rec = run_records.last_run_event(run_dir / "events.jsonl", lambda r: r.get("event") in ("run_end", "run_error"))
+def _terminal_record(run_dir: Path) -> dict | None:
+    return run_records.last_run_event(run_dir / "events.jsonl", lambda r: r.get("event") in ("run_end", "run_error"))
+
+
+def _still_live(run_dir: Path, deps: DescribeDeps) -> bool:
+    """Whether the run's front end, its launched build or a holder of the build lock is alive.
+
+    An untestable lock counts as held, so only positive evidence calls a run dead.
+    """
+    if deps.frontend_alive(run_dir):
+        return True
+    alive, _pgid, cmdline_ok = launch_record.is_build_running(run_dir)
+    return (alive and cmdline_ok) or _liveness(run_dir, deps)[0]
+
+
+def _run_state(run_dir: Path, deps: DescribeDeps) -> tuple[str, int | None]:
+    rec = _terminal_record(run_dir)
     if rec is None:
-        return "running", None
+        if _still_live(run_dir, deps):
+            return "running", None
+        # The run may have written its end and exited since the first read.
+        rec = _terminal_record(run_dir)
+        if rec is None:
+            return "failed", None
     code = rec.get("exit_code")
     # bool is an int subclass; a boolean is not a recorded exit status.
     code = code if isinstance(code, int) and not isinstance(code, bool) else None

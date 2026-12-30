@@ -276,6 +276,7 @@ def test_live_build_is_refused_naming_the_signal_and_copies_nothing(
     fake.build.probe_result = lock_state
     if terminal is not None:
         fake.build.write_run(terminal=terminal)
+        fake.build.front_end = True
 
     result = fake.refresh()
 

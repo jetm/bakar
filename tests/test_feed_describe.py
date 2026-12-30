@@ -68,6 +68,7 @@ class Host:
         self.lock_file = self.run_dir.parent.parent / "bitbake.lock"
         self.probe_result: tuple[str, str | None] = ("free", None)
         self.probed: list[Path] = []
+        self.front_end = False
         self.deploy_root = self.world.tmpdir / "deploy"
         ws = self.world.workspace
         self.bblayers = ws / "build-qemux86-64" / "build" / "conf" / "bblayers.conf"
@@ -126,6 +127,7 @@ class Host:
             lock_probe=self.probe,  # ty: ignore[invalid-argument-type]
             resolve_cfg=self.resolve_cfg,
             resolve_provider=self.resolve_provider,
+            frontend_alive=lambda _run_dir: self.front_end,
         )
 
     def layer_conf(self, *dirs: Path) -> None:
@@ -294,6 +296,7 @@ def test_failed_run_is_described_even_when_the_deploy_tree_is_broken(host: Host)
 
 
 def test_running_run_is_live_with_no_files_and_the_lock_untested(host: Host) -> None:
+    host.front_end = True
     host.write_run(terminal={})
     doc = host.describe()
     assert (doc.state, doc.exit_code, doc.live) == ("running", None, True)
@@ -302,6 +305,40 @@ def test_running_run_is_live_with_no_files_and_the_lock_untested(host: Host) -> 
     assert doc.files == ()
     assert doc.entries == ()
     assert host.probed == []
+
+
+def test_killed_run_with_no_live_front_end_or_build_is_failed(host: Host) -> None:
+    host.write_run(terminal={})
+    doc = host.describe()
+    assert (doc.state, doc.exit_code, doc.live, doc.live_reason) == ("failed", None, False, None)
+    assert doc.files == ()
+    assert doc.entries == ()
+
+
+@pytest.mark.parametrize("probe_result", [("held", None), ("unknown", "denied")])
+def test_run_not_known_killed_while_the_build_lock_may_be_held_is_running(
+    host: Host, probe_result: tuple[str, str | None]
+) -> None:
+    host.write_run(terminal={})
+    host.probe_result = probe_result
+    assert host.describe().state == "running"
+
+
+def test_run_with_a_live_launched_build_is_running_not_killed(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    host.write_run(terminal={})
+    monkeypatch.setattr(describe.launch_record, "is_build_running", lambda _run_dir: (True, 4242, True))
+    assert host.describe().state == "running"
+
+
+def test_end_written_while_checking_liveness_is_not_read_as_killed(host: Host) -> None:
+    host.write_run(terminal={})
+
+    def finishes_then_is_gone(_run_dir: Path) -> bool:
+        host.write_run()
+        return False
+
+    deps = dataclasses.replace(host.deps(), frontend_alive=finishes_then_is_gone)
+    assert describe.describe_build(RUN_ID, ("htop",), deps=deps).state == "succeeded"
 
 
 def test_lock_holder_makes_the_build_live_naming_the_lock(host: Host) -> None:
