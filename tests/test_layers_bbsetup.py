@@ -246,14 +246,25 @@ def patched_layers_cli(cfg, fake_capture, *, family="nxp", bsp=_UNSET, bblayer_p
     with ExitStack() as es:
         target = QueryTarget(family, bsp_val, cfg, MagicMock(), [])
         es.enter_context(patch("bakar.commands.layers.resolve_query_target", return_value=target))
-        es.enter_context(patch("bakar.commands.layers.KasBuildContext"))
+        es.enter_context(
+            patch(
+                "bakar.commands._query_context.KasBuildContext",
+                side_effect=lambda _cfg, log, *_args, **_kwargs: MagicMock(log=log),
+            )
+        )
         es.enter_context(patch("bakar.commands.layers.kas_shell.run_shell_capture", side_effect=fake_capture))
         if bblayer_paths is not _UNSET:
             es.enter_context(patch("bakar.commands.layers._collect_bblayer_paths", return_value=bblayer_paths))
-        mock_rl = es.enter_context(patch("bakar.commands.layers.RunLogger"))
-        mock_rl.return_value.__enter__ = MagicMock(return_value=MagicMock())
-        mock_rl.return_value.__exit__ = MagicMock(return_value=False)
+        es.enter_context(patch("bakar.commands._query_context.RunLogger", side_effect=_fake_run_logger))
         yield
+
+
+def _fake_run_logger(runs_dir: Path) -> MagicMock:
+    """A RunLogger stand-in whose run directory is the temporary runs directory."""
+    logger = MagicMock()
+    logger.__enter__.return_value = MagicMock(run_dir=runs_dir)
+    logger.__exit__.return_value = False
+    return logger
 
 
 def test_layers_inspect_text_output(tmp_path: Path) -> None:
@@ -635,7 +646,7 @@ def test_layers_stack_overlay_lands_in_extra_overlays(
     monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(ccache=False))
 
     with (
-        patch("bakar.commands.layers.KasBuildContext", wraps=KasBuildContext) as ctx_cls,
+        patch("bakar.commands._query_context.KasBuildContext", wraps=KasBuildContext) as ctx_cls,
         patch("bakar.commands.layers.kas_shell.run_shell_capture", side_effect=_empty_capture),
     ):
         result = runner.invoke(app, ["layers", verb, f"{machine}:{overlay}", "--workspace", str(nxp_workspace)])

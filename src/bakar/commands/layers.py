@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import tempfile
 from pathlib import Path
 from typing import Annotated
 
@@ -22,13 +21,12 @@ from bakar.commands._helpers import (
     resolve_global_config,
     resolve_query_target,
 )
+from bakar.commands._query_context import ManifestOption, on_option, query_context
 from bakar.config import BSPSpec, BuildConfig, ResolveRequest
 from bakar.inspect_parse import parse_env_vars, parse_layer_conf
 from bakar.kas import parse_bblayers
 from bakar.layers import _parse_bbsetup_layer_repos, collect_layer_hashes
-from bakar.observability import RunLogger
 from bakar.steps import kas_shell
-from bakar.steps.kas_build import KasBuildContext
 
 # ---------------------------------------------------------------------------
 # Sub-app
@@ -51,10 +49,7 @@ app.add_typer(layers_app, name="layers")
 @layers_app.callback(invoke_without_command=True)
 def layers(
     ctx: typer.Context,
-    manifest: Annotated[
-        str | None,
-        typer.Option("--manifest", "-f", help="Manifest filename used to dispatch BSP family"),
-    ] = None,
+    manifest: ManifestOption = None,
     workspace: WorkspaceOption = None,
 ) -> None:
     """Print each synced layer's repo name, git short-hash, and branch.
@@ -100,23 +95,13 @@ def layers_inspect(
             "resolves the workspace next to it.",
         ),
     ] = None,
-    manifest: Annotated[
-        str | None,
-        typer.Option("--manifest", "-f", help="Manifest filename used to dispatch BSP family"),
-    ] = None,
+    manifest: ManifestOption = None,
     workspace: WorkspaceOption = None,
     output_json: Annotated[
         bool,
         typer.Option("--json", help="Emit JSON instead of human-readable text"),
     ] = False,
-    on: Annotated[
-        str | None,
-        typer.Option(
-            "--on",
-            help="Run this on a host (ssh alias or user@ip) in the release workspace the kas file "
-            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
-        ),
-    ] = None,
+    on: Annotated[str | None, on_option("Run this on a host")] = None,
 ) -> None:
     """Print a per-layer report: name, path, priority, compat releases, version.
 
@@ -173,9 +158,8 @@ def layers_inspect(
     capture_rc = 0
     # inspect is not a build: an ephemeral run dir (capture file included) keeps it
     # from leaving a run entry that `report`/`triage` would surface.
-    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
-        capture_path = Path(runs_tmp) / "layers_inspect.txt"
+    with query_context(target) as kas_ctx:
+        capture_path = kas_ctx.log.run_dir / "layers_inspect.txt"
         rc = kas_shell.run_shell_capture(
             kas_ctx,
             "bitbake-layers show-layers",
@@ -254,23 +238,13 @@ def layers_status(
             "resolves the workspace next to it.",
         ),
     ] = None,
-    manifest: Annotated[
-        str | None,
-        typer.Option("--manifest", "-f", help="Manifest filename used to dispatch BSP family"),
-    ] = None,
+    manifest: ManifestOption = None,
     workspace: WorkspaceOption = None,
     output_json: Annotated[
         bool,
         typer.Option("--json", help="Emit JSON instead of human-readable text"),
     ] = False,
-    on: Annotated[
-        str | None,
-        typer.Option(
-            "--on",
-            help="Run this on a host (ssh alias or user@ip) in the release workspace the kas file "
-            "maps to there. Needs a meta-avocado machine kas file; prints the host's output.",
-        ),
-    ] = None,
+    on: Annotated[str | None, on_option("Run this on a host")] = None,
 ) -> None:
     """Print a project-level build summary.
 
@@ -292,17 +266,15 @@ def layers_status(
             workspace=workspace,
         )
     target = resolve_query_target(kas_yaml, manifest, workspace)
-    cfg = target.cfg
 
     var_values: dict[str, str] = {}
 
     # status is not a build: ephemeral run dir, capture file included.
-    with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
-        kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
+    with query_context(target) as kas_ctx:
         # bitbake -e dumps every variable at once, so one bitbake invocation
         # replaces the eight per-var bitbake-getvar calls (getvar takes exactly
         # one positional). Same values: getvar is a subset of the -e dump.
-        capture_path = Path(runs_tmp) / "layers_status_env.txt"
+        capture_path = kas_ctx.log.run_dir / "layers_status_env.txt"
         rc = kas_shell.run_shell_capture(
             kas_ctx,
             "bitbake -e",
