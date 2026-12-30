@@ -49,6 +49,7 @@ from bakar.eventlog import (
     _TASK_FAILED_SILENT,
     _TASK_STARTED,
     _TASK_SUCCEEDED,
+    _mc_label,
     _stat,
     _task_key,
 )
@@ -106,12 +107,13 @@ TASK_FAIL_HEAD = re.compile(r"^ERROR: (\S+) (do_\S+): ")
 
 @dataclass(slots=True)
 class _RunTask:
-    pf: str
+    pf: str  # ``mc:<multiconfig>:<PF>`` outside the default configuration
     task: str
     start: float  # time.monotonic() at Started
     estimated: float | None = None  # historical mean seconds for this taskname, if known
     logfile: str | None = None  # host path to the task's log, when known (for the stall guard)
     cache_backend: str | None = None  # sccache/ccache/none classification, when known
+    pid: int | None = None  # worker process, when known; joins the cache classification
 
 
 class BuildUIState:
@@ -492,8 +494,9 @@ class BuildUIState:
             return
 
         if class_name == _EVT_TASK_STARTED:
-            recipe, taskname = _task_key(event)
-            baseline = task_timings.baseline_key(recipe or "", taskname)
+            mc, pf, taskname = _task_key(event)
+            recipe = _mc_label(mc, pf)
+            baseline = task_timings.baseline_key(pf or "", taskname)
             mean = self._task_baselines.get(baseline, (None, None))[0]
             logfile = getattr(event, "logfile", None)
             if self._logfile_translator and logfile:
@@ -505,19 +508,21 @@ class BuildUIState:
                     start=time.monotonic(),
                     estimated=mean,
                     logfile=logfile,
+                    pid=getattr(event, "pid", None),
                 )
             return
 
         if class_name == _METADATA_EVENT and getattr(event, "type", None) == _CACHE_BACKEND_EVENT_TYPE:
-            recipe, taskname = _task_key(event)
             with self._lock:
-                task = self._running.get(f"{recipe}:{taskname}")
+                task = self._classified_task(event)
                 if task is not None:
                     task.cache_backend = getattr(event, "_localdata", None)
             return
 
         if class_name == _EVT_TASK_FAILED:
-            recipe, taskname = _task_key(event)
+            mc, pf, taskname = _task_key(event)
+            # The label also matches TASK_FAIL_HEAD, whose line knotty titles the same way.
+            recipe = _mc_label(mc, pf)
             logfile = getattr(event, "logfile", None)
             if self._logfile_translator and logfile:
                 logfile = self._logfile_translator(logfile)
@@ -549,10 +554,24 @@ class BuildUIState:
             return
 
         if class_name in (_EVT_TASK_SUCCEEDED, _EVT_TASK_FAILED_SILENT):
-            recipe, taskname = _task_key(event)
+            mc, pf, taskname = _task_key(event)
+            recipe = _mc_label(mc, pf)
             with self._lock:
                 self._running.pop(f"{recipe}:{taskname}", None)
             return
+
+    def _classified_task(self, event: _EventStub) -> _RunTask | None:
+        """Return the running task a cache-backend event classifies. Call with ``_lock`` held.
+
+        The event names no multiconfig, but shares its pid with ``TaskStarted``.
+        """
+        _mc, pf, taskname = _task_key(event)
+        pid = getattr(event, "pid", None)
+        if pid is not None:
+            for task in self._running.values():
+                if task.pid == pid and task.task == taskname:
+                    return task
+        return self._running.get(f"{pf}:{taskname}")
 
     def _reset_for_new_build_cycle(self) -> None:
         """Clear per-cycle state when a second bitbake invocation re-parses.
@@ -640,9 +659,10 @@ class BuildUIState:
         of ``setscene_total``; kind is ``"setscene"``.
         """
         taskname = getattr(event, "taskname", None) or ""
-        # sceneQueueEvent carries taskfile (recipe path) instead of _package.
+        # sceneQueueEvent carries taskfile ([mc:<name>:]recipe path) instead of _package and _mc.
         taskfile = getattr(event, "taskfile", None) or ""
-        pf = taskfile.rsplit("/", 1)[-1].removesuffix(".bb") if taskfile else taskname
+        mc = taskfile.split(":", 2)[1] if taskfile.startswith("mc:") else ""
+        pf = _mc_label(mc, taskfile.rsplit("/", 1)[-1].removesuffix(".bb") if taskfile else taskname)
         key = f"{pf}:{taskname}"
         stats = getattr(event, "stats", None)
 

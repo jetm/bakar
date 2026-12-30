@@ -298,10 +298,22 @@ def tail_events(path: Path, stop_event: threading.Event):
             stop_event.wait(0.2)
 
 
-def _task_key(event: _EventStub) -> tuple[Any, Any]:
+def _task_key(event: _EventStub) -> tuple[str, Any, Any]:
+    """Return ``(multiconfig, recipe, task)``; the default configuration is ``""``.
+
+    bitbake 2.8 and older name the default configuration ``default``.
+    """
+    mc = _first(event, "_mc") or ""
+    if mc == "default":
+        mc = ""
     recipe = _first(event, "_package")
     task = _first(event, "_task", "taskname")
-    return recipe, task
+    return mc, recipe, task
+
+
+def _mc_label(mc: str, recipe: Any) -> Any:
+    """Name ``recipe`` as bitbake's own UI does: ``mc:<multiconfig>:<recipe>`` outside the default one."""
+    return f"mc:{mc}:{recipe}" if mc else recipe
 
 
 def _stat(stats: Any, name: str) -> Any:

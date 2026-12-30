@@ -162,8 +162,10 @@ class _NormalizeState:
             "tasks_completed": None,
             "tasks_active": None,
         }
-        # Keyed by (recipe, task) so a task's start/end events merge into one row.
-        self.tasks: dict[tuple[Any, Any], dict[str, Any]] = {}
+        # Keyed by (multiconfig, recipe, task) so a task's start/end events merge into one row.
+        self.tasks: dict[tuple[str, Any, Any], dict[str, Any]] = {}
+        # Latest task each worker process started; see _classified_row.
+        self._key_by_pid: dict[Any, tuple[str, Any, Any]] = {}
         self.failures: list[dict[str, Any]] = []
         self.setscene: dict[str, Any] = {"covered": 0, "notcovered": 0, "total": 0}
         self.psi: dict[str, Any] = {"samples": []}
@@ -190,6 +192,19 @@ class _NormalizeState:
             }
             self.tasks[key] = row
         return row
+
+    def _classified_row(self, event: eventlog._EventStub) -> dict[str, Any]:
+        """Return the row a cache-backend event classifies.
+
+        The bbclass cannot name its multiconfig: reading ``BB_CURRENT_MC`` there
+        would put it in the task hash. It fires from the process that fired
+        ``TaskStarted``, so the pid tells the configurations apart.
+        """
+        pid = eventlog._first(event, "pid")
+        started = self._key_by_pid.get(pid)
+        if pid is not None and started is not None and started[1:] == eventlog._task_key(event)[1:]:
+            return self.tasks[started]
+        return self._task_row(event)
 
     def _complete_build(self, event: eventlog._EventStub) -> None:
         build = self.build
@@ -236,6 +251,7 @@ class _NormalizeState:
             row = _task_row(event)
             row["started"] = eventlog._first(event, "time", "timestamp")
             row["pid"] = eventlog._first(event, "pid")
+            self._key_by_pid[row["pid"]] = eventlog._task_key(event)
             if row["logfile"] is None:
                 row["logfile"] = eventlog._first(event, "logfile")
         elif (
@@ -243,10 +259,10 @@ class _NormalizeState:
             and getattr(event, "type", None) == eventlog._CACHE_BACKEND_EVENT_TYPE
         ):
             # task 1.2's bbclass fires a MetadataEvent with _package/_task set to
-            # the same identity keys TaskStarted uses, so _task_row (via _task_key)
-            # merges this into the existing task row. The classification string
-            # rides in _localdata; identity is read only from _package/_task.
-            row = _task_row(event)
+            # the same identity keys TaskStarted uses, so _classified_row merges
+            # this into the existing task row. The classification string rides in
+            # _localdata; identity is read only from _package/_task and the pid.
+            row = self._classified_row(event)
             row["cache_backend"] = eventlog._first(event, "_localdata")
         elif class_name == eventlog._TASK_SUCCEEDED:
             row = _task_row(event)

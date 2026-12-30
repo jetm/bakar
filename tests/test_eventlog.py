@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from bakar import eventlog, eventlog_normalize
+from bakar.steps.build_ui import BuildUIState
 
 FIXTURE = Path(__file__).parent / "fixtures" / "bitbake_eventlog.json"
 
@@ -50,6 +51,11 @@ class _StubEvent:
     type: str
     _package: str
     _task: str
+    _mc: str
+    pid: int
+    logfile: str
+    taskname: str
+    taskfile: str
     _localdata: str
     cpu: float
     io: float
@@ -591,3 +597,116 @@ def test_parallel_make_records_the_job_count(
     dump = json.dumps({"allvariables": {"PARALLEL_MAKE": {"v": value, "history": []}}})
 
     assert _normalize_lines(tmp_path, [dump])["host"]["parallel_make"] == expected
+
+
+_MC_PF = "busybox-1.36.1-r0"
+
+
+def _mc_line(class_name: str, mc: str | None, *, time: float = 1.0, pid: int | None = None) -> str:
+    """One busybox do_compile event line from multiconfig ``mc`` (``None``: no ``_mc`` at all)."""
+    ev = _StubEvent()
+    ev._package = _MC_PF
+    ev._task = "do_compile"
+    ev.time = time
+    if mc is not None:
+        ev._mc = mc
+    if pid is not None:
+        ev.pid = pid
+    return json.dumps({"class": class_name, "vars": _encode_event(ev)})
+
+
+def _backend_line(backend: str, pid: int) -> str:
+    """The cache-classify bbclass's event: it names no multiconfig, only its process."""
+    ev = _StubEvent()
+    ev._package = _MC_PF
+    ev._task = "do_compile"
+    ev.pid = pid
+    ev.type = "bakar-cache-backend"
+    ev._localdata = backend
+    return json.dumps({"class": "bb.event.MetadataEvent", "vars": _encode_event(ev)})
+
+
+@pytest.mark.unit
+def test_multiconfig_tasks_are_separate_rows(tmp_path: Path) -> None:
+    """The same recipe task in two multiconfigs keeps its own outcome, times and badge."""
+    lines = [
+        _mc_line("bb.build.TaskStarted", "", time=10.0, pid=100),
+        _mc_line("bb.build.TaskStarted", "k3r5", time=20.0, pid=200),
+        _backend_line("none", 200),
+        _backend_line("ccache", 100),
+        _mc_line("bb.build.TaskSucceeded", "", time=30.0),
+    ]
+
+    rows = _normalize_lines(tmp_path, lines)["tasks"]
+
+    assert [(r["recipe"], r["started"], r["outcome"], r["cache_backend"]) for r in rows] == [
+        (_MC_PF, 10.0, "succeeded", "ccache"),
+        (_MC_PF, 20.0, None, "none"),
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["", "default"])
+def test_multiconfig_default_has_one_identity(tmp_path: Path, name: str) -> None:
+    """No ``_mc``, an empty one and older bitbake's ``default`` all name the default configuration."""
+    lines = [_mc_line("bb.build.TaskStarted", name), _mc_line("bb.build.TaskSucceeded", None)]
+
+    rows = _normalize_lines(tmp_path, lines)["tasks"]
+
+    assert [r["outcome"] for r in rows] == ["succeeded"]
+
+
+def _feed_ui(ui: BuildUIState, *lines: str) -> None:
+    for line in lines:
+        decoded = eventlog._decode_line(line)
+        assert decoded is not None
+        ui.process_event(*decoded)
+
+
+@pytest.mark.unit
+def test_multiconfig_tasks_are_separate_in_the_build_ui() -> None:
+    """One configuration finishing leaves the other's task running."""
+    ui = BuildUIState()
+    _feed_ui(
+        ui,
+        _mc_line("bb.build.TaskStarted", "", pid=100),
+        _mc_line("bb.build.TaskStarted", "k3r5", pid=200),
+        _backend_line("ccache", 200),
+    )
+    assert {(t.pf, t.cache_backend) for t in ui._running.values()} == {
+        (_MC_PF, None),
+        (f"mc:k3r5:{_MC_PF}", "ccache"),
+    }
+
+    _feed_ui(ui, _mc_line("bb.build.TaskSucceeded", ""))
+
+    assert ui.journal_report()["running_sample"] == f"mc:k3r5:{_MC_PF}:do_compile"
+
+
+@pytest.mark.unit
+def test_multiconfig_failure_is_counted_once_per_configuration() -> None:
+    """knotty titles the failure ``mc:<name>:<PF>``, so its line and the event are one failure."""
+    ui = BuildUIState()
+    ui.process_line(f"ERROR: mc:k3r5:{_MC_PF} do_compile: oops")
+    _feed_ui(ui, _mc_line("bb.build.TaskFailed", "k3r5"))
+    assert ui.journal_report()["failed_tasks"] == 1
+
+    _feed_ui(ui, _mc_line("bb.build.TaskFailed", ""))
+    assert ui.journal_report()["failed_tasks"] == 2
+
+
+@pytest.mark.unit
+def test_multiconfig_setscene_tasks_are_separate_in_the_build_ui() -> None:
+    """A setscene event names its configuration only in ``taskfile``."""
+    ui = BuildUIState()
+
+    def scene(kind: str, taskfile: str) -> str:
+        ev = _StubEvent()
+        ev.taskname = "do_package_setscene"
+        ev.taskfile = taskfile
+        return json.dumps({"class": f"bb.runqueue.sceneQueueTask{kind}", "vars": _encode_event(ev)})
+
+    recipe = "/layers/busybox_1.36.1.bb"
+    _feed_ui(ui, scene("Started", recipe), scene("Started", f"mc:k3r5:{recipe}"), scene("Completed", recipe))
+
+    assert [t.pf for t in ui._running.values()] == ["mc:k3r5:busybox_1.36.1"]
