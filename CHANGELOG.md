@@ -26,6 +26,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `bakar stop --on` returned while bitbake was still running on the host and held the build lock. It now returns when the build is gone, and exits 1 when part of it survives
 - The stop commands printed for an interrupted, lost or refused dispatch now name the build's own unit
+- A dispatch with `--on` pushed a private key or another file that looks like key material to the build host when it had been staged but never committed. It is now refused like an untracked one, and the size cap counts staged files too
+- A second Ctrl-C while `bakar stop` ends a build no longer leaves the build running, and an incomplete stop can be repeated: `bakar stop`, with or without `--run`, run from the workspace finds a stopped build that survived. When all that is left is a process group whose leader has exited, `bakar stop` does not signal it; it names the group and how to list its processes
+- `bakar settings set` refuses values that made every later command fail
+- `bakar mirror` works with a relative output directory and never leaves a partial tarball under the final name
+- `bakar diff` reads relative kas file names from the directory you run it in (from the workspace with `-w`) and exits 2 for a missing file
+- A workspace or toolchain path with a space or a shell character no longer breaks the NXP and Qualcomm environment steps, and no part of it runs as a command
+- A kas configuration that cannot be prepared, a workspace lock that is not released in time and a failing toolchain script now end in one error that names the cause, and for a build `bakar status` and `bakar triage` show it
+- `bakar sync --revert` says when it ran out of time
+- `bakar sched-triage` names a source it could not read, or could read only in part
+- `bakar monitor` shows the port of an adopted hash server
+- The `sccache-dist` check at build start no longer blames the access token when it could not read the statistics, and the build continues
+- `bakar gen-kas` accepts a manifest whose default remote is not declared
+- An interrupted dispatch no longer leaves an unreadable marker on the host, which made later dispatches refuse the delivered worktree
 
 ## [0.47.0] - 2026-12-24
 
