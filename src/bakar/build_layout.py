@@ -100,7 +100,63 @@ def shared_feed_dir(feed_dir: str | None, *, feed_shared: bool) -> Path | None:
     return None
 
 
-def compose_preset_output_path(preset: PresetEntry, release_index: int = 0) -> str:
+def _join_name(*parts: str | None) -> str:
+    return "-".join(p for p in parts if p is not None)
+
+
+def _name_part(text: str) -> str:
+    """``text`` (a branch or a path) as one piece of a directory name."""
+    return re.sub(r"[^\w.+-]+", "-", text).strip("-")
+
+
+def _manifest_names(prefix: str | None, manifest: str, branch: str | None) -> list[str]:
+    """The names of one nxp/ti release, shortest first, each telling more apart."""
+    stem = Path(manifest).stem
+    m = re.search(r"(\d[\d.\-]+)", stem)
+    base = _join_name(prefix, m.group(1).rstrip("-") if m else stem)
+    ref = _name_part(branch) if branch else None
+    return [
+        base,
+        _join_name(base, stem),
+        _join_name(base, stem, ref),
+        _join_name(base, _name_part(manifest), ref),
+    ]
+
+
+def _kas_names(prefix: str | None, kas_yaml: str) -> list[str]:
+    """The names of one kas release: its stem, then with one more parent directory each."""
+    path = Path(kas_yaml)
+    parents = [_name_part(p) for p in path.parent.parts if p not in {path.anchor, ".."}]
+    qualified = ["-".join([*parents[i:], path.stem]) for i in range(len(parents), -1, -1)]
+    return [_join_name(prefix, name) for name in qualified]
+
+
+def _distinct_names(candidates: list[list[str]]) -> list[str]:
+    """Pick the shortest candidate of each release that no other release picked.
+
+    Every release of a collision moves to its next candidate, not all but the
+    first: a name that depended on list order would inherit the tree another
+    release was built in. The release number is the last resort, for releases
+    that nothing else tells apart.
+    """
+    ladders = [[*names, f"{names[-1]}-{i}"] for i, names in enumerate(candidates, start=1)]
+    while True:
+        picked = [ladder[0] for ladder in ladders]
+        clashing = [ladder for ladder in ladders if len(ladder) > 1 and picked.count(ladder[0]) > 1]
+        if not clashing:
+            return picked
+        for ladder in clashing:
+            del ladder[0]
+
+
+def compose_preset_output_path(
+    preset: PresetEntry,
+    release_index: int = 0,
+    *,
+    manifest: str | None = None,
+    machine: str | None = None,
+    distro: str | None = None,
+) -> str:
     """Return a filesystem-safe output path suffix for a preset build.
 
     nxp/ti: ``<distro>-<machine>-<manifest_version>`` where manifest_version
@@ -109,24 +165,23 @@ def compose_preset_output_path(preset: PresetEntry, release_index: int = 0) -> s
 
     bbsetup/generic single-release: ``<image>-<machine>``.
     bbsetup/generic multi-release: ``<image>-<machine>-<kas_yaml_stem>``.
+
+    ``manifest``, ``machine`` and ``distro`` are the values given for this build;
+    each replaces the preset's own. Releases whose names would be equal are all
+    suffixed: with the manifest stem, then the branch, or with the parent
+    directories of the kas file.
     """
+    machine = machine or preset.machine
     if preset.family in {"nxp", "ti"}:
-        manifest = preset.manifests[release_index] if preset.manifests else preset.manifest or ""
-        stem = Path(manifest).stem
-        m = re.search(r"(\d[\d.\-]+)", stem)
-        version = m.group(1).rstrip("-") if m else stem
-        parts = [p for p in [preset.distro, preset.machine] if p is not None]
-        parts.append(version)
-        return "-".join(parts)
+        prefix = _join_name(distro or preset.distro, machine) or None
+        candidates = [_manifest_names(prefix, manifest or s.manifest or "", s.branch) for s in preset.resolve()]
+        return _distinct_names(candidates)[release_index]
 
     # bbsetup / generic
+    prefix = _join_name(preset.image, machine) or None
     if preset.kas_yamls:
-        kas_stem = Path(preset.kas_yamls[release_index]).stem
-        parts = [p for p in [preset.image, preset.machine] if p is not None]
-        parts.append(kas_stem)
-        return "-".join(parts)
-    parts = [p for p in [preset.image, preset.machine] if p is not None]
-    return "-".join(parts) if parts else "preset"
+        return _distinct_names([_kas_names(prefix, kas_yaml) for kas_yaml in preset.kas_yamls])[release_index]
+    return prefix or "preset"
 
 
 def worktree_build_template(user_config: UserConfig | None) -> str | None:

@@ -284,6 +284,110 @@ def test_compose_preset_output_path_generic_single_release() -> None:
     assert result == "core-image-minimal-qemux86-64"
 
 
+def _multi_release_names(
+    family: str,
+    *,
+    manifests: list[str] | None = None,
+    branches: list[str] | None = None,
+    kas_yamls: list[str] | None = None,
+) -> list[str]:
+    """The composed name of every release of a preset with these lists."""
+    preset = PresetEntry(
+        name="multi",
+        family=family,
+        machine="mach",
+        distro="dist",
+        image="img",
+        manifests=manifests or [],
+        branches=branches or [],
+        kas_yamls=kas_yamls or [],
+    )
+    return [compose_preset_output_path(preset, i) for i in range(len(preset.resolve()))]
+
+
+def test_colliding_manifest_versions_all_get_the_manifest_stem() -> None:
+    """Every release of a shared version is suffixed, and the lone one keeps its name."""
+    var01 = "processor-sdk-scarthgap-chromium-11.00.09.04-config_var01.txt"
+    var02 = "processor-sdk-scarthgap-chromium-11.00.09.04-config_var02.txt"
+    other = "processor-sdk-scarthgap-chromium-10.01.10.04-config_var01.txt"
+
+    names = _multi_release_names("ti", manifests=[var01, var02, other], branches=["b1", "b2", "b3"])
+
+    assert names == [
+        f"dist-mach-11.00.09.04-{Path(var01).stem}",
+        f"dist-mach-11.00.09.04-{Path(var02).stem}",
+        "dist-mach-10.01.10.04",
+    ]
+
+
+def test_colliding_manifests_on_two_branches_get_the_branch() -> None:
+    """A slash in a branch does not nest the output directory."""
+    manifest = "imx-6.6.52-2.2.2.xml"
+
+    names = _multi_release_names("nxp", manifests=[manifest, manifest], branches=["lf/6.6.y", "fixes"])
+
+    assert names == [
+        "dist-mach-6.6.52-2.2.2-imx-6.6.52-2.2.2-lf-6.6.y",
+        "dist-mach-6.6.52-2.2.2-imx-6.6.52-2.2.2-fixes",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kas_yamls", "suffixes"),
+    [
+        (["a/kas/board.yml", "b/kas/board.yml"], ["a-kas-board", "b-kas-board"]),
+        (["a/board.yml", "b/board.yml", "kas/lts.yml"], ["a-board", "b-board", "lts"]),
+        # The qualified name of the first equals the plain stem of the third.
+        (["a/board.yml", "b/board.yml", "kas/a-board.yml"], ["a-board-1", "b-board", "kas-a-board"]),
+        # A kas argument may carry overlays after a colon.
+        (["kas/a.yml:kas/common.yml", "kas/b.yml:kas/common.yml"], ["a.yml-kas-common", "b.yml-kas-common"]),
+    ],
+)
+def test_colliding_kas_stems_are_parent_qualified(kas_yamls: list[str], suffixes: list[str]) -> None:
+    names = _multi_release_names("generic", kas_yamls=kas_yamls)
+
+    assert names == [f"img-mach-{suffix}" for suffix in suffixes]
+
+
+@pytest.mark.parametrize(
+    ("family", "fields"),
+    [
+        ("nxp", {"manifests": ["a/imx-6.6.52.xml", "b/imx-6.6.52.xml"], "branches": ["same", "same"]}),
+        ("nxp", {"manifests": ["imx-6.6.52.xml"] * 2, "branches": ["x/y", "x-y"]}),
+        ("generic", {"kas_yamls": ["board.yml", "board.yml", "board-1.yml"]}),
+    ],
+)
+def test_colliding_releases_never_share_a_name(family: str, fields: dict[str, list[str]]) -> None:
+    names = _multi_release_names(family, **fields)
+
+    assert len(set(names)) == len(names)
+    assert not [name for name in names if "/" in name]
+
+
+def test_colliding_names_do_not_depend_on_release_order() -> None:
+    kas_yamls = ["a/board.yml", "b/board.yml", "kas/lts.yml"]
+
+    names = _multi_release_names("bbsetup", kas_yamls=kas_yamls)
+
+    assert _multi_release_names("bbsetup", kas_yamls=kas_yamls[::-1]) == names[::-1]
+
+
+def test_compose_preset_output_path_overrides_replace_preset_values() -> None:
+    preset = PresetEntry(
+        name="p", family="nxp", machine="mach", distro="dist", manifest="imx-6.6.52-2.2.2.xml", branch="b"
+    )
+
+    result = compose_preset_output_path(preset, manifest="dir/imx-6.12.49-2.2.0.xml", machine="other", distro="poky")
+
+    assert result == "poky-other-6.12.49-2.2.0"
+
+
+def test_compose_preset_output_path_machine_override_on_kas_preset() -> None:
+    preset = PresetEntry(name="p", family="generic", machine="mach", image="img", kas_yaml="board.yml")
+
+    assert compose_preset_output_path(preset, machine="other") == "img-other"
+
+
 # ---------------------------------------------------------------------------
 # resolve() with preset tier precedence tests
 # ---------------------------------------------------------------------------

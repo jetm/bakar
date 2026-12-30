@@ -145,6 +145,15 @@ Each preset build writes into a composed output directory under `<bsp_root>/buil
 
 For NXP, the version is extracted from the manifest filename: `imx-6.6.52-2.2.2.xml` becomes `6.6.52-2.2.2`. For bbsetup multi-release, the kas YAML stem distinguishes releases: `kas/avocado-scarthgap.yml` becomes `avocado-scarthgap`.
 
+A manifest, machine or distro given on the command line or in the environment replaces the preset's in the name, so `--machine other` does not build in the preset's own directory.
+
+When two or more releases of a preset would get the same name, each of them gets a suffix, whatever their order in the list:
+
+- nxp/ti: the manifest file name without its extension, for example `<distro>-<machine>-11.00.09.04-processor-sdk-scarthgap-chromium-11.00.09.04-config_var01`. If the names are still equal, the branch is added.
+- bbsetup/generic: the directories above the kas file are added in front of its stem, as many as needed: `a/board.yml` and `b/board.yml` become `<image>-<machine>-a-board` and `<image>-<machine>-b-board`.
+
+Releases that differ in nothing the name can show get their number in the list.
+
 Non-preset builds use the existing `<bsp_root>/build/` layout unchanged.
 
 ## Multi-release builds
