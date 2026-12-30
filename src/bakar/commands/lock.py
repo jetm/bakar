@@ -119,6 +119,26 @@ def _move_lockfile_beside_kas_yaml(cfg: BuildConfig) -> None:
         console.print(f"lockfile: {neutralize(target)}", soft_wrap=True, highlight=False, emoji=False)
 
 
+def _set_aside_leftover_lockfile(cfg: BuildConfig) -> None:
+    """Rename a lockfile already in the build directory, which `kas lock` would read as its own.
+
+    A lock run moves its lockfile away, so one found there is from an earlier
+    version or a failed move, and its pins would pass into the new lockfile.
+    """
+    generated = cfg.bsp_root / build_layout.GENERATED_BUILD_YAML
+    source = generated.with_name(kas_lockfile_name(generated))
+    if cfg.bsp_family != "generic" or cfg.kas_yaml.resolve().parent == cfg.bsp_root.resolve() or not source.is_file():
+        return
+    aside = source.with_name(f"{source.name}.old")
+    source.replace(aside)
+    console.print(
+        f"set aside a leftover lockfile, its pins are not used: {neutralize(aside)}",
+        soft_wrap=True,
+        highlight=False,
+        emoji=False,
+    )
+
+
 @app.command("lock")
 def lock(
     kas_yaml: Annotated[
@@ -173,6 +193,7 @@ def lock(
         raise typer.Exit(code=proc.returncode)
 
     overlay_source = _overlay_for(bsp)
+    _set_aside_leftover_lockfile(cfg)
     # lock is not a build: use an ephemeral run dir so it does not leave a
     # bogus build/runs/<ts>/ entry that `report`/`triage` would surface.
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:

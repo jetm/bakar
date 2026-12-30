@@ -1067,6 +1067,15 @@ def test_garbage_dump_stdout_raises_a_single_line_release_routing_error(tmp_path
     assert "kas dump" in str(exc.value)
 
 
+def test_dump_overrides_are_folded_into_repos(tmp_path: Path) -> None:
+    stdout = "repos:\n  poky:\n    url: u\n    branch: b\noverrides:\n  repos:\n    poky:\n      commit: abc\n"
+    out = subprocess.CompletedProcess(args=["kas"], returncode=0, stdout=stdout, stderr="")
+
+    config = kas_pins._parse_dump(out, tmp_path / "m.yml", tmp_path / "wrapper.yml", set(), "")
+
+    assert config["repos"]["poky"] == {"url": "u", "branch": "b", "commit": "abc"}
+
+
 _MULTI_LINE_ERROR = (
     "2026-10-15 10:00:00 - INFO     - kas 5.5 started\n"
     "2026-10-15 10:00:00 - ERROR    - Error loading m.yml: while parsing a block mapping\n"

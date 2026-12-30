@@ -307,7 +307,25 @@ def _parse_dump(
         raise ReleaseRoutingError(f"kas dump of {kas_yaml} printed unparseable YAML: {exc}") from exc
     if not isinstance(config, dict):
         raise ReleaseRoutingError(f"kas dump of {kas_yaml} did not print a mapping")
+    _apply_overrides(config)
     return config
+
+
+def _apply_overrides(config: dict) -> None:
+    """Fold ``overrides.repos`` into ``repos``, as kas does when it builds.
+
+    A plain ``kas dump`` leaves a lockfile's pins under ``overrides``, so a
+    reader of ``repos`` alone would see the unpinned entry.
+    """
+    overrides = config.get("overrides")
+    pins = overrides.get("repos") if isinstance(overrides, dict) else None
+    repos = config.get("repos")
+    if not isinstance(pins, dict) or not isinstance(repos, dict):
+        return
+    for name, pin in pins.items():
+        entry = repos.get(name)
+        if isinstance(entry, dict) and isinstance(pin, dict) and "refspec" not in entry:
+            repos[name] = {**entry, **{key: pin[key] for key in ("commit", "branch", "url") if key in pin}}
 
 
 def _layer_foreign_repos(layer: bsp_detect.LayerRepo, export_dir: Path) -> list[str]:
