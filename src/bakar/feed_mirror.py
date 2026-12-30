@@ -40,11 +40,12 @@ snapshot pointer with no marker, or a marker naming a different source,
 fails the run before that repository's first request. Every request this run
 makes - ``repomd.xml``, its signature, each metadata file, ``targets.json``,
 and every package - retries up to 3 attempts with a short exponential backoff
-on a connection error, a timeout, an HTTP 5xx, or (for content this module
-verifies) a checksum mismatch or a transfer exceeding its declared size; an
-HTTP 4xx fails immediately, naming the URL. No request follows a redirect -
-the source is a fixed, named feed root, and a redirect target could otherwise
-carry a scheme (``file://``) the source URL's own validation never sees. This
+on a connection error, a timeout, an HTTP 5xx, a garbled or cut-short
+response, or (for content this module verifies) a checksum mismatch or a
+transfer exceeding its declared size; an HTTP 4xx fails immediately, naming the
+URL. No request follows a redirect - the source is a fixed, named feed root,
+and a redirect target could otherwise carry a scheme (``file://``) the source
+URL's own validation never sees. This
 module never requests or writes ``snapshots-latest.json`` or anything under
 ``snapshots/`` itself (though a leftover one from elsewhere is what the
 ownership guard checks for). A ``--target`` selection reads the source's own
@@ -56,6 +57,7 @@ locks, but this module never writes one -
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -87,6 +89,9 @@ _READ_CHUNK = 64 * 1024
 #: against a hostile response. The largest live control file measured on the
 #: published feed is a few KiB.
 _CONTROL_FILE_SIZE_CAP = 16 * 1024 * 1024
+#: Ceiling for a metadata file whose ``repomd.xml`` entry declares no size, so an
+#: endless body cannot fill the disk.
+_UNDECLARED_SIZE_CAP = 1024 * 1024 * 1024
 _REPODATA = "repodata"
 _REPOMD = "repomd.xml"
 _TARGETS = "targets.json"
@@ -109,10 +114,10 @@ class MirrorError(Exception):
 
 
 class _TransientError(MirrorError):
-    """A retryable failure: connection error, timeout, HTTP 5xx, or (for
-    content this module verifies) a checksum mismatch. Never raised past
-    :func:`_retrying` - callers only ever see the plain :class:`MirrorError`
-    it re-raises once retries are exhausted.
+    """A retryable failure: connection error, timeout, HTTP 5xx, a garbled or
+    cut-short response, or (for content this module verifies) a checksum
+    mismatch. Never raised past :func:`_retrying` - callers only ever see the
+    plain :class:`MirrorError` it re-raises once retries are exhausted.
     """
 
 
@@ -292,24 +297,31 @@ def _fetch(url: str, *, allow_missing: bool = False) -> bytes | None:
 
     When ``allow_missing`` is set, a 404 response returns ``None`` instead of
     raising, so a caller can distinguish "not published" from every other fetch
-    failure. An HTTP 5xx, or a connection error or timeout, raises
-    :class:`_TransientError`; anything else (including any other HTTP status)
-    raises the plain :class:`MirrorError` a caller should not retry. The body
-    is capped at :data:`_CONTROL_FILE_SIZE_CAP` - this fetches only small
-    control files (``repomd.xml``, ``targets.json``, a detached signature)
-    with no self-declared size to bound the transfer against instead.
+    failure. An HTTP 5xx, a connection error, a timeout, a garbled response or a
+    body shorter than its ``Content-Length`` raises :class:`_TransientError`;
+    anything else (including any other HTTP status) raises the plain
+    :class:`MirrorError` a caller should not retry. The body is capped at
+    :data:`_CONTROL_FILE_SIZE_CAP` - this fetches only small control files
+    (``repomd.xml``, ``targets.json``, a detached signature) with no
+    self-declared size to bound the transfer against instead.
     """
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     try:
         with _OPENER.open(request, timeout=_TIMEOUT_S) as response:
-            return _read_bounded(response, limit=_CONTROL_FILE_SIZE_CAP, what=url)
+            body = _read_bounded(response, limit=_CONTROL_FILE_SIZE_CAP, what=url)
+            # A bounded read returns short data without raising when the source
+            # closes early, and nothing later verifies a signature's bytes.
+            declared = response.headers.get("Content-Length", "")
+            if declared.isdecimal() and len(body) < int(declared):
+                raise _TransientError(f"cannot fetch {url}: got {len(body)} of {declared} bytes")
+            return body
     except urllib.error.HTTPError as exc:
         if allow_missing and exc.code == 404:
             return None
         if exc.code >= 500:
             raise _TransientError(f"cannot fetch {url}: {exc}") from exc
         raise MirrorError(f"cannot fetch {url}: {exc}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
         raise _TransientError(f"cannot fetch {url}: {exc}") from exc
 
 
@@ -340,12 +352,13 @@ def _download_to(url: str, dest: Path, *, size: int | None = None) -> Path:
     """Stream ``url`` into ``dest``'s ``.part`` sibling and return its path.
 
     Raises :class:`_TransientError` for a connection error, a timeout, an HTTP
-    5xx, or (when ``size`` is given) a transfer that exceeds it; anything else
-    raises the plain :class:`MirrorError` a caller should not retry. ``size``
-    is never trusted implicitly - the transfer is capped at it rather than
-    left to stop on its own, since a compromised or malfunctioning source
-    declaring a small size in its listing could otherwise still send an
-    unbounded body.
+    5xx, a garbled response, or (when ``size`` is given) a transfer that exceeds
+    it; anything else raises the plain :class:`MirrorError` a caller should not
+    retry. ``size`` is never trusted implicitly - the transfer is capped at it
+    rather than left to stop on its own, since a compromised or malfunctioning
+    source declaring a small size in its listing could otherwise still send an
+    unbounded body. With no declared size the cap is
+    :data:`_UNDECLARED_SIZE_CAP`, and exceeding it is not retried.
     """
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -358,20 +371,21 @@ def _download_to(url: str, dest: Path, *, size: int | None = None) -> Path:
             _OPENER.open(request, timeout=_TIMEOUT_S) as response,
             part.open("wb") as fh,
         ):
-            if size is None:
-                shutil.copyfileobj(response, fh)
-            else:
-                _copy_bounded(response, fh, limit=size)
+            _copy_bounded(response, fh, limit=_UNDECLARED_SIZE_CAP if size is None else size)
     except urllib.error.HTTPError as exc:
         part.unlink(missing_ok=True)
         if exc.code >= 500:
             raise _TransientError(f"cannot fetch {url}: {exc}") from exc
         raise MirrorError(f"cannot fetch {url}: {exc}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
         part.unlink(missing_ok=True)
         raise _TransientError(f"cannot fetch {url}: {exc}") from exc
     except _SizeExceededError:
         part.unlink(missing_ok=True)
+        if size is None:
+            raise MirrorError(
+                f"{url}: no size was declared and the transfer exceeds the limit of {_UNDECLARED_SIZE_CAP} bytes"
+            ) from None
         raise _TransientError(f"{url}: transfer exceeds its declared size of {size} bytes") from None
     return part
 

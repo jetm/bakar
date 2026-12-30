@@ -720,6 +720,15 @@ so a client can never resolve a `repomd.xml` pointing at packages that are only
 partially there. A source-published detached signature (`repomd.xml.asc`) is
 copied immediately before `repomd.xml`, never after.
 
+**Limits and retries.** A download is cut off at the size the source declares
+for it. A metadata file with no declared size is limited to 1 GiB; a longer one
+fails the run without a retry, naming the URL, and leaves no partial file. A
+connection error, a timeout, an HTTP 5xx, or a garbled or cut-short response is
+retried, up to 3 attempts in total.
+
+**Repository names.** A repository name may hold only letters, digits and
+`_ + ~ . -`, with `/` between its segments.
+
 **Confinement.** The mirror writes only inside the target repository directory
 or the channel's shared `_pkgs` pool - never outside the channel root, however a
 source's metadata names a file. A location outside those two places is refused

@@ -16,9 +16,12 @@ feed.
 from __future__ import annotations
 
 import collections
+import contextlib
 import hashlib
+import threading
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -30,6 +33,7 @@ from bakar.commands import app
 from tests._feed_upstream import FeedSpec, build_feed
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 pytest_plugins = ["tests._feed_upstream"]
@@ -360,3 +364,109 @@ def test_resume_digest_read_failure_raises_mirror_error_not_bare_oserror(
 
     with pytest.raises(feed_mirror.MirrorError, match="cannot read"):
         feed_mirror.mirror(request)
+
+
+# --- undeclared sizes and garbled responses --------------------------------
+
+_BODY = b"0123456789" * 100
+
+
+@contextlib.contextmanager
+def _serve_garbled(*, garble: str, times: int) -> Generator[tuple[str, list[str]]]:
+    """Serve ``_BODY``, cutting the first ``times`` responses as ``garble`` says.
+
+    ``short_body`` declares the full ``Content-Length`` and closes halfway;
+    ``incomplete_read`` closes a chunked body inside a chunk. Yields the URL and
+    the list of requested paths.
+    """
+    requested: list[str] = []
+
+    class _Garbling(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self) -> None:
+            requested.append(self.path)
+            cut = len(requested) <= times
+            self.close_connection = True
+            self.send_response(200)
+            if cut and garble == "incomplete_read":
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(f"{len(_BODY):x}\r\n".encode() + _BODY[:500])
+                return
+            self.send_header("Content-Length", str(len(_BODY)))
+            self.end_headers()
+            self.wfile.write(_BODY[:500] if cut else _BODY)
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Keep request lines out of the test output."""
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Garbling)
+    thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}/repomd.xml.asc", requested
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("garble", ["short_body", "incomplete_read"])
+def test_fetch_retries_short_body_and_incomplete_read(garble: str) -> None:
+    with _serve_garbled(garble=garble, times=1) as (url, requested):
+        body = feed_mirror._retrying(lambda: feed_mirror._fetch(url))
+
+    assert body == _BODY
+    assert len(requested) == 2
+
+
+@pytest.mark.parametrize("garble", ["short_body", "incomplete_read"])
+def test_fetch_refuses_persistent_short_body_and_incomplete_read(garble: str) -> None:
+    with _serve_garbled(garble=garble, times=3) as (url, requested), pytest.raises(feed_mirror.MirrorError) as excinfo:
+        feed_mirror._retrying(lambda: feed_mirror._fetch(url))
+
+    assert url in str(excinfo.value)
+    assert len(requested) == 3
+
+
+def test_download_retries_incomplete_read(tmp_path: Path) -> None:
+    dest = tmp_path / "primary.xml.gz"
+    with _serve_garbled(garble="incomplete_read", times=1) as (url, requested):
+        part = feed_mirror._retrying(lambda: feed_mirror._download_to(url, dest))
+
+    assert part.read_bytes() == _BODY
+    assert len(requested) == 2
+
+
+def test_download_incomplete_read_leaves_no_part_file(tmp_path: Path) -> None:
+    dest = tmp_path / "primary.xml.gz"
+    with _serve_garbled(garble="incomplete_read", times=3) as (url, _requested), pytest.raises(feed_mirror.MirrorError):
+        feed_mirror._retrying(lambda: feed_mirror._download_to(url, dest))
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unbounded_undeclared_download_stops_at_the_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(feed_mirror, "_UNDECLARED_SIZE_CAP", len(_BODY) - 1, raising=False)
+    dest = tmp_path / "filelists.xml.gz"
+    with (
+        _serve_garbled(garble="short_body", times=0) as (url, requested),
+        pytest.raises(feed_mirror.MirrorError) as excinfo,
+    ):
+        feed_mirror._retrying(lambda: feed_mirror._download_to(url, dest))
+
+    message = str(excinfo.value)
+    assert url in message
+    assert "no size was declared" in message
+    assert f"{len(_BODY) - 1} bytes" in message
+    assert len(requested) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unbounded_guard_admits_a_body_of_exactly_the_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(feed_mirror, "_UNDECLARED_SIZE_CAP", len(_BODY))
+    with _serve_garbled(garble="short_body", times=0) as (url, _requested):
+        part = feed_mirror._download_to(url, tmp_path / "filelists.xml.gz")
+
+    assert part.read_bytes() == _BODY
