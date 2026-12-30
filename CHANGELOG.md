@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar stop --on HOST --run <unit or run id>` stops exactly the dispatched build it names. When several builds run there and none is named, `bakar stop --on HOST` prints one ready-to-paste stop command for each
 - `bakar doctor` warns about a shallow meta-avocado clone, in which local package versions sort by commit hash
 - `bakar triage` explains a build that failed because a package version went backwards, and names the way out
+- `bakar drift` compares TI workspaces with their oe-layertool config. A pinned source with no clone is `missing`, and a ref that the clone cannot resolve is `unknown`; both count as drift
+- A meta-avocado or layer repository dispatch with `--on` names each populated submodule or nested repository, in the dry-run plan and in a real dispatch. Its files are not delivered; the dispatch goes on
 
 ### Changed
 
@@ -23,21 +25,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar stop --on` now says before it stops a unit that the whole unit stops, releases it has not started included
 - **BREAKING (Python API).** `resolve()` moved from `bakar.config` to `bakar.config_resolve`; `from bakar.config import resolve` now fails
 - **BREAKING** The `branch_by_manifest_prefix` key of a vendor definition is removed. Nothing read it; a definition that still has it gets a warning
-- **BREAKING** `bakar drift` refuses a TI workspace. It never read the TI layer config, so it had no pins to compare
-- **BREAKING** A repo manifest that cannot be read is now an error. `bakar doctor` blocks `sync` and `build` on it with the file's name and how to restore it, and `bakar drift`, `diff` and `changelog` exit 2 instead of reporting no pins
+- **BREAKING** `bakar drift` on a Qualcomm workspace compares each source with the pins of the manifest with its includes resolved, so drift that it reported as clean now exits 1. It exits 2 when no project is pinned to a commit
+- **BREAKING** A repo manifest that cannot be read, or that was deleted from a synced tree while the branch and repo URL still match, is now an error. `bakar doctor` blocks `sync` and `build` on it with the file's name and how to restore it, and `bakar drift`, `diff` and `changelog` exit 2 instead of reporting no pins. The block does not apply when the sync will switch the repo URL or branch and the manifest file is unchanged in the checkout, to a build from your own kas YAML, or to a Qualcomm `--skip-sync` build; a manifest check that crashes or times out only warns for the last two
 - **BREAKING** A commit in a kas lockfile that begins with `-` is refused
-- **BREAKING** `bakar feed mirror` refuses a repository path with a character outside letters, digits and `_+~.-`, and a download with no declared size larger than 1 GiB
+- **BREAKING** `bakar feed mirror` refuses a repository path with a character outside letters, digits and `_+~.-`, with `/` between segments, and a download with no declared size larger than 1 GiB
 - `bakar init` takes the database passwords for setting up the central tier from `CENTRAL_HASHSERV_PG_PASSWORD` and `CENTRAL_PRSERV_PG_PASSWORD`; unset, it uses the role name as before and says so when the database is not on loopback. The running services still read theirs from their own environment files
+- **BREAKING** `bakar build --on` for an NXP, TI, Qualcomm, bbsetup or other kas workspace, which is mirrored with `rsync`, exits 2 before it contacts the host when the mirror would send a file named like a key that is not committed with the content on disk, ignored files included. `KAS_REPO_REF_DIR` is no longer forwarded to the host
+- **BREAKING** A meta-avocado or layer repository dispatch refuses a tracked key file that differs from HEAD, also when `skip-worktree` or `assume-unchanged` hides the edit. A query with `--on` then exits 1 and gives the reason: uncommitted key material or new files over the size cap. Only added files count toward the cap
+- **BREAKING** `bakar clean-cache --full` exits 2 when the sstate cache lies inside a tree that it removes or empties, such as a build directory or ccache
+- `bakar clean-cache --full` empties the target of a linked build directory that holds a BitBake configuration and keeps the link. Any other non-empty target is kept and the command exits 1, on secondary nodes too
+- **BREAKING** A running capture (`getvar`, `inspect`, `graph` and similar), `bakar prefetch` or `bakar shell -c` now blocks `bakar clean` and `bakar build --clean` of its build directory, also before BitBake's lock exists
+- **BREAKING** `bakar build --clean --skip-sync` on a TI workspace exits 2 and removes nothing
+- **BREAKING** `bakar stop <kas.yml>` acts only on the build directory of that file, also when another build is the only live one
+- **BREAKING** Some preset builds move to new output directories: releases of one preset that would get the same name each get a suffix, and a manifest, machine or distro given on the command line or in the environment replaces the preset's in the name. The old trees stay on disk
+- **BREAKING** A multi-release preset exits 2 when given a manifest or kas file on the command line, or `--on`. A Qualcomm manifest with an NXP or TI preset is refused
+- **BREAKING** A `vendors.toml` entry that matches the manifest now supplies the machine, distro, image and branch in place of the built-in defaults, so a manifest build can select other values than before. Any user setting still wins
+- **BREAKING** `bakar settings set` and the config loader refuse an unknown `mold_mode`, a non-finite number, a non-string server address, a directory separator in `worktree_build_dir` and a relative cache directory. The `settings` commands still run on such a file, with a warning, so it can be repaired
+- **BREAKING** `bakar changelog <ref>` reads only the configured manifest, or the first lockfile when there is none, and exits 2 naming it when it cannot be read. It no longer takes pins from another file, and refuses a TI layer config at a ref
+- `bakar lock` on a meta-avocado kas file writes `<stem>.lock<suffix>` beside that file instead of in the build directory
+- `build.outcome` in the `bakar monitor` JSON has a new value, `interrupted`, for a build that was stopped before it finished with no recorded failure
+- A new `config.toml` is readable by its owner only, and concurrent writes keep each other's keys
+- **BREAKING (Python API).** The `bakar.feed_*` modules moved into the `bakar.feed` package (`bakar.feed_refresh` is now `bakar.feed.refresh`, and `feed_import` is `bakar.feed.importer`)
 
 ### Fixed
 
 - `bakar stop --on` returned while bitbake was still running on the host and held the build lock. It now returns when the build is gone, and exits 1 when part of it survives
 - The stop commands printed for an interrupted, lost or refused dispatch now name the build's own unit
-- A meta-avocado or layer repository dispatch with `--on` pushed a private key or another file that looks like key material to the build host when it had been staged but never committed. It is now refused like an untracked one, and the size cap counts staged files too. Upgrading does not remove what was already delivered: rotate such a key, then delete the delivered ref, worktree and objects on the host by hand ([Manual cleanup](docs/build.md#manual-cleanup)). Other workspaces are mirrored to the host with `rsync`, which still copies every file it does not exclude, key files included
-- A second Ctrl-C while `bakar stop` ends a build no longer leaves the build running, and an incomplete stop can be repeated: run `bakar stop` again from the workspace with the kas file or manifest of the build, without `--run`. Do this only while no other build runs in that workspace, because `bakar stop` takes a running build first. When all that is left is a process group whose leader has exited, `bakar stop` does not signal it; it names the group and how to list its processes
+- **BREAKING** A meta-avocado or layer repository dispatch with `--on` pushed a private key or another file that looks like key material to the build host when it had been staged but never committed. It is now refused like an untracked one, and the size cap counts staged files too. Upgrading does not remove what was already delivered: rotate such a key, then delete the delivered ref, worktree and objects on the host by hand ([Manual cleanup](docs/build.md#manual-cleanup)). A key that was ever committed travels with the history and has to be rotated
+- A second Ctrl-C while `bakar stop` ends a build no longer leaves the build running, and an incomplete stop can be repeated: `bakar stop` now finds a build whose launcher ended while its recorded bitbake server still runs, and `stop incomplete` prints the exact command when a second stop has something to signal
+- `bakar stop` signals a survivor only when its recorded boot id, process id and start time still match, never signals a process group whose leader has exited, and no longer counts a process that only names a build's log or lock file, such as `tail -f`, as a bitbake server
 - `bakar settings set` refuses values that made every later command fail
 - `bakar mirror` works with a relative output directory and never leaves a partial tarball under the final name
-- `bakar diff` reads relative kas file names from the directory you run it in (from the workspace with `-w`) and exits 2 for a missing file
+- **BREAKING** `bakar diff` reads relative kas file names from the directory you run it in (from the workspace with `-w`) and exits 2 for a missing file. It now resolves a linked kas file to its target, as `bakar build` does, and runs kas in a temporary work directory, so the workspace's clones stay on their commits and a `KAS_WORK_DIR` you set is ignored
 - A workspace or toolchain path with a space or a shell character no longer breaks the NXP and Qualcomm environment steps, and no part of it runs as a command
 - A kas configuration that cannot be prepared, a workspace lock that is not released in time and a failing toolchain script now end in one error that names the cause, and for a build `bakar status` and `bakar triage` show it
 - `bakar sync --revert` says when it ran out of time
@@ -52,6 +71,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar monitor` says how many lines of the event log it could not read
 - Bitbake output, recipe names and commit values that contain square brackets are printed as they are in `diffsigs`, `graph`, `inspect` and `changelog`
 - Following a dispatched build no longer loses its exit status when the log does not end in a newline
+- Errors quoted from kas, in the pin read of `sync`, `drift`, `feed refresh`, dispatch and `doctor`, mask the passwords in URLs
+- `bakar mirror` names a tarball as BitBake looks it up, keeps the URL's user and password out of its name and content, refuses a symlinked destination, and prints the path as it is
+- Ctrl-C stops a running removal in `clean` and `clean-cache` instead of letting it finish
+- A TI workspace whose build configuration was removed is set up again by `sync` and `build`
+- `bakar build --preset NAME --on HOST` works for a preset that names a kas file
+- The branch of a manifest given with a directory part, and of a preset with a one-element manifest list, is now right
+- A stopped or killed build is no longer recorded as successful or shown as running, a finished build counts all its tasks, and the same task in two multiconfigs counts twice
+- A reused process id no longer keeps a dead run running, and two releases of one build get different run ids
+- A missing `kas` and a broken `.bakar.toml` end in an error message instead of a traceback, and a failed `bakar dump --output` keeps the existing file
+- A finished build is no longer failed by an error in its CVE report or in PSI auto-calibration
+- `bakar monitor` lists a local hash server or PR service when only the other one is central
+- A failed or interrupted `bakar feed refresh` keeps the previous delta
+- Values that contain square brackets or `:name:` codes are also printed as they are by `diff`, `drift`, `show` and `triage`, in the report headers of `graph` and `diffsigs`, and for `--format` values
 
 ## [0.47.0] - 2026-12-24
 
