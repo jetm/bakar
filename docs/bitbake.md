@@ -65,9 +65,10 @@ The probe deliberately triggers an idle `systemd.automount` unit (a plain
 since the last build is live again before bitbake ever parses a recipe.
 
 **The interactive `devshell` task bypasses this gate.** `bakar bitbake --task devshell`
-routes through `run_shell()` (`src/bakar/steps/kas_shell.py`), which never calls
-the `cache_mount_refusal()` check that gates the other paths (`run_build`,
-`run_shell_live`, `run_shell_capture`). This is a real, deliberate gap, not an
+routes through `run_shell()` (`src/bakar/steps/kas_shell.py`), which calls the
+`cache_mount_refusal()` check that gates the other paths (`run_build`,
+`run_shell_live`, `run_shell_capture`) only when its caller asks it to take the
+lock marker, and `devshell` does not. This is a real, deliberate gap, not an
 oversight fixed elsewhere: a devshell launched against a wedged NFS cache mount
 can hang instead of refusing with the readiness error above.
 

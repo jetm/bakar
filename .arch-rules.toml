@@ -9,7 +9,7 @@
 #                layer violations. Two explicit forbidden rules still cap the
 #                top of the model's allowed import set.
 #  steps       - subprocess wrappers; import foundation only at module level;
-#                bsp_model.BspModel/BuildConfig used under TYPE_CHECKING
+#                bsp_model.BspModel used under TYPE_CHECKING
 #  core        - diagnostics.py: pre-flight checks; between commands and steps
 #                in the layers order
 #  analysis    - triage / report / layers / renderers (import foundation; sit
@@ -44,7 +44,8 @@ name = "foundation"
 paths = [
   "src/bakar/config.py",
   # Path and directory-name helpers split out of config.py, which imports it;
-  # it reaches only bsp_detect, release_workspace and worktree.
+  # it reaches only bsp_detect, release_workspace and worktree, plus
+  # preset_config and user_config for type checking.
   "src/bakar/build_layout.py",
   # resolve() and its helpers split out of config.py, which must not import it;
   # it reaches only foundation modules and sstate_seed.
@@ -152,8 +153,9 @@ paths = [
 name = "model"
 paths = ["src/bakar/bsp_model.py"]
 # bsp_model.py is the central domain type (BspModel dataclass, get_model()
-# factory, infer_bsp_branch()). It is used for TYPE_CHECKING annotations by
-# steps/. Those are intentional and do not create runtime circular dependencies. Because
+# factory, infer_bsp_branch()). steps/ and diagnostics use it for TYPE_CHECKING
+# annotations, which are intentional and do not create runtime circular
+# dependencies; commands/ also call it at run time. Because
 # the arch checker does not distinguish TYPE_CHECKING-guarded or function-body
 # deferred imports from module-level runtime imports, classifying bsp_model as
 # "core" (above steps) produced false-positive CRITICAL layer violations. Moved
@@ -243,11 +245,13 @@ paths = ["src/bakar/steps/**"]
 [[modules]]
 name = "setup"
 paths = ["src/bakar/setup/**"]
-# Host-provisioning planner and its action classes. Only commands/setup.py and
-# diagnostics (core, outside the layers order) import it; it imports foundation
-# (config, user_config, hashserv, prserv) plus diagnostics. It is a sibling of
-# analysis rather than part of it - nothing in analysis reaches into setup - so
-# it gets its own entry in the layers order below analysis.
+# Host-provisioning planner and its action classes. commands/ (setup, init and
+# the _init_* modules) and diagnostics (for setup.profile) import it; it imports
+# foundation (buildtools, config, config_resolve, hashserv, prserv,
+# settings_edit, and user_config for type checking), the unclassified fmt, and
+# diagnostics. It is a sibling of analysis rather than part of it - nothing in
+# analysis reaches into setup - so it gets its own layers rule, between steps
+# and foundation.
 
 [[modules]]
 name = "insights"
@@ -290,7 +294,7 @@ exempt = true  # never a violation source
 # steps may import analysis, the feature families, foundation
 # analysis may import foundation only
 # setup / insights / feed may import foundation only
-# foundation may not import anything above it (bsp_model ref is deferred, ungoverned)
+# foundation may not import anything above it (no foundation module imports bsp_model)
 # model (bsp_model) and lock_authority (build_stop and its split-outs) sit OUTSIDE the order - see
 # their module comments above.
 #

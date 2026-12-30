@@ -4594,8 +4594,8 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     When ``bsp`` is provided, the assembled list is
     ``SHARED_CHECKS + bsp.doctor_extras``. ``bsp=None`` runs only
     ``SHARED_CHECKS`` - the generic BYO path
-    (``cli._dispatch_from_yaml`` returns ``bsp=None`` when the YAML
-    does not target an NXP/TI SoM); family-specific gates such as
+    (``commands._workspace._dispatch_from_yaml`` returns ``bsp=None`` when the
+    YAML does not target an NXP/TI SoM); family-specific gates such as
     ``check_forks_linux_imx`` would always fail in that mode and are
     skipped.
 
