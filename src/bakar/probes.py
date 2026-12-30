@@ -45,12 +45,14 @@ class ClusterReport:
     """Result of probing the dist scheduler.
 
     ``reachable`` is True only when ``sccache --dist-status`` returned parseable
-    capacity; ``error`` carries a short human reason otherwise.
+    capacity; ``error`` carries a short human reason otherwise. ``disabled`` is
+    True when the client has distribution turned off, so no server will ever answer.
     """
 
     reachable: bool
     capacity: ClusterCapacity | None = None
     error: str | None = None
+    disabled: bool = False
 
 
 def _parse_cluster_status(stdout: str) -> ClusterCapacity | None:
@@ -149,7 +151,8 @@ def probe_cluster(scheduler_url: str | None = None) -> ClusterReport:
     if cap is None:
         detail = _withhold_config_error(status.stderr.strip())
         base = "scheduler unreachable or returned no capacity"
-        return ClusterReport(reachable=False, error=f"{base}: {detail}" if detail else base)
+        error = f"{base}: {detail}" if detail else base
+        return ClusterReport(reachable=False, error=error, disabled='"Disabled"' in status.stdout)
     return ClusterReport(reachable=True, capacity=cap)
 
 

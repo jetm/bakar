@@ -23,9 +23,11 @@ from typing import TYPE_CHECKING
 import pytest
 from typer.testing import CliRunner
 
+import bakar.commands._cache_reset_cluster as cache_reset_cluster
 import bakar.commands._cache_reset_guards as cache_reset_guards
 import bakar.commands._cache_reset_wipe as cache_reset_wipe
 from bakar.cli import app
+from bakar.commands._app import console
 from bakar.commands._cache_reset_wipe import _empty_dir_in_place
 from bakar.commands._tree_removal import _cache_inside_reason
 from bakar.sccache_cluster import (
@@ -589,7 +591,10 @@ def test_full_verifies_distribution_reports_ok(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(
         "bakar.probes.probe_cluster",
         lambda *a, **k: SimpleNamespace(
-            reachable=True, capacity=SimpleNamespace(num_servers=2, num_cpus=53, in_progress=0), error=None
+            reachable=True,
+            capacity=SimpleNamespace(num_servers=2, num_cpus=53, in_progress=0),
+            error=None,
+            disabled=False,
         ),
     )
 
@@ -615,11 +620,11 @@ def test_full_verify_distribution_warns_when_no_server(tmp_path: Path, monkeypat
     monkeypatch.setattr("bakar.commands._cache_reset_cluster.time.sleep", lambda *_a: None)
     monkeypatch.setattr(
         "bakar.commands._cache_reset.subprocess.run",
-        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout='{"Disabled":"disabled"}'),
+        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout='{"SchedulerStatus":["ok",{"servers":[]}]}'),
     )
     monkeypatch.setattr(
         "bakar.probes.probe_cluster",
-        lambda *a, **k: SimpleNamespace(reachable=False, capacity=None, error="unreachable"),
+        lambda *a, **k: SimpleNamespace(reachable=False, capacity=None, error="unreachable", disabled=False),
     )
 
     build = tmp_path / "build-x"
@@ -628,6 +633,30 @@ def test_full_verify_distribution_warns_when_no_server(tmp_path: Path, monkeypat
 
     assert result.exit_code == 0, result.output
     assert "degraded" in result.output
+
+
+def test_full_disabled_distribution_skips_verification_without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ``Disabled`` client has no server to wait for: one probe, no sleep, no warning."""
+    probes_run: list[list[str]] = []
+    waits: list[float] = []
+    logged: list[str] = []
+
+    def _run(cmd: list[str], **_k: object) -> subprocess.CompletedProcess[str]:
+        probes_run.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"Disabled":"disabled"}', stderr="")
+
+    monkeypatch.setattr("bakar.probes.subprocess.run", _run)
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster.shutil.which", lambda _n: "/usr/bin/sccache")
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster.time.sleep", waits.append)
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._log", logged.append)
+
+    with console.capture() as captured:
+        cache_reset_cluster._verify_distribution()
+
+    assert probes_run == [["sccache", "--dist-status"]]
+    assert waits == []
+    assert any("skipped" in line and "disabled" in line for line in logged), logged
+    assert "degraded" not in captured.get()
 
 
 def test_clean_cache_ctx_carries_every_flag_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

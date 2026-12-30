@@ -45,6 +45,9 @@ def _verify_distribution() -> None:
     _cache_reset_guards._log("verifying sccache-dist distribution is back ...")
     for attempt in range(_DIST_VERIFY_RETRIES):
         report = probe_cluster()
+        if report.disabled:
+            _cache_reset_guards._log("sccache distribution is disabled; skipped distribution verification")
+            return
         cap = report.capacity
         if report.reachable and cap is not None and cap.num_servers >= 1:
             _cache_reset_guards._log(f"distribution OK: {cap.num_servers} server(s), {cap.num_cpus} cpus")
