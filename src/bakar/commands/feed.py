@@ -621,9 +621,9 @@ def mirror(
     console.print(f"source: {result.source_channel}")
     for outcome in result.repos:
         signed_suffix = " (signed)" if outcome.signed else ""
-        console.print(f"  {outcome.repo}: {outcome.packages} package(s){signed_suffix}")
+        console.print(f"  {escape(outcome.repo)}: {outcome.packages} package(s){signed_suffix}")
     if result.unpublished:
-        console.print(f"declared but not published: {', '.join(result.unpublished)}")
+        console.print(f"declared but not published: {escape(', '.join(result.unpublished))}")
 
     console.print(
         f"downloaded: {result.packages_downloaded} packages ({fmt_bytes_iec(result.bytes_downloaded)}), "

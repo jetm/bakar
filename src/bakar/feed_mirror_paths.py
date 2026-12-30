@@ -13,6 +13,7 @@ file; ``resolve_destination`` reads the filesystem only to follow symlinks.
 from __future__ import annotations
 
 import posixpath
+import re
 from pathlib import Path, PurePosixPath
 from urllib.parse import SplitResult, urlsplit
 
@@ -29,6 +30,7 @@ _RESERVED_ROOTS = frozenset({_POOL, _SNAPSHOTS})
 _PUBLISH_TARGETS = frozenset({"repomd.xml", "repomd.xml.asc", "repomd.xml.key"})
 _PARTIAL_SUFFIX = ".part"
 _PACKAGE_SUFFIX = ".rpm"
+_REPO_SEGMENT = re.compile(r"[A-Za-z0-9_+~.-]+")
 
 
 class UnsafePathError(ValueError):
@@ -89,6 +91,11 @@ def validate_repo_path(path: str, *, origin: str) -> str:
     segments = path.split("/")
     if any(seg in ("", ".", "..") for seg in segments):
         raise UnsafePathError(f"repository path {path!r} from {origin} has an empty, '.' or '..' segment")
+    # These names reach request URLs and a markup console.
+    if not all(_REPO_SEGMENT.fullmatch(seg) for seg in segments):
+        raise UnsafePathError(
+            f"repository path {path!r} from {origin} has a character outside letters, digits and '_+~.-'"
+        )
     if segments[0] in _RESERVED_ROOTS:
         raise UnsafePathError(f"repository path {path!r} from {origin} starts with reserved {segments[0]!r}")
     return path

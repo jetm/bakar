@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path, PurePosixPath
 
 import pytest
+from typer.testing import CliRunner
 
+from bakar import feed_mirror
+from bakar.commands import feed as feed_commands
 from bakar.feed_mirror_paths import (
     UnsafePathError,
     confine_metadata_href,
@@ -99,6 +103,66 @@ def test_repo_path_unsafe_rejected_naming_value_and_origin(path: str, origin: st
     message = str(exc.value)
     assert repr(path) in message
     assert origin in message
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "target/[red]x",
+        "target/[/x]",
+        "sdk/a?b",
+        "sdk/a#b",
+        "sdk/a b",
+        "sdk/a%2e",
+        "sdk/a:b",
+        "sdk/all\n",
+        "sdk/\x1b[2J",
+        "sdk/\x7f",
+        "sdk/\x85",
+        "sdk/\u00e9",
+    ],
+)
+@pytest.mark.parametrize("origin", ["operator", "source index", "package listing"])
+def test_repo_path_source_index_charset_rejected(path: str, origin: str) -> None:
+    with pytest.raises(UnsafePathError) as exc:
+        validate_repo_path(path, origin=origin)
+    message = str(exc.value)
+    assert repr(path) in message
+    assert origin in message
+
+
+@pytest.mark.parametrize("path", ["sdk/all", "target/imx8mp-var-dart", "target/x+y~1.0_z"])
+def test_repo_path_source_index_charset_accepts_published_names(path: str) -> None:
+    assert validate_repo_path(path, origin="source index") == path
+
+
+def test_mirror_report_source_index_charset_names_printed_literally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The report escapes names itself, so it does not depend on validation upstream.
+    outcome = feed_mirror.RepoOutcome(
+        repo="target/[/x]", packages=1, downloaded=1, reused=0, bytes_downloaded=1, signed=False
+    )
+    result = feed_mirror.MirrorResult(
+        feed_root=tmp_path,
+        channel_dir=tmp_path,
+        source_channel="https://host/r/c",
+        repos=(outcome,),
+        packages_downloaded=1,
+        packages_reused=0,
+        bytes_downloaded=1,
+        unpublished=("sdk/[red]y",),
+    )
+    monkeypatch.setattr(feed_commands, "_resolve_daemon_cfg", lambda *_: None)
+    monkeypatch.setattr(feed_commands.feed_mod, "resolve_feed_root", lambda _: tmp_path)
+    monkeypatch.setattr(feed_commands, "_locked", lambda _: contextlib.nullcontext())
+    monkeypatch.setattr(feed_commands.feed_mirror, "mirror", lambda _: result)
+
+    run = CliRunner().invoke(feed_commands.feed_app, ["mirror", "https://host", "--repo", "sdk/all"])
+
+    assert run.exit_code == 0, run.output
+    assert "target/[/x]: 1 package(s)" in run.output
+    assert "declared but not published: sdk/[red]y" in run.output
 
 
 def test_repo_path_reserved_name_allowed_below_first_segment() -> None:
