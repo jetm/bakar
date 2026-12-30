@@ -863,3 +863,34 @@ def test_sync_timeout_on_a_host_says_it_may_still_run_there(monkeypatch: pytest.
         report.timed_out == "did not finish after 3600s on pc2 and may still be running there; check before re-running"
     )
     assert err == ""
+
+
+_CUT_REVERT = "BAKAR_REVERT\t1\tRESTORED\ton the recorded branch\nBAKAR_REVERT\t2\tDETA"
+
+
+def test_revert_timeout_keeps_the_finished_row_and_says_it_did_not_finish(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pin_probe, "_run_local_bash", lambda script, *, timeout: (255, _CUT_REVERT, "", True))
+    rc, out, _ = run_local("true")
+    report = parse_revert(out, rc)
+    assert not report.complete
+    assert render_revert(report) == [
+        "RESTORED line 1 on the recorded branch",
+        "revert did not finish after 3600s and may still be running; check before re-running",
+        "batch complete: 1/0 repos, restored=1 failed=0",
+    ]
+
+
+def test_revert_timeout_on_a_host_names_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bakar.steps import dispatch_ssh
+
+    timed_out = dispatch_ssh.CaptureTimedOut(["ssh"], 255, stdout=_CUT_REVERT, stderr="x")
+    monkeypatch.setattr(dispatch_ssh, "_ssh_bash_capture", lambda host, script, **kw: timed_out)
+    rc, out, _ = pin_sync.run_host("pc2", "true")
+    assert render_revert(parse_revert(out, rc))[-2] == (
+        "revert did not finish after 3600s on pc2 and may still be running there; check before re-running"
+    )
+
+
+def test_revert_timeout_after_the_done_line_is_not_complete() -> None:
+    out = "BAKAR_REVERT_DONE\t0\t0\nPIN_SYNC_TIMED_OUT\tdid not finish\n"
+    assert not parse_revert(out, 0).complete

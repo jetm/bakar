@@ -169,6 +169,8 @@ A run that moves nothing writes no record. With `--on`, the record lives on the 
 
 It ends with `batch complete: <examined>/<total> repos, restored=<n> failed=<n>`. A missing record file prints `REFUSED revert record <path> not found`, and an unreadable one `REFUSED revert record <path> is not readable`. The running-build refusal above applies.
 
+A revert that runs for 3600 seconds is cut off. The lines printed before the limit stay, followed by `revert did not finish after 3600s and may still be running; check before re-running` directly before the completion line. With `--on HOST` it reads `revert did not finish after 3600s on HOST and may still be running there; check before re-running`. The command then exits 1. The completion line of a cut-off revert counts only the rows printed and shows 0 as the total, so it does not say how many record lines are left.
+
 ### Exit codes and refused combinations
 
 - Exit 0 when every existing clone ends at its pin (or, for `--revert`, every line is `RESTORED` or `DETACHED`). A `--dry-run` exits 0 when every repository would end at its pin or is missing and nothing would still block a build after the sync.

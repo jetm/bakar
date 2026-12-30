@@ -572,6 +572,7 @@ class RevertReport:
     examined: int
     total: int
     complete: bool
+    timed_out: str | None = None
 
 
 def parse_revert(stdout: str, rc: int) -> RevertReport:
@@ -579,6 +580,7 @@ def parse_revert(stdout: str, rc: int) -> RevertReport:
     refused: str | None = None
     rows: list[tuple[int, str, str]] = []
     done: tuple[int, int] | None = None
+    timed_out: str | None = None
     for line in stdout.splitlines():
         fields = line.split("\t")
         tag = fields[0]
@@ -590,6 +592,8 @@ def parse_revert(stdout: str, rc: int) -> RevertReport:
             except ValueError:
                 continue
             rows.append((number, fields[2], "\t".join(fields[3:])))
+        elif tag == _TIMEOUT_TAG and len(fields) >= 2:
+            timed_out = fields[1]
         elif tag == "BAKAR_REVERT_DONE" and len(fields) >= 3:
             try:
                 done = (int(fields[1]), int(fields[2]))
@@ -598,8 +602,10 @@ def parse_revert(stdout: str, rc: int) -> RevertReport:
     if refused is None and rc == EXIT_REFUSED:
         refused = "refused (exit 3)"
     examined, total = done if done else (len(rows), 0)
-    complete = refused is None and done is not None and done[0] == done[1]
-    return RevertReport(refused=refused, rows=rows, examined=examined, total=total, complete=complete)
+    complete = refused is None and timed_out is None and done is not None and done[0] == done[1]
+    return RevertReport(
+        refused=refused, rows=rows, examined=examined, total=total, complete=complete, timed_out=timed_out
+    )
 
 
 def render_revert(report: RevertReport) -> list[str]:
@@ -614,5 +620,7 @@ def render_revert(report: RevertReport) -> list[str]:
         else:
             failed += 1
         lines.append(f"{status} line {number} {detail}")
+    if report.timed_out:
+        lines.append(f"revert {report.timed_out}")
     lines.append(f"batch complete: {report.examined}/{report.total} repos, restored={restored} failed={failed}")
     return lines
