@@ -97,9 +97,10 @@ Each positional argument is classified independently:
   Applicable to BYO/bbsetup workspaces.
 - **Git ref** - anything that is not a `.xml` path and not a file on disk.
   bakar reads one file at that ref with `git show <ref>:<path>`:
-  - the configured manifest (`--manifest`, or the workspace's setting) when
-    `--manifest` is given or `.repo/manifests/` exists. The ref is one of the
-    `.repo/manifests` repository.
+  - a manifest when `--manifest` is given or `.repo/manifests/` exists: the one
+    you named (`--manifest`, `BAKAR_MANIFEST`, or a configured one other than
+    the built-in default), else the synced one, else the default. The ref is one
+    of the `.repo/manifests` repository.
   - otherwise the first kas lockfile at the workspace root: `kas.lock`, then
     `*.lock.yml|yaml|json` in sorted order.
 

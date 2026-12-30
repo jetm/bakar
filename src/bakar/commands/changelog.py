@@ -35,7 +35,7 @@ import bakar.commands._app as _state
 from bakar import pin_state
 from bakar.commands._app import app, console
 from bakar.commands._helpers import WorkspaceOption, _dispatch_bsp, _resolve_workspace
-from bakar.config import BSPSpec, ResolveRequest
+from bakar.config import DEFAULT_NXP_MANIFEST, BSPSpec, ResolveRequest
 from bakar.config_resolve import resolve
 from bakar.fmt import neutralize
 from bakar.workspace import ManifestReadError, parse_manifest_pins, read_repo_manifest_include
@@ -266,12 +266,11 @@ def changelog(
     has_manifest = manifest is not None or cfg.manifest_path.parent.is_dir()
     ref_manifest = cfg.manifest_path if has_manifest else None
     # The synced manifest beats a default, a vendor's included, but not one the user named.
-    named = (
-        manifest
-        or os.environ.get("BAKAR_MANIFEST")
-        or load_workspace_config(ws).nxp_manifest
-        or (_state._USER_CONFIG and _state._USER_CONFIG.nxp_manifest)
-    )
+    configured = load_workspace_config(ws).nxp_manifest or (_state._USER_CONFIG and _state._USER_CONFIG.nxp_manifest)
+    named = manifest or os.environ.get("BAKAR_MANIFEST")
+    # `bakar init` writes the built-in default when the user names none, so it names nothing.
+    if configured != DEFAULT_NXP_MANIFEST:
+        named = named or configured
     if not named and (synced := read_repo_manifest_include(bsp_root / ".repo")):
         ref_manifest = bsp_root / ".repo" / "manifests" / synced
 

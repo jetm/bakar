@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from bakar.cli import app
+from bakar.config import DEFAULT_NXP_MANIFEST
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -610,6 +611,21 @@ def test_git_ref_reads_the_configured_manifest_past_a_broken_one(runner: CliRunn
     manifests = tmp_path / ".repo" / "manifests"
     _make_git_repo(manifests)
     _commit_files(manifests, {"a.xml": "<manifest", "imx.xml": _GOOD_XML})
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
+
+    result = _invoke_changelog(runner, tmp_path, "HEAD", other)
+
+    assert result.exit_code == 0, result.output
+    assert f"{_SHA_B[:8]}..{_SHA_A[:8]}" in result.output
+
+
+def test_git_ref_reads_the_synced_manifest_past_the_default_init_writes(runner: CliRunner, tmp_path: Path) -> None:
+    manifests = tmp_path / ".repo" / "manifests"
+    _make_git_repo(manifests)
+    _commit_files(manifests, {"synced.xml": _GOOD_XML})
+    (tmp_path / ".repo" / "manifest.xml").write_text('<manifest><include name="synced.xml"/></manifest>')
+    (tmp_path / ".bakar.toml").write_text(f'[defaults.nxp]\nmanifest = "{DEFAULT_NXP_MANIFEST}"\n')
     other = tmp_path / "to.xml"
     _write_manifest(other, [("sources/poky", _SHA_A)])
 
