@@ -387,7 +387,10 @@ def run_build(ctx: KasBuildContext, *, extra_overlays: list[Path] | None = None,
         # Belt-and-braces alongside the RunLogger-side never-raises fix (task
         # 1.1): a failure here must not crash the CLI after a completed build.
         if main_build:
-            native_summary = kas_artifacts.persist_run_artifacts(cfg, log, timings_path=timings_path)
+            # No exit code at all is a failure too.
+            native_summary = kas_artifacts.persist_run_artifacts(
+                cfg, log, timings_path=timings_path, exit_status=-1 if rc is None else rc
+            )
     finally:
         warn = ui.warn_count
         err = ui.error_count

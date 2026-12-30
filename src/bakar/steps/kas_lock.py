@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from rich.markup import escape
 
 from bakar import launch_record, lock_gate, mounts, observability, proc_tree
-from bakar.fmt import neutralize
+from bakar.fmt import neutralize, strip_control
 from bakar.steps import lock_marker
 
 if TYPE_CHECKING:
@@ -463,21 +463,25 @@ def clear_stale_bitbake_locks(cfg: BuildConfig, *, remove: bool = True) -> lock_
 
 
 def _lock_refusal_message(refusal: lock_gate.LockRefusal) -> str:
-    """Markup-escaped, human-readable description of a lock refusal for logging."""
-    hint = f" {escape(lock_gate.manual_clear_hint(refusal.marker))}" if refusal.marker is not None else ""
+    """Human-readable description of a lock refusal.
+
+    Plain text with control characters stripped: a Rich print site has to escape it.
+    """
+    hint = f" {lock_gate.manual_clear_hint(refusal.marker)}" if refusal.marker is not None else ""
     if refusal.reason == "peer-held":
-        host = escape(refusal.host) if refusal.host else "another host"
-        return f"bitbake lock held by peer host {host}; refusing to start.{hint}"
-    if refusal.reason == "held-locally":
+        host = refusal.host or "another host"
+        message = f"bitbake lock held by peer host {host}; refusing to start.{hint}"
+    elif refusal.reason == "held-locally":
         pid = refusal.pid if refusal.pid is not None else "unknown"
-        where = f" ({escape(refusal.detail)})" if refusal.detail else ""
-        return f"bitbake lock held locally by live process pid {pid}{where}; refusing to start"
-    if refusal.reason == "unattributable":
-        return (
+        where = f" ({refusal.detail})" if refusal.detail else ""
+        message = f"bitbake lock held locally by live process pid {pid}{where}; refusing to start"
+    elif refusal.reason == "unattributable":
+        message = (
             f"bitbake lock present with no reliable owner on a shared/unverifiable filesystem; refusing to start.{hint}"
         )
-    detail = escape(refusal.detail) if refusal.detail else refusal.reason
-    return f"bitbake lock refusal ({escape(refusal.reason)}): {detail}"
+    else:
+        message = f"bitbake lock refusal ({refusal.reason}): {refusal.detail or refusal.reason}"
+    return strip_control(message)
 
 
 @dataclass(frozen=True)
@@ -536,11 +540,18 @@ def removal_gate_verdict(cfg: BuildConfig) -> GateVerdict:
     if pid is not None:
         marker = lock_gate.lock_marker_path(cfg)
         hint = f" {neutralize(lock_gate.manual_clear_hint(marker))}" if marker.exists() else ""
+        # `bakar stop` signals only a recorded launch; a capture, prefetch or `shell -c` writes none.
+        recorded = any(_launch_record_state(d).live for d in _run_dirs_newest_first(cfg) if _has_launch_record(d))
+        advice = (
+            "Run `bakar stop` first."
+            if recorded
+            else "Wait for it to finish or interrupt it; `bakar stop` cannot stop it."
+        )
         return GateVerdict(
             kind="held-locally",
             pid=pid,
             label=f"a local build is running (pid {pid})",
-            refusal=f". Run `bakar stop` first.{hint}",
+            refusal=f". {advice}{hint}",
             reason=reason,
             detail=detail,
         )

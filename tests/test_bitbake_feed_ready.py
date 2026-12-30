@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from rich.console import Console
 
 from bakar.commands._feed_ready_build import NarrowingResult
 from bakar.commands.bitbake import BuildResult, build_targets
@@ -240,3 +241,18 @@ def test_pair_check_is_not_called_after_a_narrowing_refusal(nxp_workspace: Path)
 
     check.assert_not_called()
     assert result.refusal == "probe failed"
+
+
+def test_narrowing_refusal_with_markup_is_printed_verbatim(
+    nxp_workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hostile = "lock held [/x] [build]"
+    with (
+        patch("bakar.commands.bitbake.console", Console(width=200)),
+        patch("bakar.commands.bitbake.verify_narrowing", return_value=NarrowingResult(hostile, None)),
+        patch("bakar.commands.bitbake.persist_run_artifacts"),
+    ):
+        result = _build(nxp_workspace, feed_selection=_SELECTION)
+
+    assert result.refusal == hostile
+    assert hostile in capsys.readouterr().out

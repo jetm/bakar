@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bakar import lock_gate, proc_tree
-from bakar.fmt import neutralize
+from bakar.fmt import neutralize, strip_control
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -294,16 +294,17 @@ def peer_lock_reason(exc: LockHeldByPeerError) -> str:
 
     An unattributable marker has only a placeholder host, so its own message is
     logged: it names the marker path and the manual clear. A plain peer reason
-    appends the manual-clear hint when the refusal carries its marker. Both
-    embed a build-directory path, so they go through :func:`bakar.fmt.neutralize`,
-    which strips control characters as well as escaping markup.
+    appends the manual-clear hint when the refusal carries its marker.
+
+    Plain text with control characters stripped: it embeds a build-directory
+    path, and a Rich print site has to escape it.
     """
     if isinstance(exc, LockUnattributableError):
-        return neutralize(exc)
-    reason = f"bitbake lock claimed by peer host {neutralize(exc.host)} during acquire; aborting before launch"
+        return strip_control(str(exc))
+    reason = f"bitbake lock claimed by peer host {exc.host} during acquire; aborting before launch"
     if exc.marker is not None:
-        reason += f" {neutralize(lock_gate.manual_clear_hint(exc.marker))}"
-    return reason
+        reason += f" {lock_gate.manual_clear_hint(exc.marker)}"
+    return strip_control(reason)
 
 
 # One file per process that holds the marker, named ``<pid>.<token>.<host>`` and

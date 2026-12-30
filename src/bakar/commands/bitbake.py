@@ -284,7 +284,7 @@ def _run_task(
         if task == _QUERY_TASK:
             stdout_path = log.run_dir / f"{step}.log"
             rc = run_shell_capture(kas_ctx, command, ShellCapture(stdout_path=stdout_path, step=step))
-            persist_run_artifacts(cfg, log)
+            persist_run_artifacts(cfg, log, exit_status=rc)
             out_text = stdout_path.read_text(errors="replace") if stdout_path.exists() else ""
             if rc != 0:
                 console.print(f"[red]bitbake -c listtasks {escape(target)} failed (exit {rc}).[/]\n{escape(out_text)}")
@@ -299,7 +299,7 @@ def _run_task(
             raise typer.Exit(code=0)
 
         rc = run_shell_live(kas_ctx, command)
-        persist_run_artifacts(cfg, log)
+        persist_run_artifacts(cfg, log, exit_status=rc)
         if rc != 0:
             console.print(f"[red]{escape(command)} failed (exit {rc}, run {log.run_id}).[/]")
         if _hints.agent_mode():
@@ -352,8 +352,8 @@ def build_targets(
         if feed_selection is not None:
             narrowing = verify_narrowing(kas_ctx, feed_selection)
             if narrowing.refusal is not None:
-                persist_run_artifacts(cfg, log)
-                console.print(f"[red]{narrowing.refusal}[/]")
+                persist_run_artifacts(cfg, log, exit_status=1)
+                console.print(f"[red]{escape(narrowing.refusal)}[/]")
                 log.exit_status = 1
                 return BuildResult(exit_code=1, run_id=log.run_id, refusal=narrowing.refusal)
             codename = narrowing.codename
@@ -365,12 +365,12 @@ def build_targets(
                         reason="publish pair refused",
                         error=f"{pair_refusal} ({probe_capture_hint(log.run_dir)})",
                     )
-                    persist_run_artifacts(cfg, log)
+                    persist_run_artifacts(cfg, log, exit_status=1)
                     console.print(f"[red]{pair_refusal}[/]")
                     log.exit_status = 1
                     return BuildResult(exit_code=1, run_id=log.run_id, refusal=pair_refusal)
         rc = run_shell_live(kas_ctx, command)
-        persist_run_artifacts(cfg, log)
+        persist_run_artifacts(cfg, log, exit_status=rc)
         if rc != 0:
             log.exit_status = rc
             console.print(f"[red]{escape(command)} failed (exit {rc}, run {log.run_id}).[/]")

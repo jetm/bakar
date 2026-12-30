@@ -1502,3 +1502,77 @@ def test_a_filesystem_without_locks_is_a_refusal_that_leaves_nothing(
     with pytest.raises(LockMarkerFileError, match="nothing was published"), lock_owner_marker(cfg, log):
         pass
     assert list(build.iterdir()) == []
+
+
+# ---------------------------------------------------------------------------
+# Refusal reasons are plain text: the console sinks escape them, once.
+# ---------------------------------------------------------------------------
+
+
+_HOSTILE_PATH = Path("/b/[/x] [build]\x1b]0;t\x07/.bakar-lock-host")
+_SHOWN_PATH = "/b/[/x] [build]]0;t/.bakar-lock-host"
+
+
+def _assert_plain(text: str) -> None:
+    assert "\\" not in text
+    assert "\x1b" not in text
+    assert "\x07" not in text
+
+
+def test_plain_refusal_peer_lock_reason_for_a_plain_peer() -> None:
+    reason = peer_lock_reason(LockHeldByPeerError("[/x]\x1bnode", marker=_HOSTILE_PATH))
+    _assert_plain(reason)
+    assert "peer host [/x]node during acquire" in reason
+    assert _SHOWN_PATH in reason
+
+
+def test_plain_refusal_peer_lock_reason_for_an_unattributable_marker() -> None:
+    reason = peer_lock_reason(LockUnattributableError(_HOSTILE_PATH))
+    _assert_plain(reason)
+    assert _SHOWN_PATH in reason
+
+
+@pytest.mark.parametrize(
+    ("refusal", "expected"),
+    [
+        (lock_gate.LockRefusal(reason="peer-held", host="[/x]\x1bnode", marker=_HOSTILE_PATH), "host [/x]node;"),
+        (lock_gate.LockRefusal(reason="held-locally", pid=7, detail="[build]\x1b cmd"), "pid 7 ([build] cmd)"),
+        (lock_gate.LockRefusal(reason="unattributable", marker=_HOSTILE_PATH), _SHOWN_PATH),
+        (lock_gate.LockRefusal(reason="shared-inaction", detail="[/x] [build]\x07"), "(shared-inaction): [/x] [build]"),
+    ],
+)
+def test_plain_refusal_lock_refusal_message(refusal: lock_gate.LockRefusal, expected: str) -> None:
+    message = kas_lock._lock_refusal_message(refusal)
+    _assert_plain(message)
+    assert expected in message
+
+
+def test_removal_gate_holder_without_a_launch_record_advises_waiting(
+    env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capture, prefetch or ``shell -c`` writes no record, so ``bakar stop`` cannot reach it."""
+    cfg, _build, _log = env
+    _on_nfs(monkeypatch, False)
+    _run_dir(cfg)
+    monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: 4242)
+
+    verdict = kas_lock.removal_gate_verdict(cfg)
+
+    assert verdict.kind == "held-locally"
+    assert "Wait for it to finish or interrupt it" in verdict.refusal
+    assert "Run `bakar stop`" not in verdict.refusal
+
+
+def test_removal_gate_holder_with_a_live_launch_record_advises_bakar_stop(
+    env: tuple[BuildConfig, Path, RunLogger],
+    monkeypatch: pytest.MonkeyPatch,
+    live_child: Callable[..., AbstractContextManager[subprocess.Popen[bytes]]],
+) -> None:
+    cfg, _build, _log = env
+    _on_nfs(monkeypatch, False)
+    monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: 4242)
+    with live_child("kas-container") as wrapper:
+        launch_record.write_launch_record(_run_dir(cfg), pgid=wrapper.pid, mode="host")
+        verdict = kas_lock.removal_gate_verdict(cfg)
+
+    assert "Run `bakar stop` first." in verdict.refusal

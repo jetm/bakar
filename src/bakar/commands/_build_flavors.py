@@ -337,9 +337,9 @@ def _run_byo_build(
     if ctx.feed_selection is not None and not ctx.dry_run:
         narrowing = verify_narrowing(replace(kas_ctx, extra_overlays=ctx.extra_overlays), ctx.feed_selection)
         if narrowing.refusal is not None:
-            console.print(f"[red]feed-ready:[/] {narrowing.refusal}")
+            console.print(f"[red]feed-ready:[/] {escape(narrowing.refusal)}")
             # Keep the probe run's artifacts so `bakar status` and `bakar triage` can read them.
-            step_artifacts.persist_run_artifacts(cfg, log)
+            step_artifacts.persist_run_artifacts(cfg, log, exit_status=1)
             raise typer.Exit(code=1)
 
     rc = step_kas.run_build(

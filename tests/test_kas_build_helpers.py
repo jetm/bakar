@@ -2514,3 +2514,119 @@ def test_build_kas_arg_reports_a_failed_cluster_probe(tmp_path: Path, monkeypatc
 
     assert len(warnings) == 1
     assert "refused" in warnings[0]
+
+
+# ---------------------------------------------------------------------------
+# Callers of persist_run_artifacts hand it the run's exit status
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("build_rc", [0, 1, -9, None])
+def test_run_build_persists_exit_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build_rc: int | None) -> None:
+    cfg = _make_nxp_cfg(tmp_path)
+    monkeypatch.setattr(
+        "bakar.steps.kas_build.clear_stale_bitbake_locks",
+        lambda _cfg: lock_gate.LockClearOutcome(removed=[]),
+    )
+    monkeypatch.setattr("bakar.steps.kas_shell.cache_mount_refusal", lambda _cfg, **_kw: None)
+    monkeypatch.setattr("bakar.steps.kas_build.build_stop.check_unclean_stop", lambda *a, **kw: None)
+    monkeypatch.setattr("bakar.steps.kas_build._run_pty_with_ui", lambda *a, **kw: _PtyOutcome(rc=build_rc))
+    monkeypatch.setattr("bakar.steps.kas_build._capture_dependency_graph", lambda *a, **kw: None)
+    monkeypatch.setattr("bakar.steps.kas_build.lock_owner_marker", lambda _cfg, _log: contextlib.nullcontext())
+    with (
+        patch("bakar.steps.kas_artifacts.persist_run_artifacts", return_value=None) as persist,
+        RunLogger(runs_dir=cfg.runs_dir) as log,
+    ):
+        # run_build itself reports a missing exit code as -1.
+        assert run_build(_capture_ctx(cfg, log)) == (-1 if build_rc is None else build_rc)
+    assert persist.call_args.kwargs["exit_status"] == (-1 if build_rc is None else build_rc)
+
+
+@pytest.mark.parametrize(
+    ("narrowing_refusal", "pair_refusal", "build_rc", "expected"),
+    [
+        ("probe failed", None, 0, 1),
+        (None, "pair refused", 0, 1),
+        (None, None, 3, 3),
+        (None, None, 0, 0),
+    ],
+)
+def test_build_targets_persists_exit_status(
+    nxp_workspace: Path, narrowing_refusal: str | None, pair_refusal: str | None, build_rc: int, expected: int
+) -> None:
+    from bakar.commands._feed_ready_build import NarrowingResult
+    from bakar.commands.bitbake import build_targets
+    from bakar.feed_ready import FeedSelection
+
+    with (
+        patch(
+            "bakar.commands.bitbake.verify_narrowing",
+            return_value=NarrowingResult(narrowing_refusal, "scarthgap"),
+        ),
+        patch("bakar.commands.bitbake.run_shell_live", return_value=build_rc),
+        patch("bakar.commands.bitbake.persist_run_artifacts") as persist,
+    ):
+        build_targets(
+            ["htop"],
+            manifest="imx-6.6.52-2.2.0.xml",
+            workspace=nxp_workspace,
+            feed_selection=FeedSelection(names=("htop",), plain=("htop",), multiconfig=()),
+            pair_check=lambda _codename: pair_refusal,
+        )
+    assert [c.kwargs["exit_status"] for c in persist.call_args_list] == [expected]
+
+
+@pytest.mark.parametrize("task", [None, "listtasks"])
+def test_bitbake_task_persists_exit_status(nxp_workspace: Path, task: str | None) -> None:
+    import typer
+
+    from bakar.commands.bitbake import _run_task
+
+    with (
+        patch("bakar.commands.bitbake.run_shell_live", return_value=3),
+        patch("bakar.commands.bitbake.run_shell_capture", return_value=3),
+        patch("bakar.commands.bitbake.persist_run_artifacts") as persist,
+        pytest.raises(typer.Exit),
+    ):
+        _run_task(
+            "htop",
+            task,
+            keep_going=False,
+            manifest="imx-6.6.52-2.2.0.xml",
+            machine=None,
+            workspace=nxp_workspace,
+            kas_yaml=None,
+            step="bitbake",
+        )
+    assert persist.call_args.kwargs["exit_status"] == 3
+
+
+def test_byo_feed_ready_refusal_persists_exit_status(tmp_path: Path) -> None:
+    import typer
+
+    from bakar.commands import _build_flavors as flavors
+    from bakar.commands._feed_ready_build import NarrowingResult
+    from bakar.feed_ready import select
+
+    cfg = _make_nxp_cfg(tmp_path)
+    ctx = flavors._BuildCtx(
+        overlay_source=tmp_path / "overlay.yml",
+        extra_overlays=[],
+        bsp=None,
+        family="generic",
+        effective_show_layers=False,
+        dry_run=False,
+        keep_going=False,
+        skip_sync=False,
+        feed_selection=select(["curl"]),
+    )
+    with (
+        RunLogger(runs_dir=cfg.runs_dir) as log,
+        patch.object(flavors, "_run_doctor_gate"),
+        patch.object(flavors, "_make_kas_ctx", return_value=_capture_ctx(cfg, log)),
+        patch.object(flavors, "verify_narrowing", return_value=NarrowingResult("nope", None)),
+        patch.object(flavors.step_artifacts, "persist_run_artifacts") as persist,
+        pytest.raises(typer.Exit),
+    ):
+        flavors._run_byo_build(cfg, log, ctx)
+    assert persist.call_args.kwargs["exit_status"] == 1
