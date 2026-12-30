@@ -44,11 +44,11 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
+from bakar.feed_layout import FEED_LOCK
+
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
-
-LOCK_NAME = ".bakar-feed.lock"
 TIMEOUT_ENV = "BAKAR_FEED_LOCK_TIMEOUT"
 DEFAULT_TIMEOUT = 900.0
 _POLL_SECONDS = 0.1
@@ -61,7 +61,7 @@ class FeedLockTimeout(Exception):  # noqa: N818 - a refusal to wait, not a fault
 
 
 def lock_path(feed_root: Path) -> Path:
-    return feed_root / LOCK_NAME
+    return feed_root / FEED_LOCK
 
 
 def _timeout() -> float:

@@ -10,14 +10,13 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from bakar.feed_layout import EXT_SUFFIX, TARGET_DIR
 from bakar.feed_mirror_paths import UnsafePathError, validate_repo_path
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-_REPO_ROOT = "target"
-_REPO_SUFFIX = "-ext"
-_REPO_FORM = f"{_REPO_ROOT}/<machine>{_REPO_SUFFIX}"
+_REPO_FORM = f"{TARGET_DIR}/<machine>{EXT_SUFFIX}"
 _LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -36,8 +35,8 @@ def validate_repo(repo: str) -> str:
     except UnsafePathError as exc:
         raise ImportRefused(str(exc)) from exc
     segments = repo.split("/")
-    machine = segments[1][: -len(_REPO_SUFFIX)] if len(segments) == 2 else ""
-    if len(segments) != 2 or segments[0] != _REPO_ROOT or not segments[1].endswith(_REPO_SUFFIX) or not machine:
+    machine = segments[1][: -len(EXT_SUFFIX)] if len(segments) == 2 else ""
+    if len(segments) != 2 or segments[0] != TARGET_DIR or not segments[1].endswith(EXT_SUFFIX) or not machine:
         raise ImportRefused(f"repository path {repo!r} is not of the accepted form {_REPO_FORM}")
     return repo
 

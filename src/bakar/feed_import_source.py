@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from bakar import feed_mirror_meta
 from bakar.feed_import_args import ImportRefused
+from bakar.feed_layout import REPODATA_DIR, REPOMD
 from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href
 
 if TYPE_CHECKING:
@@ -77,24 +78,26 @@ def _check_href(href: str, *, source_dir: Path) -> None:
 def _primary_entry(index: feed_mirror_meta.RepoIndex, source_dir: Path) -> feed_mirror_meta.MetadataFile:
     primaries = [entry for entry in index.files if entry.type == "primary"]
     if len(primaries) != 1:
-        raise ImportRefused(f"{source_dir}: repomd.xml has {len(primaries)} primary entries, expected exactly one")
+        raise ImportRefused(f"{source_dir}: {REPOMD} has {len(primaries)} primary entries, expected exactly one")
     return primaries[0]
 
 
 def read_listing(source_dir: Path) -> tuple[ListedRpm, ...]:
     """Return the RPMs ``source_dir``'s verified primary listing declares, or raise."""
-    repodata = source_dir / "repodata"
+    repodata = source_dir / REPODATA_DIR
     repomd = _read_regular(
-        repodata / "repomd.xml", limit=REPOMD_MAX_BYTES, what="repodata/repomd.xml", source_dir=source_dir
+        repodata / REPOMD, limit=REPOMD_MAX_BYTES, what=f"{REPODATA_DIR}/{REPOMD}", source_dir=source_dir
     )
     try:
         entry = _primary_entry(feed_mirror_meta.parse_repomd(repomd), source_dir)
         name = confine_metadata_href(entry.href)
-        data = _read_regular(repodata / name, limit=PRIMARY_MAX_BYTES, what=f"repodata/{name}", source_dir=source_dir)
+        data = _read_regular(
+            repodata / name, limit=PRIMARY_MAX_BYTES, what=f"{REPODATA_DIR}/{name}", source_dir=source_dir
+        )
         hasher = feed_mirror_meta.new_hasher(entry.checksum_type)
         hasher.update(data)
         if hasher.hexdigest() != entry.checksum.lower():
-            raise ImportRefused(f"{source_dir}: repodata/{name} does not match the checksum in repomd.xml")
+            raise ImportRefused(f"{source_dir}: {REPODATA_DIR}/{name} does not match the checksum in {REPOMD}")
         listed: list[ListedRpm] = []
         seen: set[str] = set()
         for package in feed_mirror_meta.iter_primary(io.BytesIO(data), href=name, open_size=entry.open_size):
