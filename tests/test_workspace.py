@@ -22,6 +22,7 @@ import pytest
 from bakar import workspace
 from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.workspace import (
+    ManifestReadError,
     _detect_nxp,
     find_sha_drift,
     parse_manifest_pins,
@@ -83,9 +84,47 @@ def test_parse_manifest_pins_filters_non_hex40_revisions(tmp_path: Path) -> None
     assert "sources/full" in paths
 
 
-def test_parse_manifest_pins_missing_file_returns_empty(tmp_path: Path) -> None:
-    """A non-existent manifest path returns ``[]`` (no crash)."""
-    assert parse_manifest_pins(tmp_path / "does-not-exist.xml") == []
+def test_manifest_read_error_missing_file(tmp_path: Path) -> None:
+    """A non-existent manifest is not the same as one with no pins."""
+    manifest = tmp_path / "does-not-exist.xml"
+
+    with pytest.raises(ManifestReadError) as excinfo:
+        parse_manifest_pins(manifest)
+
+    assert str(excinfo.value) == f"cannot read manifest {manifest}: not a file"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(b"", id="empty"),
+        pytest.param(b'<manifest><project path="sources/poky"', id="truncated"),
+        pytest.param(b'<!DOCTYPE m [<!ENTITY a "b">]><manifest>&a;</manifest>', id="rejected"),
+        pytest.param(b'<?xml version="1.0" encoding="no-such-codec"?><manifest/>', id="unknown-encoding"),
+        pytest.param(b'<?xml version="1.0" encoding="utf-32"?><manifest/>', id="multi-byte-encoding"),
+    ],
+)
+def test_manifest_read_error_unparsable(tmp_path: Path, content: bytes) -> None:
+    manifest = tmp_path / "bad.xml"
+    manifest.write_bytes(content)
+
+    with pytest.raises(ManifestReadError) as excinfo:
+        parse_manifest_pins(manifest)
+
+    prefix = f"cannot read manifest {manifest}: "
+    assert str(excinfo.value).startswith(prefix)
+    assert len(str(excinfo.value)) > len(prefix)
+
+
+def test_manifest_read_error_os_error(tmp_path: Path) -> None:
+    manifest = tmp_path / "locked.xml"
+    manifest.write_text("<manifest/>")
+
+    with (
+        patch.object(workspace.ET, "parse", side_effect=PermissionError("Permission denied")),
+        pytest.raises(ManifestReadError, match="Permission denied"),
+    ):
+        parse_manifest_pins(manifest)
 
 
 # ---------------------------------------------------------------------------

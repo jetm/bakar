@@ -589,3 +589,46 @@ def test_detect_nxp_replaced_tag_pinned_layer_does_not_need_a_sync(
 
     assert state.missing_projects == ()
     assert not state.needs_repo_sync
+
+
+@pytest.mark.parametrize("family", ["nxp", "qcom"])
+@pytest.mark.parametrize("populated", [True, False], ids=["populated", "unpopulated"])
+def test_manifest_read_error_is_recorded_only_with_sources_and_does_not_need_a_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str, *, populated: bool
+) -> None:
+    monkeypatch.setattr("bakar.workspace._head_sha", lambda _path: "a" * 40)
+    if family == "nxp":
+        cfg = _synced_nxp(tmp_path, listed=["sources/poky"])
+    else:
+        cfg = _synced_qcom(tmp_path)
+        cfg.manifest_path.parent.mkdir(parents=True)
+        cfg.bblayers_conf.parent.mkdir(parents=True)
+        cfg.bblayers_conf.write_text("")
+    cfg.manifest_path.write_text("<manifest/>")
+    if not populated:
+        layers = "sources" if family == "nxp" else "layers"
+        (tmp_path / family / layers / "poky" / "oe-init-build-env").unlink()
+    readable = detect(cfg)
+    cfg.manifest_path.write_text("<manifest><project")
+
+    state = detect(cfg)
+
+    assert readable.manifest_error is None
+    if populated:
+        assert state.manifest_error is not None
+        assert state.manifest_error.startswith(f"cannot read manifest {cfg.manifest_path}: ")
+        assert state.drift_reasons == [state.manifest_error]
+    else:
+        # A block here would stop the sync that can fetch a fixed manifest.
+        assert state.manifest_error is None
+        assert state.drift_reasons == []
+    assert state.needs_repo_sync == readable.needs_repo_sync
+    assert state.needs_full_reinit == readable.needs_full_reinit
+    assert state.needs_setup_env == readable.needs_setup_env
+
+
+def test_manifest_read_error_is_not_reported_for_a_missing_manifest(tmp_path: Path) -> None:
+    cfg = _synced_nxp(tmp_path, listed=None)
+    cfg.manifest_path.unlink()
+
+    assert detect(cfg).manifest_error is None

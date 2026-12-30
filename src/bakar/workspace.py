@@ -103,19 +103,27 @@ def read_repo_manifests_branch(repo_dir: Path) -> str | None:
     return m.group(1) if m else None
 
 
+class ManifestReadError(ValueError):
+    """A repo manifest that is not a file, or cannot be parsed."""
+
+
 def parse_manifest_pins(manifest_path: Path) -> list[tuple[str, str]]:
     """Return ``(sources/<path>, expected_sha)`` for projects pinned to a SHA.
 
     Manifest entries using branch names, tags, or ``refs/tags/...`` are
     skipped because on-disk ``HEAD`` after a sync is a SHA either way,
     and we cannot assert equality without resolving the ref.
+
+    Raises :class:`ManifestReadError` when the manifest cannot be read: an
+    empty list means a readable manifest with no SHA pins.
     """
     if not manifest_path.is_file():
-        return []
+        raise ManifestReadError(f"cannot read manifest {manifest_path}: not a file")
     try:
         root = ET.parse(str(manifest_path)).getroot()
-    except OSError, ET.ParseError, DefusedXmlException:
-        return []
+    # LookupError: an unknown encoding in the XML declaration.
+    except (OSError, ET.ParseError, DefusedXmlException, LookupError, ValueError) as exc:
+        raise ManifestReadError(f"cannot read manifest {manifest_path}: {exc}") from exc
     pins: list[tuple[str, str]] = []
     for proj in root.iter("project"):
         path = proj.get("path")
@@ -295,6 +303,13 @@ class WorkspaceState:
     new_repo_url: RepoUrlDifference | None = None
     # A ``repo init`` or ``repo sync`` that never finished (NXP and Qualcomm)
     sync_incomplete: bool = False
+    # Why the requested manifest could not be read (NXP and Qualcomm). Not a reason
+    # to sync: ``repo sync`` parses the same file first, and a forced one deletes
+    # ``build/conf`` before it fails.
+    manifest_error: str | None = None
+    # The unreadable manifest differs from the committed one, so ``repo init`` would
+    # keep the broken file or refuse to check out over it.
+    manifest_edited: bool = False
 
     @property
     def repo_broken(self) -> bool:
@@ -328,6 +343,17 @@ class WorkspaceState:
     def needs_full_reinit(self) -> bool:
         """Caller must re-run `repo init` (not just `repo sync`)."""
         return self.repo_broken or self.manifest_mismatch or self.branch_mismatch or self.new_repo_url is not None
+
+    @property
+    def manifest_blocks_sync(self) -> bool:
+        """The requested manifest cannot be read and ``repo init`` would not replace it.
+
+        A new repo URL or branch can bring a readable manifest, so neither is blocked
+        unless the file was changed in the checkout.
+        """
+        if self.manifest_error is None:
+            return False
+        return self.manifest_edited or (self.new_repo_url is None and not self.branch_mismatch)
 
     @property
     def needs_repo_sync(self) -> bool:
@@ -368,6 +394,8 @@ class WorkspaceState:
             reasons.append(f"{len(self.sha_drift)} pinned SHA drift")
         if self.missing_projects:
             reasons.append(f"{len(self.missing_projects)} manifest project(s) not checked out")
+        if self.manifest_error is not None:
+            reasons.append(self.manifest_error)
         return reasons
 
 
@@ -401,15 +429,24 @@ def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir
     include = read_repo_manifest_include(repo_dir) if repo_dir.is_dir() else None
     branch = read_repo_manifests_branch(repo_dir) if repo_dir.is_dir() else None
     # SHA drift check only makes sense once we have on-disk sources AND a
-    # target manifest we can parse. Skip it otherwise -- a reinit is
-    # already implied by other signals.
+    # target manifest we can parse. Before that an unreadable manifest is not
+    # reported either: a block would stop the sync that can fetch a fixed one.
     drift: tuple[tuple[str, str, str], ...] = ()
     missing: tuple[str, ...] = ()
+    manifest_error: str | None = None
+    manifest_edited = False
     if sources_populated and cfg.manifest_path.is_file():
-        pins = parse_manifest_pins(cfg.manifest_path)
-        drift = tuple(find_sha_drift(root, pins))
-        if family == "nxp":
-            missing = tuple(find_missing_projects(root, pins))
+        try:
+            pins = parse_manifest_pins(cfg.manifest_path)
+        except ManifestReadError as exc:
+            manifest_error = str(exc)
+            status = git_stdout(cfg.manifest_path.parent, "status", "--porcelain", "--", cfg.manifest_path.name)
+            # No answer from git counts as changed: blocking is the safe side.
+            manifest_edited = status is None or bool(status.strip())
+        else:
+            drift = tuple(find_sha_drift(root, pins))
+            if family == "nxp":
+                missing = tuple(find_missing_projects(root, pins))
 
     url = repo_url_difference(cfg)
     return WorkspaceState(
@@ -425,6 +462,8 @@ def _detect_repo(cfg: BuildConfig, family: Literal["nxp", "qcom"], *, layers_dir
         missing_projects=missing,
         new_repo_url=url if url is not None and url.explicit else None,
         sync_incomplete=(root / SYNC_INCOMPLETE_MARKER).is_file(),
+        manifest_error=manifest_error,
+        manifest_edited=manifest_edited,
     )
 
 
