@@ -418,6 +418,8 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
                 while not stop_event.wait(timeout=1):
                     if proc.poll() is not None:
                         break
+                    # `bakar stop` signals a detached server only by its recorded identity.
+                    launch_record.record_servers(log.run_dir)
                     if layers_pending:  # pragma: no cover - PTY-thread path
                         from bakar.layers import collect_layer_hashes, layer_hash_table
 

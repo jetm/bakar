@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import subprocess
 import threading
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import proc_tree, run_records
+from bakar import launch_record, proc_tree, run_records
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_env, kas_pty
@@ -128,6 +130,38 @@ def test_record_survives_stop_only_while_the_build_lives(
     assert (run_dirs[0] / "build.meta.json").exists() is kept
     # The child leads the build's process group, so its pid is the one asked about.
     assert set(groups) == ({_FakeProc.pid} if requested else set())
+
+
+def test_heartbeat_records_the_server_the_lock_names(launch, tmp_path: Path) -> None:
+    """A second Ctrl-C leaves a record that names the detached server by identity."""
+    run, run_dirs = launch
+    lock = tmp_path / "bitbake.lock"
+    # Real processes, started before the fixture replaces Popen.
+    idle = ["bash", "-c", "read -r _"]
+    leader = subprocess.Popen(idle, stdin=subprocess.PIPE, start_new_session=True)
+    server = subprocess.Popen([*idle, "bitbake-server", str(lock)], stdin=subprocess.PIPE, start_new_session=True)
+    lock.write_text(f"{server.pid}\n")
+
+    class _LedProc(_FakeProc):
+        pid = leader.pid
+
+        def wait(self) -> int:
+            (run_dir,) = (tmp_path / "runs").iterdir()
+            deadline = time.monotonic() + 10
+            while not launch_record.live_procs(run_dir) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            return super().wait()
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run(lambda *_a, **_kw: _LedProc([KeyboardInterrupt, KeyboardInterrupt]))
+        assert launch_record.live_procs(run_dirs[0]) == [server.pid]
+    finally:
+        for proc in (leader, server):
+            proc.kill()
+            proc.wait()
+            assert proc.stdin is not None
+            proc.stdin.close()
 
 
 def test_child_never_started_still_removes_the_record(launch, monkeypatch: pytest.MonkeyPatch) -> None:

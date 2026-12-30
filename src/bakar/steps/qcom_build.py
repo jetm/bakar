@@ -55,6 +55,9 @@ def _end_abandoned_build(proc: subprocess.Popen[Any], run_dir: Path) -> bool:
         # stderr may be what broke the stream, and the kill must still run.
         with contextlib.suppress(OSError):
             print("ending the build; this takes a few seconds", file=sys.stderr)
+        # Before the kill: once the leader is dead, a server can no longer be told
+        # from a later session's, and `bakar stop` needs the identity of a survivor.
+        launch_record.record_servers(run_dir, scan=True)
         build_stop.escalate_process_tree(proc.pid, run_dir)
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=_REAP_SECONDS)
@@ -117,6 +120,7 @@ def _stream_build(argv: list[str], *, cwd: Path, env: dict[str, str], log_path: 
                             except OSError:
                                 echoing = False
                         fh.write(line)
+                        launch_record.record_servers(run_dir)
                     rc = proc.wait()
                 except KeyboardInterrupt:
                     interrupts += 1

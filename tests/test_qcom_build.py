@@ -12,8 +12,12 @@ and skips the kas path, while the nxp branch still runs the kas path.
 
 from __future__ import annotations
 
+import os
 import signal
+import subprocess
+import time
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -33,7 +37,6 @@ from bakar.steps import qcom_build as qcom_build_step
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
-    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -503,6 +506,129 @@ def test_qcom_build_keeps_the_record_of_a_build_that_survives_the_kill(
         qcom_build_step.run(_qcom_cfg(tmp_path), _FakeLogger(tmp_path), target="qcom-multimedia-image")
 
     assert (tmp_path / "build.pid").exists()
+
+
+@pytest.fixture
+def spawn() -> Iterator[Callable[..., subprocess.Popen[bytes]]]:
+    """Start idle group leaders that show the given extra argv; kill them at the end."""
+    procs: list[subprocess.Popen[bytes]] = []
+
+    def _spawn(*argv: str) -> subprocess.Popen[bytes]:
+        proc = subprocess.Popen(["bash", "-c", "read -r _", *argv], stdin=subprocess.PIPE, start_new_session=True)
+        procs.append(proc)
+        # Until the exec, the child still shows this test's own argv.
+        deadline = time.monotonic() + 10
+        while b"read -r _" not in Path(f"/proc/{proc.pid}/cmdline").read_bytes():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        return proc
+
+    yield _spawn
+    for proc in procs:
+        proc.kill()
+        proc.wait()
+        assert proc.stdin is not None
+        proc.stdin.close()
+
+
+def _abandon_build(
+    build_dir: Path, monkeypatch: pytest.MonkeyPatch, leader: subprocess.Popen[bytes], lines: Iterable[str]
+) -> Path:
+    """Run a build led by ``leader`` whose stream breaks and whose kill ends only the leader."""
+    _no_buildtools(monkeypatch)
+    run_dir = build_dir / "runs" / "20260618-120000"
+    run_dir.mkdir(parents=True)
+
+    class _LedPopen(_FakePopen):
+        pid = leader.pid
+
+    def end_leader(_pid: int, _run_dir: Path) -> list:
+        leader.kill()
+        leader.wait()
+        return []
+
+    monkeypatch.setattr(qcom_build_step.subprocess, "Popen", lambda argv, **kw: _LedPopen(argv, 0, lines, **kw))
+    monkeypatch.setattr(build_stop, "escalate_process_tree", end_leader)
+    monkeypatch.setattr(qcom_build_step, "_SURVIVOR_SECONDS", 0.0)
+    with pytest.raises(OSError, match="disk full"):
+        qcom_build_step.run(_qcom_cfg(build_dir), _FakeLogger(run_dir), target="qcom-multimedia-image")
+    return run_dir
+
+
+@pytest.mark.parametrize("lock_names_it", [True, False])
+def test_qcom_survivor_identity_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spawn, *, lock_names_it: bool
+) -> None:
+    """A server that outlives the kill is in the record, and no stop request is invented for it."""
+    lock = tmp_path / "bitbake.lock"
+    leader, server = spawn(), spawn("bitbake-server", str(lock))
+    lock.write_text(f"{server.pid}\n" if lock_names_it else "")
+
+    run_dir = _abandon_build(tmp_path, monkeypatch, leader, _ScriptedLines(OSError("disk full")))
+
+    assert launch_record.live_procs(run_dir) == [server.pid]
+    assert run_records.read_stop_request(run_dir) is None
+
+
+def test_qcom_survivor_identity_is_recorded_while_streaming(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spawn
+) -> None:
+    """The server is recorded as soon as the lock names it, not only when the build is killed."""
+    lock = tmp_path / "bitbake.lock"
+    leader, server = spawn(), spawn("bitbake-server", str(lock))
+    seen: list[list[int]] = []
+
+    def lines() -> Iterator[str]:
+        run_dir = tmp_path / "runs" / "20260618-120000"
+        yield "NOTE: Starting bitbake server...\n"
+        seen.append(launch_record.live_procs(run_dir))
+        lock.write_text(f"{server.pid}\n")
+        yield "Loading cache...done.\n"
+        seen.append(launch_record.live_procs(run_dir))
+        raise OSError("disk full")
+
+    _abandon_build(tmp_path, monkeypatch, leader, lines())
+
+    assert seen == [[], [server.pid]]
+
+
+def test_qcom_survivor_identity_skips_a_later_sessions_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spawn
+) -> None:
+    """Once the leader is dead, a server on the same lock may be another session's."""
+    lock = tmp_path / "bitbake.lock"
+    leader, server = spawn(), spawn("bitbake-server", str(lock))
+
+    def lines() -> Iterator[str]:
+        leader.kill()
+        os.waitid(os.P_PID, leader.pid, os.WEXITED | os.WNOWAIT)
+        lock.write_text(f"{server.pid}\n")
+        yield "late output\n"
+        raise OSError("disk full")
+
+    run_dir = _abandon_build(tmp_path, monkeypatch, leader, lines())
+
+    assert (run_dir / "build.meta.json").exists()
+    assert launch_record.live_procs(run_dir) == []
+
+
+def test_qcom_survivor_identity_needs_a_server_command_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spawn
+) -> None:
+    """A stale lock can name a pid that now belongs to any process."""
+    lock = tmp_path / "bitbake.lock"
+    leader, reader = spawn(), spawn("tail", str(lock))
+    lock.write_text(f"{reader.pid}\n")
+    seen: list[launch_record.LaunchRecord] = []
+
+    def lines() -> Iterator[str]:
+        yield "NOTE: one\n"
+        seen.append(launch_record.read_launch_record(tmp_path / "runs" / "20260618-120000"))
+        raise OSError("disk full")
+
+    _abandon_build(tmp_path, monkeypatch, leader, lines())
+
+    assert [(record.pgid, record.procs) for record in seen] == [(leader.pid, {})]
 
 
 class _Gone:

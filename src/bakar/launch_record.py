@@ -337,6 +337,39 @@ def record_procs(run_dir: Path, pids: Iterable[int]) -> bool:
         return True
 
 
+def record_servers(run_dir: Path, *, scan: bool = False) -> None:
+    """Record the build's bitbake server, once ``bitbake.lock`` names one.
+
+    ``scan`` also looks for servers whose command line names this build
+    directory, at the cost of reading all of ``/proc``.
+
+    Records nothing unless the recorded leader still runs: after its death a
+    server on the same lock can be a later session's. It must be running after
+    the servers were seen, so it is checked last. The leader is not reaped,
+    because its number names the process group. Cheap enough for a poll loop,
+    and never raises ``OSError``.
+    """
+    topdir = run_dir.parent.parent
+    pids: set[int] = set()
+    server = proc_tree._read_bitbake_server_pid(run_dir)
+    # The server check accepts an unreadable command line; an identity needs a readable one.
+    if (
+        server is not None
+        and proc_tree._proc_cmdline(server)
+        and proc_tree._bitbake_server_pid_verified(server, topdir)
+    ):
+        pids.add(server)
+    if scan:
+        pids |= proc_tree._collect_build_pids(topdir, None).cooker
+    if not pids:
+        return
+    record = read_launch_record(run_dir)
+    if record.pgid is None or record.leader_start is None or not _is_this_boot(record):
+        return
+    if proc_tree.identity_alive(record.pgid, record.leader_start):
+        record_procs(run_dir, pids)
+
+
 def live_procs(run_dir: Path) -> list[int]:
     """Return the pids of the recorded processes that still run, sorted.
 
