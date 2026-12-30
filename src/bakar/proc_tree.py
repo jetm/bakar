@@ -5,6 +5,7 @@ Leaf module: imports nothing from the bakar package.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -187,6 +188,19 @@ def _is_server_of(cmdline: str, markers: Sequence[str]) -> bool:
     return _runs_bitbake_server(cmdline) and not set(markers).isdisjoint(_split_cmdline(cmdline))
 
 
+def _argv_markers(topdir: Path, names: Sequence[str]) -> list[str]:
+    """Return the paths of ``names`` under ``topdir``, as written and as resolved.
+
+    BitBake records the resolved build directory in its server's arguments,
+    while a caller may hold a path through a symlink. A path that does not
+    resolve is matched as written only.
+    """
+    topdirs = {topdir}
+    with contextlib.suppress(OSError, RuntimeError):
+        topdirs.add(topdir.resolve())
+    return [str(form / name) for form in topdirs for name in names]
+
+
 @dataclass(frozen=True)
 class _ScopedProcs:
     """The process set attributable to one build dir.
@@ -326,7 +340,7 @@ def _collect_build_pids(
     """
     resolved_self_pid = os.getpid() if view.self_pid is None else view.self_pid
     resolved_self_pgid = os.getpgrp() if view.self_pgid is None else view.self_pgid
-    markers = [str(topdir / name) for name in _COOKER_ARGV_FILES]
+    markers = _argv_markers(topdir, _COOKER_ARGV_FILES)
 
     pids = view.pids_reader()
     cmdlines = {pid: view.cmdline_reader(pid) for pid in pids}
@@ -532,5 +546,5 @@ def _bitbake_server_pid_verified(bb_pid: int, topdir: Path) -> bool:
     cmdline = _proc_cmdline(bb_pid)
     if not cmdline:
         return True
-    markers = [str(topdir / name) for name in ("bitbake.lock", "bitbake.sock")]
+    markers = _argv_markers(topdir, ("bitbake.lock", "bitbake.sock"))
     return _is_server_of(cmdline, markers)

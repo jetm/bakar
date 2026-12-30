@@ -11,7 +11,6 @@ one patch of ``bakar.mounts.is_path_on_nfs`` reaches every NFS decision.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import socket
 import time
@@ -153,9 +152,7 @@ def _proc_comm(pid: int) -> str:
 def _cooker_provably_idle(build_dir: Path, pid: int, seed_pgid: int | None) -> bool:
     """True only on positive evidence that ``pid`` is this build's idle cooker.
 
-    Requires the pid to be argv-matched to this build directory (under its
-    given or resolved path, since a symlinked workspace puts the resolved
-    path in bitbake-server's argv) and verified by
+    Requires the pid to be argv-matched to this build directory and verified by
     :func:`proc_tree._bitbake_server_pid_verified`, and the scan seeded with
     the launch record's group to find nothing else: no worker, client or other
     child. The one tolerated child is a fork of the cooker that never exec'd
@@ -163,20 +160,11 @@ def _cooker_provably_idle(build_dir: Path, pid: int, seed_pgid: int | None) -> b
     that is the hashserv bitbake autostarts under ``BB_HASHSERVE=auto``, which
     lives as long as a warm idle cooker does.
     """
-    topdirs = {build_dir}
-    with contextlib.suppress(OSError, RuntimeError):
-        topdirs.add(build_dir.resolve())
-    cooker: set[int] = set()
-    others: set[int] = set()
-    for topdir in topdirs:
-        scan = proc_tree._collect_build_pids(topdir, seed_pgid)
-        if pid in scan.cooker and proc_tree._bitbake_server_pid_verified(pid, topdir):
-            cooker.add(pid)
-        others |= scan.all_pids
-    if pid not in cooker:
+    scan = proc_tree._collect_build_pids(build_dir, seed_pgid)
+    if pid not in scan.cooker or not proc_tree._bitbake_server_pid_verified(pid, build_dir):
         return False
     cooker_argv = proc_tree._proc_cmdline(pid)
-    for other in others - {pid}:
+    for other in scan.all_pids - {pid}:
         forked_service = (
             proc_tree._proc_ppid(other) == pid
             and proc_tree._proc_cmdline(other) == cooker_argv

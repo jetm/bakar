@@ -19,6 +19,8 @@ import pytest
 from bakar import build_stop, proc_tree
 
 if TYPE_CHECKING:
+    import contextlib
+    from collections.abc import Callable
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
@@ -306,6 +308,23 @@ def test_server_of_a_path_with_the_same_suffix_is_not_this_builds(
     other = tmp_path / "mnt" / topdir.relative_to("/")
 
     assert _served_topdirs_and_cooker(_server_argv(other), topdir, monkeypatch) == ({other}, False, False)
+
+
+@pytest.mark.parametrize("started_under", ["resolved", "written"])
+def test_server_of_a_linked_build_directory_is_found(
+    tmp_path: Path,
+    bitbake_server: Callable[..., contextlib.AbstractContextManager[subprocess.Popen[bytes]]],
+    started_under: str,
+) -> None:
+    """The server's arguments hold the resolved or the written path; the caller holds the link."""
+    real = tmp_path.resolve() / "real" / "build"
+    real.mkdir(parents=True)
+    link = tmp_path / "linked-build"
+    link.symlink_to(real)
+
+    with bitbake_server(real if started_under == "resolved" else link) as server:
+        assert server.pid in proc_tree._collect_build_pids(link, None).cooker
+        assert proc_tree._bitbake_server_pid_verified(server.pid, link) is True
 
 
 def test_short_cmd_shows_argument_boundaries_as_spaces() -> None:
