@@ -10,7 +10,13 @@ import typer
 
 import bakar.commands._app as _state
 from bakar.commands._app import app, console
-from bakar.commands._helpers import WorkspaceOption, _dispatch_bsp, _resolve_workspace, resolve_global_config
+from bakar.commands._helpers import (
+    WorkspaceOption,
+    _dispatch_bsp,
+    _resolve_workspace,
+    resolve_global_config,
+    split_kas_yaml_arg,
+)
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.manifest_diff import diff_manifests
 
@@ -59,5 +65,11 @@ def diff(
             console.print(f"{d.layer}  {old_col}  {new_col}  {count_col}  {marker}")
         raise typer.Exit(code=0)
 
-    proc = subprocess.run(["kas", "diff", str(old), str(new)], cwd=ws, check=False)
+    # kas runs in the workspace to find the repositories, so the file names must
+    # be made absolute against the caller's directory first.
+    stacks = []
+    for arg in (old, new):
+        head, extras = split_kas_yaml_arg(arg)
+        stacks.append(":".join(str(path) for path in (head, *extras)))
+    proc = subprocess.run(["kas", "diff", *stacks], cwd=ws, check=False)
     raise typer.Exit(code=proc.returncode)

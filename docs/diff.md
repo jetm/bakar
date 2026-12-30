@@ -49,6 +49,7 @@ Columns: layer name, old SHA (8 chars), new SHA (8 chars), commit count ahead (`
 
 - When both arguments are `.xml` files, bakar parses the manifests and diffs layer SHAs directly. The commit count requires the layer repos to be checked out under `sources/`.
 - For non-`.xml` files, bakar delegates to `kas diff` (or `kas-container diff` outside host mode) and passes the exit code through.
+- For kas configs, relative `OLD` and `NEW` names, including every part of a colon-joined stack (`base.yml:overlay.yml`), are looked up in the current directory, or in the workspace when `-w` is given. A file that does not exist exits 2 before kas runs. kas itself runs in the workspace root.
 
 ## See also
 

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from typer.testing import CliRunner as _CliRunner
+    from typer.testing import Result
 
 pytestmark = pytest.mark.unit
 
@@ -39,6 +40,13 @@ def ti_workspace(tmp_path: Path) -> Path:
     """A workspace with a ``ti/`` subdir so workspace detection picks ti."""
     (tmp_path / "ti").mkdir()
     return tmp_path
+
+
+def _kas_files(directory: Path, *names: str) -> list[str]:
+    """Create empty kas files in ``directory`` and return their absolute paths."""
+    for name in names:
+        (directory / name).write_text("")
+    return [str((directory / name).resolve()) for name in names]
 
 
 @pytest.mark.unit
@@ -89,6 +97,7 @@ def test_byo_invokes_kas_diff_with_both_configs(
         return _Completed(0)
 
     monkeypatch.setattr(diff_module.subprocess, "run", fake_run)
+    paths = _kas_files(ti_workspace, "a.yml", "b.yml")
 
     result = runner.invoke(
         app,
@@ -96,11 +105,7 @@ def test_byo_invokes_kas_diff_with_both_configs(
     )
 
     assert result.exit_code == 0, result.output
-    argv = captured["argv"]
-    assert argv[0] == "kas"
-    assert argv[1] == "diff"
-    assert "a.yml" in argv
-    assert "b.yml" in argv
+    assert captured["argv"] == ["kas", "diff", *paths]
 
 
 @pytest.mark.unit
@@ -126,14 +131,12 @@ def test_yaml_inputs_reach_kas_diff_without_manifest(
         "diff_manifests",
         lambda *a, **k: pytest.fail("diff_manifests called for .yml inputs"),
     )
+    paths = _kas_files(nxp_workspace, "a.yml", "b.yml")
 
     result = runner.invoke(app, ["diff", "a.yml", "b.yml", "--workspace", str(nxp_workspace)])
 
     assert result.exit_code == 0, result.output
-    argv = captured["argv"]
-    assert argv[1] == "diff"
-    assert "a.yml" in argv
-    assert "b.yml" in argv
+    assert captured["argv"] == ["kas", "diff", *paths]
 
 
 @pytest.mark.unit
@@ -144,10 +147,65 @@ def test_byo_nonzero_return_propagates(runner: _CliRunner, ti_workspace: Path, m
         return _Completed(3)
 
     monkeypatch.setattr(diff_module.subprocess, "run", fake_run)
+    _kas_files(ti_workspace, "a.yml", "b.yml")
 
     result = runner.invoke(
         app,
         ["diff", "a.yml", "b.yml", "--manifest", _TI_MANIFEST, "--workspace", str(ti_workspace)],
     )
 
-    assert result.exit_code != 0, result.output
+    assert result.exit_code == 3, result.output
+
+
+def _run_from_below(
+    runner: _CliRunner, workspace: Path, monkeypatch: pytest.MonkeyPatch, *args: str
+) -> tuple[Result, list[tuple[list[str], Path]], Path]:
+    """Run ``diff`` from a subdirectory of ``workspace``, recording each kas call."""
+    calls: list[tuple[list[str], Path]] = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((list(argv), kwargs["cwd"]))
+        return _Completed(0)
+
+    monkeypatch.setattr(diff_module.subprocess, "run", fake_run)
+    below = workspace / "configs"
+    below.mkdir()
+    for name in ("a.yml", "o.yml", "b.yml"):
+        (below / name).write_text("")
+    monkeypatch.chdir(below)
+    return runner.invoke(app, ["diff", *args]), calls, below.resolve()
+
+
+@pytest.mark.unit
+def test_relative_paths_resolve_against_the_current_directory(
+    runner: _CliRunner, nxp_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """kas gets absolute names of the caller's files and still runs in the workspace."""
+    result, calls, below = _run_from_below(runner, nxp_workspace, monkeypatch, "a.yml", "b.yml")
+
+    assert result.exit_code == 0, result.output
+    assert calls == [(["kas", "diff", str(below / "a.yml"), str(below / "b.yml")], nxp_workspace.resolve())]
+
+
+@pytest.mark.unit
+def test_relative_paths_in_a_stack_keep_their_order(
+    runner: _CliRunner, nxp_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every part of a colon-joined stack is made absolute, head first."""
+    result, calls, below = _run_from_below(runner, nxp_workspace, monkeypatch, "a.yml:o.yml", "b.yml")
+
+    assert result.exit_code == 0, result.output
+    assert calls[0][0][2:] == [f"{below / 'a.yml'}:{below / 'o.yml'}", str(below / "b.yml")]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("args", [("a.yml", "missing.yml"), ("a.yml:missing.yml", "b.yml")])
+def test_relative_paths_to_a_missing_file_exit_before_kas(
+    runner: _CliRunner, nxp_workspace: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, str]
+) -> None:
+    """A file that does not exist is named and kas is not run."""
+    result, calls, _below = _run_from_below(runner, nxp_workspace, monkeypatch, *args)
+
+    assert result.exit_code == 2, result.output
+    assert "missing.yml" in result.output.replace("\n", "")
+    assert calls == []
