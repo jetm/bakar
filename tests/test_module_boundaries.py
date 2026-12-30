@@ -1847,6 +1847,11 @@ def _run_time_imports(module_path: str) -> set[str]:
         ("bakar.commands._run_roots", "bakar.commands.status"),
         ("bakar.commands.triage", "bakar.commands.status"),
         ("bakar.eventlog", "bakar.eventlog_normalize"),
+        ("bakar.build_layout", "bakar.config"),
+        ("bakar.run_records", "bakar.observability"),
+        ("bakar.user_config_validate", "bakar.user_config"),
+        ("bakar.user_config", "bakar.settings_edit"),
+        ("bakar.steps.kas_lock", "bakar.steps.kas_build"),
     ],
 )
 def test_split_modules_never_import_back(module_path: str, forbidden: str) -> None:
