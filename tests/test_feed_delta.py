@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -111,6 +113,26 @@ def test_delta_shape_snapshot_id_null(tmp_path: Path) -> None:
 def test_write_leaves_no_temp_files(tmp_path: Path) -> None:
     feed_delta.write_recipe_map(tmp_path, [])
     assert sorted(p.name for p in tmp_path.iterdir()) == ["recipe-map.json"]
+
+
+@pytest.mark.parametrize("writer", ["recipe-map.json", "delta.json"])
+def test_published_file_mode_follows_the_umask(tmp_path: Path, writer: str) -> None:
+    previous = os.umask(0o022)
+    try:
+        path = feed_delta.write_recipe_map(tmp_path, []) if writer == "recipe-map.json" else _write(tmp_path)
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644
+
+
+def test_failed_write_leaves_no_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(src: object, dst: object) -> None:
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="replace failed"):
+        feed_delta.write_recipe_map(tmp_path, [])
+    assert list(tmp_path.iterdir()) == []
 
 
 _COMMIT = "0123456789abcdef0123456789abcdef01234567"

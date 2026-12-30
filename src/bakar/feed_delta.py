@@ -18,13 +18,13 @@ unavailable.
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+
+from bakar.atomic_write import atomic_write_text
 
 SCHEMA_VERSION = 1
 RECIPE_MAP_NAME = "recipe-map.json"
@@ -176,15 +176,7 @@ def entry_from_package_files(  # noqa: PLR0913 - keyword-only fields of one reco
 
 def _write_json_atomic(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2, sort_keys=True)
-            fh.write("\n")
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
 
 def write_recipe_map(channel_dir: Path, entries: list[RecipeEntry]) -> Path:
