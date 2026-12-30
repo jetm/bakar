@@ -937,3 +937,117 @@ def test_an_uncommitted_gitattributes_removal_does_not_hide_a_decrypted_key(tmp_
     _git(repo, "rm", "-q", ".gitattributes")
 
     assert files_not_as_committed([key]) == ([key], [])
+
+
+def _sealed_key_repo(repo: Path) -> str:
+    """Make a repo whose HEAD holds device.key base64-encoded by a filter while the disk holds it decoded."""
+    _make_repo(repo)
+    _git(repo, "config", "filter.seal.clean", "base64")
+    _git(repo, "config", "filter.seal.smudge", "base64 -d")
+    _git(repo, "config", "filter.seal.required", "true")
+    (repo / ".gitattributes").write_text("*.key filter=seal\n")
+    _git(repo, "add", ".gitattributes")
+    _commit_file(repo, "device.key", b"private\n")
+    sealed = _git(repo, "show", "HEAD:device.key")
+    assert sealed == "cHJpdmF0ZQo="
+    return sealed
+
+
+def _remove_attributes(repo: Path, how: str) -> None:
+    if how == "git-rm":
+        _git(repo, "rm", "-q", ".gitattributes")
+    else:
+        (repo / ".gitattributes").unlink()
+
+
+@pytest.mark.parametrize("how", ["git-rm", "rm"])
+@pytest.mark.parametrize("deliver", [snapshot_preview, snapshot_commit])
+def test_key_attributes_removed_is_refused(tmp_path: Path, how: str, deliver: Callable[..., object]) -> None:
+    """Without the filter rule the snapshot would store the decrypted key, although git diff calls it unchanged."""
+    # The colon would split a path given through GIT_ALTERNATE_OBJECT_DIRECTORIES.
+    repo = tmp_path / "layer:a"
+    _sealed_key_repo(repo)
+    _remove_attributes(repo, how)
+    index_before = _index_bytes(repo)
+    objects_before = _object_counts(repo)
+
+    with pytest.raises(DeliveryError, match=r"look like key material: device\.key;.*\.gitattributes"):
+        deliver(repo, cap_mb=1)
+
+    assert _index_bytes(repo) == index_before
+    assert _object_counts(repo) == objects_before
+
+
+def test_key_attributes_removed_after_the_preview_is_refused_by_the_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "layer"
+    _sealed_key_repo(repo)
+    (repo / "f.txt").write_text("edited\n")
+    preview = snapshot_preview(repo, cap_mb=1)
+    _remove_attributes(repo, "rm")
+    monkeypatch.setattr(layer_delivery, "snapshot_preview", lambda *_a, **_k: preview)
+    commits = _commit_count(repo)
+
+    with pytest.raises(DeliveryError, match=r"look like key material: device\.key;"):
+        snapshot_commit(repo, cap_mb=1)
+
+    assert _commit_count(repo) == commits
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_key_attributes_removed_not_triggered_when_intact(tmp_path: Path, linked: bool) -> None:
+    repo = tmp_path / "layer"
+    sealed = _sealed_key_repo(repo)
+    if linked:
+        _git(repo, "worktree", "add", "-q", "-b", "topic", str(tmp_path / "topic"))
+        repo = tmp_path / "topic"
+    (repo / "f.txt").write_text("edited\n")
+    assert (repo / "device.key").read_bytes() == b"private\n"
+    objects_before = _object_counts(repo)
+
+    assert snapshot_preview(repo, cap_mb=1).dirty
+    assert _object_counts(repo) == objects_before
+    sha, is_snapshot = snapshot_commit(repo, cap_mb=1)
+
+    assert is_snapshot
+    assert _git(repo, "show", f"{sha}:device.key") == sealed
+    assert _git(repo, "show", f"{sha}:f.txt") == "edited"
+
+
+def test_moved_submodule_with_a_key_name_is_not_key_material(tmp_path: Path) -> None:
+    """A snapshot carries only a submodule's commit id, whatever the submodule is called."""
+    repo = tmp_path / "layer"
+    _make_repo(repo)
+    _make_repo(tmp_path / "source")
+    _add_submodule(repo, tmp_path / "source", "credentials")
+    _git(repo, "commit", "-q", "-m", "submodule")
+    _identity(repo / "credentials")
+    moved = _commit_file(repo / "credentials", "g.txt", b"g\n").parent
+
+    sha, is_snapshot = snapshot_commit(repo, cap_mb=1)
+
+    assert is_snapshot
+    assert _git(repo, "rev-parse", f"{sha}:credentials") == _git(moved, "rev-parse", "HEAD")
+
+
+def test_over_cap_is_refused_before_the_tree_is_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tmp_path / "layer"
+    _make_repo(repo)
+    (repo / "big.bin").write_bytes(b"\0" * (2 * 1024 * 1024))
+    real_git = layer_delivery._git
+    ran: list[str] = []
+
+    def recording_git(checkout: Path, *args: str, **kwargs: Any) -> subprocess.CompletedProcess:
+        ran.extend(args)
+        return real_git(checkout, *args, **kwargs)
+
+    monkeypatch.setattr(layer_delivery, "_git", recording_git)
+
+    with pytest.raises(DeliveryError, match=r"2\.0 MiB.*1 MiB"):
+        snapshot_preview(repo, cap_mb=1)
+    assert "add" not in ran
+
+    # The recorder does see the tree being built once the cap allows it.
+    snapshot_preview(repo, cap_mb=4)
+    assert "add" in ran

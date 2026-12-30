@@ -72,8 +72,7 @@ _KEY_EXEMPT_PATTERNS = (
 _KAS_CONFIG_MAX_BYTES = 1024 * 1024
 _KAS_CONFIG_SUFFIXES = (".yml", ".yaml")
 # Lists the changed paths, deleted ones and submodule pointers left out.
-_DIFF_NAMES = (
-    "diff",
+_NAME_OPTIONS = (
     "--name-only",
     "--no-renames",
     "--no-ext-diff",
@@ -81,6 +80,7 @@ _DIFF_NAMES = (
     "--diff-filter=d",
     "-z",
 )
+_DIFF_NAMES = ("diff", *_NAME_OPTIONS)
 
 
 class DeliveryError(Exception):
@@ -262,6 +262,23 @@ def _key_material(paths: list[str]) -> list[str]:
     return [p for p in paths if looks_like_key(p)]
 
 
+def _refuse_key_material(checkout: Path, paths: list[str]) -> None:
+    """Refuse the snapshot of ``checkout`` when one of the ``paths`` it carries looks like a key.
+
+    The snapshot lands in a permanent ref on a shared build host, so key material
+    must never ride along just because nobody ignored it.
+    """
+    keys = _key_material(paths)
+    if keys:
+        raise DeliveryError(
+            f"uncommitted files in {checkout} look like key material: {', '.join(keys)}; "
+            "move them out of the checkout, ignore them, or, when they hold no secret, commit them after review; "
+            "for a file HEAD holds, ignoring does not help: restore it, commit its removal or move it out; "
+            "when only its .gitattributes filter rule changed, restore that rule; "
+            "a key ever committed travels with the history and has to be rotated"
+        )
+
+
 def _enclosing_checkout(path: Path) -> Path | None:
     """Return the nearest directory above ``path`` that holds a ``.git`` entry."""
     return next((parent for parent in path.parents if (parent / ".git").exists()), None)
@@ -354,7 +371,7 @@ def _has_carried_changes(status_z: bytes, held_back: frozenset[str]) -> bool:
 
 @dataclass(frozen=True)
 class SnapshotPreview:
-    """What a dispatch snapshot would capture, computed without writing anything."""
+    """What a dispatch snapshot would capture, computed without writing into the repository."""
 
     head: str
     dirty: bool
@@ -362,13 +379,14 @@ class SnapshotPreview:
 
 
 def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] = ()) -> SnapshotPreview:
-    """Run ``snapshot_commit``'s refusal checks without writing any git object.
+    """Run ``snapshot_commit``'s refusal checks without writing any object into the repository.
 
     ``held_back`` paths are ignored by the dirty decision and every check.
 
-    Raises the same ``DeliveryError`` for key material among the files that
-    differ from HEAD and for the size cap on new content. Writes no git object:
-    the index it reads HEAD into is a temporary file.
+    Raises the same ``DeliveryError`` for key material among the files whose
+    content the snapshot changes and for the size cap on new content. Writes no
+    git object into the repository: the index it reads HEAD into and the objects
+    of the tree it judges live in temporary directories.
     """
     head = _git(checkout, "rev-parse", "HEAD").stdout.strip()
     held = frozenset(held_back)
@@ -380,16 +398,7 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
     absent = {*_paths_absent_from_head(checkout)} - held
     removed = {*_paths_removed_from_index(checkout)} - held
     changed = {*_paths_differing_from_head(checkout)} - held
-    # The snapshot lands in a permanent ref on a shared build host, so key
-    # material must never ride along just because nobody ignored it.
-    keys = _key_material(sorted(absent | removed | changed))
-    if keys:
-        raise DeliveryError(
-            f"uncommitted files in {checkout} look like key material: {', '.join(keys)}; "
-            "move them out of the checkout, ignore them, or, when they hold no secret, commit them after review; "
-            "for a file HEAD holds, ignoring does not help: restore it, commit its removal or move it out; "
-            "a key ever committed travels with the history and has to be rotated"
-        )
+    _refuse_key_material(checkout, sorted(absent | removed | changed))
     added = _added_bytes(checkout, sorted(absent | (removed & changed)))
     cap = cap_mb * 1024 * 1024
     if added > cap:
@@ -397,6 +406,8 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
             f"uncommitted new files in {checkout} total {added / (1024 * 1024):.1f} MiB, "
             f"above the {cap_mb} MiB snapshot cap; commit, ignore or remove them, or raise the cap"
         )
+    # Last, because it stores the content of every changed file in the temporary directory.
+    _refuse_key_material(checkout, _paths_a_snapshot_changes(checkout, head, held))
     return SnapshotPreview(head=head, dirty=True, untracked=sorted({*untracked_paths, *removed}))
 
 
@@ -411,6 +422,35 @@ def _drop_from_index(checkout: Path, paths: list[str], env: dict[str, str]) -> N
         _git(checkout, "rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", *paths[start : start + 200], env=literal)
 
 
+def _snapshot_tree(checkout: Path, env: dict[str, str], held_back: Collection[str]) -> str:
+    """Write the tree a snapshot of ``checkout`` pushes, through the ``_head_index`` in ``env``."""
+    _git(checkout, "add", "-A", env=env)
+    _drop_from_index(checkout, sorted(held_back), env)
+    return _git(checkout, "write-tree", env=env).stdout.strip()
+
+
+def _paths_the_tree_changes(checkout: Path, head: str, tree: str, env: dict[str, str]) -> list[str]:
+    """Return the paths ``tree`` holds that ``head`` does not hold with that content, submodules left out."""
+    out = _git(checkout, "diff-tree", "-r", *_NAME_OPTIONS, head, tree, env=env, text=False).stdout
+    return [os.fsdecode(raw) for raw in out.split(b"\0") if raw]
+
+
+def _paths_a_snapshot_changes(checkout: Path, head: str, held_back: Collection[str]) -> list[str]:
+    """Return the paths whose content a snapshot changes, without writing an object into ``checkout``.
+
+    ``git diff`` reads a removed ``.gitattributes`` from the index and calls a file
+    git-crypt decrypted unchanged, while ``add -A`` drops the rule and stores the plaintext.
+    Only the tree itself shows that, so it is built in a temporary object directory. The
+    alternates file names the real one: the environment variable splits a path at a colon.
+    """
+    where = _git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "objects", text=False).stdout
+    with tempfile.TemporaryDirectory(prefix="bakar-objects-") as tmp, _head_index(checkout) as index_env:
+        (Path(tmp) / "info").mkdir()
+        (Path(tmp) / "info" / "alternates").write_bytes(where)
+        env = {**index_env, "GIT_OBJECT_DIRECTORY": tmp}
+        return _paths_the_tree_changes(checkout, head, _snapshot_tree(checkout, env, held_back), env)
+
+
 def snapshot_commit(checkout: Path, *, cap_mb: int, held_back: Collection[str] = ()) -> tuple[str, bool]:
     """Return ``(commit, is_snapshot)`` for delivering ``checkout``.
 
@@ -420,7 +460,8 @@ def snapshot_commit(checkout: Path, *, cap_mb: int, held_back: Collection[str] =
     content, ignored or not. Submodules and nested repositories go in as commit
     ids only. The snapshot is refused when a file whose content it changes
     against HEAD, staged or not, or a file removed from the index looks like key
-    material, or when the files it adds together exceed ``cap_mb`` MiB.
+    material, or when the files it adds together exceed ``cap_mb`` MiB. A file
+    whose filter attribute changed counts as changed.
     ``held_back`` untracked paths are left out of the snapshot and out of those
     checks.
     """
@@ -431,17 +472,11 @@ def snapshot_commit(checkout: Path, *, cap_mb: int, held_back: Collection[str] =
 
     branch = _git(checkout, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     date = _git(checkout, "log", "-1", "--format=%ct %z", "HEAD").stdout.strip()
-    with tempfile.TemporaryDirectory(prefix="bakar-snapshot-") as tmp:
-        env = {
-            **os.environ,
-            "GIT_INDEX_FILE": str(Path(tmp) / "index"),
-            "GIT_AUTHOR_DATE": date,
-            "GIT_COMMITTER_DATE": date,
-        }
-        _git(checkout, "read-tree", "HEAD", env=env)
-        _git(checkout, "add", "-A", env=env)
-        _drop_from_index(checkout, sorted(held_back), env)
-        tree = _git(checkout, "write-tree", env=env).stdout.strip()
+    with _head_index(checkout) as index_env:
+        env = {**index_env, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+        tree = _snapshot_tree(checkout, env, held_back)
+        # The checkout can change after the preview, so the tree that is pushed is judged itself.
+        _refuse_key_material(checkout, _paths_the_tree_changes(checkout, head, tree, env))
         sha = _git(
             checkout,
             "commit-tree",
