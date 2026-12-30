@@ -17,7 +17,7 @@ import re
 from pathlib import Path, PurePosixPath
 from urllib.parse import SplitResult, urlsplit
 
-from bakar import feed_layout
+from bakar.feed import layout as feed_layout
 
 _SCHEMES = ("http", "https")
 # The first segment of a repository path may not be a channel-level directory:

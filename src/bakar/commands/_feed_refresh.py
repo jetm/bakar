@@ -21,7 +21,6 @@ from bakar import (
     feed_consolidate,
     feed_delta,
     feed_filter,
-    feed_layout,
     feed_lock,
     feed_ops,
     feed_ready,
@@ -30,6 +29,7 @@ from bakar import (
     layers,
 )
 from bakar.commands import bitbake as bitbake_cmd
+from bakar.feed import layout as feed_layout
 from bakar.fmt import neutralize
 
 if TYPE_CHECKING:

@@ -19,8 +19,9 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, TextIO, cast
 
-from bakar import feed_layout, feed_preflight, feed_refresh
+from bakar import feed_preflight, feed_refresh
 from bakar.diagnostics import Status, markup_safe
+from bakar.feed import layout as feed_layout
 from bakar.feed_serve import DEFAULT_BIND, DEFAULT_PORT, port_available, start_serving
 from bakar.steps.avocado_cli import (
     OverlayRepo,

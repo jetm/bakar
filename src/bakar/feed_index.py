@@ -15,8 +15,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from bakar import feed_layout
 from bakar.atomic_write import atomic_write_text
+from bakar.feed import layout as feed_layout
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

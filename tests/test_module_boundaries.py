@@ -1161,6 +1161,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/commands/_cache_reset_guards.py",
     "src/bakar/commands/_cache_reset_wipe.py",
     "src/bakar/commands/_cache_reset_cluster.py",
+    "src/bakar/feed/layout.py",
     "src/bakar/feed_refresh.py",
     "src/bakar/feed_refresh_recipes.py",
     "src/bakar/commands/_feed_config.py",

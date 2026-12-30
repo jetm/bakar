@@ -42,7 +42,6 @@ from bakar import (
     feed_import,
     feed_import_args,
     feed_index,
-    feed_layout,
     feed_lock,
     feed_merge,
     feed_mirror,
@@ -59,6 +58,7 @@ from bakar.commands._feed_describe import DescribeError, describe_build
 from bakar.commands._helpers import WorkspaceOption
 from bakar.commands._workspace import _resolve_daemon_cfg, invoking_cwd
 from bakar.diagnostics import Status, markup_safe
+from bakar.feed import layout as feed_layout
 from bakar.fmt import fmt_bytes_iec, neutralize
 
 feed_app = typer.Typer(

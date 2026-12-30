@@ -10,7 +10,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from bakar import feed, feed_layout, feed_retention, feed_selfcontained
+from bakar import feed, feed_retention, feed_selfcontained
+from bakar.feed import layout as feed_layout
 from bakar.feed_import_args import (
     DEFAULT_LAYOUT,
     ImportRefused,

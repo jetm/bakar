@@ -44,7 +44,7 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
-from bakar.feed_layout import FEED_LOCK
+from bakar.feed.layout import FEED_LOCK
 
 if TYPE_CHECKING:
     from collections.abc import Generator

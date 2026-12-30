@@ -24,8 +24,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from bakar import feed_layout
 from bakar.atomic_write import atomic_write_text
+from bakar.feed import layout as feed_layout
 
 SCHEMA_VERSION = 1
 RECIPE_MAP_NAME = feed_layout.RECIPE_MAP

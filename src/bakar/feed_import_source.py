@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bakar import feed_mirror_meta
+from bakar.feed.layout import REPODATA_DIR, REPOMD
 from bakar.feed_import_args import ImportRefused
-from bakar.feed_layout import REPODATA_DIR, REPOMD
 from bakar.feed_mirror_paths import UnsafePathError, confine_metadata_href
 
 if TYPE_CHECKING:

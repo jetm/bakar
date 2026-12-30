@@ -65,7 +65,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from bakar import feed_layout
+from bakar.feed import layout as feed_layout
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

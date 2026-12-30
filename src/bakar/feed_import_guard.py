@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import feed_layout
+from bakar.feed import layout as feed_layout
 from bakar.feed_import_args import ImportRefused
 
 if TYPE_CHECKING:

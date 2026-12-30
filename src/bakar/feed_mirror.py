@@ -73,9 +73,9 @@ from typing import TYPE_CHECKING
 
 import bakar
 from bakar import feed as feed_mod
-from bakar import feed_layout
 from bakar import feed_mirror_meta as meta
 from bakar import feed_mirror_paths as paths
+from bakar.feed import layout as feed_layout
 
 if TYPE_CHECKING:
     from collections.abc import Callable

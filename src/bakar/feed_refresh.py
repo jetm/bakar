@@ -27,7 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from bakar import feed, feed_delta, feed_filter, feed_layout, feed_lock, feed_preflight, run_discovery
+from bakar import feed, feed_delta, feed_filter, feed_lock, feed_preflight, run_discovery
+from bakar.feed import layout as feed_layout
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Literal
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
-from bakar import feed_layout
+from bakar.feed import layout as feed_layout
 from bakar.feed_compose_source import (
     _COMMON_NS,
     _METADATA_TAG,
