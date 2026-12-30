@@ -6,7 +6,7 @@ Pins are expressed differently per family:
   :func:`bakar.workspace.parse_manifest_pins`.
 - **Qualcomm**: a ``repo`` manifest whose pins sit in included files, so they are
   read from what ``repo manifest`` prints with the includes resolved.
-- **TI**: an ``oe-layertool`` ``.txt`` config, which is not read yet.
+- **TI**: an ``oe-layertool`` ``.txt`` config, whose lines name a source and a ref.
 - **BYO/bbsetup**: the kas lockfile ``kas lock`` writes (YAML, or JSON) whose
   ``overrides.repos.<name>.commit`` fields carry the pinned SHA. When no lockfile is
   present, the pin falls back to each cloned source's current git ``HEAD``.
@@ -30,7 +30,7 @@ import yaml
 from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
 from bakar.fmt import mask_url_userinfo
-from bakar.gitutil import run_git
+from bakar.gitutil import git_stdout, run_git
 from bakar.log_text import excerpt_line
 from bakar.manifest_diff import _rev_list_count
 from bakar.workspace import ManifestReadError, parse_manifest_pins, read_repo_manifest_include
@@ -38,11 +38,13 @@ from bakar.workspace import ManifestReadError, parse_manifest_pins, read_repo_ma
 if TYPE_CHECKING:
     from pathlib import Path
 
-# Families that resolve pins from a manifest (XML for NXP and Qualcomm; TI's config is refused);
+# Families that resolve pins from a manifest (XML for NXP and Qualcomm, a layer config for TI);
 # everything else reads a kas lockfile (with a git-HEAD fallback).
 MANIFEST_PIN_FAMILIES = frozenset({"nxp", "qcom", "ti"})
 
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+# The lines oe-layertool-setup.sh takes as settings; the last two can hold commas like a source line.
+_TI_SETTING_RE = re.compile(r"OECORE.*=|BITBAKE.*=|LOCALCONF:|MOTD:")
 # It parses XML and reads git config, no network; bounded for a stalled mount.
 _REPO_MANIFEST_TIMEOUT = 60
 
@@ -211,9 +213,9 @@ def _strip_path_prefix(key: str) -> str:
 def _normalize_pin_keys(pins: dict[str, str], *, is_manifest: bool) -> dict[str, str]:
     """Return ``{bare_name: sha}`` from a raw pins dict.
 
-    Manifest pins carry a leading path component (``"sources/meta-imx"``); the
-    bare name is the last path component. Lockfile and git-HEAD pins already use
-    bare names, so they pass through unchanged.
+    Manifest pins carry a leading path component (``"sources/meta-imx"``), which
+    is dropped; the rest of a deeper path is kept. Lockfile, git-HEAD and TI
+    config pins already use bare names, so they come out unchanged.
     """
     if is_manifest:
         return {_strip_path_prefix(k): v for k, v in pins.items()}
@@ -281,6 +283,50 @@ def _resolved_manifest_pins(client: Path, manifest: str) -> dict[str, str]:
     return pins
 
 
+def _parse_ti_config(path: Path) -> dict[str, str]:
+    """Return ``{<name>: <ref>}`` from an oe-layertool config.
+
+    A source line is ``name,uri,branch,commit[,layers=...]``. A source whose
+    commit is ``HEAD`` follows its branch, so it has no pin and is left out.
+
+    Raises:
+        ValueError: when the file cannot be read, names no source, or a ref
+            begins with ``-``.
+    """
+    try:
+        text = path.read_text(errors="replace")
+    except OSError as exc:
+        raise ValueError(f"cannot read TI layer config {path}: {exc}") from exc
+    refs: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("#") or _TI_SETTING_RE.match(line) or "," not in line:
+            continue
+        name, *fields = (field.strip() for field in line.split(","))
+        ref = fields[2] if len(fields) > 2 else ""
+        # Pins become git arguments, where a leading "-" is an option.
+        if ref.startswith("-"):
+            raise ValueError(
+                f"TI layer config {path}: the commit of {name!r} is {ref!r}; a commit cannot begin with '-'"
+            )
+        # oe-layertool-setup.sh skips a second entry for the same source.
+        refs.setdefault(name, ref)
+    if not refs:
+        raise ValueError(f"TI layer config {path} names no source")
+    return {name: ref for name, ref in refs.items() if ref not in ("", "HEAD")}
+
+
+def resolve_commit(checkout: Path, ref: str) -> str | None:
+    """Return the commit ``ref`` names in ``checkout``, or None when git cannot resolve it.
+
+    A full SHA is returned as it is, whether or not the checkout holds it.
+    """
+    if _COMMIT_RE.fullmatch(ref):
+        return ref
+    out = git_stdout(checkout, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+    return (out or "").strip() or None
+
+
 def read_pins(
     family: str,
     *,
@@ -293,14 +339,13 @@ def read_pins(
     The NXP family reads pins from the ``manifest`` XML via
     :func:`bakar.workspace.parse_manifest_pins`. The Qualcomm family reads them
     from the manifest ``repo manifest`` resolves in ``workspace``. The TI family
-    is refused: its config is not XML and nothing parses it yet. BYO/bbsetup
-    families read the kas ``lockfile`` when present, falling back to each cloned
-    source's git ``HEAD`` under ``workspace``.
+    reads the refs of its layer config, which may be a tag or a short SHA; see
+    :func:`resolve_commit`. BYO/bbsetup families read the kas ``lockfile`` when
+    present, falling back to each cloned source's git ``HEAD`` under ``workspace``.
 
     Args:
         family: one of ``nxp``, ``qcom``, ``ti``, ``bbsetup``, ``generic``.
-        manifest: manifest XML path (NXP, Qualcomm). The TI layer config path is
-            accepted only to be named in the refusal.
+        manifest: manifest XML path (NXP, Qualcomm), or layer config path (TI).
         lockfile: kas lockfile path, YAML or JSON (BYO/bbsetup).
         workspace: the repo client (Qualcomm), or the workspace root for the
             git-HEAD fallback (BYO/bbsetup).
@@ -308,14 +353,14 @@ def read_pins(
     Raises:
         ValueError: when a manifest family is requested without a manifest, or
             a lockfile family is requested with neither a lockfile nor a
-            workspace, or the family is ``ti``, or a Qualcomm manifest yields
-            no commit pin.
+            workspace, or a TI layer config cannot be used, or a Qualcomm
+            manifest yields no commit pin.
     """
     if family in MANIFEST_PIN_FAMILIES:
         if manifest is None:
             raise ValueError(f"family {family!r} requires a manifest path")
         if family == "ti":
-            raise ValueError(f"drift does not read TI layer config files yet: {manifest}")
+            return _parse_ti_config(manifest)
         if family == "qcom":
             if workspace is None:
                 raise ValueError(f"family {family!r} requires a workspace")

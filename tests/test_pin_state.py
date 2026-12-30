@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -21,6 +22,9 @@ from bakar.cli import app
 from bakar.gitutil import run_git
 from bakar.pin_state import _git_head, commit_distance, parse_kas_lockfile, read_pins
 from tests._fakes import Completed as _Completed
+
+if TYPE_CHECKING:
+    from click.testing import Result
 
 pytestmark = pytest.mark.unit
 
@@ -163,33 +167,152 @@ def test_read_pins_manifest_family_reads_xml(tmp_path: Path) -> None:
     assert pins == {"sources/poky": _SHA_A, "sources/meta-bsp": _SHA_B}
 
 
-# The oe-layertool config TI ships: one "name,url,branch,commit" line per layer.
-_TI_CONFIG = f"# oe-layertool config\nmeta-ti,https://git.example.com/meta-ti.git,scarthgap,{_SHA_A}\n"
+_TI_CONFIG_NAME = "arago-scarthgap-config.txt"
 
 
-def test_ti_config_is_refused_as_not_read_yet(tmp_path: Path) -> None:
-    config = tmp_path / "processor-sdk.txt"
-    config.write_text(_TI_CONFIG)
-
-    with pytest.raises(ValueError, match="drift does not read TI layer config files yet") as excinfo:
-        read_pins("ti", manifest=config)
-
-    message = str(excinfo.value)
-    assert str(config) in message
-    assert "XML" not in message.upper()
-    assert "syntax error" not in message
+def _ti_git(repo: Path, *args: str) -> str:
+    identity = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    argv = ["git", "-C", str(repo), *identity, *args]
+    return subprocess.run(argv, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def test_ti_config_makes_drift_exit_2(tmp_path: Path) -> None:
-    config = tmp_path / "ti" / "oe-layertool" / "configs" / "variscite" / "arago-scarthgap-config.txt"
+def _ti_clone(ws: Path, name: str) -> tuple[Path, str, str]:
+    """A two-commit TI source with its first commit tagged ``10.01.10``; return it with both commits."""
+    clone = ws / "ti" / "sources" / name
+    clone.mkdir(parents=True)
+    _ti_git(clone, "init", "-q")
+    _ti_git(clone, "commit", "-q", "--allow-empty", "-m", "one")
+    # Annotated: the tag object's id differs from the commit it names.
+    _ti_git(clone, "tag", "-a", "-m", "release", "10.01.10")
+    first = _ti_git(clone, "rev-parse", "HEAD")
+    _ti_git(clone, "commit", "-q", "--allow-empty", "-m", "two")
+    return clone, first, _ti_git(clone, "rev-parse", "HEAD")
+
+
+def _ti_config(ws: Path, *lines: str) -> Path:
+    config = ws / "ti" / "oe-layertool" / "configs" / "variscite" / _TI_CONFIG_NAME
     config.parent.mkdir(parents=True)
-    config.write_text(_TI_CONFIG)
+    config.write_text("\n".join(lines) + "\n")
+    return config
 
-    result = CliRunner().invoke(app, ["drift", "-f", config.name, "-w", str(tmp_path)], env={"COLUMNS": "400"})
+
+def _ti_drift(ws: Path, *args: str) -> Result:
+    return CliRunner().invoke(app, ["drift", "-f", _TI_CONFIG_NAME, "-w", str(ws), *args], env={"COLUMNS": "400"})
+
+
+def test_read_pins_ti_reads_the_layer_config(tmp_path: Path) -> None:
+    config = _ti_config(
+        tmp_path,
+        "# repo name,repo uri,repo branch,repo commit[,layers=layer1:layer2]",
+        "",
+        f"meta-ti,https://git.example.com/meta-ti,scarthgap,{_SHA_A},layers=meta-ti-bsp:meta-ti-extras",
+        "meta-arago,https://git.example.com/meta-arago,scarthgap,10.01.10",
+        "  oe-core,https://git.example.com/oe-core,scarthgap,1be6d83,layers=meta",
+        f"#meta-old,https://git.example.com/meta-old,master,{_SHA_B},layers=",
+        "meta-tip,https://git.example.com/meta-tip,master,HEAD,layers=",
+        # The setup script keeps the first entry of a repository named twice.
+        f"meta-ti,https://git.example.com/meta-ti,scarthgap,{_SHA_C}",
+        "OECORELAYERCONF=./sample-files/bblayers.conf.sample",
+        "BITBAKE_INCLUSIVE_VARS=yes",
+        'LOCALCONF:FOO = "a,b,c,d"',
+        "MOTD: NOTE: read, then build, then flash, then boot",
+    )
+
+    assert read_pins("ti", manifest=config) == {"meta-ti": _SHA_A, "meta-arago": "10.01.10", "oe-core": "1be6d83"}
+
+
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        ("meta-ti,https://git.example.com/meta-ti,scarthgap,--output=x", "cannot begin with '-'"),
+        ("OECORELAYERCONF=./sample-files/bblayers.conf.sample", "names no source"),
+    ],
+)
+def test_ti_config_that_cannot_be_used_makes_drift_exit_2(tmp_path: Path, line: str, message: str) -> None:
+    config = _ti_config(tmp_path, line)
+
+    result = _ti_drift(tmp_path)
 
     assert result.exit_code == 2, result.output
-    assert "drift does not read TI layer config files yet" in result.output
-    assert "pinned revision" not in result.output
+    assert message in result.output
+    assert str(config) in result.output
+
+
+def test_ti_sources_compared_with_their_config(tmp_path: Path) -> None:
+    _, first, head = _ti_clone(tmp_path, "meta-ti")
+    _, _, arago_head = _ti_clone(tmp_path, "meta-arago")
+    _ti_clone(tmp_path, "meta-tip")
+    _ti_config(
+        tmp_path,
+        f"meta-ti,u,scarthgap,{first}",
+        f"meta-arago,u,scarthgap,{arago_head[:7]}",
+        "meta-tip,u,master,HEAD",
+    )
+
+    result = _ti_drift(tmp_path, "--json")
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout) == [
+        {"source": "meta-ti", "pinned": first, "actual": head, "distance": 1, "drifted": True, "missing": False}
+    ]
+
+
+def test_ti_sources_compared_with_the_commit_a_tag_names(tmp_path: Path) -> None:
+    clone, first, _ = _ti_clone(tmp_path, "meta-ti")
+    _ti_config(tmp_path, "meta-ti,u,scarthgap,10.01.10,layers=meta-ti-bsp")
+
+    drifted = _ti_drift(tmp_path)
+    assert drifted.exit_code == 1, drifted.output
+    assert first[:8] in drifted.output
+    assert "DRIFTED" in drifted.output
+
+    _ti_git(clone, "checkout", "-q", "10.01.10")
+    clean = _ti_drift(tmp_path)
+    assert clean.exit_code == 0, clean.output
+
+
+def test_ti_sources_compared_show_an_unresolvable_ref_as_unknown(tmp_path: Path) -> None:
+    _, _, head = _ti_clone(tmp_path, "meta-ti")
+    _ti_config(tmp_path, "meta-ti,u,scarthgap,11.00.09.04")
+
+    text = _ti_drift(tmp_path)
+    assert text.exit_code == 1, text.output
+    [row] = [line.split() for line in text.output.splitlines() if line.startswith("meta-ti")]
+    assert row == ["meta-ti", "11.00.09.04", head[:8], "?", "unknown"]
+
+    [entry] = json.loads(_ti_drift(tmp_path, "--json").stdout)
+    assert entry["pinned"] == "11.00.09.04"
+    assert entry["pin_unknown"] is True
+
+
+def test_ti_sources_compared_show_an_unreadable_clone_as_unknown(tmp_path: Path) -> None:
+    clone = tmp_path / "ti" / "sources" / "meta-ti"
+    clone.mkdir(parents=True)
+    _ti_git(clone, "init", "-q")
+    _ti_config(tmp_path, f"meta-ti,u,scarthgap,{_SHA_A}")
+
+    result = _ti_drift(tmp_path)
+
+    assert result.exit_code == 1, result.output
+    assert "unknown" in result.output
+
+
+def test_ti_sources_compared_report_a_pinned_source_not_cloned(tmp_path: Path) -> None:
+    _ti_config(tmp_path, f"meta-ti,u,scarthgap,{_SHA_A}", "meta-tip,u,master,HEAD")
+
+    result = _ti_drift(tmp_path, "--json")
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout) == [
+        {"source": "meta-ti", "pinned": _SHA_A, "actual": None, "distance": None, "drifted": True, "missing": True}
+    ]
+    assert "missing" in _ti_drift(tmp_path).output
+
+
+def test_ti_sources_compared_print_a_missing_tag_pin_in_full(tmp_path: Path) -> None:
+    _ti_config(tmp_path, "meta-ti,u,scarthgap,10.01.10.04")
+
+    assert "10.01.10.04" in _ti_drift(tmp_path).output
 
 
 def test_read_pins_manifest_family_without_manifest_raises() -> None:

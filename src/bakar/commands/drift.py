@@ -2,7 +2,8 @@
 
 For each cloned source repo under the workspace, reports the pinned SHA (from
 the manifest XML for the NXP family, the manifest ``repo manifest`` resolves for
-Qualcomm, or the lockfile ``kas lock`` writes next to the kas YAML for BYO/bbsetup)
+Qualcomm, the oe-layertool config for TI, or the lockfile ``kas lock`` writes
+next to the kas YAML for BYO/bbsetup)
 against the actual on-disk HEAD. Sources whose HEAD matches the pin are clean;
 ``--all`` includes them in the output. The exit status follows drift alone.
 
@@ -10,8 +11,8 @@ Pin-key reconciliation: manifest pins use keys like ``"sources/meta-imx"``
 (relative to ``bsp_root``), while :func:`~bakar.layers.discover_source_repos`
 returns bare names like ``"meta-imx"``. This module normalises by stripping any
 leading path component (``"sources/"``, ``"layers/"`` etc.) when building the
-name-to-pin map for the manifest families. TI's layer config is not read yet,
-so ``drift`` refuses a TI workspace.
+name-to-pin map for the manifest families. TI's layer config names its sources
+without a path, and may pin one to a tag, which is resolved in the clone.
 """
 
 from __future__ import annotations
@@ -97,7 +98,9 @@ def drift(
     - NXP: pins are read from the manifest XML (`--manifest/-f`).
     - Qualcomm: pins are read from the manifest with its includes resolved,
       as `repo manifest` prints it in the workspace.
-    - TI: refused, because its layer config file is not read yet.
+    - TI: refs are read from the oe-layertool config (`--manifest/-f`). A
+      pinned source with no clone is missing, and a ref its clone cannot
+      resolve is unknown; both count as drift.
     - BYO/bbsetup: pins are read from the lockfile `kas lock` writes next
       to the kas YAML (`<name>.lock.yml` for `<name>.yml`; a legacy
       `kas.lock` is still read), falling back to each source's current git
@@ -132,7 +135,7 @@ def drift(
         checkout = meta_avocado_checkout(kas_yaml)
         if checkout is not None:
             rows = _meta_avocado_rows(kas_yaml, checkout, ws, show_all)
-            _emit(rows, show_json, fmt, show_all, meta_avocado=True)
+            _emit(rows, show_json, fmt, show_all, with_state=True)
 
     # -- Resolve pin source -----------------------------------------------
     raw_pins: dict[str, str]
@@ -161,10 +164,11 @@ def drift(
             console.print(f"[red]Cannot read pins:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
 
-    pin_lookup = pin_state._normalize_pin_keys(raw_pins, is_manifest=family in pin_state.MANIFEST_PIN_FAMILIES)
-
-    # -- Enumerate sources ------------------------------------------------
     sources = discover_source_repos(cfg)
+    if family == "ti":
+        _emit(_ti_rows(sources, raw_pins, show_all), show_json, fmt, show_all, with_state=True)
+
+    pin_lookup = pin_state._normalize_pin_keys(raw_pins, is_manifest=family in pin_state.MANIFEST_PIN_FAMILIES)
 
     rows: list[dict[str, object]] = []
     for name, path in sources:
@@ -203,7 +207,41 @@ def drift(
                 }
             )
 
-    _emit(rows, show_json, fmt, show_all, meta_avocado=False)
+    _emit(rows, show_json, fmt, show_all, with_state=False)
+
+
+def _ti_rows(sources: list[tuple[str, Path]], refs: dict[str, str], show_all: bool) -> list[dict[str, object]]:
+    """Build drift rows from the refs of a TI layer config.
+
+    A pin that cannot be compared, because the clone does not resolve the ref or
+    has no readable HEAD, counts as drift and is marked ``pin_unknown``.
+    """
+    rows: list[dict[str, object]] = []
+    clones = dict(sources)
+    for name in sorted(clones.keys() | refs.keys()):
+        path = clones.get(name)
+        ref = refs.get(name)
+        actual = pin_state._git_head(path) if path is not None else None
+        commit = pin_state.resolve_commit(path, ref) if path is not None and ref is not None else None
+        unknown = path is not None and ref is not None and (commit is None or actual is None)
+        drifted = ref is not None and (path is None or unknown or commit != actual)
+        if not (drifted or show_all):
+            continue
+        distance = None
+        if drifted and path is not None and commit is not None and actual is not None:
+            distance = pin_state.commit_distance(path, commit, actual)
+        row: dict[str, object] = {
+            "source": name,
+            "pinned": commit or ref,
+            "actual": actual,
+            "distance": distance,
+            "drifted": drifted,
+            "missing": path is None,
+        }
+        if unknown:
+            row["pin_unknown"] = True
+        rows.append(row)
+    return rows
 
 
 def _meta_avocado_rows(kas_yaml: Path, checkout: Path, ws: Path, show_all: bool) -> list[dict[str, object]]:
@@ -321,17 +359,18 @@ def _drift_on_host(
         return None if found is None else found[1]
 
     rows = _build_rows(target.entries, facts, states, show_all, ahead, behind, note_absent_pin=True)
-    _emit(rows, show_json, fmt, show_all, meta_avocado=True)
+    _emit(rows, show_json, fmt, show_all, with_state=True)
     raise typer.Exit(code=0)  # unreachable: _emit always exits
 
 
-def _emit(rows: list[dict[str, object]], show_json: bool, fmt: str, show_all: bool, *, meta_avocado: bool) -> None:
-    """Render ``rows`` and exit 1 when any drifted, else 0."""
+def _emit(rows: list[dict[str, object]], show_json: bool, fmt: str, show_all: bool, *, with_state: bool) -> None:
+    """Render ``rows`` and exit 1 when any drifted, else 0; ``with_state`` adds the state keys to the JSON."""
     if show_json:
         keys = ("source", "pinned", "actual", "distance")
-        if meta_avocado:
+        if with_state:
             keys += ("drifted", "missing")
-        out = [{k: r[k] for k in keys + (("pin_in_clone",) if "pin_in_clone" in r else ())} for r in rows]
+        optional = ("pin_in_clone", "pin_unknown")
+        out = [{k: r[k] for k in keys + tuple(k for k in optional if k in r)} for r in rows]
         typer.echo(json.dumps(out, indent=2))
         raise typer.Exit(code=1 if any(r["drifted"] for r in rows) else 0)
 
@@ -357,7 +396,9 @@ def _columns(r: dict[str, object]) -> tuple[str, str, str, str, str]:
     Names and pins come from kas files, so control characters are replaced before
     they reach the terminal; the caller prints with markup off.
     """
-    pinned_col = printable(str(r["pinned"])[:8]) if r["pinned"] else "-"
+    pinned = str(r["pinned"] or "-")
+    # Only a full SHA is cut: a TI config can pin a tag, and "10.01.10.04" is not "10.01.10".
+    pinned_col = printable(pinned[:8] if len(pinned) >= 40 else pinned)
     actual_col = "missing" if r.get("missing") else (printable(str(r["actual"])[:8]) if r["actual"] else "-")
     if r["distance"] is not None:
         dist_col = f"{r['distance']:+d}"
@@ -366,6 +407,8 @@ def _columns(r: dict[str, object]) -> tuple[str, str, str, str, str]:
     else:
         dist_col = "?" if r["drifted"] else ""
     status = "DRIFTED" if r["drifted"] else "clean"
+    if r.get("pin_unknown"):
+        status = "unknown"
     return printable(str(r["source"])), pinned_col, actual_col, dist_col, status
 
 
