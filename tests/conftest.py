@@ -671,20 +671,26 @@ def meta_avocado_worktree_layout(tmp_path: Path) -> MetaAvocadoWorktreeLayout:
 
 
 _CHILD_READY_TIMEOUT_S = 5.0
+_SLEEP_SCRIPT = "import time; time.sleep(60)"
 
 
 @contextlib.contextmanager
-def _live_child(*extra_argv: str, script: str = "import time; time.sleep(60)") -> Generator[subprocess.Popen[bytes]]:
+def _live_child(*extra_argv: str, script_file: Path | None = None) -> Generator[subprocess.Popen[bytes]]:
     """Start a sleeping child in its own session, yield it once /proc shows ``extra_argv``.
+
+    With ``script_file`` the child runs that file instead of ``-c``, so the
+    program it runs is the file's name, not merely a word on its command line.
 
     ``Popen`` returns before the child's ``/proc/<pid>/cmdline`` is guaranteed
     to carry the final argv under load, and the bitbake liveness probe reads
-    exactly that file. Polling (bounded) until every ``extra_argv`` word is
+    exactly that file. Polling (bounded) until every expected word is
     visible removes the race; a timeout fails the test with the cmdline seen.
     Teardown signals only the child's own process group.
     """
+    program = ["-c", _SLEEP_SCRIPT] if script_file is None else [str(script_file)]
+    wanted = extra_argv if script_file is None else (str(script_file), *extra_argv)
     child = subprocess.Popen(
-        [sys.executable, "-c", script, *extra_argv],
+        [sys.executable, *program, *extra_argv],
         start_new_session=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -699,12 +705,12 @@ def _live_child(*extra_argv: str, script: str = "import time; time.sleep(60)") -
                 cmdline = raw.replace(b"\x00", b" ").decode(errors="replace")
             except OSError:
                 cmdline = ""
-            if child.poll() is None and all(word in cmdline for word in extra_argv):
+            if child.poll() is None and all(word in cmdline for word in wanted):
                 break
             if time.monotonic() > deadline:
                 pytest.fail(
                     f"child {child.pid} not ready within {_CHILD_READY_TIMEOUT_S}s "
-                    f"(alive={child.poll() is None}, cmdline={cmdline!r}, wanted={extra_argv!r})"
+                    f"(alive={child.poll() is None}, cmdline={cmdline!r}, wanted={wanted!r})"
                 )
             time.sleep(0.01)
         yield child
@@ -719,16 +725,34 @@ def _live_child(*extra_argv: str, script: str = "import time; time.sleep(60)") -
             child.wait()
 
 
-@pytest.fixture
-def live_child() -> Callable[..., contextlib.AbstractContextManager[subprocess.Popen[bytes]]]:
-    """Factory for ``_live_child``: ``with live_child("bitbake") as child:``."""
-    return _live_child
+def _live_bitbake(directory: Path, *args: str) -> contextlib.AbstractContextManager[subprocess.Popen[bytes]]:
+    """A sleeping child whose program is ``bitbake``: a file of that name in ``directory``."""
+    script_file = directory / "bitbake"
+    script_file.write_text(_SLEEP_SCRIPT)
+    return _live_child(*args, script_file=script_file)
 
 
 @pytest.fixture
-def bitbake_child() -> Iterator[subprocess.Popen[bytes]]:
-    """A live child whose cmdline is confirmed to contain ``bitbake``."""
-    with _live_child("bitbake") as child:
+def live_child(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[..., contextlib.AbstractContextManager[subprocess.Popen[bytes]]]:
+    """Factory for ``_live_child``: ``with live_child("kas-container") as child:``.
+
+    A leading ``"bitbake"`` makes the child's program BitBake (see ``_live_bitbake``).
+    """
+
+    def _factory(*extra_argv: str) -> contextlib.AbstractContextManager[subprocess.Popen[bytes]]:
+        if extra_argv[:1] == ("bitbake",):
+            return _live_bitbake(tmp_path_factory.mktemp("live-child"), *extra_argv[1:])
+        return _live_child(*extra_argv)
+
+    return _factory
+
+
+@pytest.fixture
+def bitbake_child(tmp_path_factory: pytest.TempPathFactory) -> Iterator[subprocess.Popen[bytes]]:
+    """A live child running a file named ``bitbake``."""
+    with _live_bitbake(tmp_path_factory.mktemp("bitbake-child")) as child:
         yield child
 
 
@@ -755,23 +779,25 @@ def _bitbake_server(
 ) -> Generator[subprocess.Popen[bytes]]:
     """Start a fake bitbake-server whose argv carries ``argv_build_dir``'s lock paths.
 
-    The argv mirrors bb.server.process execServer (lock, socket and cookerdaemon
-    log as absolute paths), and the server leads its own session the way
-    bb.daemonize does. Yields once the requested children exist.
+    The argv mirrors bb.server.process: the interpreter runs a script named
+    ``bitbake-server`` (lock, socket and cookerdaemon log as absolute paths), and
+    the server leads its own session the way bb.daemonize does. Yields once the
+    requested children exist.
     """
     build = str(argv_build_dir)
     ready = ready_dir / f"server-ready-{children}-{time.monotonic_ns()}"
+    script_file = ready_dir / "bitbake-server"
+    script_file.write_text(_FAKE_BITBAKE_SERVER)
     argv = (
         children,
         str(ready),
-        "bitbake-server",
         "decafbad",
         f"{build}/bitbake-cookerdaemon.log",
         f"{build}/bitbake.lock",
         f"{build}/bitbake.sock",
         "0",
     )
-    with _live_child(*argv, script=_FAKE_BITBAKE_SERVER) as server:
+    with _live_child(*argv, script_file=script_file) as server:
         deadline = time.monotonic() + 2 * _CHILD_READY_TIMEOUT_S
         while not ready.exists():
             if server.poll() is not None or time.monotonic() > deadline:
