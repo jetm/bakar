@@ -4,6 +4,8 @@ Pins are expressed differently per family:
 
 - **NXP**: a SHA-pinned ``repo`` manifest XML. Pins are read via
   :func:`bakar.workspace.parse_manifest_pins`.
+- **Qualcomm**: a ``repo`` manifest whose pins sit in included files, so they are
+  read from what ``repo manifest`` prints with the includes resolved.
 - **TI**: an ``oe-layertool`` ``.txt`` config, which is not read yet.
 - **BYO/bbsetup**: the kas lockfile ``kas lock`` writes (YAML, or JSON) whose
   ``overrides.repos.<name>.commit`` fields carry the pinned SHA. When no lockfile is
@@ -18,21 +20,31 @@ the best-effort ``git rev-list --count`` logic already in
 from __future__ import annotations
 
 import json
+import os
+import re
+import subprocess
 from pathlib import PurePath
 from typing import TYPE_CHECKING
 
 import yaml
+from defusedxml import ElementTree as ET  # noqa: N817 - ET for ElementTree is the established convention
 
+from bakar.fmt import mask_url_userinfo
 from bakar.gitutil import run_git
+from bakar.log_text import excerpt_line
 from bakar.manifest_diff import _rev_list_count
-from bakar.workspace import parse_manifest_pins
+from bakar.workspace import ManifestReadError, parse_manifest_pins, read_repo_manifest_include
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-# Families that resolve pins from a manifest path (XML for NXP; TI's config is refused);
+# Families that resolve pins from a manifest (XML for NXP and Qualcomm; TI's config is refused);
 # everything else reads a kas lockfile (with a git-HEAD fallback).
-MANIFEST_PIN_FAMILIES = frozenset({"nxp", "ti"})
+MANIFEST_PIN_FAMILIES = frozenset({"nxp", "qcom", "ti"})
+
+_COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+# It parses XML and reads git config, no network; bounded for a stalled mount.
+_REPO_MANIFEST_TIMEOUT = 60
 
 # Subdirectories scanned for cloned source repos, mirroring
 # ``layers.discover_source_repos``.
@@ -208,6 +220,67 @@ def _normalize_pin_keys(pins: dict[str, str], *, is_manifest: bool) -> dict[str,
     return dict(pins)
 
 
+def _repo_failure(stderr: str) -> str:
+    """Return the ``fatal:`` or ``error:`` line of repo's stderr, else its last line, safe to print."""
+    lines = [line for line in stderr.splitlines() if line.strip()]
+    cause = next((line for line in lines if line.startswith(("fatal:", "error:"))), lines[-1] if lines else "")
+    return excerpt_line(mask_url_userinfo(cause))
+
+
+def _resolved_manifest_pins(client: Path, manifest: str) -> dict[str, str]:
+    """Return ``{<path>: <sha>}`` from ``manifest`` as ``repo manifest`` resolves it in ``client``.
+
+    Raises:
+        ManifestReadError: when ``client`` is not a repo client, ``repo manifest``
+            fails, or the resolved manifest pins no project to a commit.
+    """
+    repo_dir = client / ".repo"
+    # repo looks in the parent directories too, and would answer for an outer client.
+    if not repo_dir.is_dir():
+        raise ManifestReadError(f"{client} is not a repo client; run 'bakar sync' first")
+    # Never -r: it replaces each pin with the checkout's current HEAD.
+    argv = ["repo", "manifest", "-o", "-"]
+    # Only when needed: -m drops the client's local manifests.
+    if read_repo_manifest_include(repo_dir) != manifest:
+        argv += ["-m", manifest]
+    try:
+        proc = subprocess.run(
+            argv,
+            cwd=client,
+            # Otherwise every repo command appends to .repo/TRACE_FILE.
+            env={**os.environ, "REPO_TRACE": "0"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=_REPO_MANIFEST_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ManifestReadError(f"cannot run repo manifest in {client}: {exc}") from exc
+    if proc.returncode != 0:
+        raise ManifestReadError(f"repo manifest exited {proc.returncode} in {client}: {_repo_failure(proc.stderr)}")
+    try:
+        root = ET.fromstring(proc.stdout)
+    except (ET.ParseError, ValueError) as exc:
+        raise ManifestReadError(f"cannot read the output of repo manifest in {client}: {exc}") from exc
+
+    default = root.find("default")
+    default_attrs = default.attrib if default is not None else {}
+    remote_revisions = {remote.get("name"): remote.get("revision") for remote in root.findall("remote")}
+    pins: dict[str, str] = {}
+    for project in root.findall("project"):
+        # repo omits a path equal to the name, and a revision equal to the remote's or the default's.
+        path = project.get("path") or project.get("name")
+        remote = project.get("remote") or default_attrs.get("remote")
+        revision = project.get("revision") or remote_revisions.get(remote) or default_attrs.get("revision")
+        if path and revision and _COMMIT_RE.fullmatch(revision):
+            pins[path] = revision
+    if not pins:
+        raise ManifestReadError(f"manifest {manifest} in {client} pins no project to a commit")
+    return pins
+
+
 def read_pins(
     family: str,
     *,
@@ -218,28 +291,35 @@ def read_pins(
     """Return ``{<source>: <pinned sha>}`` for a workspace family.
 
     The NXP family reads pins from the ``manifest`` XML via
-    :func:`bakar.workspace.parse_manifest_pins`. The TI family is refused: its
-    config is not XML and nothing parses it yet. BYO/bbsetup families read the
-    kas ``lockfile`` when present, falling back to each cloned source's git
-    ``HEAD`` under ``workspace``.
+    :func:`bakar.workspace.parse_manifest_pins`. The Qualcomm family reads them
+    from the manifest ``repo manifest`` resolves in ``workspace``. The TI family
+    is refused: its config is not XML and nothing parses it yet. BYO/bbsetup
+    families read the kas ``lockfile`` when present, falling back to each cloned
+    source's git ``HEAD`` under ``workspace``.
 
     Args:
-        family: one of ``nxp``, ``ti``, ``bbsetup``, ``generic``.
-        manifest: manifest XML path (NXP). The TI layer config path is accepted
-            only to be named in the refusal.
+        family: one of ``nxp``, ``qcom``, ``ti``, ``bbsetup``, ``generic``.
+        manifest: manifest XML path (NXP, Qualcomm). The TI layer config path is
+            accepted only to be named in the refusal.
         lockfile: kas lockfile path, YAML or JSON (BYO/bbsetup).
-        workspace: workspace root for the git-HEAD fallback (BYO/bbsetup).
+        workspace: the repo client (Qualcomm), or the workspace root for the
+            git-HEAD fallback (BYO/bbsetup).
 
     Raises:
         ValueError: when a manifest family is requested without a manifest, or
             a lockfile family is requested with neither a lockfile nor a
-            workspace, or the family is ``ti``.
+            workspace, or the family is ``ti``, or a Qualcomm manifest yields
+            no commit pin.
     """
     if family in MANIFEST_PIN_FAMILIES:
         if manifest is None:
             raise ValueError(f"family {family!r} requires a manifest path")
         if family == "ti":
             raise ValueError(f"drift does not read TI layer config files yet: {manifest}")
+        if family == "qcom":
+            if workspace is None:
+                raise ValueError(f"family {family!r} requires a workspace")
+            return _resolved_manifest_pins(workspace, manifest.name)
         return dict(parse_manifest_pins(manifest))
 
     if lockfile is not None and lockfile.is_file():

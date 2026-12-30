@@ -294,6 +294,157 @@ def test_drift_nxp_reads_manifest_pins(runner: CliRunner, tmp_path: Path) -> Non
 
 
 # ---------------------------------------------------------------------------
+# Qualcomm family (pins from the manifest `repo manifest` resolves)
+# ---------------------------------------------------------------------------
+
+_QCOM_MANIFEST = "qcom-6.6.119-QLI.1.8-Ver.1.1.xml"
+
+
+def _qcom_workspace(ws: Path, *, active: str = _QCOM_MANIFEST) -> tuple[Path, str]:
+    """A synced Qualcomm workspace whose manifest only includes another; return the clone and its HEAD."""
+    repo_dir = ws / "qcom" / ".repo"
+    (repo_dir / "manifests").mkdir(parents=True)
+    (repo_dir / "manifest.xml").write_text(f'<manifest><include name="{active}"/></manifest>\n')
+    (repo_dir / "manifests" / _QCOM_MANIFEST).write_text('<manifest><include name="base.xml"/></manifest>\n')
+    clone = ws / "qcom" / "layers" / "meta-qcom"
+    _make_git_repo(clone)
+    return clone, _git_head(clone)
+
+
+def _fake_repo(
+    monkeypatch: pytest.MonkeyPatch, stdout: str = "", *, returncode: int = 0, stderr: str = ""
+) -> list[tuple[list[str], dict[str, Any]]]:
+    """Answer ``repo`` calls with ``stdout``, leave ``git`` real, and return the recorded calls."""
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+    real_run = subprocess.run
+
+    def _run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if argv[0] != "repo":
+            return real_run(argv, **kwargs)
+        calls.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+    monkeypatch.setattr(subprocess, "run", _run)
+    return calls
+
+
+def _resolved_manifest(*projects: str, default: str = '<default remote="o" revision="main"/>') -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<manifest><remote name="o" fetch="https://git.example.com"/>'
+        f"{default}{''.join(projects)}</manifest>\n"
+    )
+
+
+def test_drift_qcom_clone_off_its_included_pin_exits_1(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, head = _qcom_workspace(tmp_path)
+    pin = "a" * 40
+    calls = _fake_repo(
+        monkeypatch, _resolved_manifest(f'<project name="q/meta-qcom" path="layers/meta-qcom" revision="{pin}"/>')
+    )
+
+    result = runner.invoke(app, ["drift", "-f", _QCOM_MANIFEST, "-w", str(tmp_path), "--json"])
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout) == [{"source": "meta-qcom", "pinned": pin, "actual": head, "distance": None}]
+    [(argv, kwargs)] = calls
+    # -r would pin every project to its current HEAD, so nothing could ever drift.
+    assert argv == ["repo", "manifest", "-o", "-"]
+    assert kwargs["cwd"] == tmp_path / "qcom"
+    # repo appends to .repo/TRACE_FILE on every command unless told not to.
+    assert kwargs["env"]["REPO_TRACE"] == "0"
+
+
+@pytest.mark.parametrize(
+    ("project", "default"),
+    [
+        ('<project name="q/meta-qcom" path="layers/meta-qcom" revision="{sha}"/>', '<default remote="o"/>'),
+        # repo leaves out a path equal to the name and a revision equal to the default's.
+        ('<project name="layers/meta-qcom"/>', '<default remote="o" revision="{sha}"/>'),
+        (
+            '<remote name="p" fetch="x" revision="{sha}"/><project name="layers/meta-qcom" remote="p"/>',
+            '<default remote="o" revision="main"/>',
+        ),
+    ],
+)
+def test_drift_qcom_clone_at_its_pin_is_clean(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project: str, default: str
+) -> None:
+    _, head = _qcom_workspace(tmp_path)
+    _fake_repo(monkeypatch, _resolved_manifest(project.format(sha=head), default=default.format(sha=head)))
+
+    result = runner.invoke(app, ["drift", "-f", _QCOM_MANIFEST, "-w", str(tmp_path), "--all", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == [{"source": "meta-qcom", "pinned": head, "actual": head, "distance": None}]
+
+
+def test_drift_qcom_reads_the_named_manifest_when_another_is_active(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, head = _qcom_workspace(tmp_path, active="qcom-other.xml")
+    calls = _fake_repo(monkeypatch, _resolved_manifest(f'<project name="layers/meta-qcom" revision="{head}"/>'))
+
+    result = runner.invoke(app, ["drift", "-f", _QCOM_MANIFEST, "-w", str(tmp_path)])
+
+    assert result.exit_code == 0, result.output
+    assert [argv for argv, _ in calls] == [["repo", "manifest", "-o", "-", "-m", _QCOM_MANIFEST]]
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        ({"stdout": _resolved_manifest('<project name="layers/meta-qcom"/>')}, "pins no project to a commit"),
+        (
+            {"returncode": 1, "stderr": "noise\nfatal: https://u:hunter2@h/x \x1b[31mbroken\n"},
+            "fatal: https://***@h/x broken",
+        ),
+        ({"stdout": "<manifest>"}, "cannot read the output of repo manifest"),
+    ],
+)
+def test_drift_qcom_without_a_commit_pin_exits_2(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], message: str
+) -> None:
+    _qcom_workspace(tmp_path)
+    _fake_repo(monkeypatch, **answer)
+    result = runner.invoke(app, ["drift", "-f", _QCOM_MANIFEST, "-w", str(tmp_path)], env={"COLUMNS": "400"})
+
+    assert result.exit_code == 2, result.output
+    assert message in result.output
+    assert "hunter2" not in result.output
+
+
+def test_drift_qcom_without_a_repo_client_exits_2(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``repo`` walks up to an outer client when the workspace has none, so it must not be run."""
+    (tmp_path / "qcom").mkdir()
+    calls = _fake_repo(monkeypatch)
+
+    result = runner.invoke(app, ["drift", "-f", _QCOM_MANIFEST, "-w", str(tmp_path)], env={"COLUMNS": "400"})
+
+    assert result.exit_code == 2, result.output
+    assert "bakar sync" in result.output
+    assert calls == []
+
+
+def test_drift_qcom_without_the_repo_tool_exits_2(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _qcom_workspace(tmp_path)
+
+    def _missing(argv: list[str], **kwargs: Any) -> None:
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(subprocess, "run", _missing)
+    result = runner.invoke(app, ["drift", "-f", _QCOM_MANIFEST, "-w", str(tmp_path)], env={"COLUMNS": "400"})
+
+    assert result.exit_code == 2, result.output
+    assert "cannot run repo manifest" in result.output
+
+
+# ---------------------------------------------------------------------------
 # Exit code semantics
 # ---------------------------------------------------------------------------
 

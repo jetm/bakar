@@ -1,8 +1,8 @@
 """bakar drift subcommand - compare workspace sources against pinned state.
 
 For each cloned source repo under the workspace, reports the pinned SHA (from
-the manifest XML for the NXP family, or the lockfile ``kas lock`` writes next
-to the kas YAML for BYO/bbsetup)
+the manifest XML for the NXP family, the manifest ``repo manifest`` resolves for
+Qualcomm, or the lockfile ``kas lock`` writes next to the kas YAML for BYO/bbsetup)
 against the actual on-disk HEAD. Sources whose HEAD matches the pin are clean;
 ``--all`` includes them in the output. The exit status follows drift alone.
 
@@ -95,6 +95,8 @@ def drift(
     Pin sources differ by workspace family:
 
     - NXP: pins are read from the manifest XML (`--manifest/-f`).
+    - Qualcomm: pins are read from the manifest with its includes resolved,
+      as `repo manifest` prints it in the workspace.
     - TI: refused, because its layer config file is not read yet.
     - BYO/bbsetup: pins are read from the lockfile `kas lock` writes next
       to the kas YAML (`<name>.lock.yml` for `<name>.yml`; a legacy
@@ -135,14 +137,15 @@ def drift(
     # -- Resolve pin source -----------------------------------------------
     raw_pins: dict[str, str]
     if family in pin_state.MANIFEST_PIN_FAMILIES:
-        if not cfg.manifest_path.is_file():
+        # repo resolves the Qualcomm manifest itself and names what it cannot read.
+        if family != "qcom" and not cfg.manifest_path.is_file():
             console.print(
                 f"[red]Manifest not found:[/] {cfg.manifest_path}\n"
                 f"Run 'bakar sync' first or pass --manifest to name the manifest."
             )
             raise typer.Exit(code=2)
         try:
-            raw_pins = pin_state.read_pins(family, manifest=cfg.manifest_path)
+            raw_pins = pin_state.read_pins(family, manifest=cfg.manifest_path, workspace=cfg.bsp_root)
         except ValueError as exc:
             console.print(f"[red]Cannot read pins:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
