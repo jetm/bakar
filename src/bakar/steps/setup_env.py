@@ -7,6 +7,7 @@ subshell do not survive anyway, so we discard them.
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -35,7 +36,7 @@ def run(cfg: BuildConfig, log: RunLogger) -> None:
         "EULA": "1",
     }
     subprocess.run(  # pragma: no cover
-        ["bash", "-c", f". {script} build"],
+        ["bash", "-c", f". {shlex.quote(str(script))} build"],
         cwd=nxp,
         env=env,
         check=True,

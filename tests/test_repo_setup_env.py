@@ -338,3 +338,39 @@ def test_setup_env_missing_bblayers_after_success_raises_runtimeerror(
     assert len(recorder.calls) == 1, (
         f"expected subprocess.run to have fired once before the missing-bblayers check, got {recorder.calls!r}"
     )
+
+
+@pytest.mark.parametrize("dirname", ["ws with space", "ws;semicolon", "ws $(touch pwned)"])
+def test_setup_env_shell_characters_in_workspace_are_not_interpreted(tmp_path: Path, dirname: str) -> None:
+    """The real bash sources the script whatever the workspace directory is called."""
+    nxp = tmp_path / dirname / "nxp"
+    nxp.mkdir(parents=True)
+    (nxp / "var-setup-release.sh").write_text('mkdir -p "$1/conf"\n: > "$1/conf/bblayers.conf"\n')
+    cfg = _nxp_cfg(tmp_path / dirname)
+    log = _FakeLogger()
+
+    setup_env_step.run(cfg, log)
+
+    assert cfg.bblayers_conf.is_file()
+    assert any(ev[0] == "step_ok" for ev in log.events), log.events
+    assert list(tmp_path.rglob("pwned")) == []
+
+
+def test_setup_env_shell_characters_absent_keeps_the_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Quoting must not change the command for an ordinary workspace path."""
+    nxp = tmp_path / "ws" / "nxp"
+    nxp.mkdir(parents=True)
+    script = nxp / "var-setup-release.sh"
+    script.write_text("")
+    cfg = _nxp_cfg(tmp_path / "ws")
+    cfg.bblayers_conf.parent.mkdir(parents=True)
+    cfg.bblayers_conf.write_text("")
+    recorder = _Recorder()
+    monkeypatch.setattr(setup_env_step.subprocess, "run", recorder)
+
+    setup_env_step.run(cfg, _FakeLogger())
+
+    assert recorder.calls[0][0][0] == ["bash", "-c", f". {script} build"]
