@@ -8,16 +8,19 @@ only the kas build runner, recording the BuildConfig each release receives.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
 
 import bakar.steps.kas_build as step_kas
+from bakar.bsp_model import get_model
 from bakar.cli import app
 from bakar.kas_errors import KasConfigError
 from tests.test_cli_build import (
     _make_multi_release_bbsetup_preset,
+    _make_multi_release_nxp_preset,
     _stub_preset_loader,
     _stub_user_config_loader,
 )
@@ -92,3 +95,41 @@ def test_multi_release_runs_one_build_per_release(
     runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     assert len(_built_cfgs(runner, monkeypatch, tmp_path, [])) == 2
+
+
+@pytest.mark.parametrize(("flags", "skip_sync"), [([], False), (["--skip-sync"], True)])
+def test_multi_release_skip_sync_reaches_sync_step_and_doctor(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, flags: list[str], skip_sync: bool
+) -> None:
+    """A manifest preset, since a kas file release never runs the sync step at all."""
+    _stub_user_config_loader(monkeypatch, hashserv=False)
+    _stub_preset_loader(monkeypatch, [_make_multi_release_nxp_preset()])
+    synced: list[Any] = []
+    doctored: list[bool] = []
+    built: list[Any] = []
+    bsp = replace(
+        get_model("nxp"),
+        sync_step=lambda cfg, log, **kwargs: synced.append(cfg),
+        setup_env_step=lambda cfg, log: None,
+    )
+
+    def fake_run_all(cfg: Any, *args: Any, **kwargs: Any) -> list[Any]:
+        doctored.append(cfg.skip_sync)
+        return []
+
+    def fake_run_build(ctx: Any, **kwargs: Any) -> int:
+        built.append(ctx.cfg)
+        return 0
+
+    monkeypatch.setattr("bakar.commands._build_flavors._dispatch_bsp", lambda manifest: ("nxp", bsp))
+    monkeypatch.setattr("bakar.commands._helpers.run_all", fake_run_all)
+    monkeypatch.setattr("bakar.steps.bitbake_override.apply", lambda cfg, log: None)
+    monkeypatch.setattr("bakar.steps.kas_yaml.regenerate_yaml", lambda cfg, log, **kwargs: None)
+    monkeypatch.setattr(step_kas, "run_build", fake_run_build)
+
+    result = runner.invoke(app, ["build", "--preset", "imx8mp-all-releases", *flags])
+
+    assert result.exit_code == 0, result.output
+    assert len(built) == 2, "expected one kas build per release"
+    assert doctored == [skip_sync, skip_sync]
+    assert len(synced) == (0 if skip_sync else 2)
