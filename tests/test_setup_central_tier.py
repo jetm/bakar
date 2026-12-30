@@ -9,15 +9,21 @@ needs no live postgres or services.
 
 from __future__ import annotations
 
+import subprocess
 import tomllib
+from typing import TYPE_CHECKING
 
 import pytest
 
 from bakar import central_service, hashserv, prserv
+from bakar.detach import forwarded_env
 from bakar.setup.actions import central_tier
 from bakar.setup.actions.base import Action, RunCommand
 from bakar.setup.actions.central_tier import CentralTierAction, CentralTierConfig
 from tests.conftest import make_host_profile, run_commands
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _BIND = "10.42.0.1"
 
@@ -256,3 +262,93 @@ def test_database_bootstrap_runs_before_the_privileged_unit_start() -> None:
     assert all(op.before_privileged for op in createdb_ops)
     assert unit_ops
     assert not any(op.before_privileged for op in unit_ops)
+
+
+# --- role passwords ----------------------------------------------------------
+
+_PASSWORD_VARS = {"hashserv": "CENTRAL_HASHSERV_PG_PASSWORD", "prserv": "CENTRAL_PRSERV_PG_PASSWORD"}
+_SECRET = "p w$(touch pwned)\"'`x"
+
+
+def _bootstrap_argv(role: str) -> list[str]:
+    """Return the database bootstrap argv of ``role``."""
+    ops = run_commands(CentralTierAction(_cfg()).operations())
+    hashserv_op, prserv_op = (op for op in ops if not op.needs_root)
+    return {"hashserv": hashserv_op.argv, "prserv": prserv_op.argv}[role]
+
+
+def _run_bootstrap(tmp_path: Path, argv: list[str], env: dict[str, str], *, psql_rc: int = 0) -> dict[str, str]:
+    """Run ``argv`` against fake clients; map each client that ran to its PGPASSWORD."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, rc in (("psql", psql_rc), ("createdb", 0)):
+        script = bin_dir / name
+        script.write_text(f"#!/bin/sh\nprintf '%s' \"${{PGPASSWORD-<unset>}}\" > {name}.seen\nexit {rc}\n")
+        script.chmod(0o755)
+    subprocess.run(
+        argv,
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", **env},
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        check=True,
+        timeout=10,
+        start_new_session=True,
+    )
+    return {p.stem: p.read_text() for p in tmp_path.glob("*.seen")}
+
+
+@pytest.mark.parametrize("role", ["hashserv", "prserv"])
+def test_password_from_environment_reaches_psql_only(role, monkeypatch, tmp_path) -> None:
+    for var in _PASSWORD_VARS.values():
+        monkeypatch.setenv(var, _SECRET)
+    argv = _bootstrap_argv(role)
+    assert _SECRET not in " ".join(argv)
+
+    seen = _run_bootstrap(tmp_path, argv, {_PASSWORD_VARS[role]: _SECRET}, psql_rc=1)
+
+    assert seen == {"psql": _SECRET, "createdb": "<unset>"}
+    assert not (tmp_path / "pwned").exists()
+
+
+@pytest.mark.parametrize("role", ["hashserv", "prserv"])
+@pytest.mark.parametrize("empty", [False, True])
+def test_password_defaults_to_role_name(role, empty, tmp_path) -> None:
+    # The other role's variable is set, so a swapped name fails here.
+    env = {var: _SECRET for name, var in _PASSWORD_VARS.items() if name != role}
+    if empty:
+        env[_PASSWORD_VARS[role]] = ""
+    # A successful login means the database exists, so createdb must not run.
+    assert _run_bootstrap(tmp_path, _bootstrap_argv(role), env) == {"psql": role}
+
+
+@pytest.mark.parametrize(
+    ("pg_host", "hashserv_pw", "prserv_pw", "warns"),
+    [
+        ("db.example", None, None, True),
+        ("127.example", None, None, True),
+        ("10.0.0.5", _SECRET, None, True),
+        ("10.0.0.5", "", _SECRET, True),
+        ("10.0.0.5", _SECRET, _SECRET, False),
+        ("localhost", None, None, False),
+        ("::1", None, None, False),
+        ("127.0.0.1", None, None, False),
+        ("127.8.9.10", None, None, False),
+    ],
+)
+def test_describe_warns_about_default_password_off_loopback(
+    pg_host, hashserv_pw, prserv_pw, warns, monkeypatch
+) -> None:
+    for var, value in zip(_PASSWORD_VARS.values(), (hashserv_pw, prserv_pw), strict=True):
+        if value is None:
+            monkeypatch.delenv(var, raising=False)
+        else:
+            monkeypatch.setenv(var, value)
+    text = CentralTierAction(CentralTierConfig.from_inputs(_BIND, pg_host)).describe()
+    assert ("default database password" in text) is warns
+    assert ("loopback" in text) is warns
+    assert _SECRET not in text
+
+
+def test_password_variables_are_not_forwarded_to_other_units() -> None:
+    environ = dict.fromkeys(_PASSWORD_VARS.values(), _SECRET) | {"BAKAR_MACHINE": "m"}
+    assert forwarded_env(environ) == {"BAKAR_MACHINE": "m"}

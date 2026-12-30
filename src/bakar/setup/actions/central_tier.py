@@ -19,6 +19,8 @@ which the runner calls last.
 
 from __future__ import annotations
 
+import ipaddress
+import os
 import shlex
 import socket
 import subprocess
@@ -38,6 +40,13 @@ if TYPE_CHECKING:
 _DEFAULT_PG_HOST = "localhost"
 _DEFAULT_PG_PORT = 5432
 _UNITS = ("avocado-hashserv.service", "avocado-prserv.service")
+
+# Role password variables. The names avoid the ``BAKAR_`` prefix because bakar
+# forwards ``BAKAR_*`` to build hosts and detached units.
+_PASSWORD_VARS = {
+    "hashserv": "CENTRAL_HASHSERV_PG_PASSWORD",
+    "prserv": "CENTRAL_PRSERV_PG_PASSWORD",
+}
 
 
 @dataclass(frozen=True)
@@ -93,15 +102,29 @@ def _postgres_reachable(host: str, port: int, *, timeout: float = 0.5) -> bool:
     return True
 
 
+def _is_loopback(host: str) -> bool:
+    """Return True iff ``host`` is ``localhost`` or a loopback address."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _ensure_db_op(pg_host: str, pg_port: int, dbname: str) -> RunCommand:
     """An idempotent per-dataset database bootstrap command.
 
     ``createdb`` errors when the database exists, so each op first probes the
     catalog as the dataset's own role and only creates the database when the
     connect fails - re-running setup is then a no-op rather than a failure.
+
+    The argv is printed in plans and errors, so it names the password variable
+    and leaves the expansion to the shell.
     """
     guard = (
-        f"PGPASSWORD={dbname} psql -h {shlex.quote(pg_host)} -p {pg_port} -U {dbname} "
+        f'PGPASSWORD="${{{_PASSWORD_VARS[dbname]}:-{dbname}}}" '
+        f"psql -h {shlex.quote(pg_host)} -p {pg_port} -U {dbname} "
         f"-d {dbname} -tAc 'SELECT 1' >/dev/null 2>&1 "
         f"|| createdb -h {shlex.quote(pg_host)} -p {pg_port} -O {dbname} {dbname}"
     )
@@ -129,10 +152,17 @@ class CentralTierAction:
         return prserv.central_prserv_host(self._cfg.bind_host, self._cfg.prserv_port)
 
     def describe(self) -> str:
-        return (
+        text = (
             f"start central hashserv ({self._bb_hashserve}) and prserv "
             f"({self._prserv_host}) and record them in the global [build] config"
         )
+        unset = [var for var in _PASSWORD_VARS.values() if not os.environ.get(var)]
+        if unset and not _is_loopback(self._cfg.pg_host):
+            text += (
+                f"; the default database password is in use ({', '.join(unset)} not set), "
+                "which is meant only for a PostgreSQL on loopback"
+            )
+        return text
 
     def is_satisfied(self, _profile: HostProfile) -> bool:
         """True only when postgres is reachable, both services listen, and the

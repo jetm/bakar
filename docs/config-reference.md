@@ -391,6 +391,16 @@ tier decides.
 | `BAKAR_BITBAKE_OVERRIDE_REPO` | Path to a local bitbake repo to swap in. |
 | `BAKAR_BITBAKE_OVERRIDE_BRANCH` | Branch to check out in the override repo. |
 
+### Central tier database passwords
+
+These names do not start with `BAKAR_`, because bakar forwards `BAKAR_*`
+variables to build hosts and detached units.
+
+| Variable | Description |
+|----------|-------------|
+| `CENTRAL_HASHSERV_PG_PASSWORD` | Password the central-node database bootstrap uses for the login check of the `hashserv` PostgreSQL role. Unset or empty uses the role name, which is meant only for a PostgreSQL on loopback; the plan says so for any other database host. Printed commands name the variable, never the value. |
+| `CENTRAL_PRSERV_PG_PASSWORD` | The same for the `prserv` PostgreSQL role. |
+
 ### Internal
 
 | Variable | Description |
