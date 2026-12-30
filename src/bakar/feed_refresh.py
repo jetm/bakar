@@ -12,11 +12,15 @@ renders the delta beside the served one and swaps it in last.
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import fcntl
+import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,8 +37,13 @@ if TYPE_CHECKING:
 
 
 LOCK_SUFFIX = "-delta.lock"
-# Where :func:`_swap_in` puts the served tree while the new one takes its place.
+# Where :func:`_swap_in` puts the served tree while the new one takes its place, on
+# a filesystem that cannot exchange the two.
 _ASIDE_PREFIX = ".bakar-aside-"
+# `renameat2` arguments, from <fcntl.h> and <linux/fs.h>.
+_AT_FDCWD = -100
+_RENAME_EXCHANGE = 2
+_NO_EXCHANGE = (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, errno.EPERM)
 # What is left of a name such as ".old" or "..old": `with_name` refuses these.
 _NOT_A_CHANNEL = ("", ".", "..")
 # Lock files this process holds, resolved; see :func:`refresh_lock`.
@@ -326,12 +335,34 @@ def _sibling(path: Path, suffix: str) -> Path:
     return path.with_name(path.name + suffix)
 
 
+def _aside_of(final: Path) -> Path:
+    return final.with_name(_ASIDE_PREFIX + final.name)
+
+
+def _exchange(first: Path, second: Path) -> bool:
+    """Swap two existing paths in one step; False when the system or the filesystem cannot."""
+    try:
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError:
+        return False
+    renameat2.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    renameat2.restype = ctypes.c_int
+    if renameat2(_AT_FDCWD, os.fsencode(first), _AT_FDCWD, os.fsencode(second), _RENAME_EXCHANGE) == 0:
+        return True
+    code = ctypes.get_errno()
+    if code in _NO_EXCHANGE:
+        return False
+    raise OSError(code, os.strerror(code), str(first), None, str(second))
+
+
 def _swap_in(new: Path, final: Path) -> Path | None:
-    """Move ``new`` to ``final``, setting any existing ``final`` aside. Returns the aside path."""
+    """Move ``new`` to ``final``. Returns where any existing ``final`` went: ``new`` itself, or its aside path."""
     final.parent.mkdir(parents=True, exist_ok=True)
     aside = None
     if final.exists():
-        aside = final.with_name(_ASIDE_PREFIX + final.name)
+        if _exchange(new, final):
+            return new
+        aside = _aside_of(final)
         _wipe(aside)
         final.rename(aside)
     try:
@@ -343,21 +374,81 @@ def _swap_in(new: Path, final: Path) -> Path | None:
     return aside
 
 
+def _put_back(new: Path, final: Path, old: Path | None) -> None:
+    """Undo one :func:`_swap_in` that returned ``old``.
+
+    An exchange that cannot be undone leaves the old tree at its aside path, because
+    :func:`publish_delta` wipes the tree that holds ``new``.
+    """
+    if old != new:
+        _wipe(final)
+        if old is not None:
+            old.rename(final)
+        return
+    try:
+        if _exchange(new, final):
+            return
+        cause = None
+    except OSError as exc:
+        cause = exc
+    aside = _aside_of(final)
+    _wipe(aside)
+    new.rename(aside)
+    raise RefreshFailedError(
+        f"the swap failed and {final} could not be put back; it holds the new tree, and the previous one is at {aside}"
+    ) from cause
+
+
+@contextmanager
+def _sigint_held() -> Generator[list[int]]:
+    """Record Ctrl-C instead of raising it; yield the list of the ones that came.
+
+    A handler, not a signal mask: a mask covers one thread, and the kernel would
+    hand Ctrl-C to another. When the block ends normally, a recorded Ctrl-C is
+    raised again. Outside the main thread no handler can be set, and an ignored
+    Ctrl-C stays ignored.
+    """
+    held: list[int] = []
+    if threading.current_thread() is not threading.main_thread() or signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+        yield held
+        return
+    previous = signal.signal(signal.SIGINT, lambda number, _frame: held.append(number))
+    try:
+        yield held
+    except BaseException:
+        signal.signal(signal.SIGINT, previous)
+        raise
+    signal.signal(signal.SIGINT, previous)
+    if held:
+        signal.raise_signal(signal.SIGINT)
+
+
 def _swap_all(pairs: list[tuple[Path, Path]]) -> None:
     """Swap every ``(new, final)`` pair into place, or restore every old directory and re-raise."""
-    done: list[tuple[Path, Path | None]] = []
-    try:
-        for new, final in pairs:
-            done.append((final, _swap_in(new, final)))
-    except BaseException:
-        for final, aside in reversed(done):
-            _wipe(final)
-            if aside is not None:
-                aside.rename(final)
-        raise
-    for _final, aside in done:
-        if aside is not None:
-            _wipe(aside)
+    done: list[tuple[Path, Path, Path | None]] = []
+    # An interrupt between a swap and its record, or during the rollback, would
+    # leave a pair swapped, and the caller then wipes the tree holding the old files.
+    with _sigint_held() as interrupted:
+        try:
+            for new, final in pairs:
+                done.append((new, final, _swap_in(new, final)))
+            if interrupted:
+                raise KeyboardInterrupt
+        except BaseException as exc:
+            stuck: list[str] = []
+            for new, final, old in reversed(done):
+                try:
+                    _put_back(new, final, old)
+                except (OSError, RefreshFailedError) as failure:
+                    stuck.append(str(failure))
+            if stuck:
+                raise RefreshFailedError(f"{str(exc) or type(exc).__name__}; {'; '.join(stuck)}") from exc
+            raise
+    for _new, final, old in done:
+        if old is not None:
+            _wipe(old)
+            # An earlier exchange that could not be undone left its old tree here.
+            _wipe(_aside_of(final))
 
 
 def _set_aside_trees(root: Path) -> list[tuple[Path, Path]]:

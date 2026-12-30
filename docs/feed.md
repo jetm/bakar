@@ -330,11 +330,27 @@ them:
 | `<feed_root>-delta` | The delta feed root; the published repositories are under `<release>/<channel>` |
 | `<feed_root>-delta-stage` | The delta's stage root, which holds the packages the delta was rendered from |
 
-The `<release>/<channel>` directory of each is wiped and rewritten on every
+The `<release>/<channel>` directory of each is replaced on every
 refresh, so the delta always equals the last request. Unlike a sync, a refresh
 does not add to what is published, and it neither empties its stage at the end
 nor creates extension repositories. The ordinary feed and its stage root are not
 touched.
+
+**How the delta is replaced.** The new tree is rendered beside the served one,
+then the two are exchanged in one step, so the served path is never missing. On
+a filesystem that cannot exchange two directories, the served tree is renamed to
+`.bakar-aside-<channel>` in the same `<release>` directory and the new one is
+renamed into place, which leaves a short gap. The delta and its stage are
+replaced one after the other, and if the second fails the first is put back.
+A `.bakar-aside-<channel>` tree can be left behind in two ways:
+
+- A refresh killed between the two renames leaves `<channel>` missing. The next
+  refresh puts the tree back by itself.
+- An exchange that could not be undone after the second replacement failed
+  leaves the new tree at `<channel>` and the previous one at
+  `.bakar-aside-<channel>`. The error names that path. Nothing puts it back
+  automatically: to return to it, remove `<channel>` and rename the tree to
+  `<channel>`. The next refresh that succeeds removes it.
 
 **Pipeline.** The feed-ready build runs first; a build that fails leaves the previous
 delta untouched. Then bakar builds a filtered view of the deploy directory that
@@ -1235,8 +1251,9 @@ the delta while they run. From the last mirror-marker check through the swap it 
 `.bakar-feed.lock` of the delta root and of the delta stage root, so a
 `bakar feed mirror` aimed at either waits instead of being wiped.
 
-A refresh killed in the middle of that swap can leave a previous delta or stage tree set aside as
-`.bakar-aside-<channel>` with its own place empty. The next refresh puts it back before it builds or
+Where the filesystem cannot exchange two directories, a refresh killed in the middle of that swap
+can leave a previous delta or stage tree set aside as `.bakar-aside-<channel>` with its own place
+empty. The next refresh puts it back before it builds or
 publishes anything. It touches no other name, so a copy you made yourself stays where it is.
 
 An older bakar set the tree aside as `<channel>.old`. When such a delta is there and `<channel>` is

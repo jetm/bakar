@@ -42,7 +42,8 @@ app = typer.Typer(
 # leaves everything else on this console. Moving one command's human output to
 # stdout would make it the only one that does, and would collide with that
 # format the day it is added.
-console = Console(stderr=True)
+# No emoji codes: captured bitbake output holds names such as ``mc:key:task``.
+console = Console(stderr=True, emoji=False)
 
 _VENDORS: list | None = None
 _USER_CONFIG: UserConfig | None = None

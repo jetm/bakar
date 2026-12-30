@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import dataclasses
+import errno
 import json
 import os
 import re
 import shutil
+import signal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -1679,6 +1682,192 @@ def test_repair_error_is_a_refresh_failure(world: World, monkeypatch: pytest.Mon
 
     with pytest.raises(feed_refresh.RefreshFailedError, match=re.escape(str(error))):
         _publish(world, result)
+
+
+def _swap_pairs(tmp_path: Path) -> list[tuple[Path, Path]]:
+    """Two ``(new, final)`` pairs laid out as a refresh has them, each tree holding one file ``f``."""
+    pairs = []
+    for name in ("delta", "stage"):
+        new, final = tmp_path / f"{name}.new" / "2026" / "edge", tmp_path / name / "2026" / "edge"
+        for tree, text in ((new, "new"), (final, "old")):
+            tree.mkdir(parents=True)
+            (tree / "f").write_text(f"{name} {text}")
+        pairs.append((new, final))
+    return pairs
+
+
+def _no_exchange(_first: Path, _second: Path) -> bool:
+    return False
+
+
+def test_atomic_swap_never_moves_the_served_path_away(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pairs = _swap_pairs(tmp_path)
+    real_rename = Path.rename
+    renamed: list[Path] = []
+
+    def record(self: Path, target: Path) -> Path:
+        renamed.append(self)
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", record)
+    new, final = pairs[0]
+
+    old = feed_refresh._swap_in(new, final)
+
+    assert old == new
+    assert _tree(new) == {"f": b"delta old"}
+    assert _tree(final) == {"f": b"delta new"}
+
+    feed_refresh._swap_all(pairs[1:])
+
+    assert _tree(pairs[1][1]) == {"f": b"stage new"}
+    assert not pairs[1][0].exists()
+    assert renamed == []
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_atomic_swap_failing_second_pair_restores_both_trees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, supported: bool
+) -> None:
+    pairs = _swap_pairs(tmp_path)
+    shutil.rmtree(pairs[1][0])
+    if not supported:
+        monkeypatch.setattr(feed_refresh, "_exchange", _no_exchange)
+
+    with pytest.raises(FileNotFoundError):
+        feed_refresh._swap_all(pairs)
+
+    assert _tree(pairs[0][1]) == {"f": b"delta old"}
+    assert _tree(pairs[1][1]) == {"f": b"stage old"}
+    assert not list(tmp_path.rglob(".bakar-aside-*"))
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_atomic_swap_interrupt_during_the_swap_restores_both_trees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, supported: bool
+) -> None:
+    pairs = _swap_pairs(tmp_path)
+    real_swap_in = feed_refresh._swap_in
+    if not supported:
+        monkeypatch.setattr(feed_refresh, "_exchange", _no_exchange)
+
+    def interrupted(new: Path, final: Path) -> Path | None:
+        old = real_swap_in(new, final)
+        signal.raise_signal(signal.SIGINT)
+        return old
+
+    monkeypatch.setattr(feed_refresh, "_swap_in", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        feed_refresh._swap_all(pairs)
+
+    assert _tree(pairs[0][1]) == {"f": b"delta old"}
+    assert _tree(pairs[1][1]) == {"f": b"stage old"}
+
+
+def test_atomic_swap_interrupt_during_the_rollback_still_restores_both_trees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pairs = _swap_pairs(tmp_path)
+    shutil.rmtree(pairs[1][0])
+    real_put_back = feed_refresh._put_back
+
+    def interrupted(new: Path, final: Path, old: Path | None) -> None:
+        signal.raise_signal(signal.SIGINT)
+        real_put_back(new, final, old)
+
+    monkeypatch.setattr(feed_refresh, "_put_back", interrupted)
+
+    with pytest.raises(FileNotFoundError):
+        feed_refresh._swap_all(pairs)
+
+    assert _tree(pairs[0][1]) == {"f": b"delta old"}
+    assert _tree(pairs[1][1]) == {"f": b"stage old"}
+
+
+def test_atomic_swap_unsupported_falls_back_and_leaves_nothing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.recipe("htop")
+    world.run()
+    before = _delta_files(world)
+    asked: list[Path] = []
+
+    def unsupported(_first: Path, second: Path) -> bool:
+        asked.append(second)
+        return False
+
+    monkeypatch.setattr(feed_refresh, "_exchange", unsupported)
+
+    world.run()
+
+    assert asked == [feed.channel_root(r, release="2026", channel="edge") for r in _roots(world)]
+    assert _delta_files(world).keys() == before.keys()
+    assert not list(world.tmp.rglob(".bakar-aside-*"))
+    assert not any(root.with_name(f"{root.name}.new").exists() for root in _roots(world))
+
+
+def _roots(w: World) -> tuple[Path, Path]:
+    return w.req.delta_root, w.req.work_root
+
+
+@pytest.mark.parametrize("raises", [True, False])
+def test_atomic_swap_that_cannot_be_undone_keeps_the_old_tree_and_names_it(
+    world: World, monkeypatch: pytest.MonkeyPatch, *, raises: bool
+) -> None:
+    world.recipe("htop")
+    world.run()
+    delta = feed.channel_root(world.req.delta_root, release="2026", channel="edge")
+    (delta / "previous").write_text("previous")
+    files = _tree(delta)
+    aside = delta.with_name(".bakar-aside-edge")
+    aside.mkdir()
+    (aside / "stale").write_text("stale")
+    real = feed_refresh._exchange
+    calls: list[Path] = []
+
+    def only_the_first(first: Path, second: Path) -> bool:
+        calls.append(second)
+        if len(calls) == 1:
+            return real(first, second)
+        # The second pair must fail; the exchange back may fail or be refused as unsupported.
+        if len(calls) == 2 or raises:
+            raise OSError(5, "Input/output error")
+        return False
+
+    with monkeypatch.context() as patch:
+        patch.setattr(feed_refresh, "_exchange", only_the_first)
+        with pytest.raises(feed_refresh.RefreshFailedError, match=re.escape(str(aside))):
+            world.run()
+
+    assert len(calls) == 3
+    assert _tree(aside) == files
+    assert delta.is_dir()
+    assert "previous" not in _tree(delta)
+
+    world.run()
+
+    assert not aside.exists()
+
+
+@pytest.mark.parametrize("code", [errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, errno.EPERM, errno.EIO, None])
+def test_atomic_swap_exchange_reports_only_an_unsupported_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int | None
+) -> None:
+    """``None`` stands for a C library without the symbol."""
+
+    def renameat2(*_args: object) -> int:
+        assert code is not None
+        ctypes.set_errno(code)
+        return -1
+
+    libc = SimpleNamespace() if code is None else SimpleNamespace(renameat2=renameat2)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *_a, **_k: libc)
+
+    if code == errno.EIO:
+        with pytest.raises(OSError, match=re.escape(str(tmp_path / "a"))) as caught:
+            feed_refresh._exchange(tmp_path / "a", tmp_path / "b")
+        assert caught.value.errno == errno.EIO
+    else:
+        assert feed_refresh._exchange(tmp_path / "a", tmp_path / "b") is False
 
 
 def test_leftover_package_of_an_unfinished_tree_is_not_published(world: World) -> None:
