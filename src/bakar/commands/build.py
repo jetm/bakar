@@ -619,7 +619,6 @@ def build(
             _build_dispatch._OnRequest(
                 kas_yaml=kas_yaml,
                 manifest=manifest,
-                machine=machine,
                 distro=distro,
                 image=image,
                 feed_recipe=feed_selection is not None,

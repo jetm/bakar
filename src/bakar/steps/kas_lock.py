@@ -28,8 +28,13 @@ if TYPE_CHECKING:
     from bakar.config import BuildConfig
 
 
-# The programs a pid in bitbake.lock may run and still be a build.
-_BITBAKE_PROGRAMS = frozenset({"bitbake", "bitbake-server", "bitbake-worker"})
+def _is_bitbake_program(name: str) -> bool:
+    """Whether a pid in bitbake.lock running ``name`` may be a build.
+
+    BitBake before 1.48 forks its server without an exec, so a server started by
+    ``bitbake-layers`` or another tool keeps that tool's command line.
+    """
+    return name == "bitbake" or name.startswith("bitbake-")
 
 
 def _lock_pid_is_live_bitbake(pid: int) -> bool:
@@ -37,8 +42,8 @@ def _lock_pid_is_live_bitbake(pid: int) -> bool:
 
     Liveness comes from :func:`proc_tree.pid_alive`, which also refuses a pid
     that is not a plain positive int in range. A dead PID, or a live PID whose
-    program (:func:`proc_tree.program_name`) is not in
-    :data:`_BITBAKE_PROGRAMS` (PID reuse), is NOT a live bitbake process, even
+    program (:func:`proc_tree.program_name`) is not a BitBake one
+    (:func:`_is_bitbake_program`, PID reuse), is NOT a live bitbake process, even
     when another argument mentions bitbake. A live PID this node cannot read
     ``cmdline`` for (``PermissionError``, or the ``/proc`` entry raced away) is
     conservatively treated as a live bitbake process - the lock is left alone
@@ -54,7 +59,7 @@ def _lock_pid_is_live_bitbake(pid: int) -> bool:
         except OSError:
             return True
         argv = proc_tree._split_cmdline(raw.removesuffix(b"\x00").decode(errors="replace"))
-        return proc_tree.program_name(argv) in _BITBAKE_PROGRAMS
+        return _is_bitbake_program(proc_tree.program_name(argv))
     return True
 
 

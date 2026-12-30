@@ -92,7 +92,6 @@ class _OnRequest:
 
     kas_yaml: str | None
     manifest: str | None
-    machine: str | None
     distro: str | None
     image: str | None
     feed_recipe: bool

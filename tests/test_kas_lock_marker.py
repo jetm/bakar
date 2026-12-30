@@ -1073,7 +1073,7 @@ def test_lock_pid_mention_is_not_a_holder(
         assert reused.poll() is None
 
 
-@pytest.mark.parametrize("name", ["bitbake", "bitbake-server", "bitbake-worker"])
+@pytest.mark.parametrize("name", ["bitbake", "bitbake-server", "bitbake-worker", "bitbake-layers"])
 def test_lock_pid_of_a_bitbake_program_is_live(name: str) -> None:
     # `read` waits on the pipe, so the shell runs no child that could outlive it.
     with _running(f"/x y/bin/{name}", "-c", "read -r _", program="bash") as child:
