@@ -31,7 +31,7 @@ from bakar.buildtools import parse_layerseries_corenames
 from bakar.config import WORKSPACE_FEED_DIRNAME, WORKSPACE_FEED_STAGE_DIRNAME
 from bakar.ssh_host import require_ssh_host
 from bakar.steps import dispatch_follow, dispatch_script, dispatch_ssh, host_copy
-from bakar.steps.layer_delivery import files_not_as_committed, looks_like_key
+from bakar.steps.layer_delivery import DeliveryError, files_not_as_committed, looks_like_key, staged_paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -129,18 +129,37 @@ def _is_mirrored(rel_path: str, *, is_dir: bool) -> bool:
     return not any(regex.match(rel_path) for regex, dirs_only in _EXCLUDE_RES if is_dir or not dirs_only)
 
 
-def mirrored_key_files(ws_root: Path) -> list[Path]:
-    """Return the key-named regular files under ``ws_root`` that the mirror would send.
+@dataclass(frozen=True)
+class MirrorScan:
+    """What the mirror of a workspace would send that can hold a key."""
 
-    A symlink is not one: ``rsync -a`` sends the link and not what it points at.
+    key_files: list[Path]
+    indexed_git_dirs: list[Path]
+
+
+def scan_mirror(ws_root: Path) -> MirrorScan:
+    """Return the key-named regular files under ``ws_root`` that the mirror would send, and the git indexes.
+
+    A symlink is not a key file: ``rsync -a`` sends the link and not what it points at.
     In a git directory the refs, their logs and the objects are skipped, because
     a branch named ``fix/server.pem`` is a file of that name and holds no key.
+
+    A git directory with an ``index`` is listed also when a part of it is missing, so
+    that git gets to refuse it. The linked worktrees of a repository are listed even
+    when the mirror leaves their git directory out, because it sends their objects.
     """
     found: list[Path] = []
+    git_dirs: set[Path] = set()
     for dirpath, dirnames, filenames in os.walk(ws_root):
         here = Path(dirpath)
         prefix = "" if here == ws_root else f"{here.relative_to(ws_root)}/"
-        is_git_dir = "HEAD" in filenames and ({"objects", "refs"} <= set(dirnames) or "commondir" in filenames)
+        has_store = {"objects", "refs"} <= set(dirnames)
+        is_git_dir = "HEAD" in filenames and (has_store or "commondir" in filenames)
+        looks_like_git_dir = here.name == ".git" or has_store or "HEAD" in filenames or "commondir" in filenames
+        if "index" in filenames and looks_like_git_dir:
+            git_dirs.add(here)
+        if has_store:
+            git_dirs.update(index.parent for index in here.glob("worktrees/*/index"))
         dirnames[:] = [
             name
             for name in dirnames
@@ -154,22 +173,54 @@ def mirrored_key_files(ws_root: Path) -> list[Path]:
             and not (here / name).is_symlink()
             and (here / name).is_file()
         )
-    return found
+    return MirrorScan(key_files=found, indexed_git_dirs=sorted(git_dirs))
+
+
+def _staged_keys(git_dirs: Iterable[Path]) -> tuple[list[tuple[Path, str]], list[str]]:
+    """Return ``(repository, path)`` of each staged key, and git's message for each index it cannot list."""
+    staged: list[tuple[Path, str]] = []
+    errors: list[str] = []
+    for git_dir in git_dirs:
+        repo = git_dir.parent if git_dir.name == ".git" else git_dir
+        try:
+            staged.extend((repo, path) for path in staged_paths(git_dir) if looks_like_key(path))
+        except DeliveryError as exc:
+            errors.append(str(exc))
+    return staged, errors
 
 
 def _refuse_uncommitted_keys(ws_root: Path) -> bool:
-    """Say, naming them, that mirrored key files are not committed as they are on disk; False when none is."""
-    keys, git_errors = files_not_as_committed(mirrored_key_files(ws_root))
-    if not keys:
+    """Say, naming them, which mirrored keys are not committed as they are on disk or staged; False when none is."""
+    scan = scan_mirror(ws_root)
+    keys, git_errors = files_not_as_committed(scan.key_files)
+    staged, index_errors = _staged_keys(scan.indexed_git_dirs)
+    if not keys and not staged and not index_errors:
         return False
-    lines = [
-        f"files in {ws_root} look like key material and are not committed as they are on disk, "
-        "so they would be copied to the host:",
-        *(f"  {path.relative_to(ws_root)}" for path in keys),
-        *git_errors,
-        "Move them out of the workspace, restore them, or, when they hold no secret, commit them after review. "
-        "Ignoring them in git does not help: the mirror sends ignored files too. Nothing was sent.",
-    ]
+    lines: list[str] = []
+    if staged:
+        lines += [
+            f"files staged in git repositories in {ws_root} look like key material and are not committed:",
+            *(f"  {path} in {repo.relative_to(ws_root)}" for repo, path in staged),
+            "They need not be on disk: the mirror sends git's object store, and a staged key's content stays there "
+            "until git prunes it. Unstage them and run `git prune --expire=now` in that repository, "
+            "or, when they hold no secret, commit them after review.",
+        ]
+    if index_errors:
+        lines += [
+            f"git cannot list what is staged in a repository in {ws_root}, so a key may be:",
+            *index_errors,
+            "Repair that repository or move it out of the workspace.",
+        ]
+    if keys:
+        lines += [
+            f"files in {ws_root} look like key material and are not committed as they are on disk, "
+            "so they would be copied to the host:",
+            *(f"  {path.relative_to(ws_root)}" for path in keys),
+            *git_errors,
+            "Move them out of the workspace, restore them, or, when they hold no secret, commit them after review. "
+            "Ignoring them in git does not help: the mirror sends ignored files too.",
+        ]
+    lines[-1] += " Nothing was sent."
     # A file name that is not valid UTF-8 carries surrogates the console cannot print.
     text = "\n".join(lines).encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
     dispatch_ssh.console.print(text, markup=False, soft_wrap=True)

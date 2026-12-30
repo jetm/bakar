@@ -3504,7 +3504,149 @@ def test_key_file_walk_covers_what_rsync_sends(tmp_path: Path) -> None:
     ).stdout.splitlines()
     sent = {name for name in listing if name.endswith(".pem") or name == "id_rsa"}
     assert "a/src/build/k.pem" in sent
-    assert {str(p.relative_to(tmp_path)) for p in rd.mirrored_key_files(tmp_path)} == sent
+    assert {str(p.relative_to(tmp_path)) for p in rd.scan_mirror(tmp_path).key_files} == sent
+
+
+def _git_in(path: Path, *args: str) -> None:
+    """Run git in ``path`` with an identity, and allow a submodule to be cloned from a local path."""
+    config = ["user.name=t", "user.email=t@example.com", "commit.gpgsign=false", "protocol.file.allow=always"]
+    options = [token for setting in config for token in ("-c", setting)]
+    subprocess.run(["git", "-C", str(path), *options, *args], check=True, capture_output=True)
+
+
+def _assert_staged_key_refused(ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], repo: str) -> str:
+    assert _mirror(ws) == 2
+    assert fake_sp.calls == []
+    err = capsys.readouterr().err
+    assert f"  server.pem in {repo}\n" in err
+    assert "the mirror sends git's object store" in err
+    assert "git prune --expire=now" in err
+    assert err.rstrip().endswith("Nothing was sent.")
+    return err
+
+
+def _repo_with_submodule(ws: Path) -> Path:
+    _key_repo(ws.parent / "lib-origin")
+    _key_repo(ws / "meta-x")
+    _git_in(ws / "meta-x", "submodule", "add", "-q", str(ws.parent / "lib-origin"), "lib")
+    _git_in(ws / "meta-x", "commit", "-q", "-m", "add lib")
+    return ws / "meta-x"
+
+
+@pytest.fixture
+def ws(tmp_path: Path) -> Path:
+    path = tmp_path / "ws"
+    path.mkdir()
+    return path
+
+
+@pytest.mark.parametrize("committed", [(), ("server.pem",)], ids=["new", "changed"])
+def test_staged_key_moved_out_of_the_tree_is_refused(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], committed: tuple[str, ...]
+) -> None:
+    _key_repo(ws / "meta-x", *committed)
+    (ws / "meta-x/server.pem").write_text("secret\n")
+    (ws / "meta-x/notes.txt").write_text("staged, but no key\n")
+    _git_in(ws / "meta-x", "add", "server.pem", "notes.txt")
+    (ws / "meta-x/server.pem").rename(ws.parent / "server.pem")
+    err = _assert_staged_key_refused(ws, fake_sp, capsys, "meta-x")
+    assert "notes.txt" not in err
+    assert "are not committed as they are on disk" not in err
+
+
+def test_staged_key_is_found_whatever_index_the_environment_names(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _key_repo(ws / "meta-x")
+    (ws / "meta-x/server.pem").write_text("secret\n")
+    _git_in(ws / "meta-x", "add", "server.pem")
+    (ws / "meta-x/server.pem").unlink()
+    monkeypatch.setenv("GIT_INDEX_FILE", str(ws.parent / "another-index"))
+    _assert_staged_key_refused(ws, fake_sp, capsys, "meta-x")
+
+
+def test_staged_key_in_a_submodule_is_refused(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lib = _repo_with_submodule(ws) / "lib"
+    (lib / "server.pem").write_text("secret\n")
+    _git_in(lib, "add", "server.pem")
+    (lib / "server.pem").unlink()
+    _assert_staged_key_refused(ws, fake_sp, capsys, "meta-x/.git/modules/lib")
+
+
+def test_staged_key_check_of_a_removed_submodule(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo_with_submodule(ws)
+    _git_in(repo, "rm", "-q", "lib")
+    assert not (repo / "lib").exists()
+    assert _mirror(ws) == 0
+    capsys.readouterr()
+    fake_sp.calls.clear()
+
+    (ws.parent / "server.pem").write_text("secret\n")
+    git_dir = repo / ".git/modules/lib"
+    _git_in(ws.parent, f"--git-dir={git_dir}", f"--work-tree={ws.parent}", "add", "server.pem")
+    _assert_staged_key_refused(ws, fake_sp, capsys, "meta-x/.git/modules/lib")
+
+
+# The mirror leaves out every directory named tmp, but it sends the objects the worktree shares.
+@pytest.mark.parametrize("name", ["wt", "tmp"])
+def test_staged_key_in_a_linked_worktree_is_refused(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    _key_repo(ws / "meta-x")
+    _git_in(ws / "meta-x", "worktree", "add", "-q", "-b", "side", str(ws / name))
+    (ws / name / "server.pem").write_text("secret\n")
+    _git_in(ws / name, "add", "server.pem")
+    (ws / name / "server.pem").unlink()
+    _assert_staged_key_refused(ws, fake_sp, capsys, f"meta-x/.git/worktrees/{name}")
+
+
+def test_staged_key_in_a_repository_without_a_commit_is_refused(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str]
+) -> None:
+    subprocess.run(["git", "init", "-q", str(ws / "meta-x")], check=True)
+    (ws / "meta-x/server.pem").write_text("secret\n")
+    _git_in(ws / "meta-x", "add", "server.pem")
+    (ws / "meta-x/server.pem").unlink()
+    _assert_staged_key_refused(ws, fake_sp, capsys, "meta-x")
+
+
+def test_staged_key_check_lets_a_committed_unchanged_key_through(ws: Path, fake_sp: FakeSubprocess) -> None:
+    _key_repo(ws / "meta-x", "server.pem")
+    (ws / "meta-x/notes.txt").write_text("staged, but no key\n")
+    _git_in(ws / "meta-x", "add", "notes.txt")
+    assert _mirror(ws) == 0
+    assert _real_rsync_index(fake_sp) != -1
+
+
+def test_staged_key_check_lets_a_staged_removal_through(ws: Path, fake_sp: FakeSubprocess) -> None:
+    _key_repo(ws / "meta-x", "server.pem")
+    _git_in(ws / "meta-x", "rm", "-q", "--cached", "server.pem")
+    assert (ws / "meta-x/server.pem").exists()
+    assert _mirror(ws) == 0
+    assert _real_rsync_index(fake_sp) != -1
+
+
+@pytest.mark.parametrize(
+    ("broken", "message"), [("index", "index file corrupt"), ("HEAD", "not a git repository")], ids=["index", "HEAD"]
+)
+def test_staged_key_check_refuses_a_git_directory_git_cannot_read(
+    ws: Path, fake_sp: FakeSubprocess, capsys: pytest.CaptureFixture[str], broken: str, message: str
+) -> None:
+    _key_repo(ws / "meta-x")
+    if broken == "HEAD":
+        (ws / "meta-x/.git/HEAD").unlink()
+    else:
+        (ws / "meta-x/.git/index").write_bytes(b"x" * 100)
+    assert _mirror(ws) == 2
+    assert fake_sp.calls == []
+    err = capsys.readouterr().err
+    assert str(ws / "meta-x/.git") in err
+    assert message in err
+    assert err.rstrip().endswith("Nothing was sent.")
 
 
 def test_host_local_variable_is_not_forwarded(fake_sp: FakeSubprocess, monkeypatch: pytest.MonkeyPatch) -> None:

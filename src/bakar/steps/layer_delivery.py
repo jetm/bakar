@@ -71,6 +71,16 @@ _KEY_EXEMPT_PATTERNS = (
 )
 _KAS_CONFIG_MAX_BYTES = 1024 * 1024
 _KAS_CONFIG_SUFFIXES = (".yml", ".yaml")
+# Lists the changed paths, deleted ones and submodule pointers left out.
+_DIFF_NAMES = (
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "--no-ext-diff",
+    "--ignore-submodules=all",
+    "--diff-filter=d",
+    "-z",
+)
 
 
 class DeliveryError(Exception):
@@ -136,9 +146,25 @@ def _paths_differing_from_head(checkout: Path) -> list[str]:
     Paths are relative to ``checkout``, as ``ls-files`` prints them, also when
     ``checkout`` is a directory inside the repository rather than its top.
     """
-    args = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=all", "--diff-filter=d", "-z")
     with _head_index(checkout) as env:
-        out = _git(checkout, "-c", "diff.autoRefreshIndex=true", *args, "--relative", env=env, text=False).stdout
+        out = _git(checkout, "-c", "diff.autoRefreshIndex=true", *_DIFF_NAMES, "--relative", env=env, text=False).stdout
+    return [os.fsdecode(raw) for raw in out.split(b"\0") if raw]
+
+
+def staged_paths(git_dir: Path) -> list[str]:
+    """Return the paths the index of ``git_dir`` holds that HEAD does not hold with that content.
+
+    ``git_dir`` is the git directory itself, also that of a submodule, of a linked
+    worktree or of a repository without a commit. It doubles as the work tree, which
+    this diff never reads: the ``core.worktree`` of a submodule whose directory was
+    removed names a missing path, and git would fail to change into it.
+    The index is named because an inherited ``GIT_INDEX_FILE`` would replace it.
+    """
+    env = {**os.environ, "GIT_INDEX_FILE": str(git_dir / "index")}
+    where = (f"--git-dir={git_dir}", f"--work-tree={git_dir}")
+    # For a directory it does not accept, `git diff` only prints its usage; this names the reason.
+    _git(git_dir, *where, "rev-parse", "--git-dir", env=env)
+    out = _git(git_dir, *where, *_DIFF_NAMES, "--cached", env=env, text=False).stdout
     return [os.fsdecode(raw) for raw in out.split(b"\0") if raw]
 
 
