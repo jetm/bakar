@@ -925,3 +925,15 @@ def test_line_ending_conversion_does_not_make_a_committed_key_uncommitted(tmp_pa
     key = _commit_file(repo, "test.pem", b"public\r\n")
 
     assert files_not_as_committed([key]) == ([], [])
+
+
+def test_an_uncommitted_gitattributes_removal_does_not_hide_a_decrypted_key(tmp_path: Path) -> None:
+    repo = tmp_path / "layer"
+    _make_repo(repo)
+    _git(repo, "config", "filter.hide.clean", "sed s/private/sealed/")
+    (repo / ".gitattributes").write_text("*.key filter=hide\n")
+    _git(repo, "add", ".gitattributes")
+    key = _commit_file(repo, "device.key", b"private\n")
+    _git(repo, "rm", "-q", ".gitattributes")
+
+    assert files_not_as_committed([key]) == ([key], [])

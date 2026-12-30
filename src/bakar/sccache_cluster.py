@@ -123,7 +123,7 @@ has_conf() {
   case ${2##*/} in
     build-*) return 0 ;;
   esac
-  for c in "$2"/*/ "$2"/.[!.]*/ "$2"/*/*/ "$2"/*/.[!.]*/; do
+  for c in "$2"/*/ "$2"/.[!.]*/ "$2"/*/*/ "$2"/*/.[!.]*/ "$2"/.[!.]*/*/ "$2"/.[!.]*/.[!.]*/; do
     case $c in "$2"/build/*) continue ;; esac
     [ ! -e "$c.git" ] || return 1
   done

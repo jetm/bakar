@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 
 from bakar.pin_state import _parse_ti_config
 from bakar.steps.qcom_setup_env import SetupEnvError, fail
-from bakar.workspace import missing_ti_conf
+from bakar.workspace import _read_ti_recorded_config, missing_ti_conf
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -106,10 +106,9 @@ def _strip_dl_dir(local_conf: Path) -> None:
 def _config_pins(cfg: BuildConfig) -> list[str]:
     """Return the commits the requested and the recorded TI config pin."""
     ti_root = cfg.workspace / "ti"
-    tracked = ti_root / "conf" / "active-config.txt"
     names = [cfg.manifest]
-    if tracked.is_file():
-        names.append(tracked.read_text(encoding="utf-8").strip())
+    if recorded := _read_ti_recorded_config(ti_root):
+        names.append(recorded)
     pins: set[str] = set()
     for name in names:
         config = ti_root / "oe-layertool" / "configs" / "variscite" / name
@@ -175,12 +174,8 @@ def populate(
         raise FileNotFoundError(f"{config_path} missing - check the manifest filename and the oe-layertool branch.")
 
     sources_marker = ti_root / "sources" / "oe-core" / "oe-init-build-env"
-    tracked = ti_root / "conf" / "active-config.txt"
     already_applied = (
-        sources_marker.is_file()
-        and not missing_ti_conf(cfg)
-        and tracked.is_file()
-        and tracked.read_text(encoding="utf-8").strip() == cfg.manifest
+        sources_marker.is_file() and not missing_ti_conf(cfg) and _read_ti_recorded_config(ti_root) == cfg.manifest
     )
     if already_applied and not force_init:
         log.step_skip("ti_layertool", reason=f"{cfg.manifest} already applied")

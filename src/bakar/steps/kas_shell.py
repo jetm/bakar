@@ -419,7 +419,8 @@ def _run_kas_into(target: Path, cmd: list[str], cfg: BuildConfig, timeout: float
         try:
             fd, name = tempfile.mkstemp(dir=real.parent, prefix=".bakar-capture.", suffix=".tmp")
         except OSError as exc:
-            if exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+            # A missing target could not be created afterwards either, so fail before kas runs.
+            if exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS) or not real.exists():
                 raise
             sibling = False
             fd, name = tempfile.mkstemp(prefix=".bakar-capture.", suffix=".tmp")

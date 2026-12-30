@@ -151,7 +151,9 @@ def _paths_with_other_bytes(checkout: Path, paths: list[str]) -> list[str]:
     nothing, and an LFS file on disk is the content that was committed. A symlink is
     left to the diff: a copy carries the link, not what it points at.
     """
-    attrs = _git(checkout, "check-attr", "-z", "filter", "--", *paths, text=False).stdout.split(b"\0")
+    # The same index the diff reads, so an uncommitted `git rm .gitattributes` cannot split them.
+    with _head_index(checkout) as env:
+        attrs = _git(checkout, "check-attr", "-z", "filter", "--", *paths, env=env, text=False).stdout.split(b"\0")
     plain = (b"unspecified", b"unset", b"lfs")
     paths = [os.fsdecode(path) for path, value in zip(attrs[::3], attrs[2::3], strict=False) if value not in plain]
     if not paths:
