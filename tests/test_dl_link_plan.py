@@ -103,9 +103,11 @@ def test_item_order_deterministic(tmp_path):
     assert [i.name for i in plan.items] == ["a", "b", "c"]
 
 
-def test_git_prefixes_match_push_and_prune():
-    assert dl_link._GIT_MIRROR_PREFIXES == cache_push._GIT_MIRROR_PREFIXES
-    assert dl_link._GIT_MIRROR_PREFIXES == cache_queue.GIT_MIRROR_PREFIXES
+def test_naming_rules_are_shared_with_push_and_link():
+    assert dl_link.GIT_MIRROR_PREFIXES is cache_queue.GIT_MIRROR_PREFIXES
+    assert cache_push.GIT_MIRROR_PREFIXES is cache_queue.GIT_MIRROR_PREFIXES
+    assert cache_push.PARTIAL_SUFFIXES is cache_queue.PARTIAL_SUFFIXES
+    assert set(dl_link._SKIP_SUFFIXES) == {*cache_queue.PARTIAL_SUFFIXES, cache_queue.STAMP_SUFFIX}
 
 
 def test_overlay_premirror_excludes_git():

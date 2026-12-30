@@ -15,14 +15,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bakar.bounded_probe import list_regular_files
-from bakar.steps.cache_queue import is_unsafe_name
+from bakar.steps.cache_queue import GIT_MIRROR_PREFIXES, PARTIAL_SUFFIXES, STAMP_SUFFIX, is_unsafe_name
 
-_DONE_SUFFIX = ".done"
-_SKIP_SUFFIXES = (".done", ".tmp", ".lock")
-_GIT_MIRROR_PREFIXES = ("git2_", "gitshallow_")
+_SKIP_SUFFIXES = (*PARTIAL_SUFFIXES, STAMP_SUFFIX)
 # Tarballs BitBake extracts with no checksum (supports_checksum is False), so a
 # link would put unverified bytes into a build. Link-only: push and prune keep
-# the two-prefix list above. svn, cvs and bzr tarballs carry no fixed prefix
+# the shared git mirror prefixes. svn, cvs and bzr tarballs carry no fixed prefix
 # (<module>_<host>_<path>_<rev>.tar.gz) and cannot be named here.
 _UNCHECKED_TARBALL_PREFIXES = ("gitsmshallow_", "gitannexshallow_", "hg_", "repo_")
 # Names BitBake creates as DL_DIR subdirectories; a link by this name makes
@@ -103,15 +101,15 @@ def plan_links(
                 reason = KEPT_UNSAFE
             elif name in _RESERVED_NAMES:
                 reason = KEPT_RESERVED
-            elif name.startswith(_GIT_MIRROR_PREFIXES):
+            elif name.startswith(GIT_MIRROR_PREFIXES):
                 reason = KEPT_GIT_TARBALL
             elif name.startswith(_UNCHECKED_TARBALL_PREFIXES):
                 reason = KEPT_UNCHECKED
-            elif name + _DONE_SUFFIX not in stamps:
+            elif name + STAMP_SUFFIX not in stamps:
                 reason = KEPT_NO_STAMP
             elif name in present:
                 reason = KEPT_PRESENT
-            elif name + _DONE_SUFFIX in present:
+            elif name + STAMP_SUFFIX in present:
                 reason = KEPT_ORPHAN_STAMP
             else:
                 plan.items.append(LinkItem(name, mdir / name))

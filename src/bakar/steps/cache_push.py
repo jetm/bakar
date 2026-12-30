@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from bakar import probes
 from bakar.ssh_host import require_ssh_host
-from bakar.steps.cache_queue import is_unsafe_name
+from bakar.steps.cache_queue import GIT_MIRROR_PREFIXES, PARTIAL_SUFFIXES, STAMP_SUFFIX, is_unsafe_name
 from bakar.steps.dispatch_ssh import SSH_BOUND_OPTS
 from bakar.steps.remote_dispatch import RSYNC_IO_TIMEOUT_SECONDS
 
@@ -36,10 +36,6 @@ if TYPE_CHECKING:
 
     from bakar.steps.cache_queue import PushQueue
 
-_STAMP_SUFFIX = ".done"
-_SKIP_SUFFIXES = (".tmp", ".lock")
-# BitBake git mirror tarballs (full and shallow): the hub PREMIRRORS no longer serves git, so nobody consumes them.
-_GIT_MIRROR_PREFIXES = ("git2_", "gitshallow_")
 # Per-drain wall-clock budget for the hub pre-push checks; the rest of the batch is pushed unchecked.
 _HUB_CHECK_BUDGET_S = 10.0
 _HUB_CHECK_TIMEOUT_S = 2.0
@@ -67,12 +63,13 @@ def eligible_pairs(dl_dir: Path, stamp_names: Iterable[str]) -> list[str]:
     """Return ``[file, file.done]`` for each stamp whose pair is pushable."""
     out: list[str] = []
     for name in stamp_names:
-        if not name.endswith(_STAMP_SUFFIX) or is_unsafe_name(name):
+        if not name.endswith(STAMP_SUFFIX) or is_unsafe_name(name):
             continue
-        base = name[: -len(_STAMP_SUFFIX)]
-        if not base or base.endswith(_SKIP_SUFFIXES):
+        base = name[: -len(STAMP_SUFFIX)]
+        if not base or base.endswith(PARTIAL_SUFFIXES):
             continue
-        if base.startswith(_GIT_MIRROR_PREFIXES):
+        # The hub PREMIRRORS no longer serves git, so nobody consumes git mirror tarballs.
+        if base.startswith(GIT_MIRROR_PREFIXES):
             continue
         if _is_regular(dl_dir / base) and _is_regular(dl_dir / name):
             out.extend([base, name])
@@ -82,7 +79,7 @@ def eligible_pairs(dl_dir: Path, stamp_names: Iterable[str]) -> list[str]:
 def scan_candidates(dl_dir: Path) -> list[str]:
     """Apply :func:`eligible_pairs` to the top level of ``dl_dir`` only."""
     with os.scandir(dl_dir) as it:
-        stamps = sorted(e.name for e in it if e.name.endswith(_STAMP_SUFFIX))
+        stamps = sorted(e.name for e in it if e.name.endswith(STAMP_SUFFIX))
     return eligible_pairs(dl_dir, stamps)
 
 
@@ -170,7 +167,7 @@ def classify_rsync(returncode: int, stderr: str) -> Outcome:
 
 
 def _still_eligible(dl_dir: Path, name: str) -> bool:
-    stamp = name if name.endswith(_STAMP_SUFFIX) else name + _STAMP_SUFFIX
+    stamp = name if name.endswith(STAMP_SUFFIX) else name + STAMP_SUFFIX
     return name in eligible_pairs(dl_dir, [stamp])
 
 
@@ -248,13 +245,13 @@ def _served_by_hub(
         return probes.head_status(f"{base_url}/{urllib.parse.quote(name)}", _HUB_CHECK_TIMEOUT_S)
 
     for group in _group_pairs(names):
-        base = group[0][: -len(_STAMP_SUFFIX)] if group[0].endswith(_STAMP_SUFFIX) else group[0]
+        base = group[0][: -len(STAMP_SUFFIX)] if group[0].endswith(STAMP_SUFFIX) else group[0]
         payload = head(base)
         if payload is False or payload is None:
             break
         if not 200 <= payload < 300:
             continue
-        stamp = head(base + _STAMP_SUFFIX)
+        stamp = head(base + STAMP_SUFFIX)
         if stamp is False or stamp is None:
             break
         if 200 <= stamp < 300:
@@ -266,7 +263,7 @@ def _group_pairs(names: list[str]) -> list[list[str]]:
     """Group queued names by file so ``x`` and ``x.done`` stay together."""
     groups: dict[str, list[str]] = {}
     for name in names:
-        base = name[: -len(_STAMP_SUFFIX)] if name.endswith(_STAMP_SUFFIX) else name
+        base = name[: -len(STAMP_SUFFIX)] if name.endswith(STAMP_SUFFIX) else name
         groups.setdefault(base, []).append(name)
     return list(groups.values())
 
