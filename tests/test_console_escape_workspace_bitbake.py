@@ -14,6 +14,7 @@ from rich.console import Console
 import bakar.commands.bitbake  # noqa: F401 - registers the commands on app
 from bakar.cli import app
 from bakar.commands import _workspace, graph
+from bakar.commands._app import console as shared_console
 from bakar.steps import remote_dispatch
 
 if TYPE_CHECKING:
@@ -173,7 +174,7 @@ def test_inspect_captured_output_values_in_report_are_plain_text(monkeypatch: py
         ],
         "dependencies": {k: [value(k)] for k in ("DEPENDS", "RDEPENDS", "transitive_forward", "transitive_reverse")},
     }
-    module._print_report("busybox", report, output_json=False)
+    module._print_report(report, output_json=False)
     out = buf.getvalue()
     names = (
         "PN",
@@ -309,3 +310,10 @@ def test_diffsigs_captured_output_without_structure_is_plain_text(monkeypatch: p
     monkeypatch.setattr(module, "console", con)
     module._render_diffsigs(CAPTURED)
     assert CAPTURED in buf.getvalue()
+
+
+def test_shared_console_leaves_emoji_codes_alone() -> None:
+    with shared_console.capture() as captured:
+        shared_console.print("mc:key:busybox:do_compile", markup=False, highlight=False)
+
+    assert "mc:key:busybox:do_compile" in captured.get()

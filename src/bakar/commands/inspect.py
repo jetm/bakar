@@ -210,7 +210,7 @@ def _assemble_report(
     }
 
 
-def _print_report(recipe: str, report: dict, *, output_json: bool) -> None:
+def _print_report(report: dict, *, output_json: bool) -> None:
     """Print the assembled report to stdout."""
     if output_json:
         typer.echo(json.dumps(report, indent=2))
@@ -461,4 +461,4 @@ def inspect(
                 raise typer.Exit(code=rc_buildlist)
 
     report = _assemble_report(recipe, show_recipes_text, env_text, env_text, recursive_text)
-    _print_report(recipe, report, output_json=output_json)
+    _print_report(report, output_json=output_json)

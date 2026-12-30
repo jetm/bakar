@@ -186,10 +186,10 @@ def _init_interactive_steps(no_sync: bool, workspace: Path | None) -> None:
         console.print(
             "Next: run [bold]bitbake-setup init[/] from inside the workspace to populate config/config-upstream.json"
         )
-    _hint_buildtools(path)
+    _hint_buildtools()
 
 
-def _hint_buildtools(path: Path) -> None:
+def _hint_buildtools() -> None:
     """Point at ``bakar setup`` when the host has no buildtools yet."""
     from bakar import buildtools
 

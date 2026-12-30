@@ -425,11 +425,11 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
     deadline = time.monotonic() + _STARTUP_PROBE_DEADLINE_SECONDS
     while True:
         if proc.poll() is not None:
-            _abort_startup(proc, state_dir)
+            _abort_startup(proc)
             return None
         if not central_service.is_listening(bind_host, port):
             if time.monotonic() > deadline:
-                _abort_startup(proc, state_dir)
+                _abort_startup(proc)
                 return None
             time.sleep(0.1)
             continue
@@ -437,7 +437,7 @@ def ensure_running(state_key: Path, *, binary_root: Path, bind_host: str = "loca
         # our daemon is still dying on address-in-use. This narrows that window
         # (it cannot close it: the daemon needs about 100 ms to exit).
         if proc.poll() is not None:
-            _abort_startup(proc, state_dir)
+            _abort_startup(proc)
             return None
         atomic_write_text(pid_file, f"{proc.pid}\n")
         atomic_write_text(port_file, f"{port}\n")
@@ -533,7 +533,7 @@ def stop(state_key: Path) -> bool:
     return True
 
 
-def _abort_startup(proc: subprocess.Popen[bytes], state_dir: Path) -> None:
+def _abort_startup(proc: subprocess.Popen[bytes]) -> None:
     """Tear down a failed daemon spawn.
 
     Sends SIGTERM to the spawned process if it is still alive (the OS may
