@@ -4354,6 +4354,211 @@ def _failed_check_severity(name: str, cfg: BuildConfig) -> Severity:
     return _CHECK_SEVERITY.get(name, Severity.WARN)
 
 
+def _check_name(check: CheckFunc) -> str:
+    return _CHECK_NAME.get(check, getattr(check, "__name__", "unknown"))
+
+
+def _select_checks(
+    cfg: BuildConfig,
+    bsp: BspModel | None,
+    *,
+    post_build: bool,
+    only: Collection[str] | None,
+    exclude: Collection[str] | None,
+) -> tuple[CheckFunc, ...]:
+    """Assemble the checks ``run_all`` runs for ``cfg``, in run order."""
+    if bsp is None:
+        checks: tuple[CheckFunc, ...] = SHARED_CHECKS
+    else:
+        checks = SHARED_CHECKS + tuple(bsp.doctor_extras)
+    if cfg.bsp_family == "bbsetup":
+        checks = (*checks, check_bbsetup_initialized, check_bbsetup_config_sources)
+    if not cfg.cluster:
+        checks = tuple(c for c in checks if c not in _CLUSTER_CHECKS)
+    if not post_build:
+        checks = tuple(c for c in checks if c not in _POST_BUILD_CHECKS)
+    if only is not None:
+        checks = tuple(c for c in checks if _check_name(c) in only)
+    if exclude:
+        checks = tuple(c for c in checks if _check_name(c) not in exclude)
+    return checks
+
+
+@dataclass
+class _CacheProbe:
+    """Outcome of the cache-mount pre-phase; the default is "not probed"."""
+
+    statuses: list[cache_mounts.CacheMountStatus] | None = None
+    seconds: float = 0.0
+    timed_out: bool = False
+    crashed: bool = False
+    crash_exc: BaseException | None = None
+
+
+def _probe_cache_mounts(cfg: BuildConfig, check_deadline: float) -> _CacheProbe:
+    """Assess the cache mounts on a daemon thread, joined with ``check_deadline``.
+
+    The pre-phase runs under the same daemon-thread + deadline-join pattern as
+    every other check (doctor-check-crash-isolation spec: "Each pre-flight
+    doctor check SHALL run under an individual deadline of 180 seconds", with
+    no stated exception for cache-mounts). Before this fix only probe_statfs's
+    own internal 20s bound covered the probe itself; the surrounding
+    mount-table/fstab classification and the pre-phase call as a whole had no
+    deadline wrapper at all.
+
+    The probe thread also carries its own try/except Exception, same as
+    ``_run_isolated`` - an uncaught exception here used to die silently, leave
+    the status set as None with no other signal, and fall through to a SKIP
+    ("no effective cache directories configured") that read as a clean
+    all-clear over directories whose health was never actually determined.
+    """
+    probe = _CacheProbe()
+    slot: dict[str, Any] = {}
+
+    def _run() -> None:
+        try:
+            slot["result"] = cache_mounts.assess_cache_mounts(cfg.effective_cache_targets)
+        except Exception as exc:  # noqa: BLE001 - a crash here must not silently pass every gated check
+            slot["exc"] = exc
+
+    thread = threading.Thread(target=_run, daemon=True)
+    start = time.monotonic()
+    thread.start()
+    thread.join(timeout=check_deadline)
+    probe.seconds = time.monotonic() - start
+    if thread.is_alive():
+        probe.timed_out = True
+    elif "exc" in slot:
+        probe.crashed = True
+        probe.crash_exc = slot["exc"]
+    else:
+        probe.statuses = slot.get("result")
+    return probe
+
+
+def _unusable_caches(cfg: BuildConfig, probe: _CacheProbe) -> tuple[bool, str]:
+    """Whether cache-touching checks must be gated, and which targets to name.
+
+    Gate on any problem: CacheMountStatus.blocking covers every unusable target
+    regardless of criticality (cache-mount-readiness spec: "any effective cache
+    directory"). When the pre-phase timed out OR crashed, no status set was
+    produced at all, so every effective cache target is treated as unusable - a
+    check reading any of them would hang (or read stale/unknown state) on
+    exactly the share the pre-phase never got to classify. A crash must be
+    treated identically to a timeout here: otherwise every cache-touching check
+    runs ungated against directories whose health was never determined.
+    """
+    if probe.statuses is not None:
+        unusable = [s for s in probe.statuses if s.blocking]
+        desc = ", ".join(f"{s.label} {s.path}" for s in unusable)
+    elif probe.timed_out or probe.crashed:
+        unusable = []
+        desc = ", ".join(f"{label} {path}" for label, path, _critical in cfg.effective_cache_targets)
+    else:
+        unusable = []
+        desc = ""
+    return bool(unusable) or probe.timed_out or probe.crashed, desc
+
+
+def _cache_mounts_row(probe: _CacheProbe, check_deadline: float) -> CheckResult:
+    """The ``cache-mounts`` row, built from the pre-phase rather than a second probe."""
+    if probe.timed_out:
+        return CheckResult(
+            name="cache-mounts",
+            severity=_CHECK_SEVERITY.get("cache-mounts", Severity.BLOCK),
+            status=Status.FAIL,
+            message=(f"did not finish within {check_deadline:g}s (a filesystem it reads may be unresponsive)"),
+        )
+    if probe.crashed:
+        return CheckResult(
+            name="cache-mounts",
+            severity=_CHECK_SEVERITY.get("cache-mounts", Severity.BLOCK),
+            status=Status.FAIL,
+            message=f"check crashed: {probe.crash_exc!r}",
+        )
+    # Neither timed out nor crashed, so the probe thread stored its result.
+    return _cache_mounts_result(cast("list[cache_mounts.CacheMountStatus]", probe.statuses))
+
+
+def _cache_gated_row(name: str, probe: _CacheProbe, unusable_desc: str) -> CheckResult:
+    """The SKIP row of a cache-touching check that must not run."""
+    if probe.timed_out:
+        message = f"not run: cache-mounts assessment did not complete (unusable: {unusable_desc}) (see cache-mounts)"
+    elif probe.crashed:
+        message = f"not run: cache-mounts assessment crashed (unusable: {unusable_desc}) (see cache-mounts)"
+    else:
+        message = f"not run: {unusable_desc} unusable (see cache-mounts)"
+    return CheckResult(
+        name=name,
+        severity=_CHECK_SEVERITY.get(name, Severity.WARN),
+        status=Status.SKIP,
+        message=message,
+    )
+
+
+def _call_check(check: CheckFunc, cfg: BuildConfig, *, removed_tree: Path | None, read_only: bool) -> CheckResult:
+    """Call ``check``, passing the extra arguments the few checks that take them need."""
+    if check is check_workspace_filesystem:
+        return check_workspace_filesystem(cfg, removed_tree=removed_tree)
+    if check is check_disk_free:
+        return check_disk_free(cfg, removed_tree=removed_tree)
+    if check is check_uninative_dldir_links:
+        return check_uninative_dldir_links(cfg, read_only=read_only or removed_tree is not None)
+    if check is check_uninative_cluster_consistency:
+        return check_uninative_cluster_consistency(cfg, read_only=read_only or removed_tree is not None)
+    if check is check_shared_cache_mounts:
+        return check_shared_cache_mounts(cfg, read_only=read_only)
+    if check is check_bitbake_locks:
+        return check_bitbake_locks(cfg, read_only=read_only)
+    if check is check_kas_yaml_syntax:
+        return check_kas_yaml_syntax(cfg, read_only=read_only)
+    return check(cfg)
+
+
+def _run_isolated(  # noqa: PLR0913 - forwards run_all's per-check keyword options
+    check: CheckFunc,
+    name: str,
+    cfg: BuildConfig,
+    check_deadline: float,
+    *,
+    removed_tree: Path | None,
+    read_only: bool,
+) -> tuple[CheckResult, float]:
+    """Run one check on a daemon thread; return its row and the seconds it took."""
+    slot: dict[str, Any] = {}
+
+    def _run() -> None:
+        try:
+            slot["result"] = _call_check(check, cfg, removed_tree=removed_tree, read_only=read_only)
+        except Exception as exc:  # noqa: BLE001 - one check's bug must not abort the doctor run
+            slot["exc"] = exc
+
+    thread = threading.Thread(target=_run, daemon=True)
+    join_timeout = None if check in _POST_BUILD_CHECKS else check_deadline
+    thread_start = time.monotonic()
+    thread.start()
+    thread.join(timeout=join_timeout)
+    elapsed = time.monotonic() - thread_start
+
+    if thread.is_alive():
+        result = CheckResult(
+            name=name,
+            severity=_failed_check_severity(name, cfg),
+            status=Status.FAIL,
+            message=(f"did not finish within {check_deadline:g}s (a filesystem it reads may be unresponsive)"),
+        )
+    elif "exc" in slot:
+        result = CheckResult(
+            name=name,
+            severity=_failed_check_severity(name, cfg),
+            status=Status.FAIL,
+            message=f"check crashed: {slot['exc']!r}",
+        )
+    else:
+        result = slot["result"]
+    return result, elapsed
+
+
 def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     cfg: BuildConfig,
     bsp: BspModel | None = None,
@@ -4414,20 +4619,7 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     returned list - for every check, whether it ran, was skipped by the
     cache-mount gate, crashed, or timed out.
     """
-    if bsp is None:
-        checks: tuple[CheckFunc, ...] = SHARED_CHECKS
-    else:
-        checks = SHARED_CHECKS + tuple(bsp.doctor_extras)
-    if cfg.bsp_family == "bbsetup":
-        checks = (*checks, check_bbsetup_initialized, check_bbsetup_config_sources)
-    if not cfg.cluster:
-        checks = tuple(c for c in checks if c not in _CLUSTER_CHECKS)
-    if not post_build:
-        checks = tuple(c for c in checks if c not in _POST_BUILD_CHECKS)
-    if only is not None:
-        checks = tuple(c for c in checks if _CHECK_NAME.get(c, getattr(c, "__name__", "unknown")) in only)
-    if exclude:
-        checks = tuple(c for c in checks if _CHECK_NAME.get(c, getattr(c, "__name__", "unknown")) not in exclude)
+    checks = _select_checks(cfg, bsp, post_build=post_build, only=only, exclude=exclude)
     check_deadline = _CHECK_DEADLINE_SECONDS if deadline is None else deadline
     results: list[CheckResult] = []
 
@@ -4442,168 +4634,30 @@ def run_all(  # noqa: PLR0913 - keyword-only options on one runner entry point
     # ahead of every other check, so an idle automount is mounted before any
     # cache-touching check reads it and no check ever starts against a dead
     # share. check_cache_mounts's own result is built from this same
-    # assessment via _cache_mounts_result rather than by calling
+    # assessment via _cache_mounts_row rather than by calling
     # check_cache_mounts(cfg) itself, which would re-run the probe. Its
     # on_check start/end pair brackets this pre-phase call, not the later loop
     # iteration that appends its result.
-    #
-    # The pre-phase itself runs under the same daemon-thread + deadline-join
-    # pattern as every other check (doctor-check-crash-isolation spec: "Each
-    # pre-flight doctor check SHALL run under an individual deadline of 180
-    # seconds", with no stated exception for cache-mounts). Before this fix
-    # only probe_statfs's own internal 20s bound covered the probe itself; the
-    # surrounding mount-table/fstab classification and the pre-phase call as a
-    # whole had no deadline wrapper at all.
-    #
-    # The probe thread also carries its own try/except Exception, same as the
-    # main per-check loop's `_run` closure below - an uncaught exception here
-    # used to die silently, leave cache_statuses as None with no other signal,
-    # and fall through to a SKIP ("no effective cache directories configured")
-    # that read as a clean all-clear over directories whose health was never
-    # actually determined.
-    cache_statuses: list[cache_mounts.CacheMountStatus] | None = None
-    cache_mounts_seconds = 0.0
-    cache_mounts_timed_out = False
-    cache_mounts_crashed = False
-    cache_crash_exc: BaseException | None = None
+    probe = _CacheProbe()
     if check_cache_mounts in checks:
         _emit("start", "cache-mounts", None, 0.0)
-        cache_slot: dict[str, Any] = {}
-
-        def _run_cache_probe(slot: dict[str, Any] = cache_slot) -> None:
-            try:
-                slot["result"] = cache_mounts.assess_cache_mounts(cfg.effective_cache_targets)
-            except Exception as exc:  # noqa: BLE001 - a crash here must not silently pass every gated check
-                slot["exc"] = exc
-
-        cache_thread = threading.Thread(target=_run_cache_probe, daemon=True)
-        _probe_start = time.monotonic()
-        cache_thread.start()
-        cache_thread.join(timeout=check_deadline)
-        cache_mounts_seconds = time.monotonic() - _probe_start
-        if cache_thread.is_alive():
-            cache_mounts_timed_out = True
-        elif "exc" in cache_slot:
-            cache_mounts_crashed = True
-            cache_crash_exc = cache_slot["exc"]
-        else:
-            cache_statuses = cache_slot.get("result")
-
-    # Gate on any problem: CacheMountStatus.blocking now covers every unusable
-    # target regardless of criticality (cache-mount-readiness spec: "any
-    # effective cache directory"). When the pre-phase itself timed out OR
-    # crashed, no status set was produced at all, so every effective cache
-    # target is treated as unusable - a check reading any of them would hang
-    # (or read stale/unknown state) on exactly the share the pre-phase never
-    # got to classify. A crash must be treated identically to a timeout here:
-    # without this branch, an exception inside assess_cache_mounts left
-    # cache_statuses as None with no signal at all, and the code below fell
-    # through to the `else` branch (no unusable targets, no gating) - a false
-    # all-clear that let every cache-touching check run ungated against
-    # directories whose health was never determined.
-    if cache_statuses is not None:
-        unusable_cache = [s for s in cache_statuses if s.blocking]
-        unusable_desc = ", ".join(f"{s.label} {s.path}" for s in unusable_cache)
-    elif cache_mounts_timed_out or cache_mounts_crashed:
-        unusable_cache = []
-        unusable_desc = ", ".join(f"{label} {path}" for label, path, _critical in cfg.effective_cache_targets)
-    else:
-        unusable_cache = []
-        unusable_desc = ""
-    any_cache_unusable = bool(unusable_cache) or cache_mounts_timed_out or cache_mounts_crashed
+        probe = _probe_cache_mounts(cfg, check_deadline)
+    any_cache_unusable, unusable_desc = _unusable_caches(cfg, probe)
 
     for check in checks:
         if check is check_cache_mounts:
-            if cache_mounts_timed_out:
-                result = CheckResult(
-                    name="cache-mounts",
-                    severity=_CHECK_SEVERITY.get("cache-mounts", Severity.BLOCK),
-                    status=Status.FAIL,
-                    message=(f"did not finish within {check_deadline:g}s (a filesystem it reads may be unresponsive)"),
-                )
-            elif cache_mounts_crashed:
-                result = CheckResult(
-                    name="cache-mounts",
-                    severity=_CHECK_SEVERITY.get("cache-mounts", Severity.BLOCK),
-                    status=Status.FAIL,
-                    message=f"check crashed: {cache_crash_exc!r}",
-                )
-            else:
-                # Neither timed out nor crashed, so the probe thread stored its result.
-                result = _cache_mounts_result(cast("list[cache_mounts.CacheMountStatus]", cache_statuses))
+            result = _cache_mounts_row(probe, check_deadline)
             results.append(result)
-            _emit("end", result.name, result, cache_mounts_seconds)
+            _emit("end", result.name, result, probe.seconds)
             continue
-        resolved_name = _CHECK_NAME.get(check, getattr(check, "__name__", "unknown"))
-        if any_cache_unusable and check in _CACHE_TOUCHING_CHECKS:
-            _emit("start", resolved_name, None, 0.0)
-            if cache_mounts_timed_out:
-                message = (
-                    f"not run: cache-mounts assessment did not complete (unusable: {unusable_desc}) (see cache-mounts)"
-                )
-            elif cache_mounts_crashed:
-                message = f"not run: cache-mounts assessment crashed (unusable: {unusable_desc}) (see cache-mounts)"
-            else:
-                message = f"not run: {unusable_desc} unusable (see cache-mounts)"
-            result = CheckResult(
-                name=resolved_name,
-                severity=_CHECK_SEVERITY.get(resolved_name, Severity.WARN),
-                status=Status.SKIP,
-                message=message,
-            )
-            results.append(result)
-            _emit("end", resolved_name, result, 0.0)
-            continue
-
+        resolved_name = _check_name(check)
         _emit("start", resolved_name, None, 0.0)
-        slot: dict[str, Any] = {}
-
-        def _run(check: CheckFunc = check, slot: dict[str, Any] = slot) -> None:
-            try:
-                if check is check_workspace_filesystem:
-                    slot["result"] = check_workspace_filesystem(cfg, removed_tree=removed_tree)
-                elif check is check_disk_free:
-                    slot["result"] = check_disk_free(cfg, removed_tree=removed_tree)
-                elif check is check_uninative_dldir_links:
-                    slot["result"] = check_uninative_dldir_links(cfg, read_only=read_only or removed_tree is not None)
-                elif check is check_uninative_cluster_consistency:
-                    slot["result"] = check_uninative_cluster_consistency(
-                        cfg, read_only=read_only or removed_tree is not None
-                    )
-                elif check is check_shared_cache_mounts:
-                    slot["result"] = check_shared_cache_mounts(cfg, read_only=read_only)
-                elif check is check_bitbake_locks:
-                    slot["result"] = check_bitbake_locks(cfg, read_only=read_only)
-                elif check is check_kas_yaml_syntax:
-                    slot["result"] = check_kas_yaml_syntax(cfg, read_only=read_only)
-                else:
-                    slot["result"] = check(cfg)
-            except Exception as exc:  # noqa: BLE001 - one check's bug must not abort the doctor run
-                slot["exc"] = exc
-
-        thread = threading.Thread(target=_run, daemon=True)
-        join_timeout = None if check in _POST_BUILD_CHECKS else check_deadline
-        thread_start = time.monotonic()
-        thread.start()
-        thread.join(timeout=join_timeout)
-        elapsed = time.monotonic() - thread_start
-
-        if thread.is_alive():
-            result = CheckResult(
-                name=resolved_name,
-                severity=_failed_check_severity(resolved_name, cfg),
-                status=Status.FAIL,
-                message=(f"did not finish within {check_deadline:g}s (a filesystem it reads may be unresponsive)"),
-            )
-        elif "exc" in slot:
-            result = CheckResult(
-                name=resolved_name,
-                severity=_failed_check_severity(resolved_name, cfg),
-                status=Status.FAIL,
-                message=f"check crashed: {slot['exc']!r}",
-            )
+        if any_cache_unusable and check in _CACHE_TOUCHING_CHECKS:
+            result, elapsed = _cache_gated_row(resolved_name, probe, unusable_desc), 0.0
         else:
-            result = slot["result"]
+            result, elapsed = _run_isolated(
+                check, resolved_name, cfg, check_deadline, removed_tree=removed_tree, read_only=read_only
+            )
         results.append(result)
         _emit("end", resolved_name, result, elapsed)
     return results
