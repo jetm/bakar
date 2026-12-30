@@ -35,6 +35,9 @@ from bakar.steps.kas_build import KasBuildContext
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from bakar.commands._build_flavors import _BbsetupCtx, _BuildCtx
+    from bakar.config import BuildConfig
+
 
 def _output_mode() -> OutputMode:
     """Resolve the human-output mode from the global override and this run's stream."""
@@ -56,7 +59,9 @@ def _plain_render_console() -> Console | None:
     return None
 
 
-def _make_kas_ctx(cfg, log, overlay_source: Path, ctx) -> KasBuildContext:
+def _make_kas_ctx(
+    cfg: BuildConfig, log: RunLogger, overlay_source: Path, ctx: _BbsetupCtx | _BuildCtx
+) -> KasBuildContext:
     """Build a KasBuildContext for run_build, threading the shared mode config.
 
     ``ctx`` is either ``_BbsetupCtx`` or ``_BuildCtx``; both carry keep_going,
@@ -74,14 +79,14 @@ def _make_kas_ctx(cfg, log, overlay_source: Path, ctx) -> KasBuildContext:
     )
 
 
-def _open_run_logger(cfg) -> RunLogger:
+def _open_run_logger(cfg: BuildConfig) -> RunLogger:
     """Open a RunLogger honoring the plain-mode render console override."""
     return RunLogger(runs_dir=cfg.runs_dir, render_console=_plain_render_console())
 
 
 def _finish_build(
-    cfg,
-    log,
+    cfg: BuildConfig,
+    log: RunLogger,
     rc: int,
     machine: str,
     feed: _FeedRequest | None = None,

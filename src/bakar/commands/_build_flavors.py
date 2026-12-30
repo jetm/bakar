@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import typer
 from rich.markup import escape
@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     from types import FrameType
 
     from bakar.bsp_model import BspModel
+    from bakar.config import BuildConfig
     from bakar.observability import RunLogger
     from bakar.workspace import WorkspaceState
 
@@ -279,7 +280,7 @@ class _BuildCtx:
 
 
 @contextmanager
-def _open_run_record(cfg, *, dry_run: bool) -> Generator[RunLogger]:
+def _open_run_record(cfg: BuildConfig, *, dry_run: bool) -> Generator[RunLogger]:
     """Open the run record: under the build directory, or in a temporary directory for a dry run.
 
     A dry run is not a build, so it leaves no run that ``report``, ``triage`` or
@@ -289,7 +290,7 @@ def _open_run_record(cfg, *, dry_run: bool) -> Generator[RunLogger]:
         # The factory reads nothing but ``runs_dir``.
         with (
             tempfile.TemporaryDirectory(prefix="bakar-dry-run-") as runs_tmp,
-            _open_run_logger(SimpleNamespace(runs_dir=Path(runs_tmp))) as log,
+            _open_run_logger(cast("BuildConfig", SimpleNamespace(runs_dir=Path(runs_tmp)))) as log,
         ):
             yield log
         return
@@ -304,8 +305,8 @@ def _finish_dry_run() -> None:
 
 
 def _run_byo_build(
-    cfg,
-    log,
+    cfg: BuildConfig,
+    log: RunLogger,
     ctx: _BuildCtx,
 ) -> None:
     """Build pipeline for BYO (bring-your-own kas YAML) mode.
@@ -373,7 +374,7 @@ def _print_drift(state: WorkspaceState, consequence: str) -> None:
         console.print(f"[yellow]manifest drift:[/] {neutralize('; '.join(state.drift_reasons))} - {consequence}")
 
 
-def _sync_and_setup(cfg, log, ctx: _BuildCtx, bsp: BspModel) -> None:
+def _sync_and_setup(cfg: BuildConfig, log: RunLogger, ctx: _BuildCtx, bsp: BspModel) -> None:
     """Run the sync and setup steps the workspace needs."""
     # Lazy, as in the preview below.
     from bakar.commands.sync import _keep_default_origin
@@ -400,7 +401,18 @@ def _sync_and_setup(cfg, log, ctx: _BuildCtx, bsp: BspModel) -> None:
         log.step_skip("setup_env", reason="bblayers.conf present")
 
 
-def _preview_sync_and_setup(cfg, log, ctx: _BuildCtx) -> None:
+def _refuse_manifest_without_sync(cfg: BuildConfig) -> None:
+    """Exit 2 under ``--skip-sync`` when the manifest cannot be read.
+
+    The doctor gate lets such a manifest pass when a sync will switch the repo URL
+    or branch, and here no sync runs. Call this before anything is removed.
+    """
+    if cfg.kas_yaml_override is None and (error := detect(cfg).manifest_error) is not None:
+        console.print(f"[red]cannot build with --skip-sync:[/] {neutralize(error)}", highlight=False, soft_wrap=True)
+        raise typer.Exit(code=2)
+
+
+def _preview_sync_and_setup(cfg: BuildConfig, log: RunLogger, ctx: _BuildCtx) -> None:
     """Say which of the steps of :func:`_sync_and_setup` a real build would run; run none."""
     # Lazy: importing the module registers the sync command, ahead of build when done from here.
     from bakar.commands.sync import _keep_default_origin, _print_dry_run
@@ -427,8 +439,8 @@ def _preview_sync_and_setup(cfg, log, ctx: _BuildCtx) -> None:
 
 
 def _run_manifest_build(
-    cfg,
-    log,
+    cfg: BuildConfig,
+    log: RunLogger,
     ctx: _BuildCtx,
 ) -> None:
     """Build pipeline for manifest-driven mode.
@@ -559,7 +571,7 @@ def _watch_interrupts() -> Generator[_Interrupts]:
         signal.signal(signal.SIGINT, previous)
 
 
-def _build_dir_key(cfg) -> Path:
+def _build_dir_key(cfg: BuildConfig) -> Path:
     """The directory ``cfg`` builds in, links resolved, for comparing releases."""
     build_dir = cfg.bsp_root / cfg.build_dir_name
     return bounded_probe._resolve_bounded([build_dir])[build_dir] or build_dir
@@ -650,6 +662,8 @@ def _run_single_preset_release(
         # Inside the try: a refused or incomplete clean fails this release only.
         # A directory an earlier release cleaned holds that release's output by now.
         clean = ctx.clean and not ctx.dry_run
+        if ctx.skip_sync:
+            _refuse_manifest_without_sync(cfg)
         # Equal to or around: removing this directory would take that release's output along.
         if clean and any(done.is_relative_to(_build_dir_key(cfg)) for done in ctx.cleaned_dirs):
             console.print(
