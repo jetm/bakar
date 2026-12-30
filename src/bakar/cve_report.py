@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from bakar.config import BuildConfig
+
 # The recipe's own default for AVOCADO_CVE_REPORT_DIR, relative to DEPLOY_DIR.
 _REPORT_DIRNAME = "avocado-cve"
 
@@ -41,12 +43,12 @@ _CVE_DIRNAME = "cve"
 _CVE_RESULT_GLOB = "*_cve.json"
 
 
-def cve_data_dir(cfg, machine: str) -> Path:
+def cve_data_dir(cfg: BuildConfig, machine: str) -> Path:
     """Return ``CVE_CHECK_DIR`` for ``machine`` under this build's deploy tree."""
     return cfg.resolved_tmpdir / "deploy" / _CVE_DIRNAME / machine
 
 
-def report_path(cfg, machine: str) -> Path:
+def report_path(cfg: BuildConfig, machine: str) -> Path:
     """Return the report the recipe writes for ``machine``."""
     return cfg.resolved_tmpdir / "deploy" / _REPORT_DIRNAME / f"avocado-cve-report-{machine}.json"
 

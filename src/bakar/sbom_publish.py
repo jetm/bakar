@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from bakar.config import BuildConfig
+
 # The filter module inside meta-avocado-sbom's lib directory.
 _FILTER_MODULE = "avocado_sbom.publish"
 _FILTER_FILE = "publish.py"
@@ -48,7 +50,7 @@ _SBOM_GLOB = "*.spdx.json"
 _CVE_RE = re.compile(r"CVE-\d{4}-\d+")
 
 
-def images_dir(cfg) -> Path:
+def images_dir(cfg: BuildConfig) -> Path:
     """Return ``DEPLOY_DIR_IMAGE`` for this build."""
     return cfg.resolved_tmpdir / "deploy" / "images"
 
