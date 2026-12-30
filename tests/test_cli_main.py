@@ -460,3 +460,35 @@ def test_kas_config_error_whole_keeps_the_complete_text_in_the_summary() -> None
     error = KasConfigError(message, summary="ignored", whole=True)
     assert error.summary == str(error)
     assert error.summary == message.replace("u:hunter2", "***")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"[build\n",
+        b'[build]\nccache = "yes"\n',
+        b"[defaults.generic]\nmachine = 3\n",
+        b'build = "x"\n',
+        b"\xff\xfe\n",
+    ],
+    ids=["toml", "type", "generic", "not-a-table", "not-utf8"],
+)
+def test_settings_file_error_is_one_line(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path,
+    content: bytes,
+) -> None:
+    from bakar import cli
+    from bakar.workspace_config import load_workspace_config
+
+    workspace = tmp_path / "we[red]ird:bug:"
+    workspace.mkdir()
+    (workspace / ".bakar.toml").write_bytes(content)
+    monkeypatch.setattr(cli, "app", lambda **_kw: load_workspace_config(workspace))
+    rc = main()
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert captured.out == ""
+    assert captured.err.startswith(f"Error: {workspace / '.bakar.toml'}: ")
+    assert captured.err.count("\n") == 1

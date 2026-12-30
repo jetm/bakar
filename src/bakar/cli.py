@@ -69,6 +69,7 @@ from bakar.log_text import clean_text
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps.kas_env import BitbakeBinMissingError, BuildtoolsMissingError
 from bakar.steps.repo import RepoSyncError
+from bakar.workspace_config import ConfigError
 
 __all__ = ["app", "main"]
 
@@ -133,6 +134,9 @@ def main() -> int:
         # soft_wrap: kas's lines hold commit ids and addresses. emoji=False: ``a:bug:b`` is text.
         console.print(f"Error: {text}", soft_wrap=True, markup=False, highlight=False, emoji=False)
         return 1
+    except ConfigError as exc:
+        console.print(f"Error: {clean_text(str(exc))}", soft_wrap=True, markup=False, highlight=False, emoji=False)
+        return 2
     except RepoSyncError as exc:
         # step_fail("repo_sync") is already recorded by the repo step.
         print(f"Error: {exc}", file=sys.stderr)

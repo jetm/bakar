@@ -14,6 +14,10 @@ if TYPE_CHECKING:
     from bakar.user_config import SchemaTable
 
 
+class ConfigError(ValueError):
+    """A configuration the user has to fix; ``cli.main`` prints it as one line."""
+
+
 @dataclass
 class WorkspaceConfig:
     # [defaults.nxp]
@@ -84,7 +88,7 @@ def load_workspace_config(workspace: Path) -> WorkspaceConfig:
 
     Returns an all-defaults ``WorkspaceConfig()`` when the file is absent or
     carries no recognized sections (e.g. a comment-only marker file). Raises
-    ``ValueError`` (with the file path in the message) on a TOML parse error or
+    :class:`ConfigError` (with the file path in the message) on a TOML parse error or
     a type mismatch. Reads ``[defaults.<family>]`` build targets, a top-level
     ``[build]`` table (``ccache``, ``rm_work``, ``show_baseline_drift``), and a top-level ``[host]``
     table of numeric thresholds through :func:`bakar.user_config.walk_schema`,
@@ -92,7 +96,7 @@ def load_workspace_config(workspace: Path) -> WorkspaceConfig:
     section, or an unrecognized top-level section, emits a :class:`UserWarning`
     naming it and the recognized names, then is ignored. A recognized section
     (``[defaults]``, ``[defaults.<family>]``, ``[build]``, ``[host]``) that is
-    present but not a table raises ``ValueError``.
+    present but not a table raises :class:`ConfigError`.
     """
     path = workspace / ".bakar.toml"
 
@@ -102,11 +106,14 @@ def load_workspace_config(workspace: Path) -> WorkspaceConfig:
     try:
         with path.open("rb") as f:
             data = tomllib.load(f)
-    except tomllib.TOMLDecodeError as exc:
-        raise ValueError(f"{path}: invalid TOML: {exc}") from exc
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{path}: invalid TOML: {exc}") from exc
 
-    values = user_config.walk_schema(data, path, _WORKSPACE_TABLES)
-    _check_generic(values, path)
+    try:
+        values = user_config.walk_schema(data, path, _WORKSPACE_TABLES)
+        _check_generic(values, path)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     return WorkspaceConfig(**values)
 
 
