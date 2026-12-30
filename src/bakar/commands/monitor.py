@@ -312,12 +312,16 @@ def _daemon_status(cfg: BuildConfig) -> dict[str, Any]:
     if central:
         return central
     bind_host = cfg.cluster_bind_host or "localhost"
-    hs_port = hashserv._workspace_port(cfg.hashserv_state_key)
+    # An adopted daemon keeps the port of its own command line, which differs
+    # from the derived one. The record only counts while the daemon is alive.
+    hs_running = hashserv.is_running(cfg.hashserv_state_key)
+    state = hashserv.read_state(cfg.hashserv_state_key) if hs_running else None
+    hs_port = state[1] if state else hashserv._workspace_port(cfg.hashserv_state_key)
     pr_port = prserv._workspace_port(cfg.prserv_state_key)
     return {
         "hashserv": {
-            "url": f"ws://{bind_host}:{hs_port}",  # nosemgrep
-            "running": hashserv.is_running(cfg.hashserv_state_key),
+            "url": hashserv.bound_url(hs_port, bind_host),
+            "running": hs_running,
         },
         "prserv": {
             "host": f"{bind_host}:{pr_port}",

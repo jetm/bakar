@@ -516,6 +516,38 @@ def test_daemon_status_defaults_bind_host_to_localhost(monkeypatch: pytest.Monke
     assert status["prserv"]["host"] == "localhost:57423"
 
 
+@pytest.mark.parametrize(
+    ("running", "port_file", "expected"),
+    [
+        pytest.param(True, "50123\n", 50123, id="running_uses_recorded"),
+        pytest.param(False, "50123\n", 60701, id="stopped_uses_derived"),
+        pytest.param(True, None, 60701, id="running_without_port_file_uses_derived"),
+        pytest.param(True, "garbage\n", 60701, id="running_with_unreadable_port_uses_derived"),
+    ],
+)
+def test_daemon_status_recorded_port(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    running: bool,
+    port_file: str | None,
+    expected: int,
+) -> None:
+    """The hashserv address follows the port file only while the daemon runs."""
+    (tmp_path / ".bakar").mkdir()
+    (tmp_path / ".bakar" / "hashserv.pid").write_text("4242\n")
+    if port_file is not None:
+        (tmp_path / ".bakar" / "hashserv.port").write_text(port_file)
+    monkeypatch.setattr(monitor_module.hashserv, "_workspace_port", lambda _k: 60701)
+    monkeypatch.setattr(monitor_module.hashserv, "is_running", lambda _k: running)
+    monkeypatch.setattr(monitor_module.prserv, "is_running", lambda _k, bind_host="localhost": False)
+    cfg = _host_cfg_stub(bind_host="10.42.0.1")
+    cfg.hashserv_state_key = tmp_path
+
+    status = monitor_module._daemon_status(cfg)
+
+    assert status["hashserv"] == {"url": f"ws://10.42.0.1:{expected}", "running": running}
+
+
 def test_render_daemons_shows_addresses_and_state() -> None:
     """``_render_daemons`` renders bare host:port plus an up/down marker per daemon."""
     line = monitor_module._render_daemons(
