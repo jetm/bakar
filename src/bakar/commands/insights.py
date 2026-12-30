@@ -131,10 +131,10 @@ def _load_artifact(log: RunLogger) -> dict:
     ``bitbake-events.json`` is written by ``RunLogger.persist_bitbake_events``
     at the end of the build, so its ``host`` block records the machine that ran
     the build. Re-normalizing the raw ``bitbake_eventlog.json`` here instead
-    re-runs ``eventlog._host_block`` on whatever machine is doing the ANALYSIS,
-    and the CPU floor then divides by the analysing host's core count while
-    printing "recorded at capture" beside it - a false provenance claim, and the
-    exact defect design D4 exists to avoid.
+    re-runs ``eventlog_normalize._host_block`` on whatever machine is doing the
+    ANALYSIS, and the CPU floor then divides by the analysing host's core count
+    while printing "recorded at capture" beside it - a false provenance claim,
+    and the exact defect design D4 exists to avoid.
 
     A run predating schema 5 has ``host: None`` in its persisted artifact. That
     is left alone: it degrades to the CPU floor's "no recorded core count" note,
@@ -143,12 +143,12 @@ def _load_artifact(log: RunLogger) -> dict:
 
     Falls back to normalizing the raw log only when the persisted artifact is
     absent or unreadable - the pre-persist runs. That fallback runs
-    ``eventlog._host_block`` HERE, on the analysing host, so the ``host`` block
-    it synthesizes describes this machine and not the one that built. Keeping it
-    would reintroduce the same false-provenance claim on the fallback path that
-    preferring the persisted artifact removed from the primary one: patching
-    ``os.cpu_count`` on the analysing host moved the reported divisor with it,
-    under a note reading "recorded at capture".
+    ``eventlog_normalize._host_block`` HERE, on the analysing host, so the
+    ``host`` block it synthesizes describes this machine and not the one that
+    built. Keeping it would reintroduce the same false-provenance claim on the
+    fallback path that preferring the persisted artifact removed from the
+    primary one: patching ``os.cpu_count`` on the analysing host moved the
+    reported divisor with it, under a note reading "recorded at capture".
 
     So the block is dropped. The floor then degrades to its existing "no
     recorded core count" note, which is the same trade the pre-schema-5 case

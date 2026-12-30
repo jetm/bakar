@@ -123,7 +123,7 @@ def _incremental_reader() -> Callable[[Path], list[RunningTask]]:
 
     One ``IncrementalEventLog`` is held per wait (rebuilt if the run dir changes),
     replacing a full ``normalize`` of the event log on every poll. Its task list
-    is selected the same way ``eventlog.running_tasks`` selects it.
+    is selected the same way ``eventlog_normalize.running_tasks`` selects it.
     """
     log: eventlog_normalize.IncrementalEventLog | None = None
     log_dir: Path | None = None

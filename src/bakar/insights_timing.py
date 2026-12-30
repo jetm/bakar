@@ -1,7 +1,7 @@
 """Per-task timing and top-N-slowest report.
 
 bitbake records per-task ``started``/``completed`` timestamps in the
-normalized ``bitbake-events.json`` artifact (see :mod:`bakar.eventlog`).
+normalized ``bitbake-events.json`` artifact (see :mod:`bakar.eventlog_normalize`).
 :func:`timing_report` turns those rows into a ranked "where did my build time
 go" view: the top-N slowest individual tasks, each annotated with the prior
 cross-build mean/stddev already tracked by :mod:`bakar.task_timings` (no
@@ -140,7 +140,7 @@ class Regime:
     mid-campaign and no run recorded which side of it that run was on.
 
     ``measured`` is the distinction that matters and it is not the same as
-    ``covered == 0``. ``bakar.eventlog`` seeds this block with zeros and returns
+    ``covered == 0``. ``bakar.eventlog_normalize`` seeds this block with zeros and returns
     it VERBATIM when bitbake's raw event log is missing - a build killed during
     parsing, or one whose bitbake never emitted the stats - so an all-zero block
     is indistinguishable by inspection from a genuine cold build where nothing
@@ -165,7 +165,7 @@ class CpuFloor:
     """The CPU-only lower bound: joined CPU seconds divided by the build host's cores.
 
     The divisor comes from the ``host`` block the event-log artifact recorded ON
-    THE BUILD HOST (see :func:`bakar.eventlog._host_block`), never from
+    THE BUILD HOST (see :func:`bakar.eventlog_normalize._host_block`), never from
     ``os.cpu_count()`` here. That divergence from the reference analyser is
     deliberate (design D4): the reference reads ``nproc`` at analysis time and
     its comparability check only fires in one direction, so analysing a capture
@@ -306,7 +306,7 @@ def _regime_from(artifact: dict | list, task_count: int) -> Regime:
 
     covered, notcovered, total = _count("covered"), _count("notcovered"), _count("total")
     if covered == 0 and notcovered == 0 and total == 0 and task_count == 0:
-        # The eventlog early-return shape: zeros AND no tasks. Reporting this as
+        # The eventlog_normalize early-return shape: zeros AND no tasks. Reporting this as
         # a cold build would record an unmeasured run as a measured one, on the
         # success path, with nothing warning.
         return Regime(note="regime unknown: no tasks recorded, so the zeros are unmeasured rather than cold")
