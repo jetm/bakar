@@ -23,6 +23,7 @@ from bakar.commands._helpers import (
     failed_capture_tail,
     resolve_query_target,
 )
+from bakar.fmt import neutralize
 from bakar.observability import RunLogger
 from bakar.sigdiff_parse import _extract_dep_diff, _recipe_from_task
 from bakar.steps.kas_build import KasBuildContext
@@ -241,7 +242,7 @@ def diffsigs(
             raise typer.Exit(code=rc_diffsigs)
 
         diff_text = diffsigs_out.read_text(errors="replace") if diffsigs_out.exists() else ""
-        console.print(f"[bold]diffsigs:[/] {recipe} {task}\n")
+        console.print(f"[bold]diffsigs:[/] {neutralize(recipe)} {neutralize(task)}\n", soft_wrap=True, highlight=False)
         if raw:
             console.print(diff_text, markup=False, highlight=False)
         else:

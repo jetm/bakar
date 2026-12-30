@@ -14,6 +14,7 @@ from bakar.commands._helpers import (
     WorkspaceOption,
     resolve_query_target,
 )
+from bakar.fmt import neutralize
 from bakar.layers import collect_layer_hashes, discover_source_repos
 
 
@@ -132,7 +133,9 @@ def show(
         return
 
     if fmt not in ("text", "md"):
-        console.print(f"[red]unknown format:[/] {fmt!r} - must be 'text' or 'md'")
+        console.print(
+            f"[red]unknown format:[/] '{neutralize(fmt)}' - must be 'text' or 'md'", soft_wrap=True, highlight=False
+        )
         raise typer.Exit(2)
 
     use_md = fmt == "md"

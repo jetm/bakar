@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
+import typer
 from rich.console import Console
 
+from bakar.commands import diffsigs as diffsigs_cmd
+from bakar.commands import graph as graph_cmd
+from bakar.commands import show as show_cmd
 from bakar.observability import RunLogger
 from bakar.steps import kas_build, kas_graph_capture, kas_shell
 
 TOKEN = "[/x] [build]"
+LONG_TOKEN = f"{TOKEN} " + "segment-" * 8
 
 
 def _logger(tmp_path) -> tuple[RunLogger, io.StringIO]:
@@ -71,3 +78,51 @@ def test_captured_notice_prints_a_bracketed_target_verbatim(monkeypatch, tmp_pat
 
     assert result is not None
     assert f"captured for {TOKEN}" in buf.getvalue()
+
+
+def _narrow() -> tuple[Console, io.StringIO]:
+    buf = io.StringIO()
+    return Console(file=buf, width=40, force_terminal=False), buf
+
+
+def test_show_format_value_is_printed_verbatim(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    con, buf = _narrow()
+    monkeypatch.setattr(show_cmd, "console", con)
+    target = SimpleNamespace(
+        cfg=SimpleNamespace(
+            machine="m", distro="d", image="i", bsp_family="nxp", dl_dir=None, sstate_dir=None, kas_yaml="k.yml"
+        ),
+        overlay_source=tmp_path / "overlay.yml",
+        extra_overlays=[],
+    )
+    monkeypatch.setattr(show_cmd, "resolve_query_target", lambda *a, **k: target)
+    monkeypatch.setattr(show_cmd, "collect_layer_hashes", lambda cfg: [])
+    monkeypatch.setattr(show_cmd, "discover_source_repos", lambda cfg: [])
+
+    with pytest.raises(typer.Exit) as exc:
+        show_cmd.show(None, None, None, False, LONG_TOKEN, None)
+
+    assert exc.value.exit_code == 2
+    assert f"'{LONG_TOKEN}'" in buf.getvalue()
+
+
+def test_graph_report_header_is_printed_verbatim(monkeypatch: pytest.MonkeyPatch) -> None:
+    con, buf = _narrow()
+    monkeypatch.setattr(graph_cmd, "console", con)
+
+    graph_cmd._print_text_report(LONG_TOKEN, {"package_count": 0, "blast_radius": 0}, [])
+
+    assert f"Dependency graph for {LONG_TOKEN}" in buf.getvalue()
+
+
+def test_diffsigs_report_header_is_printed_verbatim(monkeypatch: pytest.MonkeyPatch) -> None:
+    con, buf = _narrow()
+    monkeypatch.setattr(diffsigs_cmd, "console", con)
+    target = SimpleNamespace(cfg=SimpleNamespace(kas_yaml="k.yml"), overlay_source=None, extra_overlays=[])
+    monkeypatch.setattr(diffsigs_cmd, "resolve_query_target", lambda *a, **k: target)
+    monkeypatch.setattr(diffsigs_cmd, "KasBuildContext", lambda *a, **k: None)
+    monkeypatch.setattr(diffsigs_cmd, "run_shell_capture", lambda *a, **k: 0)
+
+    diffsigs_cmd.diffsigs(LONG_TOKEN, LONG_TOKEN, None, None, None, None, True, None)
+
+    assert f"diffsigs: {LONG_TOKEN} {LONG_TOKEN}" in buf.getvalue()

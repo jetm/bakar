@@ -80,7 +80,7 @@ def _find_buildhistory_depends_dot(cfg: BuildConfig) -> Path | None:
 
 def _print_text_report(recipe: str, insights: dict, runtime: list[tuple[str, int]]) -> None:
     """Render the human-readable text report."""
-    console.print(f"[bold]Dependency graph for {recipe}[/]", highlight=False)
+    console.print(f"[bold]Dependency graph for {neutralize(recipe)}[/]", highlight=False, soft_wrap=True)
 
     pkg_count = insights["package_count"]
     console.print(f"  packages in scope: {pkg_count}", highlight=False)
