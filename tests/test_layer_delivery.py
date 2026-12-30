@@ -10,6 +10,7 @@ import pytest
 
 from bakar.bsp_detect import LayerRepo
 from bakar.release_workspace import ReleaseRoutingError
+from bakar.steps import layer_delivery
 from bakar.steps.layer_delivery import (
     DeliveryError,
     SnapshotPreview,
@@ -25,6 +26,7 @@ from bakar.steps.layer_delivery import (
 from bakar.worktree import LinkedWorktree
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -329,6 +331,8 @@ def test_snapshot_preview_writes_no_objects(tmp_path: Path) -> None:
     repo = tmp_path / "meta-avocado"
     head = _make_repo(repo)
     _dirty(repo)
+    (repo / "staged.txt").write_text("staged\n")
+    _git(repo, "add", "staged.txt")
     before = _object_counts(repo)
     preview = snapshot_preview(repo, cap_mb=1)
     assert _object_counts(repo) == before
@@ -615,3 +619,97 @@ def test_cap_check_counts_only_carried_files(tmp_path: Path) -> None:
     assert "big.yml" not in _tree_files(repo, sha)
     with pytest.raises(DeliveryError, match="cap"):
         snapshot_commit(repo, cap_mb=1)
+
+
+def _stage_key(repo: Path, how: str) -> str:
+    """Leave a key file in the user's index in one of the ways that hides it from ``ls-files --others``."""
+    if how == "staged":
+        (repo / "id_rsa").write_text("secret\n")
+        _git(repo, "add", "id_rsa")
+        return "id_rsa"
+    if how == "intent-to-add":
+        (repo / "server.pem").write_text("secret\n")
+        _git(repo, "add", "-N", "server.pem")
+        return "server.pem"
+    _git(repo, "mv", "f.txt", "server.key")
+    return "server.key"
+
+
+@pytest.mark.parametrize("how", ["staged", "intent-to-add", "renamed"])
+@pytest.mark.parametrize("deliver", [snapshot_preview, snapshot_commit])
+def test_staged_key_material_is_refused(tmp_path: Path, how: str, deliver: Callable[..., object]) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _git(repo, "config", "core.excludesFile", os.devnull)
+    name = _stage_key(repo, how)
+    index_before = _index_bytes(repo)
+    commits_before = _commit_count(repo)
+
+    with pytest.raises(DeliveryError, match="key material") as exc:
+        deliver(repo, cap_mb=1)
+
+    assert f"uncommitted files in {repo} look like key material: {name};" in str(exc.value)
+    assert _commit_count(repo) == commits_before
+    assert _index_bytes(repo) == index_before
+
+
+def test_ignored_staged_key_material_is_not_delivered(tmp_path: Path) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    (repo / ".git" / "info" / "exclude").write_text("*.pem\n")
+    (repo / "local.pem").write_text("secret\n")
+    _git(repo, "add", "-f", "local.pem")
+
+    assert snapshot_preview(repo, cap_mb=1).dirty
+    sha, is_snapshot = snapshot_commit(repo, cap_mb=1)
+
+    assert is_snapshot
+    assert "local.pem" not in _tree_files(repo, sha)
+
+
+@pytest.mark.parametrize("deliver", [snapshot_preview, snapshot_commit])
+def test_staged_file_over_cap_is_refused(tmp_path: Path, deliver: Callable[..., object]) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    (repo / "big.bin").write_bytes(b"\0" * (2 * 1024 * 1024))
+    _git(repo, "add", "big.bin")
+
+    with pytest.raises(DeliveryError, match=r"uncommitted new files in .* total 2\.0 MiB, above the 1 MiB"):
+        deliver(repo, cap_mb=1)
+
+
+def test_paths_absent_from_head_match_what_the_snapshot_adds(tmp_path: Path) -> None:
+    repo = tmp_path / "meta-avocado"
+    _make_repo(repo)
+    _git(repo, "config", "core.excludesFile", os.devnull)
+    (repo / ".git" / "info" / "exclude").write_text("*.log\n")
+    (repo / "staged.txt").write_text("s\n")
+    (repo / "intent.txt").write_text("i\n")
+    (repo / "untracked.txt").write_text("u\n")
+    (repo / "forced.log").write_text("ignored\n")
+    _git(repo, "add", "staged.txt")
+    _git(repo, "add", "-N", "intent.txt")
+    _git(repo, "add", "-f", "forced.log")
+    _git(repo, "mv", "f.txt", "renamed.txt")
+
+    absent = layer_delivery._paths_absent_from_head(repo)
+    sha, _ = snapshot_commit(repo, cap_mb=1)
+
+    added = _git(repo, "diff-tree", "-r", "--name-only", "--diff-filter=A", "HEAD", sha).splitlines()
+    assert absent == sorted(added)
+    assert absent == ["intent.txt", "renamed.txt", "staged.txt", "untracked.txt"]
+
+
+def test_staged_kas_file_the_stack_does_not_name_still_rides(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+    (repo / "staged.yml").write_text(_KAS)
+    (repo / "stray.yml").write_text(_KAS)
+    _git(repo, "add", "staged.yml")
+
+    held = held_back_kas_files(repo, snapshot_untracked_paths(repo), set())
+    sha, _ = snapshot_commit(repo, cap_mb=1, held_back=held)
+
+    assert held == ["stray.yml"]
+    assert "staged.yml" in _tree_files(repo, sha)
+    assert "stray.yml" not in _tree_files(repo, sha)

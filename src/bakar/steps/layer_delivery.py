@@ -92,13 +92,30 @@ def _git(
     return proc
 
 
-def snapshot_untracked_paths(checkout: Path) -> list[str]:
-    """Return the untracked, non-ignored paths a snapshot of ``checkout`` would carry."""
-    out = _git(checkout, "ls-files", "--others", "--exclude-standard", "-z", text=False).stdout
+def _ls_untracked(checkout: Path, env: dict[str, str] | None = None) -> list[str]:
+    """Return the non-ignored paths of ``checkout`` that the index in ``env`` does not hold."""
+    out = _git(checkout, "ls-files", "--others", "--exclude-standard", "-z", env=env, text=False).stdout
     return sorted(os.fsdecode(raw) for raw in out.split(b"\0") if raw)
 
 
-def _untracked_bytes(checkout: Path, paths: list[str]) -> int:
+def snapshot_untracked_paths(checkout: Path) -> list[str]:
+    """Return the paths a snapshot of ``checkout`` would carry that git calls untracked."""
+    return _ls_untracked(checkout)
+
+
+def _paths_absent_from_head(checkout: Path) -> list[str]:
+    """Return the paths a snapshot of ``checkout`` would add to HEAD.
+
+    HEAD is read into a temporary index, as ``snapshot_commit`` does, so what the
+    user's own index holds (staged, intent-to-add, renamed) has no say.
+    """
+    with tempfile.TemporaryDirectory(prefix="bakar-snapshot-") as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        _git(checkout, "read-tree", "HEAD", env=env)
+        return _ls_untracked(checkout, env)
+
+
+def _added_bytes(checkout: Path, paths: list[str]) -> int:
     total = 0
     for path in paths:
         try:
@@ -189,8 +206,9 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
 
     ``held_back`` paths are ignored by the dirty decision and every check.
 
-    Raises the same ``DeliveryError`` for key material and for the untracked-size
-    cap; never runs ``read-tree``, ``add``, ``write-tree`` or ``commit-tree``.
+    Raises the same ``DeliveryError`` for key material and for the size cap on
+    files HEAD does not hold. Writes no git object: the index it reads HEAD into
+    is a temporary file.
     """
     head = _git(checkout, "rev-parse", "HEAD").stdout.strip()
     held = frozenset(held_back)
@@ -199,19 +217,20 @@ def snapshot_preview(checkout: Path, *, cap_mb: int, held_back: Collection[str] 
         return SnapshotPreview(head=head, dirty=False, untracked=[])
 
     untracked_paths = [p for p in snapshot_untracked_paths(checkout) if p not in held]
+    added_paths = [p for p in _paths_absent_from_head(checkout) if p not in held]
     # The snapshot lands in a permanent ref on a shared build host, so key
     # material must never ride along just because nobody ignored it.
-    keys = _key_material(untracked_paths)
+    keys = _key_material(added_paths)
     if keys:
         raise DeliveryError(
-            f"untracked files in {checkout} look like key material: {', '.join(keys)}; "
+            f"uncommitted files in {checkout} look like key material: {', '.join(keys)}; "
             "move them out of the checkout, ignore them, or commit them after review"
         )
-    untracked = _untracked_bytes(checkout, untracked_paths)
+    added = _added_bytes(checkout, added_paths)
     cap = cap_mb * 1024 * 1024
-    if untracked > cap:
+    if added > cap:
         raise DeliveryError(
-            f"untracked files in {checkout} total {untracked / (1024 * 1024):.1f} MiB, "
+            f"uncommitted new files in {checkout} total {added / (1024 * 1024):.1f} MiB, "
             f"above the {cap_mb} MiB snapshot cap; commit, ignore or remove them, or raise the cap"
         )
     return SnapshotPreview(head=head, dirty=True, untracked=list(untracked_paths))
@@ -232,10 +251,10 @@ def snapshot_commit(checkout: Path, *, cap_mb: int, held_back: Collection[str] =
     """Return ``(commit, is_snapshot)`` for delivering ``checkout``.
 
     A clean checkout yields HEAD. A dirty one yields a snapshot commit holding
-    every tracked change and every untracked non-ignored file, refused when an
-    untracked file looks like key material or the untracked files together
-    exceed ``cap_mb`` MiB. ``held_back`` untracked paths are left out of the
-    snapshot and out of those checks.
+    every tracked change and every untracked non-ignored file, refused when a
+    file HEAD does not hold, staged or not, looks like key material or when
+    those files together exceed ``cap_mb`` MiB. ``held_back`` untracked paths
+    are left out of the snapshot and out of those checks.
     """
     preview = snapshot_preview(checkout, cap_mb=cap_mb, held_back=held_back)
     head = preview.head

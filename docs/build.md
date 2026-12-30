@@ -746,7 +746,7 @@ Dispatch settings, all optional:
 [dispatch]
 # Where delivered worktrees go on the remote; default <workspace>/.bakar/worktrees
 worktree_root = "/home/tiamarin/repos/work/peridio-wrynose/.bakar/worktrees"
-# Refuse a snapshot whose untracked files exceed this many MiB; default 50
+# Refuse a snapshot whose uncommitted new files (not in HEAD) exceed this many MiB; default 50
 snapshot_untracked_cap_mb = 50
 ```
 
@@ -780,6 +780,10 @@ Every check runs before the first remote write:
    Untracked files that are not ignored ride in the snapshot, with one
    exception: an untracked kas file the named stack does not include is held
    back (see "Held-back kas files" below).
+   Every file the snapshot adds to HEAD, whether untracked, staged, marked with
+   `git add -N` or renamed, is checked before the snapshot is made: a name that
+   looks like key material refuses the dispatch, and so do added files that
+   together exceed `snapshot_untracked_cap_mb`.
    Your branch, index, working tree and stash stack are untouched. The snapshot
    is authored with your git identity, its message is
    `bakar dispatch snapshot of <branch>@<head12>`, and its dates are pinned to
@@ -1134,7 +1138,7 @@ untracked still rides: only kas configurations outside the stack are held back.
 
 `bakar build <kas> --on HOST --dry-run` previews a meta-avocado dispatch without
 creating anything. It runs every read-only check a real dispatch runs: the
-snapshot checks (the untracked-file cap, key material, the delivered name), the
+snapshot checks (the cap on uncommitted new files, key material, the delivered name), the
 ssh look for a copy of your `bakar`, the release workspace check and the
 shared-clone pin check. A missing copy is only named in the plan and nothing is
 installed (see [dispatch.md](dispatch.md)). A copy already on the host is also
@@ -1237,7 +1241,7 @@ release workspace's own kas file.
 | `remote workspace check failed: <ws>/meta-avocado on <host> is missing or is not a git repository` | the workspace has no `meta-avocado` clone | clone it there at the release branch |
 | `remote workspace check failed: <ws>/openembedded-core/meta/conf/layer.conf on <host> is missing or unreadable`, or `...declares no LAYERSERIES_CORENAMES` | the workspace was never checked out | run `kas checkout` in that workspace |
 | `remote workspace check failed: release mismatch: the build needs 'x' but <ws> on <host> declares 'y'` | the mapping points at another release's workspace | fix `[workspaces]` |
-| `cannot deliver <checkout>: untracked files in <checkout> total N MiB, above the <cap> MiB snapshot cap` | large untracked files would ride in the snapshot | commit, ignore or remove them, or raise `[dispatch] snapshot_untracked_cap_mb` |
+| `cannot deliver <checkout>: uncommitted new files in <checkout> total N MiB, above the <cap> MiB snapshot cap` | large files that HEAD does not hold, staged or not, would ride in the snapshot | commit, ignore or remove them, or raise `[dispatch] snapshot_untracked_cap_mb` |
 | `cannot dispatch: the name '<raw>' has no usable characters after sanitising`, or `...contains '..'`, or `...ends in '.lock'` / `'.build'` | the worktree or branch name has no character in `[A-Za-z0-9._-]`, or git or a bakar lock file name would reject it (exit 2, before any ssh) | rename the worktree or branch |
 | `cannot mirror <ws> to <host>: it is a configured release workspace, ...` or `...it holds a meta-avocado repository whose clone on the host the mirror would overwrite` | `--on` resolved the workspace root to a release workspace, or to a root holding a `meta-avocado` directory, through a preset, a generated `avocado-bakar.yml`, a kas file outside a `meta-avocado` checkout, or no kas file (exit 2) | run `bakar build <kas file inside the meta-avocado checkout> --on <host>` |
 | `--clean cannot be combined with --on`, or `KAS_TASK=... cannot be combined with --on`, or `<target> cannot be combined with --on` | the request would delete on the remote: `--clean`, a `KAS_TASK` other than `build`, a clean task in `-t`/`-i`/`BAKAR_IMAGE`/`KAS_TARGET` (exit 2); a `task:` set inside a kas file is user-authored and not inspected | run it on the host with `ssh <host> bakar ...` |
@@ -1246,7 +1250,7 @@ release workspace's own kas file.
 | `N repositories block this build:` (or `1 repository blocks this build:`) followed by one `<repo> (<path>): <reason>; HEAD <commit12>, pin <commit12>, clean or dirty, pin commit present or absent` line per repository, then, when a blocker is a clean clone off a full 40-hex pin, `Move the clean clones to their pins with: bakar sync <kas> --on <host>`, and a `bakar sync leaves these alone, so fix them by hand: <names>` line for the rest | the pre-dispatch pin check classified the host's shared clones by the build's own rules and at least one cannot be served (exit 1, nothing written on the host; `--yes` does not override it) | run the printed `bakar sync` line, which moves clean clones onto their pins, then dispatch again; a repository it lists as dirty or with an absent pin commit is dealt with by hand |
 | `the shared-clone pin check on <host> did not complete: <reason>` | the read-only probe over ssh could not observe every repository (a build exits 1; a query exits 2 for a lost host, else 1; nothing written on the host) | fix the host or the connection named in the reason and dispatch again |
 | `could not confirm that the bakar on <host> supports release-workspace dispatch (exit N): <stderr>` | no copy could be used, and the probe of the host's own bakar for `dispatch.snapshot_untracked_cap_mb` failed: an older bakar rejects the key and would ignore the reuse policy, a current one with a broken config fails the same way; `--yes` does not override it | read the stderr shown, then install `uv` on the host so a copy can run there, or update or fix the host's bakar |
-| `untracked files in <checkout> look like key material: ...` | a snapshot would put a private key, keystore, certificate bundle, credentials file (`.netrc`, `.git-credentials`, `.pgpass`, `credentials`) or `.env` file into a permanent ref on the host; public keys (`*.pub`) and `.env.example`, `.env.sample` and `.env.template` are exempt | move it out of the checkout, ignore it, or commit it after review |
+| `uncommitted files in <checkout> look like key material: ...` | a file that HEAD does not hold, staged or not, is a key by its name; a snapshot would put a private key, keystore, certificate bundle, credentials file (`.netrc`, `.git-credentials`, `.pgpass`, `credentials`) or `.env` file into a permanent ref on the host; public keys (`*.pub`) and `.env.example`, `.env.sample` and `.env.template` are exempt | move it out of the checkout, ignore it, or commit it after review |
 | `bakar: cannot open the build lock <path>` or `bakar: cannot take the build lock <path>` | the remote build guard could not open or take the shared lock on the delivered worktree and refuses to build unguarded (exit 9) | check the lock directory is writable on the host and that its filesystem supports `flock`, then re-run |
 | `'[dispatch] worktree_root' must be an absolute path on the host` | the root is relative or starts with `~` (exit 2; the loader refuses it too) | use an absolute remote path |
 | `cannot deliver <checkout>: <checkout> has a detached HEAD` | a main checkout on no branch has no name to deliver under | check out a branch, or build from a linked worktree |
