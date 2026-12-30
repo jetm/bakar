@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import bakar.commands.stop as stop_cmd
-from bakar import run_discovery
+from bakar import observability, proc_tree, run_discovery
 from bakar.cli import app
 from tests.conftest import make_build_config
 
@@ -1909,3 +1909,140 @@ def test_print_skipped_root_prints_bracketed_names_verbatim(
     assert "\\" not in out
     if reason == "peer-held":
         assert "pc[/x]" in out
+
+
+# --- survivors of an earlier stop --------------------------------------------
+
+# Above the kernel's pid_max, so neither the leader nor its group can exist.
+_DEAD_PGID = 2**30
+
+
+def _stage_stopped_run(
+    workspace: Path, stem: str = "build-qemux86-64", run_id: str = "20260617-130000", *, stopped: bool = True
+) -> Path:
+    """A host run below ``<workspace>/<stem>/`` whose leader has exited."""
+    run_dir = workspace / stem / "build" / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    stop_cmd.launch_record.write_launch_record(run_dir, pgid=_DEAD_PGID, mode="host")
+    if stopped:
+        assert observability.write_stop_request(run_dir)
+    return run_dir
+
+
+@pytest.fixture
+def survivor_calls(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, nfs_probe: Callable[[bool | None], None]
+) -> list[tuple[str, Path]]:
+    """Fake a cooker below every ``build-*/build`` and record which stop was reached."""
+    nfs_probe(False)
+    calls: list[tuple[str, Path]] = []
+
+    def _cooker(topdir: Path, pgid: int | None) -> proc_tree._ScopedProcs:
+        found = frozenset({4242}) if topdir.parent.name.startswith("build-") else frozenset()
+        return proc_tree._ScopedProcs(cooker=found, all_pids=found)
+
+    monkeypatch.setattr(stop_cmd.proc_tree, "_collect_build_pids", _cooker)
+    monkeypatch.setattr(
+        stop_cmd.build_stop, "stop_run", lambda run_dir, *_a, **_kw: (calls.append(("stop_run", run_dir)), True)[1]
+    )
+    monkeypatch.setattr(
+        stop_cmd.build_stop, "stop_build", lambda root, *_a, **_kw: (calls.append(("stop_build", root)), True)[1]
+    )
+    return calls
+
+
+@pytest.mark.parametrize("args", [["stop"], ["stop", "--run", "20260617-130000"]])
+def test_stop_reaches_a_survivor_of_an_earlier_stop(
+    runner: _CliRunner, workspace: Path, survivor_calls: list[tuple[str, Path]], args: list[str]
+) -> None:
+    run_dir = _stage_stopped_run(workspace)
+
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 0, result.output
+    assert survivor_calls == [("stop_run", run_dir)]
+
+
+def test_stop_takes_the_newest_survivor_of_each_build_directory(
+    runner: _CliRunner, workspace: Path, survivor_calls: list[tuple[str, Path]]
+) -> None:
+    _stage_stopped_run(workspace, run_id="20260617-130000")
+    newest = _stage_stopped_run(workspace, run_id="20260617-140000")
+
+    result = runner.invoke(app, ["stop"])
+
+    assert result.exit_code == 0, result.output
+    assert survivor_calls == [("stop_run", newest)]
+
+
+def test_stop_lists_survivors_of_several_build_directories(
+    runner: _CliRunner, workspace: Path, survivor_calls: list[tuple[str, Path]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stage_stopped_run(workspace, run_id="20260617-130000")
+    _stage_stopped_run(workspace, stem="build-qemuarm64", run_id="20260617-140000")
+    monkeypatch.setattr(stop_cmd, "_is_tty", lambda: False)
+
+    result = runner.invoke(app, ["stop"])
+
+    assert result.exit_code == 1, result.output
+    output = _plain(result.output)
+    assert "20260617-130000" in output
+    assert "20260617-140000" in output
+    assert survivor_calls == []
+
+
+def test_live_build_keeps_an_older_survivor_of_its_directory_out(
+    runner: _CliRunner, workspace: Path, survivor_calls: list[tuple[str, Path]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    older = _stage_stopped_run(workspace, run_id="20260617-130000")
+    live = _stage_stopped_run(workspace, run_id="20260617-140000", stopped=False)
+    monkeypatch.setattr(stop_cmd.launch_record, "is_build_running", lambda rd: (rd == live, _DEAD_PGID, rd == live))
+
+    named = runner.invoke(app, ["stop", "--run", older.name])
+    bare = runner.invoke(app, ["stop"])
+
+    assert named.exit_code == 1, named.output
+    assert "not currently live" in _plain(named.output)
+    assert bare.exit_code == 0, bare.output
+    assert survivor_calls == [("stop_run", live)]
+
+
+def test_stop_with_a_kas_file_ignores_a_survivor(
+    runner: _CliRunner, workspace: Path, survivor_calls: list[tuple[str, Path]]
+) -> None:
+    _stage_stopped_run(workspace)
+    kas = workspace / "my.yml"
+    kas.write_text("header:\n  version: 14\nmachine: qemux86-64\n")
+
+    result = runner.invoke(app, ["stop", str(kas)])
+
+    assert result.exit_code == 0, result.output
+    assert [name for name, _ in survivor_calls] == ["stop_build"]
+
+
+@pytest.mark.parametrize("case", ["never stopped", "number reused by another process"])
+def test_run_that_is_no_survivor_keeps_the_fallback(
+    runner: _CliRunner,
+    workspace: Path,
+    survivor_calls: list[tuple[str, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    if case == "never stopped":
+        _stage_stopped_run(workspace, stopped=False)
+    else:
+        # A live group under the recorded number, led by something else, and no cooker.
+        _stage_stopped_run(workspace, stem="other")
+        _stage_stopped_run(workspace)
+        monkeypatch.setattr(
+            stop_cmd.proc_tree,
+            "_collect_build_pids",
+            lambda _t, _p: proc_tree._ScopedProcs(cooker=frozenset(), all_pids=frozenset()),
+        )
+        monkeypatch.setattr(stop_cmd.launch_record, "_leader_matches", lambda _pgid, _leader: False)
+        monkeypatch.setattr(stop_cmd.proc_tree, "_pgid_alive", lambda _pgid: True)
+
+    result = runner.invoke(app, ["stop"])
+
+    assert result.exit_code == 0, result.output
+    assert survivor_calls == [("stop_build", workspace / "nxp")]

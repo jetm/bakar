@@ -12,7 +12,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import build_stop, launch_record, lock_gate, proc_tree, run_discovery
+from bakar import build_stop, launch_record, lock_gate, observability, proc_tree, run_discovery
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
@@ -159,6 +159,32 @@ def _stop_matched_run(
         raise typer.Exit(code=1)
     grace_seconds = timeout if timeout is not None else match.cfg.stop_grace_seconds
     return build_stop.stop_run(match.run_dir, match.cfg, force=force, grace_seconds=grace_seconds)
+
+
+def _stopped_survivors(candidates: list[run_discovery.RunCandidate]) -> list[run_discovery.RunCandidate]:
+    """Return the stopped runs that still have processes, one per build directory.
+
+    A survivor was launched in host mode, carries a stop request and passes
+    :func:`proc_tree._host_build_alive`. A cooker belongs to its build
+    directory, not to a run: only the newest survivor of a directory is kept,
+    and none where a live build shares the directory, since the cooker may be
+    that build's.
+    """
+    busy = {c.run_dir.parent.parent for c in candidates if run_discovery.is_candidate_live(c)}
+    newest: dict[Path, run_discovery.RunCandidate] = {}
+    for candidate in sorted(candidates, key=lambda c: c.run_dir.name):
+        build_dir = candidate.run_dir.parent.parent
+        if build_dir in busy:
+            continue
+        record = launch_record.read_launch_record(candidate.run_dir)
+        if record.mode != "host" or observability.read_stop_request(candidate.run_dir) is None:
+            continue
+        pgid = record.pgid
+        if pgid is not None and launch_record._leader_matches(pgid, record.leader) is False:
+            pgid = None
+        if proc_tree._host_build_alive(pgid, candidate.run_dir):
+            newest[build_dir] = candidate
+    return list(newest.values())
 
 
 def _host_wide_candidates() -> tuple[list[run_discovery.RunCandidate], list[run_discovery.SkippedRoot]]:
@@ -424,9 +450,10 @@ def stop(
     if run_id is not None:
         scan = run_discovery.enumerate_workspace_runs(ws, user_config=_state._USER_CONFIG)
         skipped = scan.skipped
-        # A single membership check against the live runs in
+        # A single membership check against the live runs and the survivors in
         # _stop_matched_run answers whether the target is running.
         live_run_dirs = {c.run_dir for c in run_discovery.live_workspace_runs(ws, user_config=_state._USER_CONFIG)}
+        live_run_dirs.update(c.run_dir for c in _stopped_survivors(scan.candidates))
         stopped = _stop_matched_run(
             run_id,
             candidates=scan.candidates,
@@ -458,6 +485,11 @@ def stop(
     for skipped_root in skipped:
         _print_skipped_root(skipped_root)
     live = run_discovery.live_workspace_runs(ws, user_config=_state._USER_CONFIG)
+    # An incomplete stop usually leaves the leader dead and the cooker alive,
+    # which no live run accounts for. A kas YAML or manifest names one build
+    # directory, so it keeps the single-root path.
+    if not live and kas_yaml is None and manifest is None:
+        live = _stopped_survivors(scan.candidates)
     if len(live) == 1:
         only = live[0]
         grace_seconds = timeout if timeout is not None else only.cfg.stop_grace_seconds
