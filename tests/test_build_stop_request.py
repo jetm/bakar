@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar import build_stop, launch_record, lock_gate, proc_tree, run_records
-from tests.test_build_stop import _make_run_dir
+from tests.test_build_stop import _drop_identity, _make_run_dir
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -74,6 +74,8 @@ def test_no_live_build_leaves_no_record(tmp_path: Path, monkeypatch: pytest.Monk
 def test_gone_wrapper_with_lingering_cooker_leaves_no_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The run already recorded how it ended; cleaning up its cooker must not relabel it as stopped."""
     run_dir = _host_run(tmp_path, monkeypatch, live=False)
+    # Without identities the cooker is still stopped by its command line.
+    _drop_identity(run_dir)
     escalated: list[bool] = []
     monkeypatch.setattr(proc_tree, "_collect_build_pids", lambda _topdir, _extra: type("P", (), {"cooker": [123]})())
     monkeypatch.setattr(proc_tree, "_bitbake_server_alive", lambda _rd: False)

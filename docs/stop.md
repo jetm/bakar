@@ -255,8 +255,24 @@ request.
 
 `bakar build` writes a launch record into the run directory when it starts the
 build process: `build.pid` holds the build's process-group id, and
-`build.meta.json` records that id, the launch mode (`host`) and which program
-leads the group. `bakar stop` reads the record of the run it targets and signals
+`build.meta.json` holds these fields:
+
+| Field | Content |
+|-------|---------|
+| `pgid` | The process-group id |
+| `mode` | The launch mode (`host`) |
+| `leader` | Which program leads the group, `kas` or `bitbake` |
+| `host` | The host that launched the build |
+| `boot_id` | The kernel's id of the boot the build runs in |
+| `leader_start` | When the group leader started, in clock ticks since boot |
+| `procs` | The build's bitbake servers, each with its `pid` and its `start` in clock ticks |
+
+The boot id, a process id and a start time together name one process, so a number
+that the kernel gave to another process later is not taken for the build. The
+servers are added while the group leader lives, and once more by `bakar stop` before
+its first signal.
+
+`bakar stop` reads the record of the run it targets and signals
 that group. NXP, TI and kas YAML builds keep their run directories under
 `<bsp_root>/build/runs/<run_id>/`. `bakar stop` also covers Qualcomm builds,
 which keep them under `qcom/build-<distro>/runs/<run_id>/` and hold the record
@@ -287,14 +303,18 @@ directly:
 3. On Ctrl-C or after `--timeout` seconds, runs the scoped SIGTERM -> SIGKILL
    reaper (see [Forced cleanup and verification](#forced-cleanup-and-verification)).
 
-   Before signalling, it verifies the recorded PGID still belongs to the kind of
-   process the record names, kas or bitbake (`/proc/<pgid>/cmdline`). When the
+   Before signalling, it verifies that the recorded PGID still belongs to the kind of
+   process the record names, kas or bitbake (`/proc/<pgid>/cmdline`), and that this
+   process has the recorded boot id and start time. When the
    leader is dead *and* neither a detached cooker nor its process group survives, `bakar stop` clears any stale
    `bitbake.lock` / `bitbake.sock` and exits 0 (an idempotent clean-tree no-op).
-   A leader that is gone while a detached cooker still holds the build is
-   escalated against directly, except when the run holds a stop request and the
-   cooker and server started after it: they belong to a later session, `bakar
-   stop` says so, signals nothing and exits 1.
+   When the leader is gone but a detached cooker still holds the build, `bakar
+   stop` signals only the servers recorded in `procs` whose boot id, process id and
+   start time still match, and their descendants. Any other cooker or server in the
+   build directory can belong to a later session, such as a `bakar shell`: `bakar
+   stop` names its pids, does not signal it and exits 1. A record without these
+   fields, from an older bakar, is judged by command line, and a cooker that started
+   after the run's stop request counts as a later session's.
 
    A process group whose leader has exited is never signalled, because its number
    may have been reused. When a cooker or bitbake server is stopped and the group
@@ -344,6 +364,10 @@ reach it. From that seed set - plus the recorded wrapper process group - it walk
 processes, task subprocesses, and any children reparented to init. The `bakar stop`
 process and its own group are always excluded, so it can never signal itself.
 
+When the group's leader is gone, the scan only names processes. What is signalled is
+the recorded servers that still live and their descendants, each through a file
+descriptor bound to that one process after its start time was compared again.
+
 Every gathered process gets SIGTERM, a short grace window, then SIGKILL for
 whatever survives. Each signalled PID is logged (`SIGTERM pid … (cmdline)`) so the
 action is auditable. Once the tree is gone, the stale `bitbake.lock` / `bitbake.sock`
@@ -357,14 +381,11 @@ cooker/worker processes, a dead process group and bitbake-server PID, and both
 survives (for example a process it lacks permission to kill), it prints
 `stop incomplete` with the specific remainders and exits 1.
 
-The run keeps its launch record while one of its processes lives, after an
-incomplete or an interrupted stop, so `bakar stop` can be run again. The same
-holds for a record that `bakar stop` cannot target. Run it
-from the workspace with the kas file or manifest of the build, without `--run`:
-a bare `bakar stop` does not find a `build-<name>` run whose leader has exited,
-and `--run` accepts live runs only. Do this only while no other build runs in
-the workspace, because `bakar stop` takes a running build first, whatever file
-you name.
+The run keeps its launch record while a bitbake process runs in its build directory
+or its process group has a member, after an incomplete or an interrupted stop, so
+`bakar stop` can be run again. The same holds for a record that `bakar stop` cannot
+target. When a process that a second stop may signal is still alive, `stop incomplete`
+ends with the exact command: `to try again: bakar stop --run <id> -w <workspace>`.
 
 ## Why graceful matters
 
@@ -393,8 +414,9 @@ or `bakar rebuild <recipe>`).
 
 Some runs with a `build.pid` are neither reported nor marked:
 
-- A run that was stopped on purpose and has no living process, even when its
-  `build.pid` stayed. It is marked, so later builds skip it.
+- A run that was stopped on purpose and has no living process of its own, even when
+  its `build.pid` stayed and a later session's bitbake runs in the same directory.
+  It is marked, so later builds skip it.
 - A run whose launch record names another host, whatever file system the build
   directory is on. It is not reported as already running either. A host that was
   renamed loses the warning for the runs it recorded under its old name. A

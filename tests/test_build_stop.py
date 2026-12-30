@@ -32,7 +32,7 @@ from bakar.commands import triage as commands_triage
 from tests.conftest import make_build_config
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from bakar.config import BuildConfig
 
@@ -856,7 +856,8 @@ def test_run_without_a_record_but_a_live_process_is_left_alone(
     process: str,
 ) -> None:
     """No record plus a running cooker or bitbake server could be a build still launching: refuse."""
-    _make_run_dir(tmp_path)
+    run_dir = _make_run_dir(tmp_path)
+    (run_dir.parent.parent / "bitbake.lock").write_text("778\n")
     cooker = frozenset({777}) if process == "cooker" else frozenset()
     monkeypatch.setattr(
         proc_tree,
@@ -2774,9 +2775,18 @@ class _FakeHost:
         return SimpleNamespace(cooker=pids, all_pids=pids)
 
 
+def _drop_identity(run_dir: Path) -> None:
+    """Make the launch record one that an older bakar wrote."""
+    meta = json.loads((run_dir / "build.meta.json").read_text())
+    del meta["boot_id"], meta["leader_start"]
+    (run_dir / "build.meta.json").write_text(json.dumps(meta))
+
+
 def _bitbake_run(tmp_path: Path) -> Path:
+    """A run of an older bakar, whose record holds no identity: its cooker is known by command line."""
     run_dir = _make_run_dir(tmp_path)
     launch_record.write_launch_record(run_dir, pgid=4242, mode="host", leader="bitbake")
+    _drop_identity(run_dir)
     (run_dir.parent.parent / "bitbake.lock").write_text("777\n")
     return run_dir
 
@@ -2905,6 +2915,7 @@ def test_stop_run_predates_stop_refusal_signals_nothing_and_keeps_the_record(
     run_dir = tmp_path / "build" / "runs" / "20260101-000000-1"
     run_dir.mkdir(parents=True)
     build_stop.launch_record.write_launch_record(run_dir, pgid=2**30, mode="host")
+    _drop_identity(run_dir)
     assert build_stop.run_records.write_stop_request(run_dir)
     found = build_stop.proc_tree._ScopedProcs(cooker=frozenset({4242}), all_pids=frozenset({4242}))
     monkeypatch.setattr(build_stop.proc_tree, "_collect_build_pids", lambda *_a, **_k: found)
@@ -2913,3 +2924,243 @@ def test_stop_run_predates_stop_refusal_signals_nothing_and_keeps_the_record(
 
     assert build_stop.stop_run(run_dir, force=True) is False
     assert (run_dir / "build.pid").exists()
+
+
+# --- a leaderless build is stopped by recorded identity --------------------
+
+
+class _Procs:
+    """Real processes that look like a kas leader or a bitbake server of one build directory."""
+
+    def __init__(self) -> None:
+        self.started: list[subprocess.Popen[bytes]] = []
+        self.children: list[tuple[int, int]] = []
+
+    def _start(self, script: str, *argv: str) -> subprocess.Popen[bytes]:
+        proc = subprocess.Popen(
+            ["bash", "-c", f"{script}echo $!; read -r _", *argv],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            start_new_session=True,
+        )
+        self.started.append(proc)
+        return proc
+
+    def leader(self) -> subprocess.Popen[bytes]:
+        proc = self._start("", "kas")
+        assert proc.stdout is not None
+        proc.stdout.readline()
+        return proc
+
+    def server(self, run_dir: Path) -> tuple[subprocess.Popen[bytes], tuple[int, int]]:
+        """A server and the (pid, start ticks) of a task below it that ignores SIGINT."""
+        lock = str(run_dir.parent.parent / "bitbake.lock")
+        proc = self._start("sleep 600 & ", "/x/bin/bitbake-server", lock)
+        assert proc.stdout is not None
+        pid = int(proc.stdout.readline())
+        start = proc_tree.proc_start_ticks(pid)
+        assert start is not None
+        self.children.append((pid, start))
+        return proc, (pid, start)
+
+    def close(self) -> None:
+        for proc in self.started:
+            proc.kill()
+            proc.wait()
+            for stream in (proc.stdin, proc.stdout):
+                assert stream is not None
+                stream.close()
+        for pid, start in self.children:
+            build_stop._signal_identity(pid, start, signal.SIGKILL)
+
+
+@pytest.fixture
+def procs(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Procs]:
+    monkeypatch.setattr(build_stop, "_STOP_TERM_SECONDS", 0.3)
+    monkeypatch.setattr(build_stop, "_SURVIVOR_GRACE_SECONDS", 0.3)
+    made = _Procs()
+    yield made
+    # The signal helper may be stubbed by the test.
+    monkeypatch.undo()
+    made.close()
+
+
+def _lose_the_leader(run_dir: Path, procs: _Procs) -> None:
+    """Record a leader and every server started so far, then end the leader."""
+    leader = procs.leader()
+    launch_record.write_launch_record(run_dir, pgid=leader.pid, mode="host")
+    launch_record.record_servers(run_dir, scan=True)
+    leader.kill()
+    leader.wait()
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_identity_survivor_and_its_tasks_are_stopped(tmp_path: Path, procs: _Procs, force: bool) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    server, task = procs.server(run_dir)
+    _lose_the_leader(run_dir, procs)
+    assert launch_record.live_procs(run_dir) == [server.pid]
+
+    assert build_stop.stop_run(run_dir, force=force, grace_seconds=0.2) is True
+
+    server.wait(timeout=5)
+    assert not proc_tree.identity_alive(*task)
+    assert not (run_dir / "build.pid").exists()
+
+
+@pytest.mark.parametrize("requested", [False, True])
+@pytest.mark.parametrize("force", [False, True])
+def test_identity_unrecorded_cooker_is_named_not_signalled(
+    tmp_path: Path, procs: _Procs, capsys: pytest.CaptureFixture[str], force: bool, requested: bool
+) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    _lose_the_leader(run_dir, procs)
+    if requested:
+        # A clock that stepped back makes the later server look older than the stop.
+        (run_dir / run_records.STOP_REQUEST_FILENAME).write_text('{"requested_at": "2999-01-01T00:00:00+00:00"}')
+    later, task = procs.server(run_dir)
+
+    assert build_stop.stop_run(run_dir, force=force, grace_seconds=0.2) is False
+
+    assert later.poll() is None
+    assert proc_tree.identity_alive(*task)
+    assert _record_present(run_dir)
+    err = capsys.readouterr().err
+    assert f"(pids [{later.pid}])" in err
+    assert "to try again" not in err
+
+
+def test_identity_stop_names_a_later_server_beside_the_survivor(
+    tmp_path: Path, procs: _Procs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    survivor, _task = procs.server(run_dir)
+    _lose_the_leader(run_dir, procs)
+    later, later_task = procs.server(run_dir)
+
+    assert build_stop.stop_run(run_dir, force=True) is False
+
+    survivor.wait(timeout=5)
+    assert later.poll() is None
+    assert proc_tree.identity_alive(*later_task)
+    err = capsys.readouterr().err
+    assert f"(pids [{later.pid}]) run in this build directory" in err
+    assert "to try again" not in err
+
+
+def test_identity_reused_pid_is_not_signalled(tmp_path: Path, procs: _Procs) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    server, _task = procs.server(run_dir)
+    _lose_the_leader(run_dir, procs)
+    meta = json.loads((run_dir / "build.meta.json").read_text())
+    meta["procs"][0]["start"] -= 1
+    (run_dir / "build.meta.json").write_text(json.dumps(meta))
+
+    assert build_stop.stop_run(run_dir, force=True) is False
+    assert build_stop._signal_identity(server.pid, meta["procs"][0]["start"], signal.SIGKILL) is False
+    assert server.poll() is None
+
+
+def test_identity_of_the_servers_is_recorded_before_the_first_signal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, procs: _Procs
+) -> None:
+    run_dir = _make_run_dir(tmp_path)
+    leader = procs.leader()
+    launch_record.write_launch_record(run_dir, pgid=leader.pid, mode="host")
+    server, _task = procs.server(run_dir)
+    seen: list[list[int]] = []
+    real_killpg = os.killpg
+
+    def killpg(pgid: int, sig: int) -> None:
+        if sig != 0:
+            seen.append(launch_record.live_procs(run_dir))
+        real_killpg(pgid, sig)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    monkeypatch.setattr(build_stop, "_graceful_wait", lambda **_kw: "drained")
+
+    build_stop.stop_run(run_dir)
+
+    assert seen == [[server.pid]]
+
+
+def test_identity_decides_an_escalation_after_the_leader_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, procs: _Procs
+) -> None:
+    """A cooker that starts during the wait, after the leader ended, is a later session's."""
+    run_dir = _make_run_dir(tmp_path)
+    leader = procs.leader()
+    launch_record.write_launch_record(run_dir, pgid=leader.pid, mode="host")
+    server, task = procs.server(run_dir)
+    later: list[subprocess.Popen[bytes]] = []
+
+    def wait(*, ctx: build_stop._WaitCtx) -> str:
+        leader.wait(timeout=5)
+        later.append(procs.server(run_dir)[0])
+        ctx.escalate()
+        return "escalated"
+
+    monkeypatch.setattr(build_stop, "_graceful_wait", wait)
+
+    assert build_stop.stop_run(run_dir) is False
+
+    server.wait(timeout=5)
+    assert not proc_tree.identity_alive(*task)
+    assert later[0].poll() is None
+
+
+def test_identity_survivor_left_by_a_stop_gets_the_exact_retry_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, procs: _Procs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = make_build_config(workspace=tmp_path / "my ws", bsp_family="nxp")
+    monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: None)
+    run_dir = _make_run_dir_for_cfg(cfg)
+    server, _task = procs.server(run_dir)
+    _lose_the_leader(run_dir, procs)
+    monkeypatch.setattr(build_stop, "_signal_identity", lambda *_a: False)
+
+    assert build_stop.stop_run(run_dir, cfg, force=True) is False
+
+    assert server.poll() is None
+    assert f"to try again: bakar stop --run {run_dir.name} -w '{cfg.workspace}'\n" in capsys.readouterr().err
+
+
+def test_identity_picks_the_run_that_owns_the_survivor(tmp_path: Path, procs: _Procs) -> None:
+    """A newer run whose record also stayed does not hide it."""
+    older = _make_run_dir(tmp_path, "20260618-120000")
+    server, _task = procs.server(older)
+    _lose_the_leader(older, procs)
+    newer = _make_run_dir(tmp_path, "20260618-130000")
+    launch_record.write_launch_record(newer, pgid=2**30, mode="host")
+
+    assert build_stop.stop_build(tmp_path, force=True) is True
+
+    server.wait(timeout=5)
+    assert not (older / "build.pid").exists()
+
+
+@pytest.mark.parametrize("owner", ["later", "survivor"])
+def test_identity_decides_whether_a_stopped_run_was_interrupted(tmp_path: Path, procs: _Procs, owner: str) -> None:
+    run_dir = _make_run_dir(tmp_path, "20260618-120000-99999999")
+    if owner == "survivor":
+        procs.server(run_dir)
+    _lose_the_leader(run_dir, procs)
+    run_records.write_stop_request(run_dir, force=False)
+    if owner == "later":
+        procs.server(run_dir)
+
+    reported = "previous build interrupted uncleanly" in _unclean_stop_output(tmp_path)
+
+    assert reported is (owner == "survivor")
+    assert (run_dir / "unclean-stop-reported").exists()
+
+
+def test_identity_of_a_reused_group_number_is_no_living_process_of_a_stopped_run(tmp_path: Path, procs: _Procs) -> None:
+    """The number now leads another kas group, so the command line alone would match."""
+    run_dir = _make_run_dir(tmp_path, "20260618-120000-99999999")
+    launch_record.write_launch_record(run_dir, pgid=procs.leader().pid, mode="host")
+    meta = json.loads((run_dir / "build.meta.json").read_text())
+    (run_dir / "build.meta.json").write_text(json.dumps(meta | {"leader_start": 1}))
+    run_records.write_stop_request(run_dir, force=False)
+
+    assert _unclean_stop_output(tmp_path).strip() == ""
