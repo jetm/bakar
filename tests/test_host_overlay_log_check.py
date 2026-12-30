@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from bakar.config import _overlay_dir
+from bakar.build_layout import _overlay_dir
 
 OVERLAY = "bakar-tuning-host.yml"
 

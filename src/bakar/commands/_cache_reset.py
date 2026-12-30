@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import typer
 
 import bakar.commands._app as _state
+from bakar import build_layout
 from bakar.commands._app import console
 from bakar.commands._helpers import _find_workspace_from_cwd
 from bakar.commands._tree_removal import (
@@ -27,7 +28,6 @@ from bakar.commands._tree_removal import (
     _unplaceable_reason,
 )
 from bakar.commands._workspace import _is_workspace_root
-from bakar.config import shared_ccache_dir
 from bakar.diagnostics import markup_safe
 from bakar.fmt import neutralize
 from bakar.fsremove import _with_residue, parallel_apply
@@ -74,7 +74,9 @@ def _resolve_ccache_dir(override: Path | None) -> Path | None:
     if override is not None:
         return override
     cfg = _state._USER_CONFIG
-    shared = shared_ccache_dir(cfg.ccache_dir, ccache_shared=cfg.ccache_shared) if cfg is not None else None
+    shared = (
+        build_layout.shared_ccache_dir(cfg.ccache_dir, ccache_shared=cfg.ccache_shared) if cfg is not None else None
+    )
     if shared is not None:
         return shared
     ws = _find_workspace_from_cwd()

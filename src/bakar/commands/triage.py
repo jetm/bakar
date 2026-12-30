@@ -10,7 +10,7 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-from bakar import detach_records
+from bakar import build_layout, detach_records
 from bakar.bsp_detect import is_meta_avocado_yaml, layer_repo_of
 from bakar.commands import _run_roots
 from bakar.commands._app import app, console
@@ -29,7 +29,6 @@ from bakar.commands._run_roots import (
     registered_run_entry,
     registered_run_root,
 )
-from bakar.config import layer_reuse_applies, meta_avocado_build_dir_name, worktree_build_template
 from bakar.diagnostics import markup_safe
 from bakar.log_text import excerpt_line
 from bakar.release_workspace import ReleaseRoutingError
@@ -138,12 +137,14 @@ def _resolve_triage_dirs(
         resolved = kas_yaml.resolve()
         try:
             shared_dir = is_meta_avocado_yaml(resolved) or (
-                layer_reuse_applies(resolved) and layer_repo_of(resolved, strict=False) is not None
+                build_layout.layer_reuse_applies(resolved) and layer_repo_of(resolved, strict=False) is not None
             )
             # Same build root the build used: the routed release workspace
             # (when [workspaces] maps this release) and the per-worktree dir.
             build_dir = (
-                meta_avocado_build_dir_name(resolved, worktree_build_template(load_user_config()), strict=False)
+                build_layout.meta_avocado_build_dir_name(
+                    resolved, build_layout.worktree_build_template(load_user_config()), strict=False
+                )
                 if shared_dir
                 else None
             )

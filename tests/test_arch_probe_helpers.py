@@ -127,7 +127,7 @@ def test_overlay_disables_both_the_feature_and_the_probe() -> None:
     mirrors oe-core's own ACL handling in the same recipe
     (``-DENABLE_ACL=0 -DHAVE_ACL_LIBACL_H=0 -DHAVE_SYS_ACL_H=0``).
     """
-    from bakar.config import _overlay_dir
+    from bakar.build_layout import _overlay_dir
 
     body = (_overlay_dir() / OVERLAY).read_text(encoding="utf-8")
 

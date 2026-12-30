@@ -14,7 +14,7 @@ from rich.markup import escape
 from rich.table import Table
 
 import bakar.commands._app as _state
-from bakar import feed_ready
+from bakar import build_layout, feed_ready
 from bakar.bsp_detect import is_meta_avocado_yaml
 from bakar.commands import _build_dispatch, _detach_cmd, _helpers, _hints
 from bakar.commands._app import app, console
@@ -106,7 +106,7 @@ from bakar.commands._post_build import (
     _sync_feed,  # noqa: F401
 )
 from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
-from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
+from bakar.config import BSPSpec, ResolveRequest
 from bakar.feed_ready import overlay_name
 from bakar.preset_config import load_presets
 
@@ -535,7 +535,7 @@ def build(
         )
         with _watch_interrupts() as interrupts:
             for i in range(len(specs)):
-                release_id = compose_preset_output_path(active_preset, i)
+                release_id = build_layout.compose_preset_output_path(active_preset, i)
                 t0 = time.monotonic()
                 stopped = False
                 try:
@@ -566,7 +566,7 @@ def build(
             duration_str = f"{mins}m {secs:02d}s" if mins else f"{secs}s"
             table.add_row(release_id, status, duration_str)
         for i in range(len(results), len(specs)):
-            table.add_row(compose_preset_output_path(active_preset, i), "[yellow]not started[/]", "-")
+            table.add_row(build_layout.compose_preset_output_path(active_preset, i), "[yellow]not started[/]", "-")
         console.print(table)
 
         passed = sum(1 for _, status, _ in results if "passed" in status)
@@ -629,7 +629,7 @@ def build(
     # workspace.  The override is workspace/build/<composed-path>; this lands
     # inside the existing build/ hierarchy so non-preset runs are unaffected.
     if active_preset is not None:
-        ws = ws / "build" / compose_preset_output_path(active_preset, 0)
+        ws = ws / "build" / build_layout.compose_preset_output_path(active_preset, 0)
 
     cfg = resolve_global_config(
         ResolveRequest(

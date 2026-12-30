@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, Any, cast
 # ``mounts.is_path_on_nfs`` through the module, so there is no import cycle and
 # no patch string aimed at this path; the name stays reachable here only for
 # callers that still look it up on ``bakar.diagnostics``.
-from bakar import build_scope, cache_mounts, mounts, native_ledger, native_provenance, pin_state, probes
+from bakar import build_layout, build_scope, cache_mounts, mounts, native_ledger, native_provenance, pin_state, probes
 from bakar.bounded_probe import _resolve_bounded
 from bakar.bsp_detect import is_meta_avocado_yaml
 
@@ -55,7 +55,7 @@ from bakar.buildtools import (
     resolve_buildtools_dir,  # noqa: F401
     resolve_oe_core_release_key,
 )
-from bakar.config import BuildConfig, layer_reuse_applies
+from bakar.config import BuildConfig
 
 # Only the names the staying ``check_uninative_leak`` reads as bare names.
 # ``_read_elf`` and ``_HOST_LIB_DIRS`` are deliberately absent: a leak-scan stub
@@ -2604,7 +2604,7 @@ def check_kas_yaml_syntax(cfg: BuildConfig, *, read_only: bool = False) -> Check
     from bakar.steps.kas_pins import read_merged_config_layer
 
     try:
-        layer = bsp_detect.layer_repo_of(kas_yaml) if layer_reuse_applies(kas_yaml) else None
+        layer = bsp_detect.layer_repo_of(kas_yaml) if build_layout.layer_reuse_applies(kas_yaml) else None
         if layer is not None:
             read_merged_config_layer(layer, cfg.workspace / "meta-avocado")
     except ReleaseRoutingError as exc:

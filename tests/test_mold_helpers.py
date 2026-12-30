@@ -79,9 +79,9 @@ def test_tuning_stack_byte_identical_when_mold_off() -> None:
     be byte-identical to it, proving the mold registration adds nothing when the
     toggle is off.
     """
+    from bakar.build_layout import _overlay_dir
     from bakar.commands import _helpers, _overlays
     from bakar.commands._helpers import _tuning_extra_overlays
-    from bakar.config import _overlay_dir
 
     cfg = _mold_cfg(mold=False)
     baseline = [

@@ -103,7 +103,7 @@ def _dispatch_meta_avocado(
     runs, so a ``-w`` naming another workspace is refused rather than ignored.
     Every refusal here returns before any ssh, rsync or git command runs.
     """
-    from bakar import config as config_mod
+    from bakar import build_layout
     from bakar.commands._helpers import logical_path
     from bakar.release_workspace import ReleaseRoutingError, map_release
     from bakar.steps import avocado_dispatch, kas_pins
@@ -163,7 +163,7 @@ def _dispatch_meta_avocado(
             local_args=sys.argv[1:],
             release=release,
             worktree_root=Path(worktree_root) if worktree_root else None,
-            build_dir_template=config_mod.worktree_build_template(user_config),
+            build_dir_template=build_layout.worktree_build_template(user_config),
             cap_mb=user_config.dispatch_snapshot_untracked_cap_mb,
             invoking_cwd=invoking_cwd,
             pinned_repos=repos,
@@ -209,7 +209,7 @@ def _dispatch_layer(
     workspace need not exist locally. A ``-w`` naming another workspace is
     refused. Every refusal here returns before any ssh, rsync or git command runs.
     """
-    from bakar import config as config_mod
+    from bakar import build_layout
     from bakar.commands._helpers import logical_path
     from bakar.release_workspace import ReleaseRoutingError, map_release, release_key_from_dependency
     from bakar.steps import avocado_dispatch
@@ -260,7 +260,7 @@ def _dispatch_layer(
             local_args=sys.argv[1:],
             release=release,
             worktree_root=Path(worktree_root) if worktree_root else None,
-            build_dir_template=config_mod.worktree_build_template(user_config),
+            build_dir_template=build_layout.worktree_build_template(user_config),
             cap_mb=user_config.dispatch_snapshot_untracked_cap_mb,
             invoking_cwd=invoking_cwd,
             workspace_source=workspace_source,

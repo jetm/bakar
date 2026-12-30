@@ -14,9 +14,8 @@ from typing import TYPE_CHECKING
 import typer
 from rich.markup import escape
 
-from bakar import probes
+from bakar import build_layout, probes
 from bakar.commands._app import console
-from bakar.config import _overlay_dir
 from bakar.diagnostics import (
     _UNINATIVE_FRAGMENT,
     _host_is_arch_like,
@@ -39,7 +38,7 @@ def _overlay_for(bsp: BspModel | None) -> Path:
     not classify as NXP or TI.
     """
     filename = bsp.tuning_overlay_filename if bsp is not None else "bakar-tuning-generic.yml"
-    path = _overlay_dir() / filename
+    path = build_layout._overlay_dir() / filename
     if not path.is_file():
         raise typer.BadParameter(f"tuning overlay missing: {path}. Reinstall bakar or restore the overlays/ directory.")
     return path
@@ -49,7 +48,7 @@ def _conditional_overlay(flag: bool, filename: str) -> list[Path]:
     """Return ``[<overlay-dir>/<filename>]`` when *flag* is True and the file exists, else ``[]``."""
     if not flag:
         return []
-    path = _overlay_dir() / filename
+    path = build_layout._overlay_dir() / filename
     return [path] if path.is_file() else []
 
 
@@ -259,7 +258,7 @@ def _tuning_extra_overlays(cfg: BuildConfig) -> list[Path]:
     gated on the host environment rather than a config toggle - see
     ``_uninative_extra_overlays``."""
     return [
-        _overlay_dir() / "bakar-tuning-cache-classify.yml",
+        build_layout._overlay_dir() / "bakar-tuning-cache-classify.yml",
         *_host_extra_overlays(cfg),
         *_ccache_extra_overlays(cfg),
         *_hashequiv_extra_overlays(cfg),

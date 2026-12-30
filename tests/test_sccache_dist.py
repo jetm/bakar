@@ -536,7 +536,7 @@ def test_materialize_host_layer_copies_rpm_bbappend_into_bsp_root(tmp_path: Path
 
 def _sccache_bbclass_text() -> str:
     """Return the packaged sccache.bbclass source text."""
-    from bakar.config import _overlay_dir
+    from bakar.build_layout import _overlay_dir
 
     return (_overlay_dir() / "meta-bakar-sccache" / "classes" / "sccache.bbclass").read_text()
 

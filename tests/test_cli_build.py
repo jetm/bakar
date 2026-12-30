@@ -22,11 +22,12 @@ import typer
 import bakar.commands._app as _state
 import bakar.steps.kas_build as step_kas
 from bakar import feed_ops, launch_record, lock_gate, run_records, sbom_publish
+from bakar.build_layout import _overlay_dir
 from bakar.cli import app
 from bakar.commands import _build_flavors as flavors_cmd
 from bakar.commands import build as build_cmd
 from bakar.commands._overlays import _hashequiv_extra_overlays
-from bakar.config import BuildConfig, _overlay_dir
+from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_dryrun, kas_env, kas_pty, kas_shell
 from bakar.steps.build_ui_render import plain_status_line
@@ -826,7 +827,7 @@ def test_multi_release_bbsetup_distinct_output_dirs(
     _stub_preset_loader(monkeypatch, [preset])
 
     import bakar.commands.build as build_mod
-    from bakar.config import compose_preset_output_path
+    from bakar.build_layout import compose_preset_output_path
 
     # Capture the output subdirs computed for each release.
     captured_subdirs: list[str] = []

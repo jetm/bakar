@@ -17,7 +17,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from bakar.config import _overlay_dir
+from bakar.build_layout import _overlay_dir
 
 if TYPE_CHECKING:
     from pathlib import Path

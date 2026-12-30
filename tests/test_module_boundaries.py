@@ -904,6 +904,41 @@ RELOCATED_SETTINGS_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.config`` into ``bakar.build_layout``. Readers name
+# them through that module object, so a patch left on an old module must raise.
+# The last two are imports only the moved code read.
+RELOCATED_BUILD_LAYOUT_SYMBOLS: list[tuple[str, str]] = [
+    *(
+        ("bakar.config", name)
+        for name in (
+            "_overlay_dir",
+            "GENERATED_BUILD_YAML",
+            "layer_reuse_applies",
+            "shared_ccache_dir",
+            "shared_feed_dir",
+            "compose_preset_output_path",
+            "worktree_build_template",
+            "layer_build_dir_name",
+            "meta_avocado_build_dir_name",
+            "importlib",
+            "meta_avocado_worktree",
+        )
+    ),
+    # Former by-name importers.
+    ("bakar.diagnostics", "layer_reuse_applies"),
+    ("bakar.commands.triage", "layer_reuse_applies"),
+    ("bakar.commands.triage", "meta_avocado_build_dir_name"),
+    ("bakar.commands.triage", "worktree_build_template"),
+    ("bakar.commands.build", "compose_preset_output_path"),
+    ("bakar.commands._build_flavors", "compose_preset_output_path"),
+    ("bakar.commands._cache_reset", "shared_ccache_dir"),
+    ("bakar.commands._overlays", "_overlay_dir"),
+    ("bakar.steps.kas_overlay", "_overlay_dir"),
+    ("bakar.steps.kas_yaml", "_overlay_dir"),
+    ("bakar.steps.kas_yaml", "GENERATED_BUILD_YAML"),
+    ("bakar.steps.kas_yaml", "layer_reuse_applies"),
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -954,6 +989,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/kas_graph_capture.py",
     "src/bakar/steps/kas_lock.py",
     "src/bakar/steps/lock_marker.py",
+    "src/bakar/build_layout.py",
     "src/bakar/steps/kas_shell.py",
     "src/bakar/steps/kas_overlay.py",
     "src/bakar/steps/kas_pty.py",
@@ -1226,6 +1262,15 @@ def test_relocated_settings_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_SETTINGS_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_build_layout_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_BUILD_LAYOUT_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"

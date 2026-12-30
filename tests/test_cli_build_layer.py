@@ -22,8 +22,8 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 
+from bakar.build_layout import meta_avocado_build_dir_name
 from bakar.cli import main
-from bakar.config import meta_avocado_build_dir_name
 from bakar.steps import kas_build, kas_env
 from bakar.user_config import UserConfig
 

@@ -221,13 +221,13 @@ def test_environment_allowlist_entries_have_reasons_and_are_still_read():
 
 
 def test_shared_ccache_dir_lands_under_the_isolated_home_without_xdg():
-    from bakar.config import shared_ccache_dir
+    from bakar.build_layout import shared_ccache_dir
 
     assert shared_ccache_dir(None, ccache_shared=True) == Path.home() / ".cache" / "bakar" / "ccache"
 
 
 def test_shared_ccache_dir_honours_xdg_set_before_the_call(monkeypatch, tmp_path):
-    from bakar.config import shared_ccache_dir
+    from bakar.build_layout import shared_ccache_dir
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     assert shared_ccache_dir(None, ccache_shared=True) == tmp_path / "xdg" / "bakar" / "ccache"

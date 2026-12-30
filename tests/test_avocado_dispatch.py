@@ -1367,7 +1367,7 @@ def _host_build_dir(layer: Any, delivered: str, template: str | None = None) -> 
     ``<root>/<layer name>/<delivered>``, so it is built by hand here as the
     host's ``layer_repo_of`` would return it, not derived from the local checkout.
     """
-    from bakar import config as config_mod
+    from bakar import build_layout
 
     host = bsp_detect_mod.LayerRepo(
         checkout=Path(f"/srv/wt/{layer.name}/{delivered}"),
@@ -1379,7 +1379,7 @@ def _host_build_dir(layer: Any, delivered: str, template: str | None = None) -> 
         entry=Path(f"/srv/wt/{layer.name}/{delivered}/kas/machine/m.yml"),
     )
     # Path | None is not narrowed before it reaches Path.
-    return config_mod.layer_build_dir_name(host, host.entry, template)  # ty: ignore[invalid-argument-type]
+    return build_layout.layer_build_dir_name(host, host.entry, template)  # ty: ignore[invalid-argument-type]
 
 
 def _planned_build_dir(capsys: pytest.CaptureFixture[str], workspace: Path) -> str:
@@ -1423,7 +1423,7 @@ def _host_resolved_build_dir(script: str, layer_name: str, delivered: str) -> st
     from the layer worktree it sits in: ``<root>/<layer>/<delivered>/<layer>``, so
     its checkout directory is the layer's name.
     """
-    from bakar import config as config_mod
+    from bakar import build_layout
 
     # The assignment sits inside nested shell quoting, so the quote characters around it are skipped.
     match = re.search(r"BAKAR_WORKTREE_BUILD_DIR=([^\s'\"]+)", script)
@@ -1440,7 +1440,7 @@ def _host_resolved_build_dir(script: str, layer_name: str, delivered: str) -> st
         entry=checkout / "kas" / "machine" / "m.yml",
     )
     # Path | None is not narrowed before it reaches Path.
-    return config_mod.layer_build_dir_name(host, host.entry, template)  # ty: ignore[invalid-argument-type]
+    return build_layout.layer_build_dir_name(host, host.entry, template)  # ty: ignore[invalid-argument-type]
 
 
 def _layer_dispatch_build_dir(

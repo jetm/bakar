@@ -26,7 +26,7 @@ import pytest
 import yaml
 
 from bakar import bsp_detect
-from bakar.config import meta_avocado_build_dir_name
+from bakar.build_layout import meta_avocado_build_dir_name
 from bakar.steps import avocado_dispatch as ad
 from bakar.steps import layer_delivery, remote_dispatch
 from tests import test_cli_build_layer as base

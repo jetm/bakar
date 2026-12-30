@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.config import ResolveRequest, meta_avocado_build_dir_name, resolve, worktree_build_template
+from bakar.build_layout import meta_avocado_build_dir_name, worktree_build_template
+from bakar.config import ResolveRequest, resolve
 from bakar.user_config import UserConfig
 from bakar.workspace_config import WorkspaceConfig
 

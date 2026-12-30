@@ -26,7 +26,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import bounded_probe, feed_ops, lock_gate, run_records
+from bakar import bounded_probe, build_layout, feed_ops, lock_gate, run_records
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
 from bakar.commands._feed_ready_build import verify_narrowing
@@ -56,7 +56,7 @@ from bakar.commands._tree_removal import (
     _remove_tree_or_exit,
     _sweep_dead_trash,
 )
-from bakar.config import BSPSpec, ResolveRequest, compose_preset_output_path
+from bakar.config import BSPSpec, ResolveRequest
 from bakar.feed_ready import FeedSelection
 from bakar.fmt import neutralize
 from bakar.kas import translate_bbsetup_config, write_bbsetup_yaml
@@ -589,7 +589,7 @@ def _run_single_preset_release(
         return 1
     spec = specs[spec_index]
 
-    out_subdir = compose_preset_output_path(active_preset, spec_index)
+    out_subdir = build_layout.compose_preset_output_path(active_preset, spec_index)
     ws = ctx.workspace_root / "build" / out_subdir
 
     byo_form = spec.kas_yaml is not None

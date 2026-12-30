@@ -58,7 +58,7 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], 
     the snapshot returns the delivery's own status (1), and the host command's
     own status is returned otherwise. Never raises ``typer.Exit``.
     """
-    from bakar import config as config_mod
+    from bakar import build_layout
     from bakar.bsp_detect import is_meta_avocado_yaml
     from bakar.commands._build_dispatch import _NO_ROUTING_MSG, _dispatch_user_config
     from bakar.commands._helpers import invoking_cwd, logical_path
@@ -108,7 +108,7 @@ def run_delivered_query(host: str, kas_arg: str | Path, command: Sequence[str], 
             local_args=list(command),
             release=release,
             worktree_root=Path(worktree_root) if worktree_root else None,
-            build_dir_template=config_mod.worktree_build_template(user_config),
+            build_dir_template=build_layout.worktree_build_template(user_config),
             cap_mb=user_config.dispatch_snapshot_untracked_cap_mb,
             invoking_cwd=invoking_cwd(),
             pinned_repos=repos,

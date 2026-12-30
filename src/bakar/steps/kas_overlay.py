@@ -16,8 +16,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import sccache_server, tuning
-from bakar.config import _overlay_dir
+from bakar import build_layout, sccache_server, tuning
 from bakar.fmt import neutralize
 from bakar.probes import probe_cluster
 
@@ -350,7 +349,7 @@ def materialize_layer(cfg: BuildConfig, name: str) -> Path:
     path, unlike :func:`materialize_overlay`), which each tuning overlay
     references by the relative path ``.bakar/<name>``.
     """
-    source = _overlay_dir() / name
+    source = build_layout._overlay_dir() / name
     base = cfg.kas_work_dir
     dest = base / ".bakar" / name
     if dest.exists():

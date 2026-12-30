@@ -18,7 +18,8 @@ import pytest
 import yaml
 
 from bakar.bsp_detect import LayerRepo
-from bakar.config import BuildConfig, _overlay_dir
+from bakar.build_layout import _overlay_dir
+from bakar.config import BuildConfig
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import kas_build, kas_env, kas_graph_capture, kas_shell
 from bakar.steps import kas_yaml as step_yaml

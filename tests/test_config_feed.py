@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from bakar.config import ResolveRequest, resolve, shared_feed_dir
+from bakar.build_layout import shared_feed_dir
+from bakar.config import ResolveRequest, resolve
 from bakar.user_config import UserConfig
 
 pytestmark = pytest.mark.unit

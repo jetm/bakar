@@ -36,7 +36,8 @@ import yaml
 
 from bakar import lock_gate, proc_tree
 from bakar.bsp_model import get_model
-from bakar.config import GENERATED_BUILD_YAML, BuildConfig
+from bakar.build_layout import GENERATED_BUILD_YAML
+from bakar.config import BuildConfig
 from bakar.native_ledger import CaptureResult
 from bakar.observability import RunLogger
 from bakar.steps import kas_env, kas_overlay, kas_pty

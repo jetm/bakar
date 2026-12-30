@@ -30,7 +30,8 @@ from unittest.mock import patch
 import pytest
 
 import bakar
-from bakar.config import GENERATED_BUILD_YAML, BuildConfig
+from bakar.build_layout import GENERATED_BUILD_YAML
+from bakar.config import BuildConfig
 from bakar.diagnostics import Status, check_kas_yaml_syntax
 from bakar.observability import RunLogger
 from bakar.steps import kas_graph_capture, kas_shell

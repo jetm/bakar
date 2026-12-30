@@ -43,6 +43,9 @@ coverage_threshold = 60  # flat project; intra-group imports are intentionally
 name = "foundation"
 paths = [
   "src/bakar/config.py",
+  # Path and directory-name helpers split out of config.py, which imports it;
+  # it reaches only bsp_detect, release_workspace and worktree.
+  "src/bakar/build_layout.py",
   "src/bakar/observability.py",
   # The event-log fold split out of eventlog.py; imports only eventlog.
   "src/bakar/eventlog_normalize.py",

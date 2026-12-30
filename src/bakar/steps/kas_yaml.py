@@ -21,9 +21,8 @@ from typing import TYPE_CHECKING
 
 import yaml
 
-from bakar import fmt, kas_errors, log_text
+from bakar import build_layout, fmt, kas_errors, log_text
 from bakar.bsp_detect import LayerRepo, layer_repo_of
-from bakar.config import GENERATED_BUILD_YAML, _overlay_dir, layer_reuse_applies
 from bakar.kas import KasGenOptions, write_yaml
 from bakar.kas_errors import KasConfigError
 from bakar.kas_read import KasYamlError, read_kas_yaml
@@ -384,7 +383,7 @@ def _layer_reuse_entry(kas_yaml: Path) -> LayerRepo | None:
     ambiguous or unreadable, since the build must not fall back to the kas
     policy for it.
     """
-    if not layer_reuse_applies(kas_yaml):
+    if not build_layout.layer_reuse_applies(kas_yaml):
         return None
     try:
         return layer_repo_of(kas_yaml)
@@ -440,7 +439,7 @@ def _entry_without_bakar_sections(entry: Path) -> Path:
     does not parse to a mapping, is returned as-is; kas parses with the same
     ``yaml.safe_load`` and reports it itself.
     """
-    if entry.name != GENERATED_BUILD_YAML:
+    if entry.name != build_layout.GENERATED_BUILD_YAML:
         return entry
     try:
         data = read_kas_yaml(entry)
@@ -548,7 +547,7 @@ def _run_kas_dump(
         text=True,
         check=False,
     )
-    dump = cfg.bsp_root / GENERATED_BUILD_YAML
+    dump = cfg.bsp_root / build_layout.GENERATED_BUILD_YAML
     if result.returncode == 0:
         dump.write_text(result.stdout, encoding="utf-8")
         _strip_branch_from_dump(dump)
@@ -684,7 +683,7 @@ def _build_kas_arg(
                 with repo_reuse.workspace_lock(cfg.workspace):
                     # The probe merges its own pin, so the stack goes in without ours.
                     stack = [overlay_rel, *extra_overlay_rels]
-                    bundled = _overlay_dir().resolve()
+                    bundled = build_layout._overlay_dir().resolve()
                     user_extras = [p for p in extra_overlays or [] if not p.resolve().is_relative_to(bundled)]
                     extra_overlay_rels.append(_write_reuse_overlay(cfg, entry, stack, kas_yaml, user_extras))
                     dump = _run_kas_dump(cfg, wrapper, overlay_rel, [*extra_overlay_rels, *pin_rels])
