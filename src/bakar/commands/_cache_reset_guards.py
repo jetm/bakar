@@ -12,7 +12,7 @@ import typer
 
 import bakar.commands._app as _state
 from bakar.commands._app import console
-from bakar.commands._tree_removal import _cache_inside_reason, _unplaceable_reason
+from bakar.commands._tree_removal import _cache_inside_reason, _containment_reason, _unplaceable_reason
 from bakar.commands._workspace import _is_workspace_root
 from bakar.diagnostics import markup_safe
 from bakar.fmt import neutralize
@@ -173,18 +173,21 @@ def _full_reset_refusal(
                     f"{build_setting} {_link_desc(b)} is not empty and is not a BitBake build directory "
                     "(name it with --build-dir to remove it anyway)"
                 )
-    # The caches are emptied anyway; the downloads are not the reset's to delete.
-    user_cfg = _state._USER_CONFIG
     # The reset removes the sccache-dist directories with sudo, so a link there
     # loses the link only, and their root-only contents need not be resolved.
+    trees = [*build_dirs, *SCCACHE_DIST_DIRS]
+    emptied = [*([ccache_dir] if ccache_dir is not None else []), *client_caches]
+    # The sstate root is kept for its NFS clients, so no other step may take it along.
+    # Not _cache_inside_reason: there SSTATE_DIR would win over --sstate-dir.
+    reason = _containment_reason([sstate], trees, emptied=emptied)
+    if reason is not None:
+        return reason
+    # The caches are emptied anyway; the downloads are not the reset's to delete.
+    user_cfg = _state._USER_CONFIG
     return _cache_inside_reason(
-        [*build_dirs, *SCCACHE_DIST_DIRS],
+        trees,
         {"DL_DIR": user_cfg.dl_dir if user_cfg is not None else None},
-        emptied=[
-            sstate[1],
-            *([ccache_dir] if ccache_dir is not None else []),
-            *client_caches,
-        ],
+        emptied=[sstate[1], *emptied],
     )
 
 

@@ -201,14 +201,8 @@ def _cache_inside_reason(
     ``configured`` maps ``SSTATE_DIR``/``DL_DIR`` to the config value; a
     non-empty environment variable wins over it, as it does for the build. An
     unset directory is never judged: BitBake's default lies in the build
-    directory and goes with it.
-
-    Both the written and the resolved path of the cache count. Of a tree only
-    the parent is resolved: a tree that is a link loses the link, not its target.
-    ``emptied`` names directories whose contents go instead, through a link too,
-    so those are resolved in full.
-    A path that cannot be resolved (a dead mount) is a reason too, because
-    nothing then says where the files are.
+    directory and goes with it. ``trees`` and ``emptied`` are those of
+    :func:`_containment_reason`.
     """
     caches: list[tuple[str, Path]] = []
     for name, value in configured.items():
@@ -217,6 +211,27 @@ def _cache_inside_reason(
             caches.append((name, Path(env)))
         elif value:
             caches.append((name.lower(), Path(value)))
+    return _containment_reason(caches, trees, emptied=emptied)
+
+
+def _containment_reason(
+    caches: list[tuple[str, Path]],
+    trees: list[Path],
+    *,
+    emptied: Sequence[Path] = (),
+) -> str | None:
+    """Why removing ``trees`` would take one of ``caches`` along, or None.
+
+    ``caches`` holds each setting's name and the directory in effect; the
+    environment is not consulted.
+
+    Both the written and the resolved path of the cache count. Of a tree only
+    the parent is resolved: a tree that is a link loses the link, not its target.
+    ``emptied`` names directories whose contents go instead, through a link too,
+    so those are resolved in full.
+    A path that cannot be resolved (a dead mount) is a reason too, because
+    nothing then says where the files are.
+    """
     if not caches or not (trees or emptied):
         return None
 

@@ -1049,32 +1049,35 @@ def test_full_reset_ccache_link_to_build_dir_ancestor_is_refused(
 ) -> None:
     """K12a: ``ccache -> ..`` must not empty the directory holding the build dir."""
     _full_env(tmp_path, monkeypatch)
-    ws = tmp_path / "ws"
+    ws = tmp_path / "outer" / "ws"  # the sstate dir lies outside, so the reset gets as far as this step
     build = ws / "build-x"
     build.mkdir(parents=True)
     (ws / "sources.txt").write_text("keep")
     link = ws / "ccache"
-    link.symlink_to("..")  # resolves to tmp_path, an ancestor of the build dir
+    link.symlink_to("..")  # resolves to outer, an ancestor of the build dir
 
     result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "--ccache-dir", str(link), "-y"])
 
     assert result.exit_code == 1, result.output
     assert (ws / "sources.txt").read_text() == "keep"
-    assert _flat(str(tmp_path)) in _flat(result.output)
+    assert _flat(str(tmp_path / "outer")) in _flat(result.output)
 
 
 def test_full_reset_ccache_link_to_home_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A ccache link resolving to the home directory leaves its contents alone."""
-    _full_env(tmp_path, monkeypatch)  # HOME is tmp_path
-    (tmp_path / "dotfile").write_text("keep")
+    _full_env(tmp_path, monkeypatch)
+    home = tmp_path / "home"  # the sstate dir lies outside, so the reset gets as far as this step
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    (home / "dotfile").write_text("keep")
     link = tmp_path / "elsewhere" / "ccache"
     link.parent.mkdir()
-    link.symlink_to(tmp_path)
+    link.symlink_to(home)
 
     result = runner.invoke(app, ["clean-cache", "--full", "--ccache-dir", str(link), "-y"])
 
     assert result.exit_code == 1, result.output
-    assert (tmp_path / "dotfile").read_text() == "keep"
+    assert (home / "dotfile").read_text() == "keep"
     assert "homedirectory" in _flat(result.output)
 
 
@@ -1402,6 +1405,123 @@ def test_full_refuses_a_download_dir_in_an_emptied_dir(
         _assert_refused(result, calls, f"DL_DIR {value} is {relation} {where}", "move the cache directory out")
     assert (downloads / "keep").exists()
     assert (sstate / "sentinel").exists()
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["same", "inside"])
+@pytest.mark.parametrize("linked", [None, "root", "sstate"])
+@pytest.mark.parametrize("removed", ["build-a", "ccache", ".cache/sccache", ".cache/sccache-dist-client"])
+def test_full_refuses_an_sstate_inside_a_removed_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, removed: str, linked: str | None, *, nested: bool
+) -> None:
+    """The plan keeps the sstate root, so no other step may delete it, also when a link leads there."""
+    if removed == "build-a" and (linked == "root" or not nested):
+        pytest.skip("a linked build dir loses the link only; an sstate dir that is the build dir is refused earlier")
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    root = tmp_path / removed
+    real = tmp_path / "disk" / "cache" if linked == "root" else root
+    real.mkdir(parents=True)
+    if linked == "root":
+        root.parent.mkdir(exist_ok=True)
+        root.symlink_to(real)
+    sstate = real / "a" / "shared" if nested else real
+    sstate.mkdir(parents=True, exist_ok=True)
+    (sstate / "keep").write_text("keep")
+    value = sstate
+    if linked == "sstate":
+        value = tmp_path / "alias"
+        value.symlink_to(sstate)
+    monkeypatch.setenv("SSTATE_DIR", str(value))
+    build = tmp_path / "build-a"
+    ccache = tmp_path / "ccache"
+
+    where = f"{root} -> {real}" if linked == "root" else str(root)
+    relation = "inside" if nested else "the directory"
+    for mode in ("--dry-run", "-y"):
+        result = runner.invoke(
+            app, ["clean-cache", "--full", "--build-dir", str(build), "--ccache-dir", str(ccache), mode]
+        )
+        _assert_refused(result, calls, f"SSTATE_DIR {value} is {relation} {where}", "move the cache directory out")
+    assert (sstate / "keep").exists()
+
+
+@pytest.mark.parametrize("root", SCCACHE_DIST_DIRS, ids=lambda p: p.name)
+@pytest.mark.parametrize("nested", [False, True], ids=["same", "inside"])
+def test_full_refuses_an_sstate_inside_a_server_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: Path, *, nested: bool
+) -> None:
+    """The server reset removes these fixed directories with sudo."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    value = root / "sstate" if nested else root
+    monkeypatch.setenv("SSTATE_DIR", str(value))
+
+    # A dry run: a missing check must fail this test without emptying a real directory.
+    result = runner.invoke(app, ["clean-cache", "--full", "--dry-run"])
+
+    _assert_refused(result, calls, f"SSTATE_DIR {value} is {'inside' if nested else 'the directory'} {root}")
+
+
+def test_full_refuses_an_sstate_inside_a_build_dir_of_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BitBake's default place is refused too when the workspace's own build directories are the ones to go."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    (ws / "build-b").mkdir()
+    sstate = ws / "build-a" / "sstate-cache"
+    sstate.mkdir(parents=True)
+    (sstate / "keep").write_text("keep")
+    monkeypatch.setenv("SSTATE_DIR", str(sstate))
+    monkeypatch.chdir(ws)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    _assert_refused(result, calls, f"SSTATE_DIR {sstate} is inside {ws / 'build-a'}")
+    assert (sstate / "keep").exists()
+    assert (ws / "build-b").is_dir()
+
+
+def test_full_refuses_an_sstate_link_written_inside_a_build_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The setting would name nothing once the link went with the build directory."""
+    sstate, calls = _guard_env(tmp_path, monkeypatch)
+    build = tmp_path / "build-a"
+    build.mkdir()
+    link = build / "sstate_inside"
+    link.symlink_to(sstate)
+    monkeypatch.setenv("SSTATE_DIR", str(link))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
+
+    _assert_refused(result, calls, f"SSTATE_DIR {link} is inside {build}")
+    assert link.is_symlink()
+    assert (sstate / "sentinel").exists()
+
+
+@pytest.mark.parametrize("source", ["sstate_dir", "--sstate-dir"])
+def test_full_judges_sstate_inside_by_the_directory_in_effect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """The flag wins over the variable for the check as it does for the delete."""
+    outside, calls = _guard_env(tmp_path, monkeypatch)
+    build = tmp_path / "build-a"
+    inside = build / "sstate"
+    inside.mkdir(parents=True)
+    (inside / "keep").write_text("keep")
+    base = ["clean-cache", "--full", "--build-dir", str(build)]
+    if source == "--sstate-dir":
+        refused = runner.invoke(app, [*base, "--sstate-dir", str(inside), "-y"])
+    else:
+        monkeypatch.delenv("SSTATE_DIR")
+        monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: UserConfig(sstate_dir=str(inside)))
+        refused = runner.invoke(app, [*base, "-y"])
+
+    _assert_refused(refused, calls, f"{source} {inside} is inside {build}")
+    assert (inside / "keep").exists()
+
+    monkeypatch.setenv("SSTATE_DIR", str(inside))
+    accepted = runner.invoke(app, [*base, "--sstate-dir", str(outside), "--dry-run"])
+    assert accepted.exit_code == 0, accepted.output
 
 
 def test_full_judges_the_configured_download_dir_only_without_the_variable(
