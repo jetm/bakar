@@ -353,3 +353,18 @@ class TestReleaseKeyFromDependency:
         with pytest.raises(ReleaseRoutingError, match="workspace directory name") as exc:
             release_key_from_dependency({"branch": branch})
         assert repr(branch) in str(exc.value)
+
+
+def test_mutation_gap_relative_template_matches_nothing(tmp_path: Path) -> None:
+    assert not matches_release_workspace(tmp_path / "peridio-wrynose", "peridio-{release}", None)
+
+
+def test_mutation_gap_segments_after_the_release_segment_are_required(tmp_path: Path) -> None:
+    template = str(tmp_path / "peridio-{release}" / "work")
+
+    assert matches_release_workspace(tmp_path / "peridio-wrynose" / "work", template, None)
+    assert not matches_release_workspace(tmp_path / "peridio-wrynose", template, None)
+
+
+def test_mutation_gap_invalid_template_matches_nothing(tmp_path: Path) -> None:
+    assert not matches_release_workspace(tmp_path / "peridio-wrynose", str(tmp_path / "peridio-{machine}"), None)
