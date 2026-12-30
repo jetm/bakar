@@ -160,7 +160,8 @@ def _check_usable(field: str, value: object, path: Path) -> None:
             raise ValueError(f"{path}: {exc}") from None
 
 
-def _check_type(field: str, value: object, path: Path) -> None:
+def _check_string_field(field: str, value: object, path: Path) -> None:
+    """Check string typing, path templates and absolute-path settings."""
     if field in _STR_FIELDS and not isinstance(value, str):
         raise ValueError(f"{path}: '{field}' must be a string, got {type(value).__name__}")
     if field in _TEMPLATE_PLACEHOLDERS and isinstance(value, str):
@@ -174,7 +175,10 @@ def _check_type(field: str, value: object, path: Path) -> None:
             _check_path_setting(field, value)
         except ValueError as exc:
             raise ValueError(f"{path}: {exc}") from None
-    _check_usable(field, value, path)
+
+
+def _check_bool_int(field: str, value: object, path: Path) -> None:
+    """Check the snapshot cap, boolean and integer typing, and the non-negative and positive integers."""
     if (
         field == "dispatch_snapshot_untracked_cap_mb"
         and isinstance(value, int)
@@ -196,6 +200,10 @@ def _check_type(field: str, value: object, path: Path) -> None:
     # above; this only adds the strictly-positive requirement.
     if field in _PARALLELISM_FIELDS and isinstance(value, int) and not isinstance(value, bool) and value <= 0:
         raise ValueError(f"{path}: '{field}' must be > 0, got {value}")
+
+
+def _check_ranges(field: str, value: object, path: Path) -> None:
+    """Check the pressure, disk and systemd scope ranges."""
     if field in _PSI_FIELDS:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"{path}: '{field}' must be a number, got {type(value).__name__}")
@@ -210,16 +218,21 @@ def _check_type(field: str, value: object, path: Path) -> None:
         if not 0 <= value <= 1:
             raise ValueError(f"{path}: '{field}' must be a fraction in [0, 1] (0 disables), got {value}")
     # scope_oom_score_adjust and the two weights are in _INT_FIELDS, whose guard
-    # above already raised on a non-int/bool; the isinstance narrows for the type
-    # checker, these only add the range bounds.
+    # in _check_bool_int already raised on a non-int/bool; the isinstance narrows
+    # for the type checker, these only add the range bounds.
     if field == "scope_oom_score_adjust" and isinstance(value, int) and not 0 <= value <= 1000:
         raise ValueError(f"{path}: '{field}' must be in [0, 1000] (0 disables), got {value}")
     if field in _SCOPE_WEIGHT_FIELDS and isinstance(value, int) and not 0 <= value <= 10000:
         raise ValueError(f"{path}: '{field}' must be in [0, 10000] (0 disables), got {value}")
+
+
+def _check_host_and_mirror(field: str, value: object, path: Path) -> None:
+    """Check the host thresholds and the download mirror path list."""
     if field in _HOST_FIELDS:
         # All five host thresholds must be a positive number. The four int
-        # fields already passed the _INT_FIELDS type check above, so this number
-        # guard only bites for host_mem_min_gb; the positivity check is shared.
+        # fields already passed the _INT_FIELDS type check in _check_bool_int, so
+        # this number guard only bites for host_mem_min_gb; the positivity check
+        # is shared.
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"{path}: '{field}' must be a number, got {type(value).__name__}")
         if value <= 0:
@@ -233,3 +246,12 @@ def _check_type(field: str, value: object, path: Path) -> None:
                 raise ValueError(f"{path}: 'build.dl_mirror_paths' entry {entry!r} is not an absolute path")
             if ".." in entry.split("/"):
                 raise ValueError(f"{path}: 'build.dl_mirror_paths' entry {entry!r} contains a '..' component")
+
+
+def _check_type(field: str, value: object, path: Path) -> None:
+    """Raise ValueError naming ``path`` for the first rule ``value`` breaks."""
+    _check_string_field(field, value, path)
+    _check_usable(field, value, path)
+    _check_bool_int(field, value, path)
+    _check_ranges(field, value, path)
+    _check_host_and_mirror(field, value, path)

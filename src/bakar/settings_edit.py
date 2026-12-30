@@ -88,46 +88,52 @@ def _require_known(key: str) -> _SettingSpec:
     return spec
 
 
-def _coerce(spec: _SettingSpec, raw_value: str) -> str | bool | int | float:
-    if spec.is_bool:
-        lowered = raw_value.strip().lower()
-        if lowered in _TRUE_LITERALS:
-            return True
-        if lowered in _FALSE_LITERALS:
-            return False
-        raise ValueError(f"value for boolean key must be one of true/false/1/0, got {raw_value!r}")
-    if spec.is_int:
-        try:
-            v = int(raw_value)
-        except ValueError:
-            raise ValueError(f"value for integer key {spec.key!r} must be a valid integer, got {raw_value!r}") from None
-        if spec.key == "stall_abort_secs" and v < 0:
-            raise ValueError(f"value for {spec.key!r} must be >= 0 (0 disables), got {v}")
-        if (
-            spec.key in user_config._HOST_KEYS
-            or spec.key in user_config_validate._PARALLELISM_FIELDS
-            or spec.key == "snapshot_untracked_cap_mb"
-        ) and v <= 0:
+def _coerce_bool(raw_value: str) -> bool:
+    lowered = raw_value.strip().lower()
+    if lowered in _TRUE_LITERALS:
+        return True
+    if lowered in _FALSE_LITERALS:
+        return False
+    raise ValueError(f"value for boolean key must be one of true/false/1/0, got {raw_value!r}")
+
+
+def _coerce_int(spec: _SettingSpec, raw_value: str) -> int:
+    try:
+        v = int(raw_value)
+    except ValueError:
+        raise ValueError(f"value for integer key {spec.key!r} must be a valid integer, got {raw_value!r}") from None
+    if spec.key == "stall_abort_secs" and v < 0:
+        raise ValueError(f"value for {spec.key!r} must be >= 0 (0 disables), got {v}")
+    if (
+        spec.key in user_config._HOST_KEYS
+        or spec.key in user_config_validate._PARALLELISM_FIELDS
+        or spec.key == "snapshot_untracked_cap_mb"
+    ) and v <= 0:
+        raise ValueError(f"value for {spec.key!r} must be > 0, got {v}")
+    if spec.key == "scope_oom_score_adjust" and not 0 <= v <= 1000:
+        raise ValueError(f"value for {spec.key!r} must be in [0, 1000] (0 disables), got {v}")
+    if spec.key in user_config_validate._SCOPE_WEIGHT_FIELDS and not 0 <= v <= 10000:
+        raise ValueError(f"value for {spec.key!r} must be in [0, 10000] (0 disables), got {v}")
+    return v
+
+
+def _coerce_float(spec: _SettingSpec, raw_value: str) -> float:
+    try:
+        v = float(raw_value)
+    except ValueError:
+        raise ValueError(f"value for {spec.key!r} must be a number, got {raw_value!r}") from None
+    if spec.key in {"disk_free_threshold_gb", "mem_min_gb"}:
+        if v <= 0:
             raise ValueError(f"value for {spec.key!r} must be > 0, got {v}")
-        if spec.key == "scope_oom_score_adjust" and not 0 <= v <= 1000:
-            raise ValueError(f"value for {spec.key!r} must be in [0, 1000] (0 disables), got {v}")
-        if spec.key in user_config_validate._SCOPE_WEIGHT_FIELDS and not 0 <= v <= 10000:
-            raise ValueError(f"value for {spec.key!r} must be in [0, 10000] (0 disables), got {v}")
-        return v
-    if spec.is_float:
-        try:
-            v = float(raw_value)
-        except ValueError:
-            raise ValueError(f"value for {spec.key!r} must be a number, got {raw_value!r}") from None
-        if spec.key in {"disk_free_threshold_gb", "mem_min_gb"}:
-            if v <= 0:
-                raise ValueError(f"value for {spec.key!r} must be > 0, got {v}")
-        elif spec.key in user_config_validate._SCOPE_FRACTION_FIELDS:
-            if not 0 <= v <= 1:
-                raise ValueError(f"value for {spec.key!r} must be a fraction in [0, 1] (0 disables), got {v}")
-        elif v < 1:
-            raise ValueError(f"value for {spec.key!r} must be >= 1 (bitbake minimum), got {v}")
-        return v
+    elif spec.key in user_config_validate._SCOPE_FRACTION_FIELDS:
+        if not 0 <= v <= 1:
+            raise ValueError(f"value for {spec.key!r} must be a fraction in [0, 1] (0 disables), got {v}")
+    elif v < 1:
+        raise ValueError(f"value for {spec.key!r} must be >= 1 (bitbake minimum), got {v}")
+    return v
+
+
+def _coerce_str(spec: _SettingSpec, raw_value: str) -> str:
     dotted = ".".join((*spec.section, spec.key))
     for label, allowed in user_config_validate._TEMPLATE_PLACEHOLDERS.values():
         if label == dotted:
@@ -139,6 +145,16 @@ def _coerce(spec: _SettingSpec, raw_value: str) -> str | bool | int | float:
     elif dotted == "dispatch.layer_repo_dir":
         user_config_validate._check_path_setting("dispatch_layer_repo_dir", raw_value)
     return raw_value
+
+
+def _coerce(spec: _SettingSpec, raw_value: str) -> str | bool | int | float:
+    if spec.is_bool:
+        return _coerce_bool(raw_value)
+    if spec.is_int:
+        return _coerce_int(spec, raw_value)
+    if spec.is_float:
+        return _coerce_float(spec, raw_value)
+    return _coerce_str(spec, raw_value)
 
 
 def _checked_value(spec: _SettingSpec, raw_value: str, config_path: Path) -> str | bool | int | float:
