@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING
 import typer
 
 from bakar import feed as feed_mod
-from bakar import feed_check
 from bakar.commands._app import console
 from bakar.diagnostics import markup_safe
+from bakar.feed import check as feed_check
 from bakar.feed import layout as feed_layout
 from bakar.kas_read import KasYamlError, read_kas_yaml
 from bakar.log_text import clean_text

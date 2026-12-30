@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.feed import FeedPublish, resolve_stage_root, sync
-from bakar.feed_compose_source import primary_entries
+from bakar.feed.compose_source import primary_entries
 from tests._feed_sync_fakes import install, listed, make_rpm
 from tests.conftest import make_build_config
 

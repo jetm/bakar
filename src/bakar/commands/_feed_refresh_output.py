@@ -23,7 +23,7 @@ from bakar.diagnostics import Status, markup_safe
 from bakar.feed import layout as feed_layout
 from bakar.feed import preflight as feed_preflight
 from bakar.feed import refresh as feed_refresh
-from bakar.feed_serve import DEFAULT_BIND, DEFAULT_PORT, port_available, start_serving
+from bakar.feed.serve import DEFAULT_BIND, DEFAULT_PORT, port_available, start_serving
 from bakar.steps.avocado_cli import (
     OverlayRepo,
     UrlRepo,

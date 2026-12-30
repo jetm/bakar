@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from bakar.feed_describe import BuildDescription, DescribedFile
+from bakar.feed.describe import BuildDescription, DescribedFile
 from bakar.steps import remote_pull
 from bakar.steps.remote_pull import (
     MAX_FILE_BYTES,

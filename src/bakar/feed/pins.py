@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from bakar.feed_describe import LayerCommit
+    from bakar.feed.describe import LayerCommit
 
 DELIVERED_REPO = "meta-avocado"
 _MIN_PREFIX = 7

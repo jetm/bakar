@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed, feed_filter
+from bakar import feed
+from bakar.feed import filter as feed_filter
 
 if TYPE_CHECKING:
     from pathlib import Path

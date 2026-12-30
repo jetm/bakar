@@ -8,8 +8,9 @@ from unittest import mock
 import pytest
 from typer.testing import CliRunner
 
-from bakar import feed_compose, feed_shadow
 from bakar.commands import app
+from bakar.feed import compose as feed_compose
+from bakar.feed import shadow as feed_shadow
 
 if TYPE_CHECKING:
     from pathlib import Path

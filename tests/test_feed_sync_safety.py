@@ -17,8 +17,8 @@ import pytest
 
 from bakar import feed
 from bakar.feed import merge as feed_merge
+from bakar.feed.compose_source import primary_entries
 from bakar.feed.merge import FeedMergeError
-from bakar.feed_compose_source import primary_entries
 from tests._feed_compose_src import snapshot_tree
 from tests._feed_sync_fakes import FakeScripts, install, listed, make_rpm
 

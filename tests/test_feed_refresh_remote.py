@@ -13,16 +13,17 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import feed, feed_describe, layers, run_discovery
+from bakar import feed, layers, run_discovery
 from bakar.commands import _feed_refresh as refresh
 from bakar.commands import _feed_refresh_remote as remote_mod
 from bakar.commands._feed_refresh_remote import RemotePlan, plan_remote_refresh, run_refresh_remote
 from bakar.feed import delta as feed_delta
+from bakar.feed import describe as feed_describe
 from bakar.feed import refresh as feed_refresh
 from bakar.feed.delta import RecipeEntry
+from bakar.feed.describe import BuildDescription, DescribedFile, LayerCommit
 from bakar.feed.pins import DeliveredVerdict
 from bakar.feed.refresh import RefreshFailedError, RefreshRefusedError
-from bakar.feed_describe import BuildDescription, DescribedFile, LayerCommit
 from bakar.steps import host_copy, remote_dispatch
 from bakar.steps.dispatch_ssh import CaptureTimedOut
 from bakar.steps.host_copy_script import EXIT_COPY_GONE, HostBakar

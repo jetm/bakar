@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed_check
-from bakar.feed_check import Missing, ProjectCheckError, check_project
+from bakar.feed import check as feed_check
+from bakar.feed.check import Missing, ProjectCheckError, check_project
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

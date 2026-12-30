@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import feed, feed_filter
+from bakar import feed
 from bakar.feed import delta as feed_delta
+from bakar.feed import filter as feed_filter
 from bakar.feed import ready as feed_ready
 from bakar.feed.refresh import RefreshFailedError
 from bakar.gitutil import run_git

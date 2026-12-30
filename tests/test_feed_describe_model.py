@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from bakar.feed.delta import RecipeEntry
-from bakar.feed_describe import (
+from bakar.feed.describe import (
     BuildDescription,
     DescribedFile,
     DescriptionError,

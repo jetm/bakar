@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_compose_source import ComposeError, package_path, parse_primary, primary_xml, read_source
+from bakar.feed.compose_source import ComposeError, package_path, parse_primary, primary_xml, read_source
 from tests._feed_compose_src import Pkg, snapshot_tree, write_repo
 
 if TYPE_CHECKING:

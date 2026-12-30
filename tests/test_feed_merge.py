@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from bakar import feed_index
+from bakar.feed import index as feed_index
 from bakar.feed import merge as feed_merge
 from bakar.feed import selfcontained as feed_selfcontained
+from bakar.feed.compose_source import primary_entries
 from bakar.feed.merge import FeedMergeError, Published
-from bakar.feed_compose_source import primary_entries
 from tests._feed_compose_src import Pkg, snapshot_tree, write_repo
 from tests._feed_sync_fakes import fake_createrepo, listed
 

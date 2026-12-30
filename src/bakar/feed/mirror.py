@@ -51,7 +51,7 @@ module never requests or writes ``snapshots-latest.json`` or anything under
 ownership guard checks for). A ``--target`` selection reads the source's own
 ``targets.json`` to resolve a machine name into the repository paths it
 locks, but this module never writes one -
-:func:`bakar.feed_index.write_targets_index` owns that.
+:func:`bakar.feed.index.write_targets_index` owns that.
 """
 
 from __future__ import annotations

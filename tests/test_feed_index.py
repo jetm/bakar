@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_index import canonical_repos, derive_targets, write_targets_index
+from bakar.feed.index import canonical_repos, derive_targets, write_targets_index
 
 if TYPE_CHECKING:
     from pathlib import Path

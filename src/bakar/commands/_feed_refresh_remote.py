@@ -23,10 +23,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import feed, feed_describe
+from bakar import feed
 from bakar.commands._feed_refresh import _warn_of_old_named_delta
+from bakar.feed import describe as feed_describe
 from bakar.feed import lock as feed_lock
 from bakar.feed import ops as feed_ops
+from bakar.feed.consolidate import publish_pair_refusal
+from bakar.feed.describe import LayerCommit
 from bakar.feed.pins import (
     DELIVERED_REPO,
     DeliveredFacts,
@@ -48,8 +51,6 @@ from bakar.feed.refresh import (
     resolve_publish_pair,
 )
 from bakar.feed.refresh_recipes import rpm_files, split_multiconfig
-from bakar.feed_consolidate import publish_pair_refusal
-from bakar.feed_describe import LayerCommit
 from bakar.gitutil import run_git
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import dispatch_ssh, host_copy, kas_pins
@@ -63,7 +64,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from bakar.feed.delta import RecipeEntry
-    from bakar.feed_describe import BuildDescription
+    from bakar.feed.describe import BuildDescription
     from bakar.steps.host_copy_script import HostBakar
 
     type Describe = Callable[[str, str, Sequence[str]], BuildDescription]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from bakar.feed_consolidate import publish_pair_refusal
+from bakar.feed.consolidate import publish_pair_refusal
 
 pytestmark = pytest.mark.unit
 

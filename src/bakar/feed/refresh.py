@@ -27,8 +27,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from bakar import feed, feed_filter, run_discovery
+from bakar import feed, run_discovery
 from bakar.feed import delta as feed_delta
+from bakar.feed import filter as feed_filter
 from bakar.feed import layout as feed_layout
 from bakar.feed import lock as feed_lock
 from bakar.feed import preflight as feed_preflight

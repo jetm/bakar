@@ -7,7 +7,7 @@ from typing import NamedTuple
 
 import pytest
 
-from bakar.feed_shadow import (
+from bakar.feed.shadow import (
     FetchNotFound,
     ShadowSkipped,
     default_fetch,

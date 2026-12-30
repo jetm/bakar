@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 import pytest
 from typer.testing import CliRunner
 
-from bakar import feed_describe
 from bakar.commands import _feed_describe as describe
 from bakar.commands import app
+from bakar.feed import describe as feed_describe
 from tests.test_feed_describe import RUN_ID, Host
 
 if TYPE_CHECKING:

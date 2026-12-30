@@ -16,14 +16,11 @@ import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import (
-    feed,
-    feed_consolidate,
-    feed_filter,
-    layers,
-)
+from bakar import feed, layers
 from bakar.commands import bitbake as bitbake_cmd
+from bakar.feed import consolidate as feed_consolidate
 from bakar.feed import delta as feed_delta
+from bakar.feed import filter as feed_filter
 from bakar.feed import layout as feed_layout
 from bakar.feed import lock as feed_lock
 from bakar.feed import ops as feed_ops

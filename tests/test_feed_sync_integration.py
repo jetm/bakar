@@ -21,7 +21,8 @@ from typing import Any
 
 import pytest
 
-from bakar import feed, feed_compose_source
+from bakar import feed
+from bakar.feed import compose_source as feed_compose_source
 from bakar.feed import merge as feed_merge
 from bakar.feed import retention as feed_retention
 from bakar.feed import selfcontained as feed_selfcontained

@@ -17,11 +17,13 @@ from typing import Any
 
 import pytest
 
-from bakar import feed, feed_describe, feed_filter, run_discovery
+from bakar import feed, run_discovery
 from bakar.commands import _app as app_state
 from bakar.commands import _feed_describe as describe
 from bakar.commands import _feed_refresh as refresh
 from bakar.commands._feed_describe import DescribeDeps
+from bakar.feed import describe as feed_describe
+from bakar.feed import filter as feed_filter
 from bakar.feed import refresh as feed_refresh
 from tests._feed_world import HASH, World, make_rpm
 

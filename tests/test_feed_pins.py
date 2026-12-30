@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bakar.feed.describe import LayerCommit
 from bakar.feed.pins import (
     DeliveredFacts,
     Refusal,
@@ -9,7 +10,6 @@ from bakar.feed.pins import (
     describe_refusal,
     judge_delivered,
 )
-from bakar.feed_describe import LayerCommit
 
 A = "a" * 40
 B = "b" * 40

@@ -19,9 +19,9 @@ import pytest
 from typer.testing import CliRunner
 
 from bakar import feed as feed_mod
-from bakar import feed_consolidate
 from bakar.commands import _post_build, app
 from bakar.diagnostics import Status
+from bakar.feed import consolidate as feed_consolidate
 from bakar.feed import ops as feed_ops
 
 if TYPE_CHECKING:

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_check import Missing, check_project
+from bakar.feed.check import Missing, check_project
 from tests.test_cli_feed_check import _answers, _cfg, _check, _script, bin_dir, feed_root, project
 from tests.test_feed_check import _config, _package, _repo
 

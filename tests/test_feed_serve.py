@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar.feed_serve import (
+from bakar.feed.serve import (
     DEFAULT_BIND,
     _state_dir,
     _statefile,
@@ -265,7 +265,7 @@ def test_invalid_pid_state_is_not_serving_and_stop_sends_no_signal(tmp_path, mon
         if not (type(pid) is int and pid > 0):
             pytest.fail(f"os.kill called with invalid pid {pid!r}")
 
-    monkeypatch.setattr("bakar.feed_serve.os.kill", _recorder)
+    monkeypatch.setattr("bakar.feed.serve.os.kill", _recorder)
     monkeypatch.setattr("bakar.proc_tree.os.kill", _recorder)
 
     assert is_serving(feed) is False

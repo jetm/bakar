@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 from bakar import bounded_probe
 from bakar.diagnostics import CheckResult, Severity, Status
-from bakar.feed_filter import map_writers_hint
+from bakar.feed.filter import map_writers_hint
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -167,7 +167,7 @@ def check_release_channel(deploy_dir: Path, release: str, channel: str, *, machi
     the shared reader deliberately refuses a codename with no separator, and
     inventing a channel for it would be the same error one level down.
     """
-    from bakar.feed_consolidate import declared_release_channel
+    from bakar.feed.consolidate import declared_release_channel
 
     # testdata sits under deploy/images/<machine>/, a sibling of deploy/rpm.
     want_release, want_channel = declared_release_channel(deploy_dir.parent, machine)

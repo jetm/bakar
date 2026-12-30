@@ -1,6 +1,6 @@
 """Compose several source channels into one overlay repository for ``bakar feed compose``.
 
-Sources are only read (``feed_compose_source.read_source``); the overlay is built
+Sources are only read (``feed.compose_source.read_source``); the overlay is built
 by ``selfcontained.write_repository``, which hard-links (or copies) the
 selected RPMs into a fresh directory and swaps it in. Nothing is written, locked
 or removed inside a source. A package name is taken from exactly one source: the
@@ -15,9 +15,9 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from bakar.feed import layout as feed_layout
+from bakar.feed.compose_source import ComposeError, SourcePackage, read_source
 from bakar.feed.import_args import ImportRefused, validate_segment
 from bakar.feed.selfcontained import SelfContainedError, write_repository
-from bakar.feed_compose_source import ComposeError, SourcePackage, read_source
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

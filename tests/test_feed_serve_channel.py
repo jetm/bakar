@@ -18,8 +18,9 @@ from unittest import mock
 import pytest
 from typer.testing import CliRunner
 
-from bakar import daemon_log, feed_serve
+from bakar import daemon_log
 from bakar.commands import app
+from bakar.feed import serve as feed_serve
 
 pytestmark = pytest.mark.unit
 

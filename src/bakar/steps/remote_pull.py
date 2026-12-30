@@ -33,7 +33,7 @@ from bakar.steps.remote_dispatch import RSYNC_IO_TIMEOUT_SECONDS
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from bakar.feed_describe import BuildDescription
+    from bakar.feed.describe import BuildDescription
 
     # (argv, timeout seconds) -> (exit code, stderr text); raises TimeoutExpired or OSError.
     Runner = Callable[[list[str], float], tuple[int, str]]

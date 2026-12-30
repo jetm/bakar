@@ -1,4 +1,4 @@
-"""Tests for bakar.feed_compose: the overlay composition engine."""
+"""Tests for bakar.feed.compose: the overlay composition engine."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.feed import selfcontained as feed_selfcontained
-from bakar.feed_compose import MARKER, ComposeRequest, compose
-from bakar.feed_compose_source import ComposeError
+from bakar.feed.compose import MARKER, ComposeRequest, compose
+from bakar.feed.compose_source import ComposeError
 from tests._feed_compose_src import Pkg, snapshot_tree, write_repo
 
 if TYPE_CHECKING:

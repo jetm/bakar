@@ -34,9 +34,6 @@ import typer
 from bakar import (
     detach_records,
     feed,
-    feed_consolidate,
-    feed_describe,
-    feed_filter,
     launch_record,
     layers,
     observability,
@@ -44,6 +41,9 @@ from bakar import (
 )
 from bakar.commands import _feed_config
 from bakar.commands import _feed_refresh as refresh
+from bakar.feed import consolidate as feed_consolidate
+from bakar.feed import describe as feed_describe
+from bakar.feed import filter as feed_filter
 from bakar.feed import refresh as feed_refresh
 from bakar.feed import refresh_recipes as feed_refresh_recipes
 from bakar.gitutil import run_git

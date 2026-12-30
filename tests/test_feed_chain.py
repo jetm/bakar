@@ -17,11 +17,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from typer.testing import CliRunner
 
-from bakar import feed, feed_serve
+from bakar import feed
 from bakar.commands import _feed_config, app
 from bakar.commands import _feed_refresh_output as refresh_output
 from bakar.commands import feed as feed_cmd
 from bakar.feed import delta as feed_delta
+from bakar.feed import serve as feed_serve
 from tests._feed_world import World, make_world
 
 if TYPE_CHECKING:

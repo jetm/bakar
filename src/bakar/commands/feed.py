@@ -35,22 +35,18 @@ import typer
 from rich.markup import escape
 
 from bakar import feed as feed_mod
-from bakar import (
-    feed_compose,
-    feed_compose_source,
-    feed_describe,
-    feed_index,
-    feed_serve,
-    feed_shadow,
-)
 from bakar.commands import _feed_check, _feed_config, _feed_refresh, _feed_refresh_output, _feed_refresh_remote
 from bakar.commands._app import app, console
 from bakar.commands._feed_describe import DescribeError, describe_build
 from bakar.commands._helpers import WorkspaceOption
 from bakar.commands._workspace import _resolve_daemon_cfg, invoking_cwd
 from bakar.diagnostics import Status, markup_safe
+from bakar.feed import compose as feed_compose
+from bakar.feed import compose_source as feed_compose_source
+from bakar.feed import describe as feed_describe
 from bakar.feed import import_args as feed_import_args
 from bakar.feed import importer as feed_import
+from bakar.feed import index as feed_index
 from bakar.feed import layout as feed_layout
 from bakar.feed import lock as feed_lock
 from bakar.feed import merge as feed_merge
@@ -59,6 +55,8 @@ from bakar.feed import ops as feed_ops
 from bakar.feed import preflight as feed_preflight
 from bakar.feed import refresh as feed_refresh
 from bakar.feed import retention as feed_retention
+from bakar.feed import serve as feed_serve
+from bakar.feed import shadow as feed_shadow
 from bakar.fmt import fmt_bytes_iec, neutralize
 
 feed_app = typer.Typer(

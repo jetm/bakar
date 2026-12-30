@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from bakar.feed_consolidate import release_channel_of
+from bakar.feed.consolidate import release_channel_of
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar.feed import selfcontained as feed_selfcontained
-from bakar.feed_compose_source import primary_entries
+from bakar.feed.compose_source import primary_entries
 from tests import _feed_sync_fakes as fakes
 
 if TYPE_CHECKING:

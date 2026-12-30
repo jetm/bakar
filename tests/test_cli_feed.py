@@ -296,7 +296,7 @@ def test_sync_holds_one_lock_around_the_sync_and_the_index(cli: CliRunner, cfg, 
 
     with (
         mock.patch("bakar.feed.lock.feed_lock", lock),
-        mock.patch("bakar.feed_index.write_targets_index", side_effect=indexed),
+        mock.patch("bakar.feed.index.write_targets_index", side_effect=indexed),
     ):
         result = _invoke_sync(cli, cfg, tmp_path, synced=mock.Mock(side_effect=stage))
 
@@ -326,7 +326,7 @@ def test_sync_reports_a_failed_index_write_in_one_line(cli: CliRunner, cfg, tmp_
     _with_repo_map(cfg)
     full = OSError(28, "No space left on device", f"/{'long/' * 40}targets.json")
 
-    with mock.patch("bakar.feed_index.write_targets_index", side_effect=full):
+    with mock.patch("bakar.feed.index.write_targets_index", side_effect=full):
         result = _invoke_sync(cli, cfg, tmp_path, synced=mock.Mock(return_value=_sync_result(cfg)))
 
     _assert_one_line_refusal(result, "No space left on device", "targets.json")
