@@ -1901,7 +1901,7 @@ def test_manifest_read_error_does_not_block_a_build_from_a_kas_yaml(tmp_path: Pa
     assert (result.status, result.severity) == (Status.FAIL, Severity.INFO)
 
 
-def test_sync_dry_run_refuses_what_a_real_sync_would_block(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_sync_dry_run_prints_the_blocked_sync_message(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     cfg = _repo_checkout(tmp_path, "nxp", None)
     _truncate_manifest(cfg)
 
@@ -1909,7 +1909,10 @@ def test_sync_dry_run_refuses_what_a_real_sync_would_block(tmp_path: Path, capsy
         _print_dry_run(cfg, "nxp")
 
     assert exit_info.value.exit_code == 2
-    assert "(already synced)" not in capsys.readouterr().err
+    err = _norm(capsys.readouterr().err)
+    assert "a real sync would be blocked: cannot read manifest" in err
+    assert "fix:" in err
+    assert "(already synced)" not in err
 
 
 def test_manifest_read_error_blocks_when_the_check_crashes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

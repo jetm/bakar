@@ -386,6 +386,23 @@ def _reset_issued_run_ids():
     observability._issued_run_ids.clear()
 
 
+@pytest.fixture(autouse=True)
+def _default_sigint():
+    """Give every test a deliverable SIGINT with Python's handler, then restore both.
+
+    A run started with SIGINT ignored (nohup, a background shell) leaves Python
+    without the handler that raises ``KeyboardInterrupt``, and a background job
+    from fish also starts with the signal blocked. Children inherit both, so the
+    interrupt tests fail. Autouse because those tests are spread over several
+    modules.
+    """
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    old_mask = signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
+    yield
+    signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+    signal.signal(signal.SIGINT, previous)
+
+
 def home_constants(home: Path) -> list[tuple[str, str, Path]]:
     """Every module-level constant derived from the home, as ``(module, attr, value)``."""
     state = home / ".local" / "state" / "bakar"

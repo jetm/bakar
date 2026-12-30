@@ -780,10 +780,11 @@ def test_a_version_that_went_backwards_is_explained_from_the_log_of_its_task(tmp
 @pytest.mark.unit
 def test_mutation_gap_triage_report_is_frozen(tmp_path: Path) -> None:
     report = analyse(tmp_path, tmp_path)
+    # A variable name: a direct assignment is a type error, a literal one trips ruff B010.
+    attribute = "failing_step"
 
     with pytest.raises(dataclasses.FrozenInstanceError):
-        # Negative test: assigning to a read-only attribute is the assertion.
-        report.failing_step = "other"  # ty: ignore[invalid-assignment]
+        setattr(report, attribute, "other")
 
 
 @pytest.mark.unit
