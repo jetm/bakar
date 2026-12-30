@@ -203,3 +203,55 @@ def test_qcom_setup_env_runtimeerror_checks_build_distro_location(
 
     assert "bblayers.conf" in str(exc_info.value)
     assert str(cfg.bblayers_conf).endswith("build-qcom-wayland/conf/bblayers.conf")
+
+
+def test_qcom_setup_env_shell_characters_in_paths_are_not_interpreted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the real bash, a space or ``$(...)`` in either script's path stays literal."""
+    workspace = tmp_path / "ws $(touch pwned)"
+    qcom = workspace / "qcom"
+    qcom.mkdir(parents=True)
+    cfg = _qcom_cfg(workspace)
+    (qcom / "setup-environment").write_text(
+        'mkdir -p build-qcom-wayland/conf\necho "$TOOLCHAIN_SOURCED" > build-qcom-wayland/conf/bblayers.conf\n'
+    )
+
+    bt = tmp_path / "bt $(touch pwned)"
+    bt.mkdir()
+    (bt / "environment-setup-foo").write_text("export TOOLCHAIN_SOURCED=yes\n")
+
+    monkeypatch.delenv("OECORE_NATIVE_SYSROOT", raising=False)
+    monkeypatch.setenv("BAKAR_BUILDTOOLS_DIR", str(bt))
+
+    qcom_setup_env_step.run(cfg, _FakeLogger())
+
+    assert cfg.bblayers_conf.read_text() == "yes\n"
+    assert not list(tmp_path.rglob("pwned"))
+
+
+def test_qcom_setup_env_shell_characters_quoting_leaves_ordinary_paths_unchanged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Paths that need no quoting give the unquoted command."""
+    qcom = tmp_path / "qcom"
+    qcom.mkdir()
+    script = qcom / "setup-environment"
+    script.write_text("#!/bin/sh\n")
+    bt = tmp_path / "buildtools"
+    bt.mkdir()
+    env_script = bt / "environment-setup-foo"
+    env_script.write_text("#!/bin/sh\n")
+
+    monkeypatch.delenv("OECORE_NATIVE_SYSROOT", raising=False)
+    monkeypatch.setenv("BAKAR_BUILDTOOLS_DIR", str(bt))
+
+    cfg = _qcom_cfg(tmp_path)
+    recorder = _Recorder(side_effect=_drop_bblayers(cfg))
+    monkeypatch.setattr(qcom_setup_env_step.subprocess, "run", recorder)
+
+    qcom_setup_env_step.run(cfg, _FakeLogger())
+
+    assert recorder.bash_command == f". {env_script} && . {script}"

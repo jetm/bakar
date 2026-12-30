@@ -10,6 +10,7 @@ the single source of truth for both so the two steps cannot drift.
 from __future__ import annotations
 
 import os
+import shlex
 from typing import TYPE_CHECKING
 
 from rich.markup import escape
@@ -63,7 +64,7 @@ def qcom_buildtools_prefix(log: RunLogger | None = None, *, step: str = "setup_e
     """
     toolchain = detect_buildtools(release_key=None)
     if toolchain.present and toolchain.env_script is not None:
-        return f". {toolchain.env_script} && "
+        return f". {shlex.quote(str(toolchain.env_script))} && "
     if not toolchain.present and log is not None:
         log.info(f"{step}: no buildtools-extended toolchain sourced ({escape(toolchain.detail)})")
     return ""
