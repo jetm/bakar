@@ -196,8 +196,8 @@ class BuildUIState:
         self.first_error: str | None = None
         # Continuation-block state: opened when an ERROR/FATAL severity line
         # is forwarded, so the indented detail lines under it (e.g. bitbake's
-        # sanity-checker reasons) reach the console too. See process_line's
-        # top-of-function check.
+        # sanity-checker reasons) reach the console too. See
+        # _process_continuation.
         self._cont_open: bool = False
         self._cont_forwarded: int = 0
         self._cont_marker_emitted: bool = False
@@ -278,26 +278,13 @@ class BuildUIState:
         # event-driven short circuit below must not hide them either.
         if self.first_error is None:
             self.first_error = log_text.error_line(line)
-        # 0. Continuation block: an open block (from a prior ERROR/FATAL head
-        # line) claims every following indented, non-blank line up to
-        # CONTINUATION_MAX_LINES, then one marker line, then drops the rest
-        # silently. This runs first so mode detection and the progress
-        # parsers below never see a continuation line -- the block stays
-        # contiguous with its head line in the console output.
+        # 0. Continuation block. This runs first so mode detection and the
+        # progress parsers below never see a continuation line -- the block
+        # stays contiguous with its head line in the console output.
         if self._cont_open:
-            if line.strip() and line[:1].isspace():
-                if self._cont_forwarded < CONTINUATION_MAX_LINES:
-                    self._cont_forwarded += 1
-                    return line
-                if not self._cont_marker_emitted:
-                    self._cont_marker_emitted = True
-                    return CONTINUATION_MARKER
-                return None
-            # Non-indented or blank line: close the block and process this
-            # line normally (fall through instead of returning).
-            self._cont_open = False
-            self._cont_forwarded = 0
-            self._cont_marker_emitted = False
+            claimed, forwarded = self._process_continuation(line)
+            if claimed:
+                return forwarded
 
         # 1. Mode detection: record that the fallback parser path is active.
         # This runs regardless of feed source so degraded-mode reporting holds.
@@ -310,117 +297,151 @@ class BuildUIState:
         # Severity passthrough and warn/error counting below still run.
         with self._lock:
             event_driven = self._event_driven
-        if not event_driven:
-            # 2. Parse phase progress. A parse line while already building marks
-            # a second bitbake invocation (rebuild's cleansstate && build).
-            m = PARSE_PROGRESS.search(line)
-            if m:
-                if self._phase is _Phase.BUILD:
-                    self._reset_for_new_build_cycle()
-                self._stage = "parsing recipes"
-                if self._parse_start is None:
-                    self._parse_start = time.monotonic()
-                self._setup_progress.update(self._setup_task_id, completed=int(m.group(1)), stage=self._stage)
-                return None
-
-            # 3. Cache load progress.
-            m = LOADING_CACHE.search(line)
-            if m:
-                if self._phase is _Phase.BUILD:
-                    self._reset_for_new_build_cycle()
-                self._stage = "loading cache"
-                self._setup_progress.update(self._setup_task_id, completed=int(m.group(1)), stage=self._stage)
-                return None
-
-            # 4. Task counter -- flips to the BUILD phase.
-            m = RUNNING_TASK.search(line)
-            if m:
-                with self._lock:
-                    entering_build = self._phase is _Phase.SETUP
-                    self._phase = _Phase.BUILD
-                    # Regex-fallback restart path: no TaskFailed event will
-                    # arrive to end a failure freeze, so the next task
-                    # counter line signals the runner to resume the Live.
-                    if self._fail_frozen:
-                        self._pending_restart = True
-                    # Degraded-mode stage stamps: no sceneQueueComplete is
-                    # observable from knotty lines, so setscene only closes
-                    # at finish(); the segments still advance.
-                    if m.group(1):
-                        if self._scene_started_at is None:
-                            self._scene_started_at = time.monotonic()
-                    elif self._tasks_started_at is None:
-                        self._tasks_started_at = time.monotonic()
-                self._kind = "setscene" if m.group(1) else "tasks"
-                completed, total = int(m.group(2)), int(m.group(3))
-                self._build_progress.update(
-                    self._build_task_id,
-                    completed=completed,
-                    total=total,
-                    kind=self._kind,
-                )
-                # Announce parse completion once. Queue it for the caller to emit
-                # through its logger (so it gets the same INFO tag as other run-log
-                # lines), reporting how long parsing took. Also close the parse
-                # segment's clock - this branch can fire before (or instead of)
-                # the ParseCompleted event when the regex feed wins the race,
-                # and the breadcrumb's "✓ parse (51s)" reads the stored value.
-                if entering_build:
-                    took = ""
-                    if self._parse_start is not None:
-                        with self._lock:
-                            self._seg_durations.setdefault("parse", int(time.monotonic() - self._parse_start))
-                            took = f" ({_fmt_stall(self._seg_durations['parse'])})"
-                    self._pending_log = f"[green]✓[/] parsing recipes complete{took}"
-                return None
-
-            # 5. Task started -- add to the running set.
-            m = RECIPE_STARTED.search(line)
-            if m:
-                key = f"{m.group(1)}:{m.group(2)}"
-                with self._lock:
-                    self._running[key] = _RunTask(pf=m.group(1), task=m.group(2), start=time.monotonic())
-                return None
-
-            # 6. Task done -- remove from the running set.
-            m = RECIPE_DONE.search(line)
-            if m:
-                key = f"{m.group(1)}:{m.group(2)}"
-                with self._lock:
-                    self._running.pop(key, None)
-                return None
+        if not event_driven and self._process_progress_line(line):
+            return None
 
         # 7. Severity lines surface above the Live display.
         m = SEVERITY_PASSTHROUGH.search(line)
         if m:
-            token = m.group(1)
-            if token == "WARNING":
-                self.warn_count += 1
-            elif token in ("ERROR", "FATAL"):
-                self.error_count += 1
-                # Open a continuation block so indented detail lines under
-                # this head (e.g. bitbake's sanity-checker reasons) reach the
-                # console too -- see the top-of-function check.
-                self._cont_open = True
-                self._cont_forwarded = 0
-                self._cont_marker_emitted = False
-                # First error line of a task failure: record the failure
-                # and request a freeze so the runner commits the live frame
-                # above this line. Dedupe on (PF, task) - bitbake emits
-                # several "ERROR: <PF> <task>: ..." lines per failure.
-                head = TASK_FAIL_HEAD.match(line)
-                if head:
-                    key = (head.group(1), head.group(2))
-                    with self._lock:
-                        if key not in self._failures:
-                            self._failures.append(key)
-                            self._task_failed_count += 1
-                            self._fail_frozen = True
-                            self._pending_freeze = True
+            self._process_severity(line, m.group(1))
             return line
 
         # 8. Default.
         return None
+
+    def _process_continuation(self, line: str) -> tuple[bool, str | None]:
+        """Apply the open continuation block to ``line``.
+
+        An open block (from a prior ERROR/FATAL head line) claims every
+        following indented, non-blank line up to CONTINUATION_MAX_LINES, then
+        one marker line, then drops the rest silently. Returns ``(claimed,
+        output)``. An unclaimed line closes the block and is processed normally.
+        """
+        if line.strip() and line[:1].isspace():
+            if self._cont_forwarded < CONTINUATION_MAX_LINES:
+                self._cont_forwarded += 1
+                return True, line
+            if not self._cont_marker_emitted:
+                self._cont_marker_emitted = True
+                return True, CONTINUATION_MARKER
+            return True, None
+        self._cont_open = False
+        self._cont_forwarded = 0
+        self._cont_marker_emitted = False
+        return False, None
+
+    def _process_progress_line(self, line: str) -> bool:
+        """Update the model from a knotty progress line. True when ``line`` was one."""
+        # 2. Parse phase progress. A parse line while already building marks
+        # a second bitbake invocation (rebuild's cleansstate && build).
+        m = PARSE_PROGRESS.search(line)
+        if m:
+            if self._phase is _Phase.BUILD:
+                self._reset_for_new_build_cycle()
+            self._stage = "parsing recipes"
+            if self._parse_start is None:
+                self._parse_start = time.monotonic()
+            self._setup_progress.update(self._setup_task_id, completed=int(m.group(1)), stage=self._stage)
+            return True
+
+        # 3. Cache load progress.
+        m = LOADING_CACHE.search(line)
+        if m:
+            if self._phase is _Phase.BUILD:
+                self._reset_for_new_build_cycle()
+            self._stage = "loading cache"
+            self._setup_progress.update(self._setup_task_id, completed=int(m.group(1)), stage=self._stage)
+            return True
+
+        # 4. Task counter -- flips to the BUILD phase.
+        m = RUNNING_TASK.search(line)
+        if m:
+            self._process_running_task(m)
+            return True
+
+        # 5. Task started -- add to the running set.
+        m = RECIPE_STARTED.search(line)
+        if m:
+            key = f"{m.group(1)}:{m.group(2)}"
+            with self._lock:
+                self._running[key] = _RunTask(pf=m.group(1), task=m.group(2), start=time.monotonic())
+            return True
+
+        # 6. Task done -- remove from the running set.
+        m = RECIPE_DONE.search(line)
+        if m:
+            key = f"{m.group(1)}:{m.group(2)}"
+            with self._lock:
+                self._running.pop(key, None)
+            return True
+
+        return False
+
+    def _process_running_task(self, m: re.Match[str]) -> None:
+        """Update the build bar from a ``Running task N of M`` match."""
+        with self._lock:
+            entering_build = self._phase is _Phase.SETUP
+            self._phase = _Phase.BUILD
+            # Regex-fallback restart path: no TaskFailed event will
+            # arrive to end a failure freeze, so the next task
+            # counter line signals the runner to resume the Live.
+            if self._fail_frozen:
+                self._pending_restart = True
+            # Degraded-mode stage stamps: no sceneQueueComplete is
+            # observable from knotty lines, so setscene only closes
+            # at finish(); the segments still advance.
+            if m.group(1):
+                if self._scene_started_at is None:
+                    self._scene_started_at = time.monotonic()
+            elif self._tasks_started_at is None:
+                self._tasks_started_at = time.monotonic()
+        self._kind = "setscene" if m.group(1) else "tasks"
+        completed, total = int(m.group(2)), int(m.group(3))
+        self._build_progress.update(
+            self._build_task_id,
+            completed=completed,
+            total=total,
+            kind=self._kind,
+        )
+        # Announce parse completion once. Queue it for the caller to emit
+        # through its logger (so it gets the same INFO tag as other run-log
+        # lines), reporting how long parsing took. Also close the parse
+        # segment's clock - this branch can fire before (or instead of)
+        # the ParseCompleted event when the regex feed wins the race,
+        # and the breadcrumb's "✓ parse (51s)" reads the stored value.
+        if entering_build:
+            took = ""
+            if self._parse_start is not None:
+                with self._lock:
+                    self._seg_durations.setdefault("parse", int(time.monotonic() - self._parse_start))
+                    took = f" ({_fmt_stall(self._seg_durations['parse'])})"
+            self._pending_log = f"[green]✓[/] parsing recipes complete{took}"
+
+    def _process_severity(self, line: str, token: str) -> None:
+        """Count a severity line and open the continuation block and failure freeze."""
+        if token == "WARNING":
+            self.warn_count += 1
+        elif token in ("ERROR", "FATAL"):
+            self.error_count += 1
+            # Open a continuation block so indented detail lines under
+            # this head (e.g. bitbake's sanity-checker reasons) reach the
+            # console too -- see _process_continuation.
+            self._cont_open = True
+            self._cont_forwarded = 0
+            self._cont_marker_emitted = False
+            # First error line of a task failure: record the failure
+            # and request a freeze so the runner commits the live frame
+            # above this line. Dedupe on (PF, task) - bitbake emits
+            # several "ERROR: <PF> <task>: ..." lines per failure.
+            head = TASK_FAIL_HEAD.match(line)
+            if head:
+                key = (head.group(1), head.group(2))
+                with self._lock:
+                    if key not in self._failures:
+                        self._failures.append(key)
+                        self._task_failed_count += 1
+                        self._fail_frozen = True
+                        self._pending_freeze = True
 
     def process_event(self, class_name: str, event: _EventStub) -> None:
         """Update the model from one decoded bitbake event.
@@ -444,28 +465,7 @@ class BuildUIState:
             return
 
         if class_name == _EVT_PARSE_COMPLETED:
-            with self._lock:
-                took = ""
-                if self._parse_start is not None:
-                    # setdefault: the regex fallback may have already closed
-                    # the parse clock (it can win the race against the event
-                    # tailer); a late replayed event must not inflate it.
-                    self._seg_durations.setdefault("parse", int(time.monotonic() - self._parse_start))
-                    took = f" ({_fmt_stall(self._seg_durations['parse'])})"
-                cached = getattr(event, "cached", None) or 0
-                parsed_count = getattr(event, "parsed", None) or 0
-                if cached + parsed_count > 0:
-                    if parsed_count == 0:
-                        cache_note = "  \\[all from cache]"
-                    elif cached == 0:
-                        cache_note = f"  \\[{parsed_count} fresh, cache empty]"
-                    else:
-                        cache_note = (
-                            f"  \\[{int(cached / (cached + parsed_count) * 100)}% cached, {parsed_count} fresh]"
-                        )
-                else:
-                    cache_note = ""
-                self._pending_log = f"[green]✓[/] parsing recipes complete{took}{cache_note}"
+            self._on_parse_completed(event)
             return
 
         if class_name == _EVT_RUNQUEUE_TASK_STARTED:
@@ -477,16 +477,7 @@ class BuildUIState:
             return
 
         if class_name == _EVT_SCENE_QUEUE_COMPLETE:
-            # bitbake's authoritative "scene queue drained" signal
-            # (runqueue.summarise_scenequeue_errors). The setscene segment
-            # stays active until this arrives - real tasks interleave with
-            # setscene stragglers, so the first real task is NOT the end of
-            # setscene.
-            with self._lock:
-                if self._scene_done_at is None:
-                    self._scene_done_at = time.monotonic()
-                    if self._scene_started_at is not None:
-                        self._seg_durations.setdefault("setscene", int(self._scene_done_at - self._scene_started_at))
+            self._on_scene_queue_complete()
             return
 
         if class_name in (_EVT_SCENE_TASK_STARTED, _EVT_SCENE_TASK_COMPLETED, _EVT_SCENE_TASK_FAILED):
@@ -494,22 +485,7 @@ class BuildUIState:
             return
 
         if class_name == _EVT_TASK_STARTED:
-            mc, pf, taskname = _task_key(event)
-            recipe = _mc_label(mc, pf)
-            baseline = task_timings.baseline_key(pf or "", taskname)
-            mean = self._task_baselines.get(baseline, (None, None))[0]
-            logfile = getattr(event, "logfile", None)
-            if self._logfile_translator and logfile:
-                logfile = self._logfile_translator(logfile)
-            with self._lock:
-                self._running[f"{recipe}:{taskname}"] = _RunTask(
-                    pf=recipe,
-                    task=taskname,
-                    start=time.monotonic(),
-                    estimated=mean,
-                    logfile=logfile,
-                    pid=getattr(event, "pid", None),
-                )
+            self._on_task_started(event)
             return
 
         if class_name == _METADATA_EVENT and getattr(event, "type", None) == _CACHE_BACKEND_EVENT_TYPE:
@@ -520,37 +496,7 @@ class BuildUIState:
             return
 
         if class_name == _EVT_TASK_FAILED:
-            mc, pf, taskname = _task_key(event)
-            # The label also matches TASK_FAIL_HEAD, whose line knotty titles the same way.
-            recipe = _mc_label(mc, pf)
-            logfile = getattr(event, "logfile", None)
-            if self._logfile_translator and logfile:
-                logfile = self._logfile_translator(logfile)
-            # Tail the host log so the alert block carries the failure's
-            # root cause. OSError (missing/unreadable file) must not
-            # propagate -- it would crash the tailer thread.
-            tail: list[str] = []
-            if self._logfile_translator and logfile:
-                try:
-                    with open(logfile, encoding="utf-8", errors="replace") as fh:
-                        tail = [ln.rstrip("\n") for ln in deque(fh, maxlen=15)]
-                except OSError:
-                    pass
-            # One self-contained block per failure, printed below the frozen
-            # frame and bitbake's error text. The trailing blank separates
-            # it from whatever follows (resumed live region or the runner's
-            # exit lines). The failures append is deduped against the
-            # TASK_FAIL_HEAD knotty line that usually precedes this event.
-            # Lazy import: only the renderer may import rich.
-            from bakar.steps.build_ui_render import failure_alert
-
-            alert = failure_alert(recipe, taskname, logfile, tail)
-            with self._lock:
-                self._running.pop(f"{recipe}:{taskname}", None)
-                if (recipe, taskname) not in self._failures:
-                    self._failures.append((recipe, taskname))
-                    self._task_failed_count += 1
-                self._pending_alerts.append(alert)
+            self._on_task_failed(event)
             return
 
         if class_name in (_EVT_TASK_SUCCEEDED, _EVT_TASK_FAILED_SILENT):
@@ -559,6 +505,96 @@ class BuildUIState:
             with self._lock:
                 self._running.pop(f"{recipe}:{taskname}", None)
             return
+
+    def _on_parse_completed(self, event: _EventStub) -> None:
+        """Close the parse clock and queue the completion message."""
+        with self._lock:
+            took = ""
+            if self._parse_start is not None:
+                # setdefault: the regex fallback may have already closed
+                # the parse clock (it can win the race against the event
+                # tailer); a late replayed event must not inflate it.
+                self._seg_durations.setdefault("parse", int(time.monotonic() - self._parse_start))
+                took = f" ({_fmt_stall(self._seg_durations['parse'])})"
+            cached = getattr(event, "cached", None) or 0
+            parsed_count = getattr(event, "parsed", None) or 0
+            if cached + parsed_count > 0:
+                if parsed_count == 0:
+                    cache_note = "  \\[all from cache]"
+                elif cached == 0:
+                    cache_note = f"  \\[{parsed_count} fresh, cache empty]"
+                else:
+                    cache_note = f"  \\[{int(cached / (cached + parsed_count) * 100)}% cached, {parsed_count} fresh]"
+            else:
+                cache_note = ""
+            self._pending_log = f"[green]✓[/] parsing recipes complete{took}{cache_note}"
+
+    def _on_scene_queue_complete(self) -> None:
+        """Close the setscene segment.
+
+        This is bitbake's authoritative "scene queue drained" signal
+        (runqueue.summarise_scenequeue_errors). The setscene segment stays
+        active until it arrives - real tasks interleave with setscene
+        stragglers, so the first real task is NOT the end of setscene.
+        """
+        with self._lock:
+            if self._scene_done_at is None:
+                self._scene_done_at = time.monotonic()
+                if self._scene_started_at is not None:
+                    self._seg_durations.setdefault("setscene", int(self._scene_done_at - self._scene_started_at))
+
+    def _on_task_started(self, event: _EventStub) -> None:
+        """Add a started task to the running set."""
+        mc, pf, taskname = _task_key(event)
+        recipe = _mc_label(mc, pf)
+        baseline = task_timings.baseline_key(pf or "", taskname)
+        mean = self._task_baselines.get(baseline, (None, None))[0]
+        logfile = getattr(event, "logfile", None)
+        if self._logfile_translator and logfile:
+            logfile = self._logfile_translator(logfile)
+        with self._lock:
+            self._running[f"{recipe}:{taskname}"] = _RunTask(
+                pf=recipe,
+                task=taskname,
+                start=time.monotonic(),
+                estimated=mean,
+                logfile=logfile,
+                pid=getattr(event, "pid", None),
+            )
+
+    def _on_task_failed(self, event: _EventStub) -> None:
+        """Drop a failed task, record the failure and queue its alert block."""
+        mc, pf, taskname = _task_key(event)
+        # The label also matches TASK_FAIL_HEAD, whose line knotty titles the same way.
+        recipe = _mc_label(mc, pf)
+        logfile = getattr(event, "logfile", None)
+        if self._logfile_translator and logfile:
+            logfile = self._logfile_translator(logfile)
+        # Tail the host log so the alert block carries the failure's
+        # root cause. OSError (missing/unreadable file) must not
+        # propagate -- it would crash the tailer thread.
+        tail: list[str] = []
+        if self._logfile_translator and logfile:
+            try:
+                with open(logfile, encoding="utf-8", errors="replace") as fh:
+                    tail = [ln.rstrip("\n") for ln in deque(fh, maxlen=15)]
+            except OSError:
+                pass
+        # One self-contained block per failure, printed below the frozen
+        # frame and bitbake's error text. The trailing blank separates
+        # it from whatever follows (resumed live region or the runner's
+        # exit lines). The failures append is deduped against the
+        # TASK_FAIL_HEAD knotty line that usually precedes this event.
+        # Lazy import: only the renderer may import rich.
+        from bakar.steps.build_ui_render import failure_alert
+
+        alert = failure_alert(recipe, taskname, logfile, tail)
+        with self._lock:
+            self._running.pop(f"{recipe}:{taskname}", None)
+            if (recipe, taskname) not in self._failures:
+                self._failures.append((recipe, taskname))
+                self._task_failed_count += 1
+            self._pending_alerts.append(alert)
 
     def _classified_task(self, event: _EventStub) -> _RunTask | None:
         """Return the running task a cache-backend event classifies. Call with ``_lock`` held.
