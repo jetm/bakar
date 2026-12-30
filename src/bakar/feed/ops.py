@@ -6,7 +6,7 @@ happened when ``--feed`` was added: the deploy-dir derivation, the error
 translation and the sync-then-index ordering were all reimplemented in
 ``commands/build.py``, and the copies had diverged before the first commit.
 
-The split between this module and ``commands/feed.py`` is computation versus
+The split between this module and the ``commands/feed`` package is computation versus
 presentation. What the deploy directory IS, what the prerequisites ARE, and what
 a failure MEANS belong here, because both callers need identical answers. How
 those are printed, and whether a failure exits non-zero, stay in the callers -

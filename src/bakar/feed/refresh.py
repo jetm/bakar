@@ -73,7 +73,7 @@ def refresh_lock(feed_dir: Path) -> Generator[None]:
     the delta the first is still building.
 
     It is ``fcntl.lockf`` and not ``flock`` so that it excludes a refresh on
-    another host over NFS; :mod:`bakar.feed_lock` has the reasoning. A POSIX
+    another host over NFS; :mod:`bakar.feed.lock` has the reasoning. A POSIX
     lock belongs to the process: a second ``lockf`` here would succeed, and
     closing any descriptor of the file drops the lock. A path this process
     already holds is therefore refused before the file is opened, and closing

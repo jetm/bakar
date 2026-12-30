@@ -132,7 +132,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     this, the default opener follows a redirect regardless of the original
     request URL's own validated scheme, and its default file-scheme handler
     would open a redirect target of ``file://...`` without ever passing
-    through :func:`bakar.feed_mirror_paths.validate_source_url`.
+    through :func:`bakar.feed.mirror_paths.validate_source_url`.
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: PLR0913
@@ -227,7 +227,7 @@ class _PlannedPackage:
     """One package this run intends to download, already confined.
 
     ``relative`` is the destination's path relative to the CHANNEL directory,
-    already normalized by :func:`bakar.feed_mirror_paths.confine_package_href` -
+    already normalized by :func:`bakar.feed.mirror_paths.confine_package_href` -
     used to build the request URL instead of the source's own possibly-dotted
     href, so a package shared across repositories via ``../../_pkgs/...`` is
     requested at one canonical path rather than once per repository's literal
@@ -336,7 +336,7 @@ def _fetch_targets(source_channel: str) -> dict[str, list[str]]:
 
     Returns the raw target -> repository-path-list mapping, unvalidated beyond
     its shape - each listed path still has to pass
-    :func:`bakar.feed_mirror_paths.validate_repo_path` before it is trusted.
+    :func:`bakar.feed.mirror_paths.validate_repo_path` before it is trusted.
     """
     url = f"{source_channel}/{feed_layout.TARGETS_INDEX}"
     body = _retrying(lambda: _fetch(url, allow_missing=True))
@@ -625,7 +625,7 @@ def _check_no_conflicting_checksums(plans: list[_RepoPlan]) -> None:
 def _check_no_cross_repo_landing(selected: list[str], plans: list[_RepoPlan]) -> None:
     """Refuse before any package request when one repository's listing lands inside a sibling's tree.
 
-    :func:`bakar.feed_mirror_paths.confine_package_href` only confirms a
+    :func:`bakar.feed.mirror_paths.confine_package_href` only confirms a
     package stays inside its OWN repository (or the shared pool) - it has no
     visibility into what else this run selected. A repository publishing a
     non-pooled package under a subdirectory whose name matches another

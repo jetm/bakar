@@ -3,7 +3,7 @@
 This module reads only. :func:`read_listing` is the metadata half: it trusts
 nothing in ``repodata/`` until the primary listing's checksum matches the index,
 then returns the RPM file names the listing declares. Every expected failure is
-an :class:`~bakar.feed_import_args.ImportRefused` naming the directory or RPM.
+an :class:`~bakar.feed.import_args.ImportRefused` naming the directory or RPM.
 """
 
 from __future__ import annotations
