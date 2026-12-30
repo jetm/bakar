@@ -39,7 +39,6 @@ _CASES = [
     (["diffsigs", "busybox", "do_compile"], "bakar.config_resolve", "resolve", "machine", "--machine", "-m", _MACHINE),
     (["inspect", "busybox"], "bakar.config_resolve", "resolve", "machine", "--machine", "-m", _MACHINE),
     (["graph", "busybox"], "bakar.config_resolve", "resolve", "machine", "--machine", "-m", _MACHINE),
-    (["changelog", "v1", "v2"], "bakar.commands.changelog", "resolve", "manifest", "--manifest", "-f", _MANIFEST),
     (["for-all", "true"], "bakar.commands.for_all", "resolve", "manifest", "--manifest", "-f", _MANIFEST),
 ]
 _IDS = [
@@ -48,7 +47,6 @@ _IDS = [
     "diffsigs-machine",
     "inspect-machine",
     "graph-machine",
-    "changelog-manifest",
     "for-all-manifest",
 ]
 

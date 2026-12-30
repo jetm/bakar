@@ -512,3 +512,10 @@ def test_mutation_gap_unreadable_root_is_skipped(tmp_path: Path) -> None:
 
 def test_mutation_gap_only_the_first_path_component_is_stripped() -> None:
     assert pin_state._strip_path_prefix("sources/vendor/meta-x") == "vendor/meta-x"
+
+
+def test_normalize_pin_keys_strips_the_sources_prefix_for_a_manifest_only() -> None:
+    raw = {"sources/poky": "a"}
+
+    assert pin_state._normalize_pin_keys(raw, is_manifest=True) == {"poky": "a"}
+    assert pin_state._normalize_pin_keys(raw, is_manifest=False) == raw

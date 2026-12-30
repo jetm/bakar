@@ -64,7 +64,6 @@ These commands stay local, each for a stated reason. The individual command page
 | `gen-kas` | it acts on local files or on the machine it runs on |
 | `init` | same as `gen-kas` |
 | `setup` | same as `gen-kas` |
-| `changelog` | same as `gen-kas` |
 | `diff` | same as `gen-kas` |
 | `mirror` | same as `gen-kas` |
 | `cache` | same as `gen-kas` |

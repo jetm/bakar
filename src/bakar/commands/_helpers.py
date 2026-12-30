@@ -100,7 +100,6 @@ __all__ = [
 # author picks one. Only commands that do not launch kas belong here.
 GLOBAL_MODE_EXCLUSIONS: dict[str, str] = {
     "bitbake-override": "edits the bitbake override repo and reports its status; launches no kas",
-    "changelog": "diffs pinned layer SHAs from local repo data; launches no kas",
     "clean-cache": "garbage-collects sstate/downloads on disk; launches no kas",
     "cluster-info": "probes the sccache-dist scheduler over the network; no kas",
     "dispatch": "lists and removes the copies of bakar on a build host over ssh; launches no kas",

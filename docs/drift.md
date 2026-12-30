@@ -128,4 +128,3 @@ The refusals, each printed before anything is sent: no kas file, `--manifest` to
 - [diff.md](diff.md) - compare two manifest or kas config versions directly
 - [lock.md](lock.md) - pin current SHAs to a lockfile
 - [layers.md](layers.md) - inspect current layer SHAs without comparing to a pin
-- [changelog.md](changelog.md) - generate release notes between two pinned states

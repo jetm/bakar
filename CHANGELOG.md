@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** `bakar drift` compares TI workspaces with their oe-layertool config. A pinned source with no clone is `missing`, and a ref that the clone cannot resolve is `unknown`; both count as drift and exit 1. 0.47.0 had no TI pins to compare
 - A meta-avocado or layer repository dispatch with `--on` names each populated submodule or nested repository, in the dry-run plan and in a real dispatch. Its files are not delivered; the dispatch goes on
 
+### Removed
+
+- **BREAKING** `bakar changelog` is removed. `bakar diff` compares two manifests or kas files, and `bakar drift` compares the workspace with its pins
+
 ### Changed
 
 - **BREAKING** `bakar stop --on HOST` no longer stops a lone build that nobody named: on a terminal it asks first, and elsewhere it refuses and prints the command that names the build
@@ -26,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING (Python API).** `resolve()` moved from `bakar.config` to `bakar.config_resolve`; `from bakar.config import resolve` now fails
 - **BREAKING** The `branch_by_manifest_prefix` key of a vendor definition is removed. Nothing read it; a definition that still has it gets a warning
 - **BREAKING** `bakar drift` on a Qualcomm workspace compares each source with the pins of the manifest with its includes resolved, so drift that it reported as clean now exits 1. It exits 2 when no project is pinned to a commit
-- **BREAKING** A repo manifest that cannot be read, or that was deleted from a synced tree while the branch and repo URL still match, is now an error. `bakar doctor` blocks `sync` and `build` on it with the file's name and how to restore it, and `bakar drift`, `diff` and `changelog` exit 2 instead of reporting no pins. The block does not apply when the sync will switch the repo URL or branch and the manifest file is unchanged in the checkout, to a build from your own kas YAML, or to a Qualcomm `--skip-sync` build; a manifest check that crashes or times out only warns for the last two
+- **BREAKING** A repo manifest that cannot be read, or that was deleted from a synced tree while the branch and repo URL still match, is now an error. `bakar doctor` blocks `sync` and `build` on it with the file's name and how to restore it, and `bakar drift` and `diff` exit 2 instead of reporting no pins. The block does not apply when the sync will switch the repo URL or branch and the manifest file is unchanged in the checkout, to a build from your own kas YAML, or to a Qualcomm `--skip-sync` build; a manifest check that crashes or times out only warns for the last two
 - **BREAKING** A commit in a kas lockfile that begins with `-` is refused
 - **BREAKING** `bakar feed mirror` refuses a repository path with a character outside letters, digits and `_+~.-`, with `/` between segments, and a download with no declared size larger than 1 GiB
 - `bakar init` takes the database passwords for setting up the central tier from `CENTRAL_HASHSERV_PG_PASSWORD` and `CENTRAL_PRSERV_PG_PASSWORD`; unset, it uses the role name as before and says so when the database is not on loopback. The running services still read theirs from their own environment files
@@ -42,7 +46,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** A multi-release preset exits 2 when given a manifest or kas file on the command line, or `--on`. A Qualcomm manifest with an NXP or TI preset is refused
 - **BREAKING** A `vendors.toml` entry that matches the manifest now supplies the machine, distro, image and branch in place of the built-in defaults, and `default_manifest` when none is given, so a bare manifest build can select another manifest and other values than before. `default_branch` also replaces the branch read from the manifest's file name. Any user setting still wins
 - **BREAKING** `bakar settings set` and the config loader refuse an unknown `mold_mode`, a non-finite number, a non-string server address, a directory separator in `worktree_build_dir` and a relative cache directory. The `settings` commands still run on such a file, with a warning, so it can be repaired
-- **BREAKING** `bakar changelog <ref>` reads only the configured manifest, or the first lockfile when there is none, and exits 2 naming it when it cannot be read. It no longer takes pins from another file, and refuses a TI layer config at a ref
 - **BREAKING** `bakar lock` on a meta-avocado kas file writes `<stem>.lock<suffix>` beside that file instead of in the build directory
 - `build.outcome` in the `bakar monitor` JSON has a new value, `interrupted`, for a build that was stopped before it finished with no recorded failure
 - A new `config.toml` is readable by its owner only, and concurrent writes keep each other's keys
@@ -70,7 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bakar feed mirror` retries a garbled or cut-short response instead of stopping on it
 - `bakar feed refresh` replaces the delta in one step where the filesystem allows it, so a reader never finds it missing, and writes `delta.json` and the recipe map with normal file permissions
 - `bakar monitor` says how many lines of the event log it could not read
-- Bitbake output, recipe names and commit values that contain square brackets are printed as they are in `diffsigs`, `graph`, `inspect` and `changelog`
+- Bitbake output, recipe names and commit values that contain square brackets are printed as they are in `diffsigs`, `graph` and `inspect`
 - Following a dispatched build no longer loses its exit status when the log does not end in a newline
 - Errors quoted from kas, in the pin read of `sync`, `drift`, `feed refresh`, dispatch and `doctor`, mask the passwords in URLs
 - `bakar mirror` names a tarball as BitBake looks it up, keeps the URL's user and password out of its name and content, refuses a symlinked destination, and prints the path as it is. Tarballs written by earlier versions can hold the password in both: replace them and rotate it

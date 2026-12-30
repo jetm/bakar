@@ -11,8 +11,8 @@ Pins are expressed differently per family:
   ``overrides.repos.<name>.commit`` fields carry the pinned SHA. When no lockfile is
   present, the pin falls back to each cloned source's current git ``HEAD``.
 
-This module keeps the family branch in one tested place so ``drift`` and
-``changelog`` stay thin wrappers over :func:`read_pins`. Commit distances reuse
+This module keeps the family branch in one tested place so ``drift`` stays a
+thin wrapper over :func:`read_pins`. Commit distances reuse
 the best-effort ``git rev-list --count`` logic already in
 :mod:`bakar.manifest_diff`.
 """

@@ -1,4 +1,4 @@
-"""Round trip against the real kas: ``kas lock`` output feeds ``drift`` and ``changelog``.
+"""Round trip against the real kas: ``kas lock`` output feeds ``drift``.
 
 Every repository is a local ``file://`` git repo under ``tmp_path``, so kas
 needs no network. kas locks only floating repositories (no ``commit:``), so
@@ -116,16 +116,3 @@ def test_drift_reads_what_kas_lock_wrote(runner: CliRunner, workspace: _Workspac
     _git(clone, "checkout", "-q", "--detach", workspace.c2)
     clean = runner.invoke(app, ["drift", str(ws / "my-project.yml"), "-w", str(ws)])
     assert clean.exit_code == 0, clean.output
-
-
-def test_changelog_reads_two_lockfiles_kas_wrote(runner: CliRunner, workspace: _Workspace) -> None:
-    ws = workspace.ws
-    _kas_lock(ws, "old.yml")
-    _kas_lock(ws, "my-project.yml:overlay.yml")
-    assert pin_state.parse_kas_lockfile(ws / "old.lock.yml") == {"probe-layer": workspace.c1}
-
-    result = runner.invoke(app, ["changelog", str(ws / "old.lock.yml"), str(ws / "my-project.lock.yml"), "-w", str(ws)])
-
-    assert result.exit_code == 0, result.output
-    assert "Modified" in result.output
-    assert "probe-layer" in result.output

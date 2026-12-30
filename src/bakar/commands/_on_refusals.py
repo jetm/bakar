@@ -28,7 +28,6 @@ ON_REFUSALS: dict[str, str] = {
     "gen-kas": _LOCAL_FILES,
     "init": _LOCAL_FILES,
     "setup": _LOCAL_FILES,
-    "changelog": _LOCAL_FILES,
     "diff": _LOCAL_FILES,
     "mirror": _LOCAL_FILES,
     "cache": _LOCAL_FILES,

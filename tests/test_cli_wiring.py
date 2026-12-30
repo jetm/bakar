@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.unit
 
-REQUIRED_COMMANDS = {"show", "getvar", "inspect", "diffsigs", "layers", "drift", "changelog"}
+REQUIRED_COMMANDS = {"show", "getvar", "inspect", "diffsigs", "layers", "drift"}
 
 
 def _click_group() -> Any:

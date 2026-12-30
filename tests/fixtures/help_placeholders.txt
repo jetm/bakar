@@ -2,7 +2,6 @@ bakar	<recipe>	<target>
 bakar_bitbake	<target>	<task>
 bakar_bitbake-override	<major>	<minor>
 bakar_build	<N>	<TARGET>	<bsp>	<multiconfig>	<recipe>
-bakar_changelog	<from>	<to>
 bakar_clean	<stem>	<yaml-stem>
 bakar_clean-recipe	<recipe>
 bakar_diffsigs	<recipe>	<task>
