@@ -145,7 +145,9 @@ directory. It looks in:
 - the same places below each preset output directory (`<workspace>/build/*`) and
   below each removed build directory,
 - the `build` directory inside any directory one to three levels below the
-  workspace, where a kas file in a subdirectory builds.
+  workspace, where a kas file in a subdirectory builds,
+- all of the above again for the nearest directory at or above the current one
+  that holds only `qcom/`, when it sits inside that workspace.
 
 A kas file build deeper than that is not found. A holder directory that you
 cannot list counts as having no holder. Secondary nodes are not checked for
