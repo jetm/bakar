@@ -489,6 +489,38 @@ def test_daemon_status_central_tier_reports_down_when_unreachable(monkeypatch: p
     assert status["prserv"] == {"host": "10.42.0.1:8585", "running": False}
 
 
+@pytest.mark.parametrize("central", ["prserv", "hashserv"])
+def test_daemon_status_central_prserv_or_hashserv_alone_keeps_the_local_one(
+    monkeypatch: pytest.MonkeyPatch,
+    central: str,
+) -> None:
+    """With one service central, the other is still reported from its per-workspace daemon."""
+    monkeypatch.setattr(monitor_module.hashserv, "central_listening", lambda _h, _p, **_k: True)
+    monkeypatch.setattr(monitor_module.prserv, "central_listening", lambda _h, _p, **_k: True)
+    monkeypatch.setattr(monitor_module.hashserv, "_workspace_port", lambda _k: 60701)
+    monkeypatch.setattr(monitor_module.prserv, "_workspace_port", lambda _k: 57423)
+    monkeypatch.setattr(monitor_module.hashserv, "is_running", lambda _k: False)
+    monkeypatch.setattr(monitor_module.prserv, "is_running", lambda _k, bind_host="localhost": False)
+    cfg = _host_cfg_stub(
+        bind_host="10.42.0.1",
+        bb_hashserve="central:8686" if central == "hashserv" else None,
+        prserv_host="central:8585" if central == "prserv" else None,
+    )
+
+    status = monitor_module._daemon_status(cfg)
+
+    if central == "prserv":
+        assert status == {
+            "hashserv": {"url": "ws://10.42.0.1:60701", "running": False},
+            "prserv": {"host": "central:8585", "running": True},
+        }
+    else:
+        assert status == {
+            "hashserv": {"url": "central:8686", "running": True},
+            "prserv": {"host": "10.42.0.1:57423", "running": False},
+        }
+
+
 def test_daemon_status_returns_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
     """``_daemon_status`` reports both daemon addresses + liveness."""
     monkeypatch.setattr(monitor_module.hashserv, "_workspace_port", lambda _k: 60701)

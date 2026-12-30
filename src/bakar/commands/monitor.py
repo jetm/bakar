@@ -305,38 +305,34 @@ def _central_running(listening: Callable[[str, int], bool], endpoint: str, defau
 
 
 def _daemon_status(cfg: BuildConfig) -> dict[str, Any]:
-    """Resolve the cache-daemon addresses for the run, toggling on config.
+    """Resolve the cache-daemon addresses for the run, per service.
 
-    Two tiers, selected by config:
+    Each of hashserv and prserv takes one of two tiers, selected by config:
 
     - **Central** (``cfg.bb_hashserve`` / ``cfg.prserv_host`` set): the build
-      points BB_HASHSERVE / PRSERV_HOST at the shared Rust/PostgreSQL services
-      and never starts the per-workspace bitbake daemons, so report and probe
-      the central endpoints. Takes precedence whenever configured.
-    - **Per-workspace** (no central tier): bakar manages a
+      points BB_HASHSERVE / PRSERV_HOST at the shared Rust/PostgreSQL service
+      and never starts the matching per-workspace daemon, so report and probe
+      the central endpoint.
+    - **Per-workspace** (that service not configured): bakar manages a
       bitbake-hashserv/prserv daemon keyed to the shared sstate dir and bound to
-      ``cfg.cluster_bind_host``; report those addresses plus a liveness probe.
+      ``cfg.cluster_bind_host``; report its address plus a liveness probe.
     """
-    central = _central_daemon_status(cfg)
-    if central:
-        return central
+    status = _central_daemon_status(cfg)
     bind_host = cfg.cluster_bind_host or "localhost"
-    # An adopted daemon keeps the port of its own command line, which differs
-    # from the derived one. The record only counts while the daemon is alive.
-    hs_running = hashserv.is_running(cfg.hashserv_state_key)
-    state = hashserv.read_state(cfg.hashserv_state_key) if hs_running else None
-    hs_port = state[1] if state else hashserv._workspace_port(cfg.hashserv_state_key)
-    pr_port = prserv._workspace_port(cfg.prserv_state_key)
-    return {
-        "hashserv": {
-            "url": hashserv.bound_url(hs_port, bind_host),
-            "running": hs_running,
-        },
-        "prserv": {
+    if "hashserv" not in status:
+        # An adopted daemon keeps the port of its own command line, which differs
+        # from the derived one. The record only counts while the daemon is alive.
+        hs_running = hashserv.is_running(cfg.hashserv_state_key)
+        state = hashserv.read_state(cfg.hashserv_state_key) if hs_running else None
+        hs_port = state[1] if state else hashserv._workspace_port(cfg.hashserv_state_key)
+        status["hashserv"] = {"url": hashserv.bound_url(hs_port, bind_host), "running": hs_running}
+    if "prserv" not in status:
+        pr_port = prserv._workspace_port(cfg.prserv_state_key)
+        status["prserv"] = {
             "host": f"{bind_host}:{pr_port}",
             "running": prserv.is_running(cfg.prserv_state_key, bind_host=bind_host),
-        },
-    }
+        }
+    return status
 
 
 def _daemon_rows(daemons: dict[str, Any]) -> list[tuple[str, str, bool]]:
