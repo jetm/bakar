@@ -84,7 +84,7 @@ def test_missing_stamps_dir_returns_none(tmp_path: Path) -> None:
     assert feed_delta.read_task_hash(tmp_path / "absent", "htop", "3.5.0") is None
 
 
-def test_unresolved_hash_keeps_explicit_null_and_fallback_key(tmp_path: Path) -> None:
+def test_unresolved_hash_keeps_explicit_null(tmp_path: Path) -> None:
     entry = feed_delta.entry_from_package_files(
         recipe="htop",
         package_files=["htop-3.5.0-r0.1.core2_64.rpm"],
@@ -98,7 +98,6 @@ def test_unresolved_hash_keeps_explicit_null_and_fallback_key(tmp_path: Path) ->
         task_hash=feed_delta.read_task_hash(tmp_path, "htop", "3.5.0"),
     )
     assert entry.task_hash is None
-    assert entry.delta_key() == ("0", "3.5.0", "r0.1", "", "f28a144aa0a0")
 
 
 def test_git_recipe_pkgv_resolves_against_pv_stamp(tmp_path: Path) -> None:

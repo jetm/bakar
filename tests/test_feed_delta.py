@@ -63,14 +63,6 @@ def test_null_task_hash_is_explicit(tmp_path: Path) -> None:
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert "task_hash" in raw["entries"][0]
     assert raw["entries"][0]["task_hash"] is None
-    assert e.delta_key() == ("2", "3.5.0", "r0.1", "deadbeef", "f28a144aa0a0")
-
-
-def test_task_hash_key_ignores_other_fields() -> None:
-    a = _entry(task_hash="h1", layer_commit="aaa")
-    b = _entry(task_hash="h1", layer_commit="bbb")
-    assert a.delta_key() == b.delta_key()
-    assert a.delta_key() != _entry(task_hash="h2").delta_key()
 
 
 def test_recipe_map_shape(tmp_path: Path) -> None:

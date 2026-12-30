@@ -12,8 +12,7 @@ while ``epoch`` is passed in (``PKGE``, 0 when unset) because an RPM file name
 carries no epoch.
 
 ``task_hash`` is always written, as ``null`` when the bitbake taskhash is
-unavailable; the comparison key then falls back to
-``epoch, pv, pr, srcrev, layer_commit``.
+unavailable.
 """
 
 from __future__ import annotations
@@ -76,18 +75,6 @@ class RecipeEntry:
     machine: str
     release: str
     task_hash: str | None
-
-    def delta_key(self) -> tuple[str, ...]:
-        """The identity compared between two builds of the same recipe."""
-        if self.task_hash is not None:
-            return ("task_hash", self.task_hash)
-        return (
-            str(self.epoch),
-            self.pv,
-            self.pr,
-            self.srcrev or "",
-            self.layer_commit or "",
-        )
 
 
 # Stamp tasks that carry the recipe's taskhash, best signal first. The RPM
