@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
@@ -22,18 +23,6 @@ from bakar.config import BSPSpec, ResolveRequest
 from bakar.fmt import neutralize
 from bakar.manifest_diff import diff_manifests
 from bakar.workspace import ManifestReadError
-
-
-def _kas_name(part: str) -> str:
-    """Return ``part`` as an absolute name for kas, keeping a linked file's own place.
-
-    kas takes the repository and includes from that place. Through ``link/..``
-    the plain absolute name is another file than the one checked: use the target.
-    """
-    path = Path(part)
-    if ".." in path.parts:
-        return str(path.parent.resolve() / path.name)
-    return os.path.abspath(part)
 
 
 @app.command("diff")
@@ -84,11 +73,14 @@ def diff(
             console.print(f"{d.layer}  {old_col}  {new_col}  {count_col}  {marker}")
         raise typer.Exit(code=0)
 
-    # kas runs in the workspace to find the repositories, so the file names must
-    # be made absolute against the caller's directory first.
     stacks = []
     for arg in (old, new):
-        split_kas_yaml_arg(arg)  # exits 2 for a missing part
-        stacks.append(":".join(_kas_name(part) for part in str(arg).split(":")))
-    proc = subprocess.run(["kas", "diff", *stacks], cwd=ws, check=False)
+        head, extras = split_kas_yaml_arg(arg)  # exits 2 for a missing part
+        stacks.append(":".join(str(part) for part in (head, *extras)))
+    # `kas diff` checks out every pin in its work directory: with the workspace
+    # there, a read command would move the clones a build uses.
+    with tempfile.TemporaryDirectory(prefix="bakar-diff-") as work_dir:
+        proc = subprocess.run(
+            ["kas", "diff", *stacks], cwd=ws, env={**os.environ, "KAS_WORK_DIR": work_dir}, check=False
+        )
     raise typer.Exit(code=proc.returncode)

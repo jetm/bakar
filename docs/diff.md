@@ -50,7 +50,11 @@ Columns: layer name, old SHA (8 chars), new SHA (8 chars), commit count ahead (`
 - When both arguments are `.xml` files, bakar parses the manifests and diffs layer SHAs directly. The commit count requires the layer repos to be checked out under `sources/`.
 - An `.xml` manifest that is missing, unreadable, not well formed or rejected as unsafe XML exits 2, naming the file and the reason. No rows are printed.
 - For non-`.xml` files, bakar delegates to `kas diff` (or `kas-container diff` outside host mode) and passes the exit code through.
-- For kas configs, relative `OLD` and `NEW` names, including every part of a colon-joined stack (`base.yml:overlay.yml`), are looked up in the current directory, or in the workspace when `-w` is given. A file that does not exist exits 2 before kas runs. kas itself runs in the workspace root.
+- For kas configs, relative `OLD` and `NEW` names, including every part of a colon-joined stack (`base.yml:overlay.yml`), are looked up in the current directory, or in the workspace when `-w` is given. A symbolic link is replaced by its target, as in `bakar build`, so kas takes the repository and includes from where the target is. A file that does not exist exits 2 before kas runs.
+- kas runs with a temporary `KAS_WORK_DIR`, removed afterwards, so the workspace's clones stay on their commits. A `KAS_WORK_DIR` you set is ignored.
+    - kas clones every repository with a `url` for each diff. Set `KAS_REPO_REF_DIR` to reuse a local mirror, and `TMPDIR` when `/tmp` is too small.
+    - A repository with a relative `path` and no `url` is looked up in the temporary directory, so an include from it is not found.
+    - A repository with a `url` and an absolute `path` is still checked out at that path.
 
 ## See also
 

@@ -15,7 +15,9 @@ exercised by passing a TI ``--manifest``.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -26,8 +28,6 @@ from bakar.manifest_diff import LayerDiff
 from tests._fakes import Completed as _Completed
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from typer.testing import CliRunner as _CliRunner
     from typer.testing import Result
 
@@ -237,31 +237,27 @@ def test_relative_paths_to_a_missing_file_exit_before_kas(
     assert calls == []
 
 
-def test_relative_paths_keep_a_linked_kas_file_by_its_own_name(
+def test_relative_paths_resolve_a_linked_kas_file_like_build(
     runner: _CliRunner, nxp_workspace: Path, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """kas takes the repository and includes from where the link is, not from its target."""
+    """kas gets the target of a linked file, the name `bakar build` passes."""
     target = tmp_path_factory.mktemp("elsewhere") / "real.yml"
     target.write_text("")
-    sub = nxp_workspace / "sub"
-    sub.mkdir()
-    (sub / "old.yml").symlink_to(target)
-    (sub / "new.yml").write_text("")
-    monkeypatch.chdir(sub)
+    (nxp_workspace / "a-link.yml").symlink_to(target)
+    (nxp_workspace / "configs").mkdir()
+    monkeypatch.chdir(nxp_workspace / "configs")
+    (nxp_workspace / "configs" / "b.yml").write_text("")
     calls: list[list[str]] = []
-    monkeypatch.setattr(
-        "bakar.commands.diff.subprocess.run",
-        lambda cmd, **_kw: (calls.append(cmd), subprocess.CompletedProcess(cmd, 0))[1],
-    )
+    monkeypatch.setattr(diff_module.subprocess, "run", lambda argv, **_kw: (calls.append(argv), _Completed(0))[1])
 
-    result = runner.invoke(app, ["diff", "old.yml", "new.yml"])
+    result = runner.invoke(app, ["diff", "../a-link.yml", "b.yml"])
 
     assert result.exit_code == 0, result.output
-    assert calls == [["kas", "diff", str(sub / "old.yml"), str(sub / "new.yml")]]
+    assert calls == [["kas", "diff", str(target.resolve()), str((nxp_workspace / "configs" / "b.yml").resolve())]]
 
 
 def test_relative_paths_through_a_linked_directory_name_the_checked_file(
-    nxp_workspace: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    runner: _CliRunner, nxp_workspace: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``link/..`` must not be cut as text: kas would get another file."""
     elsewhere = tmp_path_factory.mktemp("releases")
@@ -269,5 +265,66 @@ def test_relative_paths_through_a_linked_directory_name_the_checked_file(
     (elsewhere / "a.yml").write_text("")
     (nxp_workspace / "cur").symlink_to(elsewhere / "kas")
     monkeypatch.chdir(nxp_workspace)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(diff_module.subprocess, "run", lambda argv, **_kw: (calls.append(argv), _Completed(0))[1])
 
-    assert diff_module._kas_name("cur/../a.yml") == str((elsewhere / "a.yml").resolve())
+    result = runner.invoke(app, ["diff", "cur/../a.yml", "cur/../a.yml"])
+
+    assert result.exit_code == 0, result.output
+    assert calls == [["kas", "diff", *[str((elsewhere / "a.yml").resolve())] * 2]]
+
+
+def test_kas_gets_a_temporary_work_dir(
+    runner: _CliRunner, nxp_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """kas works in an empty directory outside the workspace, gone after the run."""
+    monkeypatch.setenv("KAS_WORK_DIR", str(nxp_workspace))
+    seen: list[Path] = []
+
+    def fake_run(argv, **kwargs):
+        work = Path(kwargs["env"]["KAS_WORK_DIR"])
+        assert list(work.iterdir()) == []
+        seen.append(work)
+        return _Completed(0)
+
+    monkeypatch.setattr(diff_module.subprocess, "run", fake_run)
+    _kas_files(nxp_workspace, "a.yml", "b.yml")
+
+    result = runner.invoke(app, ["diff", "a.yml", "b.yml", "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 0, result.output
+    assert len(seen) == 1
+    assert not seen[0].is_relative_to(nxp_workspace.resolve())
+    assert not seen[0].exists()
+
+
+def _git(repo: Path, *args: str) -> str:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    return subprocess.run(
+        ["git", "-C", str(repo), *identity, *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.mark.skipif(shutil.which("kas") is None, reason="kas is not on PATH")
+def test_real_kas_work_dir_leaves_the_workspace_clone_alone(
+    runner: _CliRunner, nxp_workspace: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Real kas checks out both pins without moving the workspace's own clone."""
+    upstream = tmp_path_factory.mktemp("upstream")
+    _git(upstream, "init", "-q", "-b", "main")
+    commits = []
+    for name in ("one", "two", "three"):
+        _git(upstream, "commit", "-q", "--allow-empty", "-m", name)
+        commits.append(_git(upstream, "rev-parse", "HEAD"))
+    clone = nxp_workspace / "meta-foo"
+    _git(nxp_workspace, "clone", "-q", upstream.as_uri(), str(clone))
+    for name, commit in zip(("a.yml", "b.yml"), commits[:2], strict=True):
+        (nxp_workspace / name).write_text(
+            "header:\n  version: 14\nmachine: qemux86-64\ndistro: poky\n"
+            f"repos:\n  meta-foo:\n    url: {upstream.as_uri()}\n    commit: {commit}\n"
+        )
+
+    result = runner.invoke(app, ["diff", "a.yml", "b.yml", "--workspace", str(nxp_workspace)])
+
+    assert result.exit_code == 0, result.output
+    assert _git(clone, "rev-parse", "HEAD") == commits[2]
