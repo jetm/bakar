@@ -113,7 +113,7 @@ from bakar.commands._post_build import (
 from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.feed_ready import overlay_name
-from bakar.preset_config import load_presets
+from bakar.preset_config import PresetEntry, load_presets
 
 # step_kas, step_override and step_qcom_build are read only by the flavor
 # dispatchers in _build_flavors now. They stay because several tests patch
@@ -139,16 +139,21 @@ from bakar.steps import kas_dryrun
 from bakar.steps import qcom_build as step_qcom_build  # noqa: F401
 
 
-def _preset_kas_yaml(preset: str) -> str | None:
-    """The kas file the named bbsetup/generic preset resolves to, else None (unknown preset, other family)."""
+def _find_preset(name: str | None) -> PresetEntry | None:
+    """The preset called ``name``, else None."""
+    if name is None:
+        return None
     startup_presets = getattr(_state, "_PRESETS", None)
     loaded = startup_presets if startup_presets is not None else load_presets()
-    for entry in loaded:
-        if entry.name == preset:
-            if entry.family not in {"bbsetup", "generic"}:
-                return None
-            return entry.kas_yaml or (entry.kas_yamls[0] if entry.kas_yamls else None)
-    return None
+    return next((entry for entry in loaded if entry.name == name), None)
+
+
+def _preset_kas_yaml(preset: str) -> str | None:
+    """The kas file the named bbsetup/generic preset resolves to, else None (unknown preset, other family)."""
+    entry = _find_preset(preset)
+    if entry is None or entry.family not in {"bbsetup", "generic"}:
+        return None
+    return entry.kas_yaml or (entry.kas_yamls[0] if entry.kas_yamls else None)
 
 
 def _resolve_feed_recipe(
@@ -176,11 +181,8 @@ def _resolve_feed_recipe(
     avocado_build = main_yaml is not None and (
         is_meta_avocado_yaml(main_yaml) or _build_dispatch._layer_of_on_entry(main_yaml) is not None
     )
-    multi_release = False
-    if preset is not None:
-        startup_presets = getattr(_state, "_PRESETS", None)
-        loaded = startup_presets if startup_presets is not None else load_presets()
-        multi_release = any(p.name == preset and _is_multi_release(p) for p in loaded)
+    named_preset = _find_preset(preset)
+    multi_release = named_preset is not None and _is_multi_release(named_preset)
     refusal = feed_recipe_refusal(
         feed=feed,
         cve=cve,
@@ -299,6 +301,20 @@ def build(
         )
         raise typer.Exit(code=2)
     if on is not None:
+        # Before any check of the kas file or the image, so a preset's are checked too.
+        dispatched = _build_dispatch._preset_as_kas_file(
+            _find_preset(preset),
+            _build_dispatch._OnRequest(
+                kas_yaml=kas_yaml,
+                manifest=manifest,
+                machine=machine,
+                distro=distro,
+                image=image,
+                feed_recipe=feed_selection is not None,
+                local_args=sys.argv[1:],
+            ),
+        )
+        kas_yaml, image, local_args = dispatched.kas_yaml, dispatched.image, dispatched.local_args
         from bakar.steps.remote_dispatch import deleting_requests
 
         requests = deleting_requests(target, os.environ, image=image)
@@ -319,16 +335,6 @@ def build(
         if dry_run_script is not None:
             console.print("[red]--on cannot be combined with --dry-run-script[/]; run the dry run locally.")
             raise typer.Exit(code=2)
-        # A preset resolves its kas file only after this block, so a layer entry
-        # named by a preset is recognised here and takes the layer path like an
-        # explicit kas file; any other preset keeps reaching the mirror.
-        if kas_yaml is None and manifest is None and preset is not None:
-            _preset_yaml = _preset_kas_yaml(preset)
-            if (
-                _preset_yaml is not None
-                and _build_dispatch._layer_of_on_entry(split_kas_yaml_arg(_preset_yaml)[0]) is not None
-            ):
-                kas_yaml = _preset_yaml
         if dry_run and detach:
             console.print(
                 "[red]--detach cannot be combined with --dry-run/--dry-run-script[/]; run it in the foreground."
@@ -370,6 +376,7 @@ def build(
                     on,
                     kas_arg=kas_yaml,
                     main_yaml=_on_main_yaml,
+                    local_args=local_args,
                     invoking_cwd=invoking_cwd,
                     workspace=workspace,
                     sccache_dist=sccache_dist,
@@ -385,6 +392,7 @@ def build(
                     layer=_on_layer,
                     kas_arg=kas_yaml,
                     main_yaml=_on_main_yaml,
+                    local_args=local_args,
                     invoking_cwd=invoking_cwd,
                     workspace=workspace,
                     sccache_dist=sccache_dist,
@@ -402,8 +410,8 @@ def build(
             _on_family, _ = _dispatch_bsp(manifest)
             ws_root = _resolve_workspace(workspace, family=_on_family)
         else:
-            # A --preset resolves after this branch, so it lands here too and is
-            # caught by the release-workspace check below like a bare build.
+            # A manifest preset resolves after this branch, so it lands here too and
+            # is caught by the release-workspace check below like a bare build.
             ws_root = _bbsetup_workspace(workspace) or _workspace_from_cwd()
         if _build_dispatch._refuse_release_workspace_mirror(ws_root, on):
             raise typer.Exit(code=2)
@@ -411,7 +419,7 @@ def build(
 
         rc = dispatch_remote_build(
             on,
-            MirrorRequest(ws_root=logical_path(ws_root), cwd=logical_path(invoking_cwd), local_args=sys.argv[1:]),
+            MirrorRequest(ws_root=logical_path(ws_root), cwd=logical_path(invoking_cwd), local_args=local_args),
             DispatchFlags(
                 sccache_dist=sccache_dist, assume_yes=yes, detach=detach, hint_lines=_build_dispatch._detach_hint_lines
             ),
@@ -429,9 +437,6 @@ def build(
     if _hints.agent_mode() and not (dry_run or dry_run_script is not None):
         _hints.emit(_hints.foreground_nudge())
     # Resolve the active preset (if any) before dispatch.
-    # PresetEntry is used only as a local variable type annotation.
-    from bakar.preset_config import PresetEntry
-
     active_preset: PresetEntry | None = None
     if preset is not None:
         # Use presets already loaded at startup when available; fall back to

@@ -776,8 +776,8 @@ def test_release_workspace_bare_and_preset_builds_are_refused(
     monkeypatch: pytest.MonkeyPatch,
     args: tuple[str, ...],
 ) -> None:
-    # A preset resolves after the --on branch, so it reaches the mirror the way
-    # a bare build from inside the workspace does.
+    # A preset not defined here is forwarded by name, so it reaches the mirror the
+    # way a bare build from inside the workspace does.
     _user_config(monkeypatch)
     mirror = _record(monkeypatch, rd, "dispatch_remote_build")
     monkeypatch.chdir(release_ws)
@@ -1181,3 +1181,181 @@ def test_preset_resolving_to_a_layer_entry_dispatches_through_the_layer_path(
     assert mirror == [] and fake_sp.calls == []
     assert len(layer) == 1
     assert layer[0][0][2] is repo
+
+
+_PRESET_ENV = ("BAKAR_MACHINE", "BAKAR_DISTRO", "BAKAR_IMAGE", "KAS_MACHINE")
+
+
+def _use_preset(monkeypatch: pytest.MonkeyPatch, name: str, family: str, **fields) -> None:
+    from bakar.preset_config import PresetEntry
+
+    monkeypatch.setattr(build_cmd._state, "_PRESETS", [PresetEntry(name=name, family=family, **fields)])
+    for key in _PRESET_ENV:
+        monkeypatch.delenv(key, raising=False)
+
+
+@pytest.mark.parametrize("spelling", [("--preset", "lay"), ("--preset=lay",)], ids=["separate", "joined"])
+def test_preset_named_as_kas_file_in_the_layer_dispatch_command(
+    runner: _CliRunner,
+    layer_entry,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    spelling: tuple[str, ...],
+) -> None:
+    from bakar.steps import avocado_argv, avocado_dispatch
+
+    kas_yaml, _repo = layer_entry
+    _use_preset(monkeypatch, "lay", "generic", kas_yaml=str(kas_yaml), machine="pm", distro="pd", image="pi")
+    _user_config(monkeypatch, workspaces_template=str(tmp_path / "absent-{release}"))
+    layer = _record(monkeypatch, avocado_dispatch, "dispatch_layer_build")
+
+    result = _invoke_on(runner, monkeypatch, *spelling, "--distro", "mine")
+
+    assert result.exit_code == 0, result.output
+    request = layer[0][0][1]
+    remote = avocado_argv.build_remote_argv(request.local_args, request.kas_arg, "kas/x.yml")
+    assert sorted(remote) == sorted(
+        ["build", "kas/x.yml", "--machine", "pm", "--image", "pi", "--distro", "mine"],
+    )
+
+
+def test_preset_named_as_kas_file_in_the_meta_avocado_dispatch_command(
+    runner: _CliRunner,
+    meta_avocado_worktree_layout,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from bakar.steps import avocado_dispatch, kas_pins
+
+    lay = meta_avocado_worktree_layout
+    monkeypatch.setattr(kas_pins, "probe_pins", lambda _y, _c: ("wrynose", {}))
+    _use_preset(monkeypatch, "avo", "bbsetup", kas_yamls=["kas/machine/m.yml"])
+    _user_config(monkeypatch, workspaces_releases={"wrynose": str(tmp_path / "w")})
+    avocado = _record(monkeypatch, avocado_dispatch, "dispatch_avocado_build")
+    monkeypatch.chdir(lay.worktree)
+
+    result = _invoke_on(runner, monkeypatch, "--preset", "avo")
+
+    assert result.exit_code == 0, result.output
+    args = avocado[0][0][1].local_args
+    assert "kas/machine/m.yml" in args
+    assert not any(a == "avo" or a.startswith("--preset") for a in args)
+
+
+def test_preset_image_stays_home_with_a_feed_recipe(
+    runner: _CliRunner,
+    layer_entry,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from bakar.steps import avocado_dispatch
+
+    kas_yaml, _repo = layer_entry
+    _use_preset(monkeypatch, "lay", "generic", kas_yaml=str(kas_yaml), image="pi")
+    _user_config(monkeypatch, workspaces_template=str(tmp_path / "absent-{release}"))
+    layer = _record(monkeypatch, avocado_dispatch, "dispatch_layer_build")
+
+    result = _invoke_on(runner, monkeypatch, "--preset", "lay", "--feed-recipe", "htop")
+
+    assert result.exit_code == 0, result.output
+    assert "--image" not in layer[0][0][1].local_args
+
+
+def test_preset_named_as_kas_file_in_the_mirror_command(
+    runner: _CliRunner,
+    workspace: Path,
+    generic_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The variables are forwarded and outrank a preset, so its values must not
+    # travel as flags, which would outrank them on the host.
+    _user_config(monkeypatch)
+    _use_preset(monkeypatch, "gen", "generic", kas_yaml=str(generic_yaml), machine="pm", distro="pd", image="pi")
+    monkeypatch.setenv("KAS_MACHINE", "envm")
+    monkeypatch.setenv("BAKAR_IMAGE", "envi")
+    mirror = _record(monkeypatch, rd, "dispatch_remote_build")
+
+    result = _invoke_on(runner, monkeypatch, "--preset", "gen")
+
+    assert result.exit_code == 0, result.output
+    request = mirror[0][0][1]
+    assert request.ws_root == workspace
+    assert sorted(rd.strip_dispatch_options(request.local_args)) == sorted(
+        ["build", str(generic_yaml), "--distro", "pd"]
+    )
+
+
+def test_preset_with_an_explicit_kas_file_dispatches_that_file(
+    runner: _CliRunner,
+    workspace: Path,
+    generic_yaml: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _user_config(monkeypatch)
+    _use_preset(monkeypatch, "gen", "generic", kas_yaml="other.yml", machine="pm")
+    mirror = _record(monkeypatch, rd, "dispatch_remote_build")
+
+    result = _invoke_on(runner, monkeypatch, str(generic_yaml), "--preset", "gen")
+
+    assert result.exit_code == 0, result.output
+    assert sorted(rd.strip_dispatch_options(mirror[0][0][1].local_args)) == sorted(
+        ["build", str(generic_yaml), "--machine", "pm"]
+    )
+
+
+def test_preset_image_with_a_clean_task_is_refused(
+    runner: _CliRunner,
+    workspace: Path,
+    generic_yaml: Path,
+    fake_sp: FakeSubprocess,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _user_config(monkeypatch)
+    _use_preset(monkeypatch, "gen", "generic", kas_yaml=str(generic_yaml), image="img:cleanall")
+
+    result = _invoke_on(runner, monkeypatch, "--preset", "gen")
+
+    assert result.exit_code == 2, result.output
+    assert "--image img:cleanall cannot be combined with --on" in " ".join(result.output.split())
+    assert fake_sp.calls == []
+
+
+@pytest.mark.parametrize(
+    ("family", "fields"),
+    [
+        ("generic", {"kas_yamls": ["a.yml", "b.yml"]}),
+        ("nxp", {"manifests": ["a.xml", "b.xml"], "branches": ["a", "b"]}),
+    ],
+)
+@pytest.mark.usefixtures("workspace")
+def test_multi_release_preset_with_on_exits_2(
+    runner: _CliRunner,
+    fake_sp: FakeSubprocess,
+    monkeypatch: pytest.MonkeyPatch,
+    family: str,
+    fields: dict,
+) -> None:
+    _user_config(monkeypatch)
+    _use_preset(monkeypatch, "multi", family, **fields)
+    mirror = _record(monkeypatch, rd, "dispatch_remote_build")
+
+    result = _invoke_on(runner, monkeypatch, "--preset", "multi")
+
+    assert result.exit_code == 2, result.output
+    assert "multi-release preset" in " ".join(result.output.split())
+    assert fake_sp.calls == [] and mirror == []
+
+
+def test_manifest_preset_is_forwarded_by_name(
+    runner: _CliRunner,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _user_config(monkeypatch)
+    _use_preset(monkeypatch, "imx", "nxp", manifest="imx-6.12.49-2.2.0.xml", machine="pm")
+    mirror = _record(monkeypatch, rd, "dispatch_remote_build")
+
+    result = _invoke_on(runner, monkeypatch, "--preset", "imx")
+
+    assert result.exit_code == 0, result.output
+    assert rd.strip_dispatch_options(mirror[0][0][1].local_args) == ["build", "--preset", "imx"]

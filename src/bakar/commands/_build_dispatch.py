@@ -8,7 +8,7 @@ refuses the mirror for a workspace it must not reach. ``build()`` keeps the
 from __future__ import annotations
 
 import os
-import sys
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +23,7 @@ from bakar.worktree import meta_avocado_checkout, meta_avocado_worktree
 
 if TYPE_CHECKING:
     from bakar.bsp_detect import LayerRepo
+    from bakar.preset_config import PresetEntry
     from bakar.user_config import UserConfig
 
 
@@ -85,10 +86,79 @@ def _detach_hint_lines(handle: str, run_id: str | None, host: str, over_ssh: boo
     return _hints.after_detach(handle, run_id, on=host, over_ssh=over_ssh)
 
 
+@dataclass(frozen=True, kw_only=True)
+class _OnRequest:
+    """What an ``--on`` build names, and the argv the host is to run."""
+
+    kas_yaml: str | None
+    manifest: str | None
+    machine: str | None
+    distro: str | None
+    image: str | None
+    feed_recipe: bool
+    local_args: list[str]
+
+
+def _replace_preset_option(args: list[str], replacement: list[str]) -> list[str]:
+    """Return ``args`` with ``replacement`` in place of the first ``--preset`` option and any other one dropped."""
+    result: list[str] = []
+    index = 0
+    while index < len(args) and args[index] != "--":
+        if args[index] == "--preset" or args[index].startswith("--preset="):
+            result.extend(replacement)
+            replacement = []
+            index += 2 if args[index] == "--preset" else 1
+            continue
+        result.append(args[index])
+        index += 1
+    return [*result, *args[index:]]
+
+
+def _preset_as_kas_file(preset: PresetEntry | None, request: _OnRequest) -> _OnRequest:
+    """Name a bbsetup or generic preset by its kas file, since the host need not define the preset.
+
+    The preset's machine, distro and image become options unless the command line
+    or a forwarded variable gives one: both outrank a preset, and an option would
+    outrank the variable on the host. A manifest preset has no kas file, and one
+    not defined here may be defined on the host, so both are forwarded by name.
+    Exits 2 for a multi-release preset.
+    """
+    from bakar.commands._build_flavors import _is_multi_release
+
+    if preset is None:
+        return request
+    if _is_multi_release(preset):
+        console.print(
+            "[red]--on cannot be combined with a multi-release preset[/]: a dispatch builds one release. "
+            "Dispatch the file of each release on its own."
+        )
+        raise typer.Exit(code=2)
+    if preset.family not in {"bbsetup", "generic"} or request.manifest is not None:
+        return request
+    kas_yaml = request.kas_yaml
+    replacement: list[str] = []
+    if kas_yaml is None:
+        kas_yaml = preset.kas_yaml or preset.kas_yamls[0]
+        replacement.append(kas_yaml)
+    image = request.image
+    if preset.machine and not (request.machine or os.environ.get("BAKAR_MACHINE") or os.environ.get("KAS_MACHINE")):
+        replacement += ["--machine", preset.machine]
+    if preset.distro and not (request.distro or os.environ.get("BAKAR_DISTRO")):
+        replacement += ["--distro", preset.distro]
+    # The host refuses --image with --feed-recipe, which owns the target.
+    if preset.image and not (request.feed_recipe or image or os.environ.get("BAKAR_IMAGE")):
+        image = preset.image
+        replacement += ["--image", image]
+    return replace(
+        request, kas_yaml=kas_yaml, image=image, local_args=_replace_preset_option(request.local_args, replacement)
+    )
+
+
 def _dispatch_meta_avocado(
     host: str,
     *,
     kas_arg: str,
+    local_args: list[str],
     main_yaml: Path,
     invoking_cwd: Path,
     workspace: Path | None,
@@ -160,7 +230,7 @@ def _dispatch_meta_avocado(
             worktree=meta_avocado_worktree(main_yaml),
             kas_yaml=main_yaml,
             kas_arg=kas_arg,
-            local_args=sys.argv[1:],
+            local_args=local_args,
             release=release,
             worktree_root=Path(worktree_root) if worktree_root else None,
             build_dir_template=build_layout.worktree_build_template(user_config),
@@ -195,6 +265,7 @@ def _dispatch_layer(
     *,
     layer: LayerRepo,
     kas_arg: str,
+    local_args: list[str],
     main_yaml: Path,
     invoking_cwd: Path,
     workspace: Path | None,
@@ -257,7 +328,7 @@ def _dispatch_layer(
             worktree=None,
             kas_yaml=main_yaml,
             kas_arg=kas_arg,
-            local_args=sys.argv[1:],
+            local_args=local_args,
             release=release,
             worktree_root=Path(worktree_root) if worktree_root else None,
             build_dir_template=build_layout.worktree_build_template(user_config),
