@@ -1806,6 +1806,54 @@ def test_avocado_argv_does_not_import_avocado_dispatch() -> None:
     assert not found, f"avocado_argv imports avocado_dispatch on lines {found}"
 
 
+def _run_time_imports(module_path: str) -> set[str]:
+    """Every name ``module_path`` imports at run time, function bodies included.
+
+    Relative imports are resolved to absolute names, and ``TYPE_CHECKING`` blocks
+    are left out.
+    """
+    source = Path(import_module(module_path).__file__ or "").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    type_only = {
+        id(node)
+        for block in ast.walk(tree)
+        if isinstance(block, ast.If) and isinstance(block.test, ast.Name) and block.test.id == "TYPE_CHECKING"
+        for stmt in block.body
+        for node in ast.walk(stmt)
+    }
+    package = module_path.split(".")[:-1]
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if id(node) in type_only:
+            continue
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else []
+            origin = ".".join([*base, node.module] if node.module else base)
+            imported.add(origin)
+            imported.update(f"{origin}.{alias.name}" for alias in node.names)
+    return imported
+
+
+@pytest.mark.parametrize(
+    ("module_path", "forbidden"),
+    [
+        ("bakar.steps.kas_shell", "bakar.steps.kas_build"),
+        ("bakar.steps.lock_marker", "bakar.steps.kas_build"),
+        ("bakar.steps.lock_marker", "bakar.steps.kas_lock"),
+        ("bakar.commands._feed_config", "bakar.commands.feed"),
+        ("bakar.commands._feed_describe", "bakar.commands.feed"),
+        ("bakar.commands._run_roots", "bakar.commands.status"),
+        ("bakar.commands.triage", "bakar.commands.status"),
+        ("bakar.eventlog", "bakar.eventlog_normalize"),
+    ],
+)
+def test_split_modules_never_import_back(module_path: str, forbidden: str) -> None:
+    """An import back, even inside a function, would recreate a removed cycle."""
+    assert forbidden not in _run_time_imports(module_path), f"{module_path} imports {forbidden}"
+
+
 @pytest.mark.parametrize("module", ["_cache_reset_guards", "_cache_reset_wipe", "_cache_reset_cluster"])
 def test_cache_reset_split_outs_do_not_import_cache_reset(module: str) -> None:
     """``_cache_reset`` imports all three, so none may import it back.
