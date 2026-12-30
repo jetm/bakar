@@ -290,6 +290,53 @@ def _live_launch_refusal(cfg: BuildConfig) -> lock_gate.LockRefusal | None:
     return lock_gate.LockRefusal(reason="held-locally", pid=state.report_pid, detail="")
 
 
+def _present_lock_kept(cfg: BuildConfig, lock: Path) -> lock_gate.LockClearOutcome | None:
+    """The outcome that leaves this host's present ``bitbake.lock`` alone, or None when it is stale."""
+    pid = proc_tree.read_lock_pid(lock)
+    if pid is None:
+        # Lock is mid-startup - leave it intact.
+        return lock_gate.LockClearOutcome(removed=[])
+    if _lock_pid_is_live_bitbake(pid):
+        if _lock_holder_has_activity(lock.parent):
+            return lock_gate.LockClearOutcome(removed=[], refusal=lock_gate.LockRefusal(reason="held-locally", pid=pid))
+        # Live but idle (bare cookerdaemon, no worker/client activity) - the
+        # server still owns this lock; leave it for bitbake's reconnect.
+        return lock_gate.LockClearOutcome(removed=[])
+    live_refusal = _live_launch_refusal(cfg)
+    if live_refusal is not None:
+        return lock_gate.LockClearOutcome(removed=[], refusal=live_refusal)
+    return None
+
+
+def _remove_stale_files(lock: Path, sockets: list[Path], marker: Path, *, remove: bool) -> list[Path]:
+    """Unlink the lock and sockets the caller judged stale, unless another process holds the marker."""
+    removed: list[Path] = []
+    if not remove or lock_marker.other_marker_holder(marker) is not None:
+        return removed
+    for p in [lock, *sockets]:
+        try:
+            if p.exists() or p.is_socket():
+                p.unlink(missing_ok=True)
+                removed.append(p)
+        except OSError as exc:
+            kind = "lock file" if p == lock else "socket"
+            raise lock_marker.LockMarkerFileError(p, exc, f"remove the stale bitbake {kind}", subject=kind) from exc
+    return removed
+
+
+def _remove_own_marker(marker: Path, *, remove: bool) -> None:
+    """Unlink this host's marker unless a process still holds it."""
+    if not remove:
+        return
+    with lock_marker.marker_guard(marker):
+        if lock_marker.marker_holder_pids(marker):
+            return
+        try:
+            marker.unlink(missing_ok=True)
+        except OSError as exc:
+            raise lock_marker.LockMarkerFileError(marker, exc, "remove the marker") from exc
+
+
 def clear_stale_bitbake_locks(cfg: BuildConfig, *, remove: bool = True) -> lock_gate.LockClearOutcome:
     """Ownership-aware removal of stale bitbake lock and socket files.
 
@@ -342,31 +389,6 @@ def clear_stale_bitbake_locks(cfg: BuildConfig, *, remove: bool = True) -> lock_
 
     marker = lock_gate.lock_marker_path(cfg)
 
-    def _remove_all() -> list[Path]:
-        removed = []
-        if not remove or lock_marker.other_marker_holder(marker) is not None:
-            return removed
-        for p in [lock, *sockets]:
-            try:
-                if p.exists() or p.is_socket():
-                    p.unlink(missing_ok=True)
-                    removed.append(p)
-            except OSError as exc:
-                kind = "lock file" if p == lock else "socket"
-                raise lock_marker.LockMarkerFileError(p, exc, f"remove the stale bitbake {kind}", subject=kind) from exc
-        return removed
-
-    def _remove_own_marker() -> None:
-        if not remove:
-            return
-        with lock_marker.marker_guard(marker):
-            if lock_marker.marker_holder_pids(marker):
-                return
-            try:
-                marker.unlink(missing_ok=True)
-            except OSError as exc:
-                raise lock_marker.LockMarkerFileError(marker, exc, "remove the marker") from exc
-
     owner = lock_gate.read_marker_owner(cfg)
     local_host = socket.gethostname()
 
@@ -389,27 +411,13 @@ def clear_stale_bitbake_locks(cfg: BuildConfig, *, remove: bool = True) -> lock_
             live_refusal = _live_launch_refusal(cfg)
             if live_refusal is not None:
                 return lock_gate.LockClearOutcome(removed=[], refusal=live_refusal)
-            removed = _remove_all()
-            _remove_own_marker()
-            return lock_gate.LockClearOutcome(removed=removed)
-        # Row 3.
-        pid = proc_tree.read_lock_pid(lock)
-        if pid is None:
-            # Lock is mid-startup - this node's own build. Leave it intact.
-            return lock_gate.LockClearOutcome(removed=[])
-        if _lock_pid_is_live_bitbake(pid):
-            if _lock_holder_has_activity(build_dir):
-                return lock_gate.LockClearOutcome(
-                    removed=[], refusal=lock_gate.LockRefusal(reason="held-locally", pid=pid)
-                )
-            # Live but idle (bare cookerdaemon, no worker/client activity) - the
-            # server still owns this lock; leave it for bitbake's reconnect.
-            return lock_gate.LockClearOutcome(removed=[])
-        live_refusal = _live_launch_refusal(cfg)
-        if live_refusal is not None:
-            return lock_gate.LockClearOutcome(removed=[], refusal=live_refusal)
-        removed = _remove_all()
-        _remove_own_marker()
+        else:
+            # Row 3.
+            kept = _present_lock_kept(cfg, lock)
+            if kept is not None:
+                return kept
+        removed = _remove_stale_files(lock, sockets, marker, remove=remove)
+        _remove_own_marker(marker, remove=remove)
         return lock_gate.LockClearOutcome(removed=removed)
 
     # owner is None: marker absent or garbled.
@@ -428,27 +436,15 @@ def clear_stale_bitbake_locks(cfg: BuildConfig, *, remove: bool = True) -> lock_
                 ),
             )
         # Row 5: confirmed-local, today's probe.
-        pid = proc_tree.read_lock_pid(lock)
-        if pid is None:
-            # Mid-startup lock on a confirmed-local fs - leave it intact.
-            return lock_gate.LockClearOutcome(removed=[])
-        if _lock_pid_is_live_bitbake(pid):
-            if _lock_holder_has_activity(build_dir):
-                return lock_gate.LockClearOutcome(
-                    removed=[], refusal=lock_gate.LockRefusal(reason="held-locally", pid=pid)
-                )
-            # Live but idle (bare cookerdaemon, no worker/client activity) - the
-            # server still owns this lock; leave it for bitbake's reconnect.
-            return lock_gate.LockClearOutcome(removed=[])
-        live_refusal = _live_launch_refusal(cfg)
-        if live_refusal is not None:
-            return lock_gate.LockClearOutcome(removed=[], refusal=live_refusal)
-        removed = _remove_all()
+        kept = _present_lock_kept(cfg, lock)
+        if kept is not None:
+            return kept
+        removed = _remove_stale_files(lock, sockets, marker, remove=remove)
         return lock_gate.LockClearOutcome(removed=removed)
 
     if not shared_or_unknown:
         # Row 6: confirmed-local, lock absent - today's unconditional orphan-socket removal.
-        removed = _remove_all()
+        removed = _remove_stale_files(lock, sockets, marker, remove=remove)
         return lock_gate.LockClearOutcome(removed=removed)
 
     # Row 7: shared/unverifiable, lock absent - absence never justifies deletion here.
