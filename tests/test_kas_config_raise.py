@@ -171,3 +171,48 @@ def test_kas_config_summary_keeps_the_reason_kas_prints_below_its_error_line() -
     assert "Could not resolve host" in error.summary
     assert "done" not in error.summary
     assert len(error.summary) <= 200
+
+
+SSH_WARNING = "Warning: Permanently added 'host' (ED25519) to the list of known hosts. " + "w" * 80
+FATAL = "fatal: Could not read from remote repository."
+FAILED_COMMAND = (
+    '2026-12-29 10:00:00 - ERROR    - Command "/work$ git clone -q https://host/' + "x" * 150 + '.git" failed:'
+)
+
+
+@pytest.mark.parametrize("git_line", [FATAL, "error: pathspec 'v1' did not match"])
+def test_kas_config_dump_fatal_line_first_and_head_whole(git_line: str) -> None:
+    stderr = f"{FAILED_COMMAND}\n{SSH_WARNING}\n{git_line}\n"
+    command = "kas dump --skip repos_checkout"
+
+    error = step_yaml._kas_dump_error(command, subprocess.CompletedProcess([], 128, "", stderr))
+
+    head = str(error).splitlines()[0]
+    assert error.summary.startswith(f"{head} {git_line} ")
+    assert len(error.summary) <= 200
+
+
+def test_kas_config_dump_fatal_line_first_without_a_kas_error_line() -> None:
+    stderr = f"{FATAL}\n{SSH_WARNING}\n"
+
+    error = step_yaml._kas_dump_error("kas dump", subprocess.CompletedProcess([], 2, "", stderr))
+
+    assert error.summary.endswith(f": {FATAL}")
+
+
+def test_kas_config_pin_read_fatal_line_first(tmp_path: Path) -> None:
+    kas_yaml = tmp_path / "meta-avocado" / "kas" / "machine" / "m.yml"
+    message = f"kas dump of {kas_yaml} failed: {FAILED_COMMAND}\n{SSH_WARNING}\n{FATAL}"
+
+    error = _pin_read_failure(tmp_path, message)
+
+    assert error.summary.startswith(f"kas file m.yml; {FATAL} ")
+    assert str(error) == message
+
+
+def test_kas_config_pin_read_fatal_line_first_shortens_the_kas_path(tmp_path: Path) -> None:
+    kas_yaml = tmp_path / "meta-avocado" / "kas" / "machine" / "m.yml"
+
+    error = _pin_read_failure(tmp_path, f"cannot read the kas pins of {kas_yaml}: kas is not installed")
+
+    assert error.summary == "kas file m.yml; cannot read the kas pins of m.yml: kas is not installed"

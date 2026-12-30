@@ -158,6 +158,7 @@ def _write_meta_avocado_wrapper(cfg: BuildConfig, kas_yaml: Path) -> Path:
 
 # The start of a new record in kas's log, which ends the lines of the one before.
 _KAS_LOG_LINE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} ")
+_FATAL_LINE = re.compile(r"^\s*(?:fatal|error):")  # git's own, lower case; kas records say ERROR
 _REUSE_OVERLAY_YAML = "avocado-reuse.yml"
 _PIN_YAML = "avocado-pin.yml"
 
@@ -481,6 +482,16 @@ def _strip_branch_from_dump(dump_path: Path) -> None:
         )
 
 
+def _dump_summary(head: str, lines: list[str]) -> str:
+    """``head`` whole, then git's ``fatal:`` and ``error:`` lines, then the other ``lines``, in one bounded line."""
+    fatal = [line for line in lines if _FATAL_LINE.match(line)]
+    other = [line for line in lines if not _FATAL_LINE.match(line)]
+    # Two entries, so a long command shares the room with the fatal line instead of pushing it out.
+    entries = [entry for entry in (log_text.one_line(" ".join(part)) for part in (fatal, other)) if entry]
+    body = log_text.join_bounded(entries, limit=log_text.MAX_LINE_CHARS - len(head) - 1, sep=" ")
+    return f"{head} {body}"
+
+
 def _kas_dump_error(command: str, result: subprocess.CompletedProcess[str]) -> KasConfigError:
     """The error for a failed ``command``: all of kas's standard error, summarised by its cause."""
     # Cleaned and masked before error_line cuts a long line, which could leave part of a password.
@@ -489,27 +500,30 @@ def _kas_dump_error(command: str, result: subprocess.CompletedProcess[str]) -> K
     head = f"{command} failed (exit {result.returncode}, phase: {kas_errors.classify(text)}):"
     at = next((i for i, line in enumerate(lines) if log_text.error_line(line)), None)
     if at is None:
-        parts = [next((line for line in reversed(lines) if line.strip()), "")]
+        last = next((line for line in reversed(lines) if line.strip()), "")
+        parts = [line for line in lines if _FATAL_LINE.match(line)] or [last]
     else:
         parts = [log_text.error_line(lines[at]) or ""]
         # Looked at on the whole line: error_line cuts a long command, colon and all.
         if lines[at].rstrip().endswith(":"):
             # kas puts the reason of a failed command or schema check on the lines below.
-            below = itertools.takewhile(lambda line: not _KAS_LOG_LINE.match(line), lines[at + 1 :])
-            parts.append(log_text.one_line(" ".join(below)))
-    # One join, so a long command shares the room with its reason instead of pushing it out.
-    return KasConfigError(f"{head}\n{text}", summary=log_text.join_bounded([head, *parts], sep=" "))
+            parts += itertools.takewhile(lambda line: not _KAS_LOG_LINE.match(line), lines[at + 1 :])
+    return KasConfigError(f"{head}\n{text}", summary=_dump_summary(head, parts))
 
 
 def _pin_read_error(kas_file: Path, exc: ReleaseRoutingError) -> KasConfigError:
     """The error for a failed read of the pins, its summary led by the cause."""
     message = str(exc)
+    # The summary names the kas file once, so its path does not take the cause's room.
     # Masked before join_bounded shortens it: a cut inside a password drops the ``@`` the mask needs.
-    shown = fmt.mask_url_userinfo(log_text.one_line(message))
-    _, failed, cause = shown.partition(" failed: ")
-    # The default summary would cut the cause off behind a long kas path.
-    summary = log_text.join_bounded([f"kas file {kas_file.name}", cause if failed else shown])
-    return KasConfigError(message, summary=summary)
+    lines = [
+        fmt.mask_url_userinfo(log_text.clean_text(line.replace(str(kas_file), kas_file.name)))
+        for line in message.splitlines()
+    ]
+    if lines:
+        _, failed, cause = lines[0].partition(" failed: ")
+        lines[0] = cause if failed else lines[0]
+    return KasConfigError(message, summary=_dump_summary(f"kas file {kas_file.name};", lines))
 
 
 def _run_kas_dump(
