@@ -1521,9 +1521,13 @@ class _FakeLog:
 
     def __init__(self) -> None:
         self.messages: list[str] = []
+        self.warnings: list[str] = []
 
     def info(self, msg: str, **_fields: Any) -> None:
         self.messages.append(msg)
+
+    def warn(self, msg: str, **_fields: Any) -> None:
+        self.warnings.append(msg)
 
 
 def test_autocalibrate_psi_disabled_is_noop(tmp_path: Path) -> None:
@@ -1561,6 +1565,37 @@ def test_autocalibrate_psi_no_peaks_is_noop(tmp_path: Path) -> None:
     # _FakeLog stands in for RunLogger.
     assert _autocalibrate_psi(cfg, {}, log, config_file) == {}  # ty: ignore[invalid-argument-type]
     assert not config_file.exists()
+
+
+@pytest.mark.parametrize("broken", ["parent_is_a_file", "invalid_toml"])
+def test_autocalibrate_unwritable_config_warns(tmp_path: Path, broken: str) -> None:
+    """A config that cannot be read or written warns instead of failing a good build."""
+    cfg = replace(_make_nxp_cfg(tmp_path), psi_autocalibrate=True)
+    log = _FakeLog()
+    if broken == "parent_is_a_file":
+        (tmp_path / "blocker").write_text("")
+        config_file = tmp_path / "blocker" / "config.toml"
+    else:
+        config_file = tmp_path / "config.toml"
+        config_file.write_text("[build\n")
+
+    assert _autocalibrate_psi(cfg, {"cpu": 40.0}, log, config_file) == {}  # ty: ignore[invalid-argument-type]
+    assert any("auto-calibrat" in m and str(config_file) in m for m in log.warnings)
+
+
+def test_autocalibrate_unwritable_guard_keeps_value_raised_during_build(tmp_path: Path) -> None:
+    """A threshold raised on disk after the build loaded its config is not lowered."""
+    cfg = replace(_make_nxp_cfg(tmp_path), psi_autocalibrate=True, pressure_max_cpu=50.0)
+    log = _FakeLog()
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("[build]\npressure_max_cpu = 80\n")
+
+    changes = _autocalibrate_psi(cfg, {"cpu": 45.0, "io": 10.0}, log, config_file)  # ty: ignore[invalid-argument-type]
+
+    assert changes == {"io": 12}
+    written = load_user_config(config_file)
+    assert written.pressure_max_cpu == 80
+    assert written.pressure_max_io == 12
 
 
 # ---------------------------------------------------------------------------

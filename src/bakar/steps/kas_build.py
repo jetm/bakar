@@ -82,6 +82,7 @@ from bakar.steps.lock_marker import (
     peer_lock_reason,
 )
 from bakar.triage import write_error_report
+from bakar.user_config import user_config_path
 
 if TYPE_CHECKING:
     from bakar.config import BuildConfig
@@ -590,6 +591,7 @@ def _autocalibrate_psi(
 
     No-op (returns {}) when auto-calibration is disabled or no peaks were
     sampled. Returns the dict of values written so callers/tests can assert.
+    A config that cannot be read or written is a warning, never a failed build.
     """
     if not cfg.psi_autocalibrate or not peaks:
         return {}
@@ -598,7 +600,12 @@ def _autocalibrate_psi(
         "io": cfg.pressure_max_io,
         "memory": cfg.pressure_max_memory,
     }
-    changes = apply_autocalibration(current, peaks, config_path)
+    try:
+        changes = apply_autocalibration(current, peaks, config_path)
+    except (OSError, ValueError) as exc:
+        path = config_path or user_config_path()
+        log.warn(f"PSI auto-calibrate: could not update {neutralize(str(path))}: {neutralize(str(exc))}")
+        return {}
     if changes:
         summary = ", ".join(f"pressure_max_{dim}={changes[dim]}" for dim in PSI_DIMS if dim in changes)
         log.info(f"PSI auto-calibrated: {summary} (written to ~/.config/bakar/config.toml)")

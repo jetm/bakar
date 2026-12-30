@@ -89,13 +89,29 @@ def apply_autocalibration(
 ) -> dict[str, int]:
     """Write the planned ``pressure_max_*`` changes to config and return them.
 
-    Returns the ``{dim: value}`` map that was written (empty when nothing
-    changed). Delegates the write to :func:`bakar.user_config.set_setting` so the
-    atomic-write and schema validation are shared with the ``settings`` command.
+    ``current`` holds the ceilings the build ran under, which decide what is
+    learned from it. The file is read again under the settings lock, so a value
+    raised since the build loaded its config is not lowered. Returns the
+    ``{dim: value}`` map that was written (empty when nothing changed). Raises
+    ``OSError`` or ``ValueError`` when the file cannot be read or written.
     """
-    from bakar.settings_edit import set_setting
+    from bakar import user_config
 
     plan = plan_autocalibration(peaks, current)
-    for dim, value in plan.items():
-        set_setting(f"build.pressure_max_{dim}", str(value), config_path)
-    return plan
+    if not plan:
+        return {}
+    path = config_path or user_config.user_config_path()
+    with user_config.settings_lock(path):
+        data = user_config._load_raw(path)
+        build = data.get("build")
+        if not isinstance(build, dict):
+            build = data["build"] = {}
+        written: dict[str, int] = {}
+        for dim, value in plan.items():
+            stored = build.get(f"pressure_max_{dim}")
+            if isinstance(stored, int | float) and stored >= value:
+                continue
+            build[f"pressure_max_{dim}"] = written[dim] = value
+        if written:
+            user_config._dump_raw(path, data)
+    return written
