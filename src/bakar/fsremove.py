@@ -186,6 +186,149 @@ def _remove_entry(parent_fd: int, name: str, onexc) -> None:
         os.unlink(name, dir_fd=parent_fd)
 
 
+class _ResidueLog:
+    """The undeletable entries seen while removing one tree, shared by the workers."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.sample: list[tuple[Path, OSError]] = []
+        self.count = 0
+        self._lock = threading.Lock()
+        # Each failed directory and every ancestor of a recorded entry, up to
+        # root. An rmdir refused as non-empty on one of these is the consequence
+        # of residue already counted below it, not a new undeletable entry.
+        self._blocked: set[Path] = set()
+        # Units the first pass left residue in. The skeleton pass re-walks them,
+        # and its errors there repeat entries already counted.
+        self._failed_units: set[Path] = set()
+
+    def _record(self, path: Path, exc: OSError, func: object, unit: Path | None) -> None:
+        """Count one undeletable entry, unless it only repeats known residue. Caller holds ``_lock``."""
+        if func is os.rmdir and exc.errno in _NOT_EMPTY_ERRNOS and path in self._blocked:
+            return
+        self.count += 1
+        if len(self.sample) < RESIDUE_SAMPLE_LIMIT:
+            self.sample.append((path, exc.with_traceback(None)))
+        if unit is not None:
+            self._failed_units.add(unit)
+        node = path.parent if func is os.unlink else path
+        while node not in self._blocked:
+            self._blocked.add(node)
+            if node == self.root or node == node.parent:
+                break
+            node = node.parent
+
+    def unit_error(self, unit: Path, path: Path, exc: OSError, func: object = None) -> None:
+        """Record a failure on *path* while deletion unit *unit* was removed."""
+        with self._lock:
+            self._record(path, exc, func, unit)
+
+    def skeleton_error(self, func, path, exc) -> None:
+        """Record a failure of the skeleton pass, unless its unit already failed."""
+        if isinstance(exc, FileNotFoundError):
+            return
+        entry = Path(path)
+        with self._lock:
+            if any(entry == unit or unit in entry.parents for unit in self._failed_units):
+                return
+            self._record(entry, exc, func, None)
+
+
+def _open_parent(root_fd: int, rel_parts: tuple[str, ...]) -> int:
+    """Descriptor of a unit's parent, opened one component at a time.
+
+    Every step is ``O_NOFOLLOW`` relative to the previous descriptor, so a
+    parent swapped for a symlink after the target list was built fails here
+    instead of being followed out of the tree.
+    """
+    cur = os.dup(root_fd)
+    try:
+        for part in rel_parts:
+            nxt = os.open(part, _DIR_FLAGS, dir_fd=cur)
+            os.close(cur)
+            cur = nxt
+    except BaseException:
+        os.close(cur)
+        raise
+    return cur
+
+
+def _remove_unit(path: Path, root_fd: int, residue: _ResidueLog) -> None:
+    """Remove the deletion unit *path*, recording what could not be removed."""
+    rel = path.relative_to(residue.root).parts
+    try:
+        parent_fd = _open_parent(root_fd, rel[:-1])
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        residue.unit_error(path, path, exc)
+        return
+
+    def _on_error(func, name, exc, **_kwargs) -> None:
+        # Already-gone entries (a concurrent unit removed them) are not residue.
+        if not isinstance(exc, FileNotFoundError):
+            residue.unit_error(path, path.parent / name, exc, func)
+
+    try:
+        _remove_entry(parent_fd, rel[-1], _on_error)
+    except OSError as exc:
+        residue.unit_error(path, path, exc)
+    finally:
+        os.close(parent_fd)
+
+
+def _remove_skeleton(root_fd: int, residue: _ResidueLog) -> None:
+    """Drop the now-empty parent dirs left under the root by target expansion.
+
+    A failure on a skeleton entry itself is new residue and is counted.
+    """
+    root = residue.root
+
+    def _on_error(func, name, exc, **_kwargs) -> None:
+        residue.skeleton_error(func, root / name, exc)
+
+    try:
+        names = os.listdir(root_fd)
+    except OSError as exc:
+        residue.skeleton_error(os.listdir, root, exc)
+        names = []
+    for name in names:
+        try:
+            _remove_entry(root_fd, name, _on_error)
+        except OSError as exc:
+            residue.skeleton_error(None, root / name, exc)
+
+
+def _remove_non_directory(root: Path) -> tuple[Path, OSError] | None:
+    """Unlink a symlink or plain file at the root. Never followed: it is one entry."""
+    try:
+        root.unlink()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return root, _with_residue(exc.with_traceback(None), 1, [(root, exc)])
+    return None
+
+
+def _removal_outcome(residue: _ResidueLog) -> tuple[Path, OSError] | None:
+    """None when the root is gone or empty, else the first remaining path and its error."""
+    root = residue.root
+    if not root.exists() and not root.is_symlink():
+        return None
+    if not root.is_symlink() and root.is_dir():
+        try:
+            empty = next(root.iterdir(), None) is None
+        except OSError:
+            empty = False
+        if empty:
+            return None  # only the root's own rmdir failed; the tree is gone
+    for path, exc in residue.sample:
+        if path.exists() or path.is_symlink():
+            return path, _with_residue(exc, residue.count, residue.sample)
+    first = residue.sample[0][1] if residue.sample else OSError(f"{root} still exists after removal")
+    return root, _with_residue(first, residue.count, residue.sample)
+
+
 def parallel_rmtree(root: Path, description: str = "Removing") -> tuple[Path, OSError] | None:
     """Remove *root* and everything under it, parallelizing across subtrees.
 
@@ -207,100 +350,9 @@ def parallel_rmtree(root: Path, description: str = "Removing") -> tuple[Path, OS
         return None
 
     targets = _gather_remove_targets(root, GC_WORKERS * 4)
-    sample: list[tuple[Path, OSError]] = []
-    count = 0
-    lock = threading.Lock()
-    # Each failed directory and every ancestor of a recorded entry, up to
-    # root. An rmdir refused as non-empty on one of these is the consequence
-    # of residue already counted below it, not a new undeletable entry.
-    blocked: set[Path] = set()
-    # Units the first pass left residue in. The skeleton pass re-walks them,
-    # and its errors there repeat entries already counted.
-    failed_units: set[Path] = set()
-
-    def _record(path: Path, exc: OSError, func: object, unit: Path | None) -> None:
-        """Count one undeletable entry, unless it only repeats known residue. Caller holds ``lock``."""
-        nonlocal count
-        if func is os.rmdir and exc.errno in _NOT_EMPTY_ERRNOS and path in blocked:
-            return
-        count += 1
-        if len(sample) < RESIDUE_SAMPLE_LIMIT:
-            sample.append((path, exc.with_traceback(None)))
-        if unit is not None:
-            failed_units.add(unit)
-        node = path.parent if func is os.unlink else path
-        while node not in blocked:
-            blocked.add(node)
-            if node == root or node == node.parent:
-                break
-            node = node.parent
-
-    def _unit_on_error(unit: Path, base: Path):
-        def _on_error(func, path, exc, **_kwargs) -> None:
-            # Already-gone entries (a concurrent unit removed them) are not residue.
-            if isinstance(exc, FileNotFoundError):
-                return
-            with lock:
-                _record(base / path, exc, func, unit)
-
-        return _on_error
-
-    def _skeleton_on_error(func, path, exc, **_kwargs) -> None:
-        if isinstance(exc, FileNotFoundError):
-            return
-        entry = Path(path)
-        with lock:
-            if any(entry == unit or unit in entry.parents for unit in failed_units):
-                return
-            _record(entry, exc, func, None)
-
-    def _skeleton_rel_error(func, path, exc, **_kwargs) -> None:
-        _skeleton_on_error(func, root / path, exc)
-
-    def _open_parent(rel_parts: tuple[str, ...]) -> int:
-        """Descriptor of a unit's parent, opened one component at a time.
-
-        Every step is ``O_NOFOLLOW`` relative to the previous descriptor, so a
-        parent swapped for a symlink after the target list was built fails here
-        instead of being followed out of the tree.
-        """
-        cur = os.dup(root_fd)
-        try:
-            for part in rel_parts:
-                nxt = os.open(part, _DIR_FLAGS, dir_fd=cur)
-                os.close(cur)
-                cur = nxt
-        except BaseException:
-            os.close(cur)
-            raise
-        return cur
-
-    def _rm(path: Path) -> None:
-        rel = path.relative_to(root).parts
-        try:
-            parent_fd = _open_parent(rel[:-1])
-        except OSError as exc:
-            if not isinstance(exc, FileNotFoundError):
-                with lock:
-                    _record(path, exc, None, path)
-            return
-        try:
-            _remove_entry(parent_fd, rel[-1], _unit_on_error(path, path.parent))
-        except OSError as exc:
-            with lock:
-                _record(path, exc, None, path)
-        finally:
-            os.close(parent_fd)
-
     if root.is_symlink() or not root.is_dir():
-        # Never followed: a symlink or plain file at the root is one entry.
-        try:
-            root.unlink()
-        except FileNotFoundError:
-            return None
-        except OSError as exc:
-            return root, _with_residue(exc.with_traceback(None), 1, [(root, exc)])
-        return None
+        return _remove_non_directory(root)
+    residue = _ResidueLog(root)
     try:
         root_fd = os.open(root, _DIR_FLAGS)
     except OSError as exc:
@@ -308,40 +360,20 @@ def parallel_rmtree(root: Path, description: str = "Removing") -> tuple[Path, OS
     try:
         # No ETA: deletion units are subtrees of wildly different size, so an
         # item-count time-remaining estimate is always wrong.
-        parallel_apply([t for t in targets if t != root], _rm, description, show_eta=False)
-        # Drop the skeleton (the now-empty parent dirs left behind by expansion).
-        # A failure on a skeleton entry itself is new residue and is counted.
-        try:
-            names = os.listdir(root_fd)
-        except OSError as exc:
-            _skeleton_on_error(os.listdir, root, exc)
-            names = []
-        for name in names:
-            try:
-                _remove_entry(root_fd, name, _skeleton_rel_error)
-            except OSError as exc:
-                _skeleton_on_error(None, root / name, exc)
+        parallel_apply(
+            [t for t in targets if t != root],
+            lambda path: _remove_unit(path, root_fd, residue),
+            description,
+            show_eta=False,
+        )
+        _remove_skeleton(root_fd, residue)
     finally:
         os.close(root_fd)
     try:
         os.rmdir(root)
     except OSError as exc:
-        _skeleton_on_error(os.rmdir, root, exc)
-
-    if not root.exists() and not root.is_symlink():
-        return None
-    if not root.is_symlink() and root.is_dir():
-        try:
-            empty = next(root.iterdir(), None) is None
-        except OSError:
-            empty = False
-        if empty:
-            return None  # only the root's own rmdir failed; the tree is gone
-    for path, exc in sample:
-        if path.exists() or path.is_symlink():
-            return path, _with_residue(exc, count, sample)
-    first = sample[0][1] if sample else OSError(f"{root} still exists after removal")
-    return root, _with_residue(first, count, sample)
+        residue.skeleton_error(os.rmdir, root, exc)
+    return _removal_outcome(residue)
 
 
 def _with_residue(exc: OSError, count: int, sample: list[tuple[Path, OSError]]) -> OSError:
