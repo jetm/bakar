@@ -26,18 +26,16 @@ from typing import TYPE_CHECKING, Literal
 
 from rich.markup import escape
 
-from bakar.detach_records import REMOVED_ENV
 from bakar.gitutil import run_git
 from bakar.release_workspace import (
-    DEFAULT_BUILD_DIR_TEMPLATE,
     REPO_POLICY_ENV,
-    REPO_POLICY_REUSE,
     ReleaseRoutingError,
     is_valid_delivered_name,
     parse_repo_policy,
     worktree_build_dir_name,
 )
 from bakar.steps import (
+    avocado_argv,
     dispatch_follow,
     dispatch_script,
     dispatch_ssh,
@@ -64,7 +62,6 @@ console = dispatch_ssh.console
 _CAPABILITY_KEY = "dispatch.snapshot_untracked_cap_mb"
 # Answered only by a bakar that carries layer-repository dispatch, for the same reason.
 _LAYER_CAPABILITY_KEY = "dispatch.layer_repo_dir"
-_META_AVOCADO_LABEL = "meta-avocado"
 _LAYER_LABEL = "layer repository"
 _PIN_CHECK_ON_HOST_NOTE = "the shared-clone pin check runs on the host when the build starts"
 # How many untracked paths the plan names before summarising the rest.
@@ -99,113 +96,6 @@ def _user_ssh_configured(checkout: Path, env: dict[str, str]) -> bool:
     if result.returncode == 0:
         return bool(result.stdout.strip())
     return result.returncode != 1 or bool(result.stdout.strip())
-
-
-class KasArgError(Exception):
-    """A kas argument segment cannot be named relative to the delivered checkout."""
-
-
-def _relative_to_checkout(segment: str, checkout: Path, cwd: Path, label: str = _META_AVOCADO_LABEL) -> str:
-    """Return ``segment`` as a path relative to ``checkout``, resolving it from ``cwd``.
-
-    The lexical form is tried first because ``checkout`` arrives as the logical
-    (unresolved) path; the resolved form catches a segment that reaches the same
-    file through a different symlink route.
-    """
-    raw = Path(segment)
-    candidate = raw if raw.is_absolute() else cwd / raw
-    lexical = Path(os.path.normpath(candidate))
-    try:
-        return lexical.relative_to(Path(os.path.normpath(checkout))).as_posix()
-    except ValueError:
-        pass
-    try:
-        return Path(os.path.realpath(candidate)).relative_to(Path(os.path.realpath(checkout))).as_posix()
-    except ValueError:
-        raise KasArgError(
-            f"kas file {segment!r} is outside the {label} checkout {checkout}, "
-            "so it would not exist in the delivered worktree"
-        ) from None
-
-
-def rewrite_kas_arg(kas_arg: str, checkout: Path, cwd: Path, label: str = _META_AVOCADO_LABEL) -> str:
-    """Rewrite a colon-joined kas argument to paths relative to ``checkout``."""
-    return ":".join(_relative_to_checkout(segment, checkout, cwd, label) for segment in kas_arg.split(":"))
-
-
-def with_workspace_option(argv: list[str], workspace: Path) -> list[str]:
-    """Return ``argv`` with ``--workspace <workspace>`` added, before a ``--`` terminator when there is one."""
-    option = ["--workspace", str(workspace)]
-    if "--" in argv:
-        at = argv.index("--")
-        return [*argv[:at], *option, *argv[at:]]
-    return [*argv, *option]
-
-
-def strip_workspace_option(args: list[str]) -> list[str]:
-    """Drop ``-w``/``--workspace`` and its value: the remote cwd decides the workspace.
-
-    Short tokens go through :func:`remote_dispatch.strip_short_option`, so the
-    ``w`` of a cluster such as ``-kw /ws`` is removed with its value while a
-    ``w`` inside another option's value (``-tweston``) is not an option at all.
-    """
-    result: list[str] = []
-    skip_next = False
-    for arg in args:
-        if skip_next:
-            skip_next = False
-            continue
-        if arg == "--workspace":
-            skip_next = True
-            continue
-        if arg.startswith("--workspace="):
-            continue
-        kept, skip_next = rd.strip_short_option(arg, "w")
-        if kept is not None:
-            result.append(kept)
-    return result
-
-
-def build_remote_argv(local_args: list[str], kas_arg: str, rewritten_kas: str) -> list[str]:
-    """Return the forwarded argv with dispatch options and ``-w`` removed and the kas token rewritten."""
-    argv = strip_workspace_option(rd.strip_dispatch_options(local_args))
-    try:
-        index = argv.index(kas_arg)
-    except ValueError:
-        raise KasArgError(f"kas argument {kas_arg!r} not found in the forwarded command line") from None
-    argv[index] = rewritten_kas
-    return argv
-
-
-def remote_env(build_dir_template: str | None, worktree_value: str, *, kas_arg: str, workspace: str) -> dict[str, str]:
-    """Forwarded ``BAKAR_*``/``KAS_*`` variables for the remote build.
-
-    ``KAS_WORK_DIR`` names a local directory, and the remote workspace is chosen
-    by where the delivered worktree sits, so it is dropped.
-
-    ``BAKAR_DISPATCH_KAS`` (the kas argument as rewritten for the host) and
-    ``BAKAR_DISPATCH_WORKSPACE`` come from the dispatch itself, never from the
-    caller's environment, so the host run records where its kas file and
-    workspace are.
-    """
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k.startswith(("BAKAR_", "KAS_")) and k != "KAS_WORK_DIR" and k not in REMOVED_ENV
-    }
-    env[REPO_POLICY_ENV] = REPO_POLICY_REUSE
-    # Always sent: the remote's own config must not pick another directory than
-    # the one the plan names and the remote run is scoped to.
-    # ``{worktree}`` is filled in here: the host derives it from the checkout
-    # directory, which is meta-avocado for every meta-avocado delivery and the
-    # layer name for every delivery of one layer, and would key all of them to one
-    # build directory. The value holds only [A-Za-z0-9._-], so no brace.
-    env["BAKAR_WORKTREE_BUILD_DIR"] = (build_dir_template or DEFAULT_BUILD_DIR_TEMPLATE).replace(
-        "{worktree}", worktree_value
-    )
-    env["BAKAR_DISPATCH_KAS"] = kas_arg
-    env["BAKAR_DISPATCH_WORKSPACE"] = workspace
-    return env
 
 
 def _check_remote_capability(host: str, capability_key: str) -> int:
@@ -290,7 +180,7 @@ class AvocadoDispatchRequest:
     pinned_repos: dict | None = None
     workspace_source: str | None = None
     # Names the checkout in a refusal about a kas segment lying outside it.
-    checkout_label: str = _META_AVOCADO_LABEL
+    checkout_label: str = avocado_argv._META_AVOCADO_LABEL
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -504,9 +394,9 @@ def _deliver(
 
     cwd = invoking_cwd if invoking_cwd is not None else Path.cwd()
     try:
-        remote_kas = rewrite_kas_arg(kas_arg, checkout, cwd, request.checkout_label)
-        remote_argv = build_remote_argv(local_args, kas_arg, remote_kas)
-    except KasArgError as exc:
+        remote_kas = avocado_argv.rewrite_kas_arg(kas_arg, checkout, cwd, request.checkout_label)
+        remote_argv = avocado_argv.build_remote_argv(local_args, kas_arg, remote_kas)
+    except avocado_argv.KasArgError as exc:
         console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
         return 2
 
@@ -515,7 +405,7 @@ def _deliver(
         name, build_dir, root = target.delivered_name, target.build_dir, target.worktree_root
         remote_repo = _remote_repo(target, workspace)
         if target.forward_workspace:
-            remote_argv = with_workspace_option(remote_argv, workspace)
+            remote_argv = avocado_argv.with_workspace_option(remote_argv, workspace)
         held_back, listing = _held_back_kas(request, remote_kas)
         hold = {"held_back": held_back} if request.checkout_label != _LAYER_LABEL else {}
         if flags.dry_run:
@@ -793,7 +683,7 @@ def _remote_script_spec(
         remote_argv=delivered.remote_argv,
         cwd=delivered.target_dir,
         # Recorded absolute: a later `feed describe` runs from the login directory, not target_dir.
-        env_vars=remote_env(
+        env_vars=avocado_argv.remote_env(
             request.build_dir_template,
             target.worktree_value,
             kas_arg=":".join(str(delivered.target_dir / segment) for segment in delivered.remote_kas.split(":")),

@@ -16,8 +16,15 @@ from hypothesis import strategies as st
 
 from bakar import bsp_detect as bsp_detect_mod
 from bakar.release_workspace import sanitize_delivered_name
+from bakar.steps import (
+    avocado_argv,
+    dispatch_follow,
+    dispatch_ssh,
+    layer_delivery,
+    layer_delivery_remote,
+    remote_dispatch,
+)
 from bakar.steps import avocado_dispatch as ad
-from bakar.steps import dispatch_follow, dispatch_ssh, layer_delivery, layer_delivery_remote, remote_dispatch
 from bakar.steps.repo_reuse import PATCHES_BLOCKING
 
 pytestmark = pytest.mark.unit
@@ -470,7 +477,7 @@ def test_kas_segment_outside_checkout_exits_2(rec: Recorder, checkout: Path, tmp
 
 
 def _rewritten_argv(local: list[str], kas_arg: str, checkout: Path, cwd: Path) -> list[str]:
-    return ad.build_remote_argv(local, kas_arg, ad.rewrite_kas_arg(kas_arg, checkout, cwd))
+    return avocado_argv.build_remote_argv(local, kas_arg, avocado_argv.rewrite_kas_arg(kas_arg, checkout, cwd))
 
 
 def test_getvar_argv_strips_dispatch_options_and_rewrites_every_segment(checkout: Path) -> None:
@@ -641,29 +648,29 @@ def test_hyphen_host_rejected(rec: Recorder, checkout: Path) -> None:
 
 def test_strip_workspace_option_forms() -> None:
     args = ["build", "-w", "/a", "--workspace", "/b", "--workspace=/c", "-w/d", "k.yml"]
-    assert ad.strip_workspace_option(args) == ["build", "k.yml"]
+    assert avocado_argv.strip_workspace_option(args) == ["build", "k.yml"]
 
 
 def test_strip_workspace_option_in_short_clusters() -> None:
-    assert ad.strip_workspace_option(["build", "-kw", "/a", "k.yml"]) == ["build", "-k", "k.yml"]
-    assert ad.strip_workspace_option(["build", "-kw/a", "k.yml"]) == ["build", "-k", "k.yml"]
-    assert ad.strip_workspace_option(["build", "-nk", "k.yml"]) == ["build", "-nk", "k.yml"]
+    assert avocado_argv.strip_workspace_option(["build", "-kw", "/a", "k.yml"]) == ["build", "-k", "k.yml"]
+    assert avocado_argv.strip_workspace_option(["build", "-kw/a", "k.yml"]) == ["build", "-k", "k.yml"]
+    assert avocado_argv.strip_workspace_option(["build", "-nk", "k.yml"]) == ["build", "-nk", "k.yml"]
 
 
 def test_remote_env_names_the_build_dir_with_the_worktree_filled_in() -> None:
     # The checkout directory is always meta-avocado, so a host reading {worktree}
     # from it would give every dispatch one shared build directory.
     kw = {"kas_arg": "kas/machine/m.yml", "workspace": "/srv/ws/scarthgap"}
-    assert ad.remote_env(None, "feature-x", **kw)["BAKAR_WORKTREE_BUILD_DIR"] == "build-{stem}-feature-x"
-    assert ad.remote_env("b-{stem}", "feature-x", **kw)["BAKAR_WORKTREE_BUILD_DIR"] == "b-{stem}"
-    assert ad.remote_env("{worktree}/{stem}", "w1", **kw)["BAKAR_WORKTREE_BUILD_DIR"] == "w1/{stem}"
+    assert avocado_argv.remote_env(None, "feature-x", **kw)["BAKAR_WORKTREE_BUILD_DIR"] == "build-{stem}-feature-x"
+    assert avocado_argv.remote_env("b-{stem}", "feature-x", **kw)["BAKAR_WORKTREE_BUILD_DIR"] == "b-{stem}"
+    assert avocado_argv.remote_env("{worktree}/{stem}", "w1", **kw)["BAKAR_WORKTREE_BUILD_DIR"] == "w1/{stem}"
 
 
 def test_remote_env_does_not_forward_removed_container_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BAKAR_" + "CONTAINER", "1")
     monkeypatch.setenv("BAKAR_" + "HOST_MODE", "0")
     monkeypatch.setenv("BAKAR_OTHER", "1")
-    env = ad.remote_env(None, "feature-x", kas_arg="kas/machine/m.yml", workspace="/srv/ws/scarthgap")
+    env = avocado_argv.remote_env(None, "feature-x", kas_arg="kas/machine/m.yml", workspace="/srv/ws/scarthgap")
     assert env["BAKAR_OTHER"] == "1"
     assert not {"BAKAR_" + "CONTAINER", "BAKAR_" + "HOST_MODE"} & env.keys()
 
@@ -671,7 +678,7 @@ def test_remote_env_does_not_forward_removed_container_env(monkeypatch: pytest.M
 def test_remote_env_carries_the_dispatch_kas_and_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BAKAR_DISPATCH_KAS", "/local/leak.yml")
     monkeypatch.setenv("BAKAR_DISPATCH_WORKSPACE", "/local/leak-ws")
-    env = ad.remote_env(None, "feature-x", kas_arg="kas/machine/m.yml", workspace="/srv/ws/scarthgap")
+    env = avocado_argv.remote_env(None, "feature-x", kas_arg="kas/machine/m.yml", workspace="/srv/ws/scarthgap")
     assert env["BAKAR_DISPATCH_KAS"] == "kas/machine/m.yml"
     assert env["BAKAR_DISPATCH_WORKSPACE"] == "/srv/ws/scarthgap"
     assert env["BAKAR_REPO_POLICY"] == "reuse"

@@ -17,7 +17,7 @@ import typer.main
 
 from bakar.cli import app
 from bakar.commands import _workspace
-from bakar.steps import avocado_dispatch as ad
+from bakar.steps import avocado_argv
 from bakar.steps import remote_dispatch as rd
 
 KAS = "main.yml:overlay.yml"
@@ -92,7 +92,7 @@ def non_dispatch_params(ctx: Any) -> dict[str, Any]:
 def test_roundtrip_keeps_every_parameter(root: Any, name: str, position: str, joined: bool) -> None:
     tokens, path, (key, expected) = ROUND_TRIP[name]
     typed = place_on(tokens, len(path), position, joined)
-    remote = ad.build_remote_argv(typed, KAS, REWRITTEN)
+    remote = avocado_argv.build_remote_argv(typed, KAS, REWRITTEN)
     assert "--on" not in remote
     assert "--on=pc2" not in remote
     assert "pc2" not in remote
@@ -110,7 +110,7 @@ def test_roundtrip_keeps_every_parameter(root: Any, name: str, position: str, jo
 
 def test_getvar_with_a_colon_joined_stack_keeps_variable_and_rewritten_stack(root: Any) -> None:
     typed = ["getvar", "DISTRO_VERSION", KAS, "--on", "pc2"]
-    remote = ad.build_remote_argv(typed, KAS, REWRITTEN)
+    remote = avocado_argv.build_remote_argv(typed, KAS, REWRITTEN)
     assert remote == ["getvar", "DISTRO_VERSION", REWRITTEN]
     ctx = resolve(root, remote)
     assert ctx.params["var"] == "DISTRO_VERSION"
@@ -120,7 +120,7 @@ def test_getvar_with_a_colon_joined_stack_keeps_variable_and_rewritten_stack(roo
 
 def test_bitbake_with_a_colon_joined_stack_keeps_target_and_rewritten_stack(root: Any) -> None:
     typed = ["bitbake", "busybox", KAS, "--on", "pc2"]
-    remote = ad.build_remote_argv(typed, KAS, REWRITTEN)
+    remote = avocado_argv.build_remote_argv(typed, KAS, REWRITTEN)
     assert remote == ["bitbake", "busybox", REWRITTEN]
     ctx = resolve(root, remote)
     assert ctx.params["target"] == "busybox"
@@ -136,7 +136,7 @@ def test_roundtrip_fails_when_the_kas_argument_is_not_rewritten(root: Any) -> No
 
 def test_positional_order_is_pinned_by_params_not_by_exception(root: Any) -> None:
     # KAS before VAR parses silently: getvar takes any string as VAR.
-    remote = ad.build_remote_argv(["getvar", KAS, "DISTRO_VERSION", "--on", "pc2"], KAS, REWRITTEN)
+    remote = avocado_argv.build_remote_argv(["getvar", KAS, "DISTRO_VERSION", "--on", "pc2"], KAS, REWRITTEN)
     ctx = resolve(root, remote)
     assert (ctx.params["var"], ctx.params["kas_yaml"]) == (REWRITTEN, "DISTRO_VERSION")
 
@@ -156,7 +156,9 @@ def test_dash_y_is_rejected_locally_by_a_query_command(root: Any) -> None:
 
 
 def test_build_dash_y_cluster_is_stripped_and_the_remote_parse_has_yes_false(root: Any) -> None:
-    ctx = resolve(root, ad.build_remote_argv(["build", "-nky", KAS, "--on", "pc2", "--detach"], KAS, REWRITTEN))
+    ctx = resolve(
+        root, avocado_argv.build_remote_argv(["build", "-nky", KAS, "--on", "pc2", "--detach"], KAS, REWRITTEN)
+    )
     assert ctx.params["kas_yaml"] == REWRITTEN
     assert ctx.params["detach"] is False
     assert ctx.params["yes"] is False
@@ -166,7 +168,7 @@ def test_build_dash_y_cluster_is_stripped_and_the_remote_parse_has_yes_false(roo
 
 def test_leading_global_flags_survive_the_strip_and_parse_at_the_root(root: Any) -> None:
     typed = ["--mold", "--sccache-scheduler", "sched:1", "getvar", "V", KAS, "--on", "pc2"]
-    remote = ad.build_remote_argv(typed, KAS, REWRITTEN)
+    remote = avocado_argv.build_remote_argv(typed, KAS, REWRITTEN)
     assert remote == ["--mold", "--sccache-scheduler", "sched:1", "getvar", "V", REWRITTEN]
     ctx = resolve(root, remote)
     assert ctx.parent.params["mold"] is True
@@ -197,7 +199,9 @@ def test_stripping_w_means_the_remote_parse_never_chdirs(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(_workspace, "_INVOCATION", {})
-    remote = ad.build_remote_argv(["getvar", "V", KAS, "-w", str(tmp_path / "gone"), "--on", "pc2"], KAS, REWRITTEN)
+    remote = avocado_argv.build_remote_argv(
+        ["getvar", "V", KAS, "-w", str(tmp_path / "gone"), "--on", "pc2"], KAS, REWRITTEN
+    )
     ctx = resolve(root, remote)
     assert ctx.params["workspace"] is None
     assert Path.cwd() == tmp_path.resolve()
@@ -223,7 +227,7 @@ def test_missing_required_positional_is_a_missing_parameter(root: Any) -> None:
 
 def test_a_plain_roundtrip_leaves_the_cwd_alone(root: Any) -> None:
     before = os.getcwd()
-    resolve(root, ad.build_remote_argv(["show", KAS, "--on", "pc2"], KAS, REWRITTEN))
+    resolve(root, avocado_argv.build_remote_argv(["show", KAS, "--on", "pc2"], KAS, REWRITTEN))
     assert os.getcwd() == before
 
 

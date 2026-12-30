@@ -966,6 +966,26 @@ RELOCATED_CONFIG_RESOLVE_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.steps.avocado_dispatch``. It reads them as
+# ``avocado_argv.name``, so a stale patch raises.
+RELOCATED_AVOCADO_ARGV_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.steps.avocado_dispatch", name)
+    for name in (
+        "_META_AVOCADO_LABEL",
+        "KasArgError",
+        "_relative_to_checkout",
+        "rewrite_kas_arg",
+        "with_workspace_option",
+        "strip_workspace_option",
+        "build_remote_argv",
+        "remote_env",
+        # imports that left with them
+        "REMOVED_ENV",
+        "DEFAULT_BUILD_DIR_TEMPLATE",
+        "REPO_POLICY_REUSE",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -1026,6 +1046,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/dispatch_script.py",
     "src/bakar/steps/dispatch_follow.py",
     "src/bakar/steps/dispatch_stop.py",
+    "src/bakar/steps/avocado_argv.py",
     "src/bakar/commands/_remote_query.py",
     "src/bakar/steps/kas_env.py",
     "src/bakar/steps/kas_artifacts.py",
@@ -1308,6 +1329,15 @@ def test_relocated_config_resolve_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_CONFIG_RESOLVE_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_avocado_argv_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_AVOCADO_ARGV_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1692,6 +1722,25 @@ def test_config_does_not_import_config_resolve() -> None:
     found = [line for line, name in imported if name == "bakar.config_resolve"]
 
     assert not found, f"config imports config_resolve on lines {found}"
+
+
+def test_avocado_argv_does_not_import_avocado_dispatch() -> None:
+    """``avocado_dispatch`` imports the argv builders, so they must not import it back.
+
+    Reads the AST because ``sys.modules`` cannot show an import inside a function
+    body, which would hold the cycle open unseen.
+    """
+    source = Path(import_module("bakar.steps.avocado_argv").__file__ or "").read_text(encoding="utf-8")
+    imported: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.extend((node.lineno, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
+            imported.append((node.lineno, node.module or ""))
+    found = [line for line, name in imported if name == "bakar.steps.avocado_dispatch"]
+
+    assert not found, f"avocado_argv imports avocado_dispatch on lines {found}"
 
 
 @pytest.mark.parametrize("module", ["_cache_prune", "_cache_reset"])

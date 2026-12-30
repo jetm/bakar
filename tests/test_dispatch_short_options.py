@@ -13,7 +13,7 @@ import pytest
 import typer
 
 from bakar.cli import app
-from bakar.steps import avocado_dispatch as ad
+from bakar.steps import avocado_argv
 from bakar.steps import remote_dispatch as rd
 
 pytestmark = pytest.mark.unit
@@ -37,7 +37,7 @@ pytestmark = pytest.mark.unit
     ],
 )
 def test_strip_workspace_option(args: list[str], expected: list[str]) -> None:
-    assert ad.strip_workspace_option(["build", *args]) == ["build", *expected]
+    assert avocado_argv.strip_workspace_option(["build", *args]) == ["build", *expected]
 
 
 @pytest.mark.parametrize(
@@ -57,12 +57,12 @@ def test_strip_dispatch_options(args: list[str], expected: list[str]) -> None:
 
 
 def test_yes_and_workspace_in_one_cluster_are_both_stripped() -> None:
-    argv = ad.build_remote_argv(["build", "-yw", "/ws", "k.yml", "--on", "pc3"], "k.yml", "kas/k.yml")
+    argv = avocado_argv.build_remote_argv(["build", "-yw", "/ws", "k.yml", "--on", "pc3"], "k.yml", "kas/k.yml")
     assert argv == ["build", "kas/k.yml"]
 
 
 def test_kw_cluster_keeps_the_flag_and_drops_the_workspace() -> None:
-    argv = ad.build_remote_argv(["build", "-kw", "/ws", "k.yml"], "k.yml", "kas/k.yml")
+    argv = avocado_argv.build_remote_argv(["build", "-kw", "/ws", "k.yml"], "k.yml", "kas/k.yml")
     assert argv == ["build", "-k", "kas/k.yml"]
 
 
