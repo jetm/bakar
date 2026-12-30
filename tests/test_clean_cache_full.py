@@ -2888,6 +2888,106 @@ def test_full_link_to_another_build_dir_of_the_reset_is_no_leftover(
     assert not (ws / "build-a").exists()
 
 
+def test_dangling_linked_build_dir_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A link found in the workspace whose target is gone, an unmounted disk, never passes for complete."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    target = tmp_path / "unmounted" / "tree"
+    link = ws / "build-x"
+    link.symlink_to(target)
+    monkeypatch.chdir(ws)
+
+    dry = runner.invoke(app, ["clean-cache", "--full", "--dry-run"])
+
+    assert dry.exit_code == 0, dry.output
+    assert _flat(f"keep (no BitBake configuration there): {link} -> {target}") in _flat(dry.output)
+    assert calls == []
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 1, result.output
+    assert _flat(f"kept {link} -> {target}: the target does not exist") in _flat(result.output)
+    assert "1leftover(s)" in _flat(result.output)
+    assert link.readlink() == target
+    assert not target.parent.exists()
+    # The secondary node gets the link too, and applies its own rule to it.
+    assert str(link) in " ".join(next(c for c in calls if c[0] == "ssh"))
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "{tmp}/elsewhere/build-a",
+        "{ws}/gone",
+        "{ws}/sub/build-a",
+        "build-a/build",
+        "build-x",
+    ],
+    ids=["outside", "other-name", "below", "inside-a-sibling", "loop"],
+)
+def test_dangling_linked_build_dir_that_is_no_sibling_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """Only a missing ``build-*`` path directly in the workspace is known to hold nothing."""
+    _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    link = ws / "build-x"
+    link.symlink_to(target.format(tmp=tmp_path, ws=ws))
+    monkeypatch.chdir(ws)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 1, result.output
+    assert _flat(f"kept {link} -> ") in _flat(result.output)
+    assert link.is_symlink()
+
+
+@pytest.mark.parametrize("written", ["build-a", "{ws}/build-a", "build-middle"], ids=["relative", "absolute", "chain"])
+def test_link_to_a_removed_sibling_build_dir_is_no_leftover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: str
+) -> None:
+    """``build-latest -> build-a`` holds nothing once an earlier reset removed ``build-a``."""
+    _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    conf = ws / "build-a" / "conf" / "bblayers.conf"
+    conf.parent.mkdir(parents=True)
+    conf.write_text("")
+    if written == "build-middle":
+        (ws / "build-middle").symlink_to("build-a")
+    link = ws / "build-latest"
+    link.symlink_to(written.format(ws=ws))
+    monkeypatch.chdir(ws)
+
+    first = runner.invoke(app, ["clean-cache", "--full", "-y"])
+    second = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert first.exit_code == 0, first.output
+    assert not (ws / "build-a").exists()
+    assert second.exit_code == 0, second.output
+    assert "leftover" not in second.output
+    assert "kept" not in second.output
+    assert link.is_symlink()
+
+
+def test_build_link_to_a_file_stays_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    note = tmp_path / "disk" / "note"
+    note.parent.mkdir()
+    note.write_text("keep")
+    link = ws / "build-note"
+    link.symlink_to(note)
+    monkeypatch.chdir(ws)
+
+    dry = runner.invoke(app, ["clean-cache", "--full", "--dry-run"])
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert "build-note" not in dry.output
+    assert result.exit_code == 0, result.output
+    assert link.is_symlink()
+    assert note.read_text() == "keep"
+
+
 def test_full_linked_build_dir_holding_another_build_dir_is_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

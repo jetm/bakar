@@ -74,11 +74,23 @@ def _resolve_ccache_dir(override: Path | None) -> Path | None:
     return ws / "ccache" if ws is not None else None
 
 
+def _leads_to_a_removed_sibling(link: Path, workspace: Path) -> bool:
+    """Whether the dangling *link* names a missing ``build-*`` path directly in *workspace*.
+
+    Such a link, ``build-latest`` after a reset removed ``build-a``, leaves nothing behind.
+    A link loop resolves to a link, and is not one of these.
+    """
+    target = link.resolve()
+    return target.parent == workspace.resolve() and target.name.startswith("build-") and not target.is_symlink()
+
+
 def _resolve_build_dirs(override: Path | None) -> list[Path]:
     """Resolve the per-node build dir(s) to wipe.
 
     Precedence: ``--build-dir`` override, then the ``BUILD_DIR`` env var, then
     every ``build-*`` directory under the workspace found by walking up from CWD.
+    A link there whose target is missing (an unmounted disk) is listed too, so it
+    is reported, unless :func:`_leads_to_a_removed_sibling`.
     Returns [] when none resolve, signalling the caller to skip the build-dir step.
     """
     if override is not None:
@@ -89,7 +101,11 @@ def _resolve_build_dirs(override: Path | None) -> list[Path]:
     ws = _find_workspace_from_cwd()
     if ws is None:
         return []
-    return sorted(p for p in ws.glob("build-*") if p.is_dir())
+    return sorted(
+        p
+        for p in ws.glob("build-*")
+        if p.is_dir() or (p.is_symlink() and not p.exists() and not _leads_to_a_removed_sibling(p, ws))
+    )
 
 
 def _sstate_setting() -> str:

@@ -111,6 +111,9 @@ anything is removed or stopped on any host:
 - On this host it scans every process. Only a program or Python script that is
   `bitbake`, `bitbake-worker` or `bitbake-server` counts, not an editor that has
   such a file open. When the processes cannot be read, it refuses as well.
+- A process on this host that holds a build directory's ownership marker counts
+  as a running build too, also before bitbake has started. See
+  [Marker holders](#marker-holders) for the directories looked at.
 - It then asks every secondary node the same question over ssh, before the
   confirmation. The refusal names each node that is building, with the command
   line of the build.
@@ -126,7 +129,27 @@ local step. A build found before the first step refuses the reset with nothing
 removed. One found later skips every step left, the secondary nodes included;
 each skipped step counts as a leftover, so the command exits 1. A scan that fails
 counts as a running build. A step already under way is not interrupted, and
-`--force` skips these scans.
+`--force` skips these scans and the marker checks.
+
+### Marker holders
+
+A bakar command that launches bitbake holds the ownership marker of its build
+directory for the whole launch. `--full` looks for such a holder right before the
+first removal and again before each step, so the refusal comes after the nodes
+were asked and the question answered. The message names the process and the
+directory. It looks in:
+
+- each build directory the reset removes,
+- the workspace you run the command from: `nxp/build`, `ti/build`, `build`,
+  `build-*/build` and `qcom/build-*`,
+- the same places below each preset output directory (`<workspace>/build/*`) and
+  below each removed build directory,
+- the `build` directory inside any directory one to three levels below the
+  workspace, where a kas file in a subdirectory builds.
+
+A kas file build deeper than that is not found. A holder directory that you
+cannot list counts as having no holder. Secondary nodes are not checked for
+marker holders.
 
 Without `--force`, `--full` also refuses with exit 1, before anything is removed
 or stopped on any host, when it cannot ask every node:
@@ -183,6 +206,12 @@ target depends on what the target holds:
 - Nothing: it is already clean, for example after an earlier reset.
 - Anything else, a target that cannot be listed or reached included: nothing is
   removed, the output says that the link was kept, and the command exits 1.
+
+A `build-*` link in the workspace whose target is missing, for example on a disk
+that is not mounted, is kept and reported in the same way. The one exception is a
+link to a missing `build-*` path directly in the same workspace, such as
+`build-latest -> build-a` after a reset removed `build-a`: nothing is left there,
+so the link is ignored. A link to a file is ignored too.
 
 A target that is `/`, the home directory or an ancestor of it, a workspace root,
 or an ancestor of the workspace or of another build directory is not emptied
