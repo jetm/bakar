@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -11,10 +13,12 @@ import typer
 from typer.testing import CliRunner
 
 import bakar.commands.status as status_cmd
+from bakar import launch_record, proc_tree
 from bakar.commands._app import app
 from bakar.run_records import frontend_alive
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
@@ -471,6 +475,8 @@ def test_frontend_alive_requires_a_bakar_cmdline(tmp_path: Path, monkeypatch: py
         return real_read(self)
 
     monkeypatch.setattr(status_cmd.Path, "read_bytes", fake_read)
+    # A real process can have this pid; only its command line is under test.
+    monkeypatch.setattr(proc_tree, "_proc_started", lambda _pid: None)
     assert status_cmd._frontend_alive(tmp_path / f"20261019-120001-{other}") is True
     cmdlines[other] = b"/usr/bin/sleep\x00 1\x00"
     assert status_cmd._frontend_alive(tmp_path / f"20261019-120001-{other}") is False
@@ -492,6 +498,68 @@ def test_a_dead_run_carrying_the_calling_pid_is_not_running(env: Path, monkeypat
     rec = status_cmd.compute_status(run.name)
     assert rec is not None
     assert rec.state == "unknown"
+
+
+@pytest.fixture
+def bakar_proc() -> Iterator[subprocess.Popen[bytes]]:
+    """A live process that passes the command-line check: its argv names bakar."""
+    proc = subprocess.Popen(["bash", "-c", "read -r _", "bakar"], stdin=subprocess.PIPE)
+    try:
+        yield proc
+    finally:
+        proc.kill()
+        proc.communicate()
+
+
+def _run_of(tmp_path: Path, pid: int, *, age_s: int = 0) -> Path:
+    """Run dir of front end ``pid`` whose id was taken ``age_s`` seconds ago."""
+    run = tmp_path / f"{datetime.now(UTC) - timedelta(seconds=age_s):%Y%m%d-%H%M%S}-{pid}"
+    run.mkdir()
+    return run
+
+
+def _record_frontend(run: Path, pid: int, monkeypatch: pytest.MonkeyPatch, **change: object) -> None:
+    """Write the launch record as front end ``pid`` would, then apply ``change``."""
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "getpid", lambda: pid)
+        launch_record.write_launch_record(run, pgid=pid, mode="host")
+    meta = run / "build.meta.json"
+    meta.write_text(json.dumps(json.loads(meta.read_text()) | change))
+
+
+@pytest.mark.parametrize("change", [{"frontend_start": 1}, {"boot_id": "an-earlier-boot"}], ids=["start", "boot"])
+def test_reused_pid_with_another_recorded_identity_is_not_the_frontend(
+    tmp_path: Path, bakar_proc: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch, change: dict[str, object]
+) -> None:
+    run = _run_of(tmp_path, bakar_proc.pid)
+    _record_frontend(run, bakar_proc.pid, monkeypatch)
+    assert frontend_alive(run) is True
+    _record_frontend(run, bakar_proc.pid, monkeypatch, **change)
+    assert frontend_alive(run) is False
+
+
+def test_reused_pid_without_a_record_is_judged_by_the_run_id_time(
+    tmp_path: Path, bakar_proc: subprocess.Popen[bytes]
+) -> None:
+    assert frontend_alive(_run_of(tmp_path, bakar_proc.pid)) is True
+    assert frontend_alive(_run_of(tmp_path, bakar_proc.pid, age_s=3600)) is False
+
+
+def test_reused_pid_check_of_a_record_without_a_frontend_uses_the_run_id_time(
+    tmp_path: Path, bakar_proc: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run_of(tmp_path, bakar_proc.pid, age_s=3600)
+    _record_frontend(run, bakar_proc.pid, monkeypatch, frontend_pid=None, frontend_start=None)
+    assert frontend_alive(run) is False
+
+
+def test_reused_pid_check_trusts_a_matching_record_over_the_clock(
+    tmp_path: Path, bakar_proc: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wall clock set forward during the build must not make a live run look dead."""
+    run = _run_of(tmp_path, bakar_proc.pid, age_s=3600)
+    _record_frontend(run, bakar_proc.pid, monkeypatch)
+    assert frontend_alive(run) is True
 
 
 def test_unusable_runtime_dir_reports_unresolved_with_a_reason(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:

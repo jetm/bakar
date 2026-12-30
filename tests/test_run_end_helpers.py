@@ -104,6 +104,8 @@ def test_frontend_alive_is_false_without_bakar_in_the_cmdline(tmp_path: Path, mo
         return real_read(self)
 
     monkeypatch.setattr(run_records.Path, "read_bytes", fake_read)
+    # A real process can have this pid; only its command line is under test.
+    monkeypatch.setattr(run_records.proc_tree, "_proc_started", lambda _pid: None)
     run_dir = tmp_path / f"20261019-120001-{other}"
     assert frontend_alive(run_dir) is False
     cmdlines[other] = b"/usr/bin/python\x00bakar\x00build\x00"

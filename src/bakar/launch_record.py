@@ -86,7 +86,9 @@ class LaunchRecord:
     ``boot_id`` and ``leader_start`` (clock ticks since boot) tell the recorded
     group leader from a later process with the same number; both are ``None`` in
     a record an older bakar wrote. ``procs`` maps the pid of each process
-    :func:`record_procs` added to its start ticks.
+    :func:`record_procs` added to its start ticks. ``frontend_pid`` and
+    ``frontend_start`` name the bakar process that wrote the record; both are
+    ``None`` in an older record.
     """
 
     pgid: int | None
@@ -96,6 +98,8 @@ class LaunchRecord:
     boot_id: str | None = field(default=None, compare=False)
     leader_start: int | None = field(default=None, compare=False)
     procs: dict[int, int] = field(default_factory=dict, compare=False)
+    frontend_pid: int | None = field(default=None, compare=False)
+    frontend_start: int | None = field(default=None, compare=False)
 
 
 def write_launch_record(
@@ -109,11 +113,13 @@ def write_launch_record(
 
     The JSON sidecar records ``pgid``/``mode``/``leader`` so ``bakar stop`` can
     target the build, and the boot id and the leader's start time so a later
-    process that got the same number is not taken for it. Call it before the
+    process that got the same number is not taken for it. The calling process is
+    recorded the same way, as the run's front end. Call it before the
     leader is reaped, or its start time cannot be read. ``write_pid`` is still
     called so a ``build.pid`` holding the PGID exists for back-compat with
     tooling that only knows about the pidfile.
     """
+    frontend = os.getpid()
     payload = {
         "pgid": pgid,
         "mode": mode,
@@ -121,6 +127,8 @@ def write_launch_record(
         "host": socket.gethostname(),
         "boot_id": proc_tree.boot_id(),
         "leader_start": proc_tree.proc_start_ticks(pgid),
+        "frontend_pid": frontend,
+        "frontend_start": proc_tree.proc_start_ticks(frontend),
     }
     atomic_write_text(run_dir / _META_FILENAME, json.dumps(payload) + "\n")
     write_pid(run_dir, pgid)
@@ -189,6 +197,8 @@ def _record_from(obj: dict) -> LaunchRecord:
         boot_id=boot if isinstance(boot, str) else None,
         leader_start=_int_or_none(obj.get("leader_start")),
         procs=_procs_from(obj.get("procs")),
+        frontend_pid=_int_or_none(obj.get("frontend_pid")),
+        frontend_start=_int_or_none(obj.get("frontend_start")),
     )
 
 
@@ -304,6 +314,22 @@ def leader_identity_matches(record: LaunchRecord) -> bool | None:
         return False
     start = proc_tree.proc_start_ticks(record.pgid)
     return None if start is None else start == record.leader_start
+
+
+def frontend_identity_matches(run_dir: Path, pid: int) -> bool | None:
+    """Whether the process ``pid`` is the front end that launched this run's build.
+
+    ``False`` proves that it is not: the process that was recorded with this
+    number has ended, or the record is from another boot. ``None`` proves
+    nothing: no record holds an identity for ``pid``.
+    """
+    record = read_launch_record(run_dir)
+    if record.frontend_pid != pid or record.frontend_start is None or record.boot_id is None:
+        return None
+    boot = proc_tree.boot_id()
+    if boot is None:
+        return None
+    return record.boot_id == boot and proc_tree.proc_start_ticks(pid) == record.frontend_start
 
 
 def record_procs(run_dir: Path, pids: Iterable[int]) -> bool:

@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bakar import launch_record, proc_tree
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
@@ -232,13 +234,38 @@ def frontend_pid(run_id: str) -> int | None:
     return int(tail) if tail.isdecimal() and "-" in run_id else None
 
 
+def _run_id_epoch(run_id: str) -> float | None:
+    """Epoch seconds of a run id's UTC timestamp, or None when it does not parse.
+
+    ``bakar.observability`` owns the format but imports this module.
+    """
+    try:
+        return datetime.strptime(run_id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC).timestamp()
+    except ValueError:
+        return None
+
+
+# The run id and the kernel's boot time are both cut to whole seconds, and the
+# front end takes its run id right after it starts.
+_START_SLACK_S = 5.0
+
+
+def _started_after_run(pid: int, run_id: str) -> bool:
+    """True when process ``pid`` started after ``run_id`` was taken, so it cannot be that run."""
+    taken = _run_id_epoch(run_id)
+    started = proc_tree._proc_started(pid)
+    return taken is not None and started is not None and started > taken + _START_SLACK_S
+
+
 def frontend_alive(run_dir: Path) -> bool:
     """True while the run's front-end process is alive and is a bakar process.
 
-    The cmdline check guards against the pid having been reused by something
-    unrelated after the front end died. The calling process's own pid never
-    counts: it is not that run's front end, and in a container every bakar can
-    be pid 1.
+    A later process can have got the pid. The cmdline check rejects one that is
+    not bakar. The identity in the launch record rejects another bakar; without
+    one (an older bakar wrote the record, or the build step is not running) a
+    process that started after the run id was taken is rejected. The calling
+    process's own pid never counts: it is not that run's front end, and in a
+    container every bakar can be pid 1.
     """
     pid = frontend_pid(run_dir.name)
     if pid is None or pid <= 0 or pid == os.getpid():
@@ -247,7 +274,10 @@ def frontend_alive(run_dir: Path) -> bool:
         cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError:
         return False
-    return b"bakar" in cmdline
+    if b"bakar" not in cmdline:
+        return False
+    verdict = launch_record.frontend_identity_matches(run_dir, pid)
+    return not _started_after_run(pid, run_dir.name) if verdict is None else verdict
 
 
 def step_fail_text(rec: dict) -> str | None:

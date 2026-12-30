@@ -285,6 +285,8 @@ build process: `build.pid` holds the build's process-group id, and
 | `boot_id` | The kernel's id of the boot the build runs in |
 | `leader_start` | When the group leader started, in clock ticks since boot |
 | `procs` | The build's bitbake servers, each with its `pid` and its `start` in clock ticks |
+| `frontend_pid` | The process id of the `bakar` that launched the build |
+| `frontend_start` | When that `bakar` started, in clock ticks since boot |
 
 The boot id, a process id and a start time together name one process, so a number
 that the kernel gave to another process later is not taken for the build. The
