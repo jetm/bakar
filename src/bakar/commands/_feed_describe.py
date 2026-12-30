@@ -92,7 +92,7 @@ def probe_lock(path: Path) -> LockProbe:
         os.close(fd)
 
 
-def resolve_host_cfg(workspace: Path, kas_yaml: Path, *, mode: str | None, build_dir: str | None) -> BuildConfig:
+def resolve_host_cfg(workspace: Path, kas_yaml: Path, *, build_dir: str | None) -> BuildConfig:
     """Resolve the build configuration the run used, from the values its environment recorded.
 
     This is the refresh command's own resolution (``_resolve_refresh_cfg``), so
@@ -101,9 +101,8 @@ def resolve_host_cfg(workspace: Path, kas_yaml: Path, *, mode: str | None, build
     arguments, so each is applied for the call and restored in a ``finally``:
     the dispatch's ``BAKAR_WORKTREE_BUILD_DIR`` (it decides ``bsp_root``, which
     the describing process does not have set) and ``BAKAR_REPO_POLICY``, which
-    the workspace routing may set. A recorded ``mode`` of ``container`` resolves
-    as host; ``mode`` no longer selects anything. Anything the resolution prints
-    goes to stderr so stdout carries only the document.
+    the workspace routing may set. Anything the resolution prints goes to stderr
+    so stdout carries only the document.
     """
     from bakar.commands.feed import _resolve_refresh_cfg  # deferred: feed.py imports this module
 
@@ -188,13 +187,11 @@ def describe_build(
     live, live_reason = _liveness(run_dir, deps)
     deploy_root = tmpdir / "deploy"
     files, pkgdata, rpms = _files(run_id, tmpdir, deploy_root, recipes)
-    mode = config.get("mode")
     # A colon-joined kas argument names the primary file first, as the build itself reads it.
     kas_yaml = Path(recorded["BAKAR_DISPATCH_KAS"].split(":")[0])
     cfg = deps.resolve_cfg(
         Path(recorded["BAKAR_DISPATCH_WORKSPACE"]),
         kas_yaml,
-        mode=mode if mode in ("host", "container") else None,
         build_dir=recorded.get(BUILD_DIR_ENV),
     )
     # A narrowed build never rebuilds images, so testdata may be left from an older full build.

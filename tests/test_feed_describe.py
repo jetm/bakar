@@ -74,7 +74,7 @@ class Host:
         # The fake cfg stands in for what the real resolution returns for the recorded workspace and kas file.
         self.world.cfg.bblayers_conf = self.bblayers
         self.world.cfg.bsp_bitbake_path = tmp_path / "no-bitbake"
-        self.resolved: list[tuple[Path, Path, str | None, str | None]] = []
+        self.resolved: list[tuple[Path, Path, str | None]] = []
         self.provider_calls: list[list[str]] = []
         testdata = self.deploy_root / "images" / "qemux86-64" / "avocado-qemux86-64.testdata.json"
         testdata.parent.mkdir(parents=True)
@@ -112,8 +112,8 @@ class Host:
         self.probed.append(path)
         return self.probe_result
 
-    def resolve_cfg(self, workspace: Path, kas_yaml: Path, *, mode: str | None, build_dir: str | None) -> Any:
-        self.resolved.append((workspace, kas_yaml, mode, build_dir))
+    def resolve_cfg(self, workspace: Path, kas_yaml: Path, *, build_dir: str | None) -> Any:
+        self.resolved.append((workspace, kas_yaml, build_dir))
         return self.world.cfg
 
     def resolve_provider(self, _cfg: object, _kas: Path, recipes: list[str]) -> None:
@@ -596,7 +596,7 @@ def test_describing_with_layers_writes_nothing_under_the_workspace(host: Host, t
 # --- resolving the host's build configuration ------------------------------------------------------------------
 
 
-def test_recorded_workspace_kas_mode_and_build_dir_reach_the_resolution(host: Host) -> None:
+def test_recorded_workspace_kas_and_build_dir_reach_the_resolution(host: Host) -> None:
     host.write_run(
         mode="container",
         env={
@@ -606,13 +606,13 @@ def test_recorded_workspace_kas_mode_and_build_dir_reach_the_resolution(host: Ho
         },
     )
     host.describe()
-    assert host.resolved == [(Path(WORKSPACE), Path(KAS), "container", "build-{stem}-dispatched")]
+    assert host.resolved == [(Path(WORKSPACE), Path(KAS), "build-{stem}-dispatched")]
 
 
-def test_a_run_recording_no_mode_or_build_dir_passes_none(host: Host) -> None:
+def test_a_run_recording_no_build_dir_passes_none(host: Host) -> None:
     host.write_run(mode=None)
     host.describe()
-    assert host.resolved == [(Path(WORKSPACE), Path(KAS), None, None)]
+    assert host.resolved == [(Path(WORKSPACE), Path(KAS), None)]
 
 
 def test_failed_and_running_runs_resolve_no_configuration(host: Host) -> None:
@@ -644,12 +644,9 @@ def spy_resolution(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
     return seen
 
 
-@pytest.mark.parametrize("mode", ["host", None])
-def test_recorded_mode_is_applied_during_resolution_only(
-    spy_resolution: list[dict[str, object]], mode: str | None
-) -> None:
+def test_build_dir_is_applied_during_resolution_only(spy_resolution: list[dict[str, object]]) -> None:
     before = app_state._GLOBAL_OPTIONS
-    cfg = describe.resolve_host_cfg(Path("/ws"), Path("/ws/k.yml"), mode=mode, build_dir="build-x")
+    cfg = describe.resolve_host_cfg(Path("/ws"), Path("/ws/k.yml"), build_dir="build-x")
     assert cfg == "cfg"
     assert spy_resolution == [{"build_dir": "build-x", "args": (Path("/ws"), Path("/ws/k.yml"))}]
     assert app_state._GLOBAL_OPTIONS is before
@@ -668,7 +665,7 @@ def test_global_state_and_environment_are_restored_when_resolution_raises(
     before = app_state._GLOBAL_OPTIONS
     monkeypatch.setenv("BAKAR_WORKTREE_BUILD_DIR", "kept")
     with pytest.raises(RuntimeError, match="boom"):
-        describe.resolve_host_cfg(Path("/ws"), Path("/ws/k.yml"), mode="container", build_dir="other")
+        describe.resolve_host_cfg(Path("/ws"), Path("/ws/k.yml"), build_dir="other")
     assert app_state._GLOBAL_OPTIONS is before
     assert os.environ["BAKAR_WORKTREE_BUILD_DIR"] == "kept"
     assert spy_resolution == []
@@ -682,7 +679,7 @@ def test_real_resolution_from_the_recorded_kas_path_and_workspace(
     monkeypatch.delenv("BAKAR_WORKTREE_BUILD_DIR", raising=False)
     before = app_state._GLOBAL_OPTIONS
 
-    host_cfg = describe.resolve_host_cfg(layout.ws, layout.kas_yaml, mode="host", build_dir="build-{stem}-dispatched")
+    host_cfg = describe.resolve_host_cfg(layout.ws, layout.kas_yaml, build_dir="build-{stem}-dispatched")
 
     assert host_cfg.workspace == layout.ws
     assert host_cfg.bsp_root == layout.ws / "build-m-dispatched"
@@ -694,7 +691,7 @@ def test_resolution_refusal_becomes_a_describe_error_and_leaves_stdout_clean(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(describe.DescribeError, match=r"nope\.yml"):
-        describe.resolve_host_cfg(tmp_path, tmp_path / "nope.yml", mode=None, build_dir=None)
+        describe.resolve_host_cfg(tmp_path, tmp_path / "nope.yml", build_dir=None)
     out = capsys.readouterr()
     assert out.out == ""
     # rich wraps the message at the terminal width, which differs under xdist
@@ -706,7 +703,7 @@ def test_colon_joined_kas_argument_resolves_its_first_file(host: Host) -> None:
         env={"BAKAR_DISPATCH_KAS": "/srv/ws/m/kas/a.yml:/srv/ws/m/kas/b.yml", "BAKAR_DISPATCH_WORKSPACE": WORKSPACE}
     )
     host.describe()
-    assert [kas for _ws, kas, _mode, _dir in host.resolved] == [Path("/srv/ws/m/kas/a.yml")]
+    assert [kas for _ws, kas, _dir in host.resolved] == [Path("/srv/ws/m/kas/a.yml")]
 
 
 def test_testdata_symlink_is_not_described_beside_its_target(host: Host) -> None:
