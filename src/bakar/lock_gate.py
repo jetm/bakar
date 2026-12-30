@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from rich.console import Console
-from rich.markup import escape
 
 from bakar import mounts, proc_tree
 
@@ -46,7 +45,7 @@ _LOCK_MARKER_FILENAME = ".bakar-lock-host"
 # carries the full rationale: stdout is reserved for machine-readable payloads,
 # so everything a human reads goes here. Stop narration is diagnostics by
 # definition, so it never belongs on stdout.
-console = Console(stderr=True)
+console = Console(stderr=True, emoji=False)
 
 
 def _say(message: str) -> None:
@@ -237,9 +236,7 @@ def lock_mutation_guard(cfg: BuildConfig) -> LockRefusal | None:
     owner = read_marker_owner(cfg)
     if owner is not None:
         if owner != socket.gethostname():
-            return LockRefusal(
-                reason="peer-held", host=owner, detail=f"lock marker names {escape(owner)}", marker=marker
-            )
+            return LockRefusal(reason="peer-held", host=owner, detail=f"lock marker names {owner}", marker=marker)
         return None
 
     build_dir = cfg.bsp_root / cfg.build_dir_name
