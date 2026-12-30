@@ -210,7 +210,7 @@ target depends on what the target holds:
 A `build-*` link in the workspace whose target is missing, for example on a disk
 that is not mounted, is kept and reported in the same way. The one exception is a
 link to a missing `build-*` path directly in the same workspace, such as
-`build-latest -> build-a` after a reset removed `build-a`: nothing is left there,
+`build-latest -> build-a` after this reset or an earlier one removed `build-a`: nothing is left there,
 so the link is ignored. A link to a file is ignored too.
 
 A target that is `/`, the home directory or an ancestor of it, a workspace root,

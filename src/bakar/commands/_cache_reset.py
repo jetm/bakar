@@ -101,11 +101,13 @@ def _resolve_build_dirs(override: Path | None) -> list[Path]:
     ws = _find_workspace_from_cwd()
     if ws is None:
         return []
-    return sorted(
+    found = (
         p
         for p in ws.glob("build-*")
         if p.is_dir() or (p.is_symlink() and not p.exists() and not _leads_to_a_removed_sibling(p, ws))
     )
+    # Real directories first, on this host and on the nodes: a link to one of them is judged after it is gone.
+    return sorted(found, key=lambda p: (p.is_symlink(), p))
 
 
 def _sstate_setting() -> str:

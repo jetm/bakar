@@ -2969,19 +2969,20 @@ def test_link_to_a_removed_sibling_build_dir_is_no_leftover(
     assert link.is_symlink()
 
 
+@pytest.mark.parametrize("sibling", ["build-a", "build-wrynose"], ids=["link-sorts-after", "link-sorts-before"])
 @pytest.mark.parametrize("content", [None, "runs"], ids=["empty", "runs-only"])
 def test_link_to_a_sibling_this_reset_removes_is_no_leftover(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None, sibling: str
 ) -> None:
     """A sibling without a BitBake configuration is still removed, which leaves the link naming nothing."""
     _guard_env(tmp_path, monkeypatch)
     ws = _workspace(tmp_path / "ws")
-    build = ws / "build-a"
+    build = ws / sibling
     build.mkdir()
     if content is not None:
         (build / content).mkdir()
     link = ws / "build-latest"
-    link.symlink_to("build-a")
+    link.symlink_to(sibling)
     monkeypatch.chdir(ws)
 
     result = runner.invoke(app, ["clean-cache", "--full", "-y"])

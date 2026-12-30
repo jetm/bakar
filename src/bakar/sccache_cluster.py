@@ -164,6 +164,7 @@ refused() {
   return 1
 }
 to_removed_sibling() {
+  # The caller lists real directories first, so a sibling it removes is gone by now.
   [ ! -e "$1" ] || return 1
   t=$(readlink -m -- "$1") || return 1
   case ${t##*/} in build-*) ;; *) return 1 ;; esac
