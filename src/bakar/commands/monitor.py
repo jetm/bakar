@@ -185,9 +185,10 @@ def _build_progress(run_dir: Path) -> dict[str, Any]:
 
     Reports the runqueue's planned/done/remaining task counts (so the view
     shows how far the build has to go), the currently-running tasks, elapsed
-    wall time, and a tail of failures. Task totals come from the latest
-    ``runQueueTaskStarted.stats`` the event log carries; elapsed is derived
-    from the run-dir name because BuildStarted has no timestamp. Reads only
+    wall time, and a tail of failures. Task totals come from the ``stats`` of
+    the latest ``runQueueTask*`` event (started, completed, failed or skipped)
+    the event log carries, and a clean build reports every task done; elapsed is
+    derived from the run-dir name because BuildStarted has no timestamp. Reads only
     through :mod:`bakar.eventlog`, which decodes the base64-pickled raw log
     without importing bitbake.
     """

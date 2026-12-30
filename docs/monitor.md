@@ -84,10 +84,18 @@ connect to the host and port only; the scheduler probe uses the configured URL.
 is `null` when no build container is running. When no run exists the document is
 `{"error": "no runs yet; start one with 'bakar build'"}` and the exit code is 1.
 
+`build.outcome` is `unknown` until the build completes or a task fails, then
+`success`, `failed` or `interrupted`. `interrupted` means bitbake was stopped
+before it finished and no failure was recorded. The Rich and plain views show the
+outcome in brackets when the run is not live.
+
 `tasks_total`/`tasks_done`/`tasks_remaining` come from the bitbake runqueue
-(the same counts as bitbake's "X of Y tasks"); they are `null` until the first
-`runQueueTaskStarted` is seen (early parse/setscene), where `tasks_done` falls
-back to the executed-task success count. `elapsed_seconds` is derived from the
+(the same counts as bitbake's "X of Y tasks"), read from the latest
+`runQueueTaskStarted`, `runQueueTaskCompleted`, `runQueueTaskFailed` or
+`runQueueTaskSkipped` event. They are `null` until the first of these is seen
+(early parse/setscene), where `tasks_done` falls back to the executed-task
+success count. After a successful build `tasks_done` equals `tasks_total`.
+`elapsed_seconds` is derived from the
 run directory's `YYYYMMDD-HHMMSS-PID` name, because bitbake's `BuildStarted` event
 carries no timestamp (so `started` stays `null`). The span ends at the run's
 terminal record for a finished run, at its last record for a run that ended

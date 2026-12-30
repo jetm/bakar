@@ -14,8 +14,11 @@ Workspace shape mirrors ``test_cli_log.py``: tests build
 
 from __future__ import annotations
 
+import base64
 import json
+import pickle
 import threading
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -1013,6 +1016,34 @@ def test_plain_view_of_healthy_log_has_no_skipped_lines_notice(
     result = _monitor_over_event_log(runner, nxp_workspace_with_run, monkeypatch, healthy)
 
     assert _SKIP_NOTICE not in result.stderr
+
+
+def _event_line(class_name: str, **fields: object) -> str:
+    """One raw event-log line; the reader's unpickler maps any class to its stub."""
+    # Reproduces bitbake's own wire format from a value built here; nothing untrusted is loaded.
+    # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
+    payload = base64.b64encode(pickle.dumps(SimpleNamespace(**fields))).decode("ascii")
+    return json.dumps({"class": class_name, "vars": payload}) + "\n"
+
+
+def test_every_view_shows_an_interrupted_build(
+    runner: _CliRunner, nxp_workspace_with_run: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stats = SimpleNamespace(total=10, completed=4, active=0)
+    log_text = _event_line("bb.runqueue.runQueueTaskCompleted", stats=stats)
+    log_text += _event_line("bb.event.BuildCompleted", _failures=0, _interrupted=1)
+    shown = "build: [interrupted] 4/10 tasks (6 left)"
+
+    plain = _monitor_over_event_log(runner, nxp_workspace_with_run, monkeypatch, log_text)
+    as_json = _monitor_over_event_log(runner, nxp_workspace_with_run, monkeypatch, log_text, "--json")
+    build = json.loads(as_json.stdout)["build"]
+    console = Console(width=200)
+    with console.capture() as rich_view:
+        console.print(monitor_module._render({"cluster": None, "ccache": None, "build": build}))
+
+    assert (build["outcome"], build["tasks_done"], build["tasks_remaining"]) == ("interrupted", 4, 6)
+    assert shown in plain.stderr
+    assert shown in rich_view.get()
 
 
 @pytest.mark.parametrize(("skipped", "shown"), [(2, True), (0, False)])

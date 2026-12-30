@@ -51,25 +51,27 @@ SCHEMA_VERSION = 5
 _BB_THREADS_ENV = ("BAKAR_BB_NUMBER_THREADS", "BB_NUMBER_THREADS")
 _PARALLEL_MAKE_ENV = ("BAKAR_PARALLEL_MAKE", "PARALLEL_MAKE")
 
-# PARALLEL_MAKE is a make flag string ("-j 16"), not a bare count.
-_FIRST_INT = re.compile(r"\d+")
+# PARALLEL_MAKE is a make flag string ("-j 16 -l 32"), not a bare count. Only the
+# job flag counts: "-l" is a load limit.
+_JOBS_FLAG = re.compile(r"(?:^|\s)(?:-j|--jobs)[\s=]*(\d+)(?=\s|$)")
+_BARE_INT = re.compile(r"\s*(\d+)\s*")
 
 
 def _positive_int(raw: Any) -> int | None:
-    """First integer in ``raw``, when it is positive, else ``None``.
+    """Job count in ``raw`` (a bare integer or a ``-j`` flag) when positive, else ``None``.
 
-    ``PARALLEL_MAKE`` is a make flag string (``"-j 16"``), not a bare count, so
-    the digits have to be dug out. An unset, empty, or unparseable value returns
-    ``None`` rather than a guess: a wrong divisor is worse than an absent one,
-    because absent degrades with a note and wrong prints a floor nobody can
-    check.
+    The last ``-j`` wins, as it does in make. An unset, empty, or unparseable
+    value returns ``None`` rather than a guess: a wrong divisor is worse than an
+    absent one, because absent degrades with a note and wrong prints a floor
+    nobody can check.
     """
-    if not isinstance(raw, str) or not raw:
+    if not isinstance(raw, str):
         return None
-    match = _FIRST_INT.search(raw)
-    if match is None:
+    bare = _BARE_INT.fullmatch(raw)
+    counts = [bare.group(1)] if bare else _JOBS_FLAG.findall(raw)
+    if not counts:
         return None
-    value = int(match.group())
+    value = int(counts[-1])
     return value if value > 0 else None
 
 
@@ -152,10 +154,10 @@ class _NormalizeState:
             "completed": None,
             "outcome": "unknown",
             "run_id": None,
-            # Runqueue progress from the latest runQueueTaskStarted.stats. tasks_total
+            # Runqueue progress from the latest runQueueTask* stats. tasks_total
             # is the full planned task count (constant once the runqueue is built);
             # tasks_completed/tasks_active track progress. None until the first
-            # runQueueTaskStarted is seen (e.g. still parsing).
+            # runQueueTask* event is seen (e.g. still parsing).
             "tasks_total": None,
             "tasks_completed": None,
             "tasks_active": None,
@@ -167,7 +169,6 @@ class _NormalizeState:
         self.psi: dict[str, Any] = {"samples": []}
         self.disk: dict[str, Any] = {"samples": [], "full_events": []}
         self.variables: dict[str, Any] = {}
-        self.setscene_seen = False
         self.saw_failure = False
 
     def keep_variables(self, dump: dict[str, Any]) -> None:
@@ -190,19 +191,47 @@ class _NormalizeState:
             self.tasks[key] = row
         return row
 
+    def _complete_build(self, event: eventlog._EventStub) -> None:
+        build = self.build
+        build["completed"] = eventlog._first(event, "time", "timestamp")
+        # bitbake counts some failures here without firing a TaskFailed for them.
+        if eventlog._first(event, "_failures"):
+            self.saw_failure = True
+        if self.saw_failure:
+            build["outcome"] = "failed"
+        elif eventlog._first(event, "_interrupted"):
+            build["outcome"] = "interrupted"
+        elif build["outcome"] == "unknown":
+            build["outcome"] = "success"
+        if build["outcome"] == "success" and build["tasks_total"] is not None:
+            # A skip event is fired before its task is counted, so the last stats
+            # of a build that ran everything can still read one short.
+            build["tasks_completed"] = build["tasks_total"]
+
+    def _fold_runqueue_stats(self, stats: Any) -> None:
+        """Take the latest runqueue and setscene counters; both climb during the build."""
+        build = self.build
+        rq_total = eventlog._stat(stats, "total")
+        if rq_total is not None:
+            build["tasks_total"] = rq_total
+            build["tasks_completed"] = eventlog._stat(stats, "completed") or 0
+            build["tasks_active"] = eventlog._stat(stats, "active") or 0
+        covered = eventlog._stat(stats, "setscene_covered")
+        notcovered = eventlog._stat(stats, "setscene_notcovered")
+        total = eventlog._stat(stats, "setscene_total")
+        if covered is not None or notcovered is not None or total is not None:
+            self.setscene.update(covered=covered or 0, notcovered=notcovered or 0, total=total or 0)
+
     def consume(self, class_name: str, event: eventlog._EventStub) -> None:
         build = self.build
         failures = self.failures
-        setscene = self.setscene
         psi = self.psi
         disk = self.disk
         _task_row = self._task_row
         if class_name == eventlog._BUILD_STARTED:
             build["started"] = eventlog._first(event, "time", "timestamp")
         elif class_name == eventlog._BUILD_COMPLETED:
-            build["completed"] = eventlog._first(event, "time", "timestamp")
-            if build["outcome"] == "unknown":
-                build["outcome"] = "failed" if self.saw_failure else "success"
+            self._complete_build(event)
         elif class_name == eventlog._TASK_STARTED:
             row = _task_row(event)
             row["started"] = eventlog._first(event, "time", "timestamp")
@@ -247,24 +276,8 @@ class _NormalizeState:
             logfile = eventlog._first(event, "logfile")
             if logfile is not None:
                 row["logfile"] = logfile
-        elif class_name == eventlog._RUNQUEUE_TASK_STARTED:
-            stats = getattr(event, "stats", None)
-            # Runqueue progress: total is constant, completed/active climb. Take
-            # the latest reading so a mid-build snapshot reflects current state.
-            rq_total = eventlog._stat(stats, "total")
-            if rq_total is not None:
-                build["tasks_total"] = rq_total
-                build["tasks_completed"] = eventlog._stat(stats, "completed") or 0
-                build["tasks_active"] = eventlog._stat(stats, "active") or 0
-            if not self.setscene_seen:
-                covered = eventlog._stat(stats, "setscene_covered")
-                notcovered = eventlog._stat(stats, "setscene_notcovered")
-                total = eventlog._stat(stats, "setscene_total")
-                if covered is not None or notcovered is not None or total is not None:
-                    setscene["covered"] = covered or 0
-                    setscene["notcovered"] = notcovered or 0
-                    setscene["total"] = total or 0
-                    self.setscene_seen = True
+        elif class_name in eventlog._RUNQUEUE_TASK_CLASSES:
+            self._fold_runqueue_stats(getattr(event, "stats", None))
         elif class_name == eventlog._PSI_EVENT:
             psi["samples"].append(
                 {
@@ -367,9 +380,10 @@ def normalize(raw_path: Path, *, record_host: bool = True) -> dict[str, Any]:
     (from ``_task``/``taskname``), ``logfile``, and ``errprinted``.
     ``TaskFailedSilent`` (setscene) is recorded in ``tasks`` with outcome
     ``failed_silent`` but excluded from top-level ``failures`` (mirrors
-    bitbake's ``BBUIHelper``). Setscene stats come from the first
-    ``runQueueTaskStarted.stats`` seen. Absent optional fields are emitted as
-    ``null``/empty, never dropped.
+    bitbake's ``BBUIHelper``). Task and setscene stats come from the latest
+    ``runQueueTask*`` event seen. ``build["outcome"]`` is ``unknown``,
+    ``success``, ``failed`` or ``interrupted``. Absent optional fields are
+    emitted as ``null``/empty, never dropped.
 
     A missing, empty, or wholly-malformed log yields an artifact with empty
     collections and an ``unknown`` build outcome rather than raising.

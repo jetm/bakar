@@ -16,6 +16,7 @@ import json
 import pickle
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -58,6 +59,8 @@ class _StubEvent:
     _type: str
     _free: int
     _mountpoint: str
+    _failures: int
+    _interrupted: int
 
 
 class _StubDiskUsageSample:
@@ -465,3 +468,126 @@ def test_record_host_false_keeps_the_key_present(tmp_path: Path) -> None:
 
     assert "host" in artifact
     assert set(artifact) == {"schema_version", "build", "host", "tasks", "setscene", "failures", "psi", "disk"}
+
+
+def _runqueue_line(kind: str, **stats: int) -> str:
+    """Build one ``bb.runqueue.runQueueTask<kind>`` line carrying ``stats``."""
+    ev = _StubEvent()
+    ev.stats = _StubStats()
+    for name, value in stats.items():
+        setattr(ev.stats, name, value)
+    return json.dumps({"class": f"bb.runqueue.runQueueTask{kind}", "vars": _encode_event(ev)})
+
+
+def _build_completed_line(*, failures: int = 0, interrupted: int | None = 0) -> str:
+    """Build a BuildCompleted line; ``interrupted=None`` mimics a bitbake without the flag."""
+    ev = _StubEvent()
+    ev._failures = failures
+    if interrupted is not None:
+        ev._interrupted = interrupted
+    return json.dumps({"class": "bb.event.BuildCompleted", "vars": _encode_event(ev)})
+
+
+def _normalize_lines(tmp_path: Path, lines: list[str]) -> dict[str, Any]:
+    _write_eventlog(tmp_path, lines)
+    return eventlog_normalize.normalize(tmp_path / "bitbake_eventlog.json")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("interrupted", [1, 2])
+def test_interrupted_build_is_not_success(tmp_path: Path, interrupted: int) -> None:
+    """A stopped build ends with no failed task, only a non-zero ``_interrupted``."""
+    build = _normalize_lines(
+        tmp_path,
+        [_runqueue_line("Completed", total=10, completed=4, active=0), _build_completed_line(interrupted=interrupted)],
+    )["build"]
+
+    assert build["outcome"] == "interrupted"
+    assert build["tasks_completed"] == 4
+
+
+@pytest.mark.unit
+def test_interrupted_completion_replaces_an_earlier_success(tmp_path: Path) -> None:
+    """The log ends interrupted, so an earlier clean completion does not decide."""
+    lines = [_build_completed_line(), _build_completed_line(interrupted=1)]
+    assert _normalize_lines(tmp_path, lines)["build"]["outcome"] == "interrupted"
+
+
+@pytest.mark.unit
+def test_build_completed_with_failures_is_failed(tmp_path: Path) -> None:
+    """A failure bitbake counts without a TaskFailed event is not a clean build."""
+    build = _normalize_lines(
+        tmp_path,
+        [_runqueue_line("Started", total=10, completed=4, active=0), _build_completed_line(failures=1)],
+    )["build"]
+
+    assert build["outcome"] == "failed"
+    assert build["tasks_completed"] == 4
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", ["Completed", "Failed", "Skipped"])
+def test_task_stats_come_from_every_runqueue_event(tmp_path: Path, kind: str) -> None:
+    """Progress follows the events that end a task, not only those that start one."""
+    build = _normalize_lines(
+        tmp_path,
+        [
+            _runqueue_line("Started", total=10, completed=4, active=2),
+            _runqueue_line(kind, total=10, completed=5, active=1),
+        ],
+    )["build"]
+
+    assert (build["tasks_total"], build["tasks_completed"], build["tasks_active"]) == (10, 5, 1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("interrupted", [0, None])
+def test_clean_build_completes_every_task(tmp_path: Path, interrupted: int | None) -> None:
+    """bitbake fires the skip event before counting it, so the last stats can read N-1."""
+    build = _normalize_lines(
+        tmp_path,
+        [_runqueue_line("Skipped", total=10, completed=9, active=0), _build_completed_line(interrupted=interrupted)],
+    )["build"]
+
+    assert build["outcome"] == "success"
+    assert build["tasks_completed"] == build["tasks_total"] == 10
+
+
+@pytest.mark.unit
+def test_latest_setscene_stats_are_kept(tmp_path: Path) -> None:
+    """Setscene tasks run beside real ones, so the first counts are too low."""
+    setscene = _normalize_lines(
+        tmp_path,
+        [
+            _runqueue_line("Started", total=10, setscene_covered=1, setscene_notcovered=0, setscene_total=8),
+            _runqueue_line("Completed", total=10, setscene_covered=6, setscene_notcovered=2, setscene_total=8),
+            _runqueue_line("Started", total=10),
+        ],
+    )["setscene"]
+
+    assert setscene == {"covered": 6, "notcovered": 2, "total": 8}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("-l 32 -j 16", 16),
+        ("-j16 -l32", 16),
+        ("--load-average=32 --jobs=16", 16),
+        ("16", 16),
+        (" 16 ", 16),
+        ("-l 32", None),
+        ("-j -l 32", None),
+        ("-j 0", None),
+    ],
+)
+def test_parallel_make_records_the_job_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, expected: int | None
+) -> None:
+    """The load limit is never the parallelism, whichever order the flags come in."""
+    for name in ("BAKAR_PARALLEL_MAKE", "PARALLEL_MAKE"):
+        monkeypatch.delenv(name, raising=False)
+    dump = json.dumps({"allvariables": {"PARALLEL_MAKE": {"v": value, "history": []}}})
+
+    assert _normalize_lines(tmp_path, [dump])["host"]["parallel_make"] == expected

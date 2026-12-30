@@ -49,6 +49,9 @@ _TASK_SUCCEEDED = "bb.build.TaskSucceeded"
 _TASK_FAILED = "bb.build.TaskFailed"
 _TASK_FAILED_SILENT = "bb.build.TaskFailedSilent"
 _RUNQUEUE_TASK_STARTED = "bb.runqueue.runQueueTaskStarted"
+_RUNQUEUE_TASK_COMPLETED = "bb.runqueue.runQueueTaskCompleted"
+_RUNQUEUE_TASK_FAILED = "bb.runqueue.runQueueTaskFailed"
+_RUNQUEUE_TASK_SKIPPED = "bb.runqueue.runQueueTaskSkipped"
 _PSI_EVENT = "bb.event.PSIEvent"
 _MONITOR_DISK_EVENT = "bb.event.MonitorDiskEvent"
 _DISK_USAGE_SAMPLE = "bb.event.DiskUsageSample"
@@ -72,16 +75,29 @@ _TASK_CLASSES = frozenset(
 # both fold into disk["samples"] identically.
 _DISK_USAGE_CLASSES = frozenset({_MONITOR_DISK_EVENT, _DISK_USAGE_SAMPLE})
 
-_RECOGNIZED_CLASSES = _TASK_CLASSES | {
-    _BUILD_STARTED,
-    _BUILD_COMPLETED,
-    _RUNQUEUE_TASK_STARTED,
-    _PSI_EVENT,
-    _MONITOR_DISK_EVENT,
-    _DISK_USAGE_SAMPLE,
-    _DISK_FULL,
-    _METADATA_EVENT,
-}
+# Every one carries a copy of the runqueue ``stats`` at the time it fired.
+_RUNQUEUE_TASK_CLASSES = frozenset(
+    {
+        _RUNQUEUE_TASK_STARTED,
+        _RUNQUEUE_TASK_COMPLETED,
+        _RUNQUEUE_TASK_FAILED,
+        _RUNQUEUE_TASK_SKIPPED,
+    }
+)
+
+_RECOGNIZED_CLASSES = (
+    _TASK_CLASSES
+    | _RUNQUEUE_TASK_CLASSES
+    | {
+        _BUILD_STARTED,
+        _BUILD_COMPLETED,
+        _PSI_EVENT,
+        _MONITOR_DISK_EVENT,
+        _DISK_USAGE_SAMPLE,
+        _DISK_FULL,
+        _METADATA_EVENT,
+    }
+)
 
 
 class _EventStub:

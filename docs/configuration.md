@@ -236,7 +236,7 @@ and downstream tooling consume. Top-level shape:
 ```json
 {
   "schema_version": 1,
-  "build": {"started": "<iso>", "completed": "<iso|null>", "outcome": "success|failed|unknown",
+  "build": {"started": "<iso>", "completed": "<iso|null>", "outcome": "success|failed|interrupted|unknown",
             "preset": "<name|null>", "release": "<id|null>", "run_id": "<ts>"},
   "tasks": [{"recipe": "<PF>", "task": "do_compile", "outcome": "succeeded|failed|failed_silent",
              "started": "<iso|null>", "completed": "<iso|null>", "pid": 1234, "logfile": "<path|null>"}],

@@ -256,7 +256,7 @@ def test_artifact_text_is_neutralized(env: tuple[Path, Path], monkeypatch: pytes
         assert "foo[/]bar" in buf.getvalue()
 
 
-@pytest.mark.parametrize("outcome", ["failed", "unknown", "None"])
+@pytest.mark.parametrize("outcome", ["failed", "interrupted", "unknown", "None"])
 def test_exact_match_non_success_outcome_is_not_called_built(env: tuple[Path, Path], outcome: str) -> None:
     ws, sstate = env
     _record(ws, sstate, outcome=outcome)
