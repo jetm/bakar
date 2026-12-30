@@ -13,6 +13,7 @@ and skips the kas path, while the nxp branch still runs the kas path.
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -39,6 +40,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
 
 pytestmark = pytest.mark.unit
+
+# Argument zero of a stand-in server: the program is what makes a process a bitbake server.
+_SERVER = "/x/bin/bitbake-server"
 
 
 def _qcom_cfg(workspace: Path) -> BuildConfig:
@@ -510,11 +514,19 @@ def test_qcom_build_keeps_the_record_of_a_build_that_survives_the_kill(
 
 @pytest.fixture
 def spawn() -> Iterator[Callable[..., subprocess.Popen[bytes]]]:
-    """Start idle group leaders that show the given extra argv; kill them at the end."""
+    """Start idle group leaders that show the given extra argv; kill them at the end.
+
+    ``program`` is argument zero, the name the process runs as; the binary is always bash.
+    """
     procs: list[subprocess.Popen[bytes]] = []
 
-    def _spawn(*argv: str) -> subprocess.Popen[bytes]:
-        proc = subprocess.Popen(["bash", "-c", "read -r _", *argv], stdin=subprocess.PIPE, start_new_session=True)
+    def _spawn(*argv: str, program: str = "bash") -> subprocess.Popen[bytes]:
+        proc = subprocess.Popen(
+            [program, "-c", "read -r _", *argv],
+            executable=shutil.which("bash"),
+            stdin=subprocess.PIPE,
+            start_new_session=True,
+        )
         procs.append(proc)
         # Until the exec, the child still shows this test's own argv.
         deadline = time.monotonic() + 10
@@ -561,7 +573,7 @@ def test_qcom_survivor_identity_is_recorded(
 ) -> None:
     """A server that outlives the kill is in the record, and no stop request is invented for it."""
     lock = tmp_path / "bitbake.lock"
-    leader, server = spawn(), spawn("bitbake-server", str(lock))
+    leader, server = spawn(), spawn(str(lock), program=_SERVER)
     lock.write_text(f"{server.pid}\n" if lock_names_it else "")
 
     run_dir = _abandon_build(tmp_path, monkeypatch, leader, _ScriptedLines(OSError("disk full")))
@@ -575,7 +587,7 @@ def test_qcom_survivor_identity_is_recorded_while_streaming(
 ) -> None:
     """The server is recorded as soon as the lock names it, not only when the build is killed."""
     lock = tmp_path / "bitbake.lock"
-    leader, server = spawn(), spawn("bitbake-server", str(lock))
+    leader, server = spawn(), spawn(str(lock), program=_SERVER)
     seen: list[list[int]] = []
 
     def lines() -> Iterator[str]:
@@ -597,7 +609,7 @@ def test_qcom_survivor_identity_skips_a_later_sessions_server(
 ) -> None:
     """Once the leader is dead, a server on the same lock may be another session's."""
     lock = tmp_path / "bitbake.lock"
-    leader, server = spawn(), spawn("bitbake-server", str(lock))
+    leader, server = spawn(), spawn(str(lock), program=_SERVER)
 
     def lines() -> Iterator[str]:
         leader.kill()

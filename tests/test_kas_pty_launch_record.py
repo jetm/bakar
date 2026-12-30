@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import threading
 import time
@@ -139,7 +140,12 @@ def test_heartbeat_records_the_server_the_lock_names(launch, tmp_path: Path) -> 
     # Real processes, started before the fixture replaces Popen.
     idle = ["bash", "-c", "read -r _"]
     leader = subprocess.Popen(idle, stdin=subprocess.PIPE, start_new_session=True)
-    server = subprocess.Popen([*idle, "bitbake-server", str(lock)], stdin=subprocess.PIPE, start_new_session=True)
+    server = subprocess.Popen(
+        ["/x/bin/bitbake-server", *idle[1:], str(lock)],
+        executable=shutil.which("bash"),
+        stdin=subprocess.PIPE,
+        start_new_session=True,
+    )
     lock.write_text(f"{server.pid}\n")
 
     class _LedProc(_FakeProc):
