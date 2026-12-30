@@ -67,13 +67,13 @@ secret_key = "<SECRET_KEY>"
 ### 3. Build-server config - `/etc/sccache/server.toml`
 
 ```toml
-cache_dir = "/tmp/sccache-toolchains"
+cache_dir = "/var/cache/sccache-dist/toolchains"
 public_addr = "127.0.0.1:10501"
 scheduler_url = "http://127.0.0.1:10600"
 
 [builder]
 type = "overlay"
-build_dir = "/tmp/sccache-build"
+build_dir = "/var/cache/sccache-dist/build"
 bwrap_path = "/usr/bin/bwrap"
 
 [scheduler_auth]
@@ -82,6 +82,14 @@ token = "<SERVER_JWT>"
 ```
 
 The `overlay` builder runs each compile inside bubblewrap; `bwrap_path` must point at the installed `bwrap`. Confirm `ls /usr/bin/bwrap` before starting the unit.
+
+Keep both directories as written: `bakar clean-cache --full` wipes and recreates exactly these two. Create them before starting the unit:
+
+```bash
+sudo mkdir -p /var/cache/sccache-dist/toolchains /var/cache/sccache-dist/build/toolchains
+```
+
+The `build/toolchains` subdirectory is required. The build-server does not create missing parents there, so without it every distributed compile fails with "failed to prepare overlay dirs" (HTTP 500).
 
 ### 4. Client config - `~/.config/sccache/config`
 

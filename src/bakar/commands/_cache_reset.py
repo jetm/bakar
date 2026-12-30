@@ -34,6 +34,10 @@ from bakar.sccache_cluster import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+# The client daemon's command line is its own path and nothing else, wherever sccache
+# is installed. A compile carries arguments, so the no-space rule leaves it alone.
+_BARE_DAEMON = "^([^ ]*/)?sccache$"
+
 
 def _resolve_sstate_dir(override: Path | None) -> Path | None:
     """Return the effective SSTATE_DIR: CLI override > env var > user config."""
@@ -224,7 +228,7 @@ def _run_full_reset(
     def _stop_client_daemon() -> int:
         _cache_reset_guards._log("stopping the sccache client daemon (if running) ...")
         try:
-            subprocess.run(["pkill", "-f", "^/usr/bin/sccache$"], check=False)
+            subprocess.run(["pkill", "-f", _BARE_DAEMON], check=False)
         except FileNotFoundError:
             pass
         return 0
@@ -301,7 +305,7 @@ def _run_full_reset(
         actions.append(
             (f"rm -rf (local ccache): {_cache_reset_guards._link_desc(ccache)}", lambda c=ccache: _wipe_ccache_dir(c))
         )
-    actions.append(("pkill -f '^/usr/bin/sccache$'", _stop_client_daemon))
+    actions.append((f"pkill -f '{_BARE_DAEMON}'", _stop_client_daemon))
     actions.append((f"PC1 (local): {reset_cmd}", _reset_pc1))
     removed_there = " ".join(str(b) for b in build_dirs)
     actions.append(

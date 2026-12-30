@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -367,7 +368,7 @@ def test_full_yes_empties_sstate_resets_server_and_ssh_secondaries(
     assert not cache.exists(), "sccache client cache should be wiped"
 
     # Daemon stop + local server reset + secondary ssh all issued.
-    assert ["pkill", "-f", "^/usr/bin/sccache$"] in calls, calls
+    assert ["pkill", "-f", "^([^ ]*/)?sccache$"] in calls, calls
     assert any(c[:2] == ["bash", "-c"] and "sccache-server" in c[2] for c in calls), calls
     ssh_calls = [c for c in calls if c[:1] == ["ssh"]]
     assert ssh_calls, f"expected an ssh reset to the secondary: {calls}"
@@ -823,7 +824,7 @@ def test_full_reset_runs_every_step_after_a_build_dir_leftover(tmp_path: Path, m
 
     assert result.exit_code == 1, result.output
     assert not ccache.exists(), "later ccache wipe must still run"
-    assert ["pkill", "-f", "^/usr/bin/sccache$"] in calls, calls
+    assert ["pkill", "-f", "^([^ ]*/)?sccache$"] in calls, calls
     assert any(c[:2] == ["bash", "-c"] and "sccache-server" in c[2] for c in calls), calls
     assert "could not fully remove" in result.output
 
@@ -933,7 +934,7 @@ def test_full_reset_dry_run_plan_is_unchanged(tmp_path: Path, monkeypatch: pytes
         f"rm-rf(local):{build}",
         f"rm-rf(local):{tmp_path / '.cache' / 'sccache'}",
         f"rm-rf(localccache):{ccache}",
-        "pkill-f'^/usr/bin/sccache$'",
+        "pkill-f'^([^]*/)?sccache$'",
     ]
     pos = 0
     for item in expected:
@@ -970,7 +971,7 @@ def test_full_reset_unlistable_sstate_root_runs_later_steps(tmp_path: Path, monk
 
     assert result.exit_code == 1, result.output
     assert not build.exists(), "build-dir wipe after the sstate step must still run"
-    assert ["pkill", "-f", "^/usr/bin/sccache$"] in calls, calls
+    assert ["pkill", "-f", "^([^ ]*/)?sccache$"] in calls, calls
     assert any(c[:2] == ["bash", "-c"] for c in calls), calls
     flat = _flat(result.output)
     assert "couldnotfullyremove" in flat
@@ -3022,3 +3023,44 @@ def test_full_from_inside_a_build_dir_empties_the_linked_client_cache(
     assert result.exit_code == 0, result.output
     assert client.is_symlink()
     assert list(cache.iterdir()) == []
+
+
+# ---------------------------------------------------------------------------
+# The client daemon at any path, and the server config the reset expects
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("command_line", "stopped"),
+    [
+        ("/usr/bin/sccache", True),
+        ("/usr/local/bin/sccache", True),
+        ("/home/me/.cargo/bin/sccache", True),
+        ("sccache", True),
+        ("/usr/bin/sccache gcc -c t.c", False),
+        ("/usr/bin/sccache-dist server --config /etc/sccache/server.toml", False),
+        ("/usr/bin/vim /usr/bin/sccache", False),
+        ("/usr/bin/not-sccache", False),
+    ],
+)
+def test_full_reset_stops_a_bare_daemon_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command_line: str, *, stopped: bool
+) -> None:
+    """A daemon started from any install path is stopped; a compile or the server is left alone."""
+    _sstate, calls = _full_env(tmp_path, monkeypatch)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 0, result.output
+    pattern = next(c[-1] for c in calls if c[0] == "pkill")
+    assert (re.search(pattern, command_line) is not None) is stopped, pattern
+
+
+def test_sccache_dist_doc_server_config_names_the_reset_dirs() -> None:
+    """The documented server directories are the ones the reset wipes and recreates."""
+    doc = (Path(__file__).parents[1] / "docs" / "sccache-dist.md").read_text()
+    toolchains, build = SCCACHE_DIST_DIRS
+
+    assert re.findall(r'^cache_dir = "(.*)"$', doc, re.MULTILINE) == [str(toolchains)]
+    assert re.findall(r'^build_dir = "(.*)"$', doc, re.MULTILINE) == [str(build)]
+    assert f"sudo mkdir -p {toolchains} {build}/toolchains" in doc
