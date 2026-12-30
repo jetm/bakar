@@ -36,17 +36,23 @@ from bakar.sched_triage import (
 def _compile_intervals(events_path: Path) -> list[tuple[float, float]]:
     """do_compile (started, completed) epoch spans from bitbake-events.json.
 
-    Feeds the per-phase util join (conditioned_util). Any error - missing file,
-    bad JSON, wrong shape - yields an empty list so the caller never guards it.
+    Feeds the per-phase util join (conditioned_util). A file that cannot be read
+    (missing, bad JSON, no task list) is named on stderr and yields an empty list,
+    so the caller never guards it.
     """
+    source = f"the events file {events_path}"
     try:
         with events_path.open(encoding="utf-8") as fh:
             artifact = json.load(fh)
-    except OSError, ValueError:
+    except (OSError, ValueError) as exc:
+        _warn_unread(source, exc)
         return []
     rows = artifact.get("tasks") if isinstance(artifact, dict) else None
+    if not isinstance(rows, list):
+        _warn_unread(source, "no task list")
+        return []
     intervals: list[tuple[float, float]] = []
-    for row in rows or []:
+    for row in rows:
         if not isinstance(row, dict) or row.get("task") != "do_compile":
             continue
         try:
@@ -156,6 +162,8 @@ def sched_triage(
             client = parse_client_log([])
     else:
         client = parse_client_log([])
+    # Read before any output branch, so an unreadable file is named even with no polls.
+    intervals = _compile_intervals(events) if events is not None else []
 
     if output_json:
         doc = {
@@ -168,7 +176,7 @@ def sched_triage(
         }
         if events is not None:
             doc["conditioned"] = {
-                name: _jsonable(bucket) for name, bucket in conditioned_util(series, _compile_intervals(events)).items()
+                name: _jsonable(bucket) for name, bucket in conditioned_util(series, intervals).items()
             }
         typer.echo(json.dumps(doc, indent=2))
         return
@@ -222,7 +230,7 @@ def sched_triage(
         highlight=False,
     )
     if events is not None and series:
-        buckets = conditioned_util(series, _compile_intervals(events))
+        buckets = conditioned_util(series, intervals)
         console.print("  per-supply util (polls bucketed by live do_compile count):", highlight=False)
         for name, supply in (("idle", "no compiles"), ("low", "1-7 compiles"), ("high", ">=8 compiles")):
             bucket = buckets[name]

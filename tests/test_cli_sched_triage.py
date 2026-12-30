@@ -296,3 +296,31 @@ def test_missing_events_file_puts_no_polls_in_any_bucket(
     conditioned = doc["conditioned"]
     assert conditioned["high"]["polls"] == 0
     assert conditioned["low"]["polls"] == 0
+
+
+@pytest.mark.parametrize("journal", [_EPOCH_JOURNAL, []], ids=["polls", "no-polls"])
+@pytest.mark.parametrize(
+    "case",
+    [(None, "No such file or directory"), ("{", "Expecting property name"), ("[]", "no task list")],
+    ids=["missing", "bad-json", "wrong-shape"],
+)
+def test_unreadable_source_events_file_warns_on_stderr(
+    runner: _CliRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    journal: list[str],
+    case: tuple[str | None, str],
+) -> None:
+    """An events file that cannot be read is named once on stderr, in both output modes."""
+    content, reason = case
+    _serve(monkeypatch, journal)
+    events = tmp_path / "events.json"
+    if content is not None:
+        events.write_text(content)
+
+    for mode in (["--json"], []):
+        result = runner.invoke(app, ["sched-triage", *mode, "--events", str(events)])
+
+        assert result.exit_code == 0, result.output
+        assert result.stderr.count(f"warning: could not read the events file {events}: ") == 1
+        assert reason in result.stderr

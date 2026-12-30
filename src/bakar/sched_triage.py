@@ -268,19 +268,21 @@ def conditioned_util(series: list[PollSample], compile_intervals: list[tuple[flo
     1-7 -> ``low``, >= 8 -> ``high``. This separates "the cluster was idle
     because no compiles existed" from "compiles existed but a node starved" -
     the per-node jobs/cores ratio in the ``high`` bucket is the feed-bottleneck
-    signal a flat whole-build util average hides.
+    signal a flat whole-build util average hides. A poll that lists no server
+    observed nothing and is left out.
     """
     buckets: dict[str, SupplyBucket] = {name: SupplyBucket() for name in ("idle", "low", "high")}
     util_sums: dict[str, float] = dict.fromkeys(buckets, 0.0)
     ratio_sums: dict[str, dict[str, float]] = {name: {} for name in buckets}
     for poll in series:
+        total_cores = sum(poll.per_server_cores.values())
+        if total_cores <= 0:
+            continue
         live = sum(1 for start, end in compile_intervals if start <= poll.ts <= end)
         name = "idle" if live == 0 else "low" if live < 8 else "high"
         bucket = buckets[name]
         bucket.polls += 1
-        total_cores = sum(poll.per_server_cores.values())
-        if total_cores > 0:
-            util_sums[name] += poll.inflight / total_cores
+        util_sums[name] += poll.inflight / total_cores
         for addr, cores in poll.per_server_cores.items():
             if cores > 0:
                 ratio_sums[name][addr] = ratio_sums[name].get(addr, 0.0) + poll.per_server_jobs.get(addr, 0) / cores
@@ -300,20 +302,22 @@ def time_weighted_util(series: list[PollSample], max_gap_multiple: float = 5.0) 
     represents - capping any gap at ``max_gap_multiple`` times the median gap so
     a monitor outage does not swamp the average. The last poll is weighted by
     the median gap. ``max_gap_s`` (uncapped) flags any window where an "idle"
-    reading is really "unobserved".
+    reading is really "unobserved". A poll that lists no server carries no
+    weight: its span is not credited to a neighbouring poll either.
     """
     ordered = sorted(series, key=lambda p: p.ts)
     if not ordered:
         return WeightedUtil()
-    utils = [(p.inflight / c if (c := sum(p.per_server_cores.values())) > 0 else 0.0) for p in ordered]
+    utils = [p.inflight / c if (c := sum(p.per_server_cores.values())) > 0 else None for p in ordered]
     gaps = [ordered[i + 1].ts - ordered[i].ts for i in range(len(ordered) - 1)]
     if not gaps:
-        return WeightedUtil(mean_util_pct=100.0 * utils[0])
+        return WeightedUtil(mean_util_pct=100.0 * (utils[0] or 0.0))
     med = median(gaps)
     cap = max_gap_multiple * med
     weights = [min(g, cap) for g in gaps] + [med]
-    total_w = sum(weights)
-    weighted = sum(u * w for u, w in zip(utils, weights, strict=True)) / total_w if total_w else 0.0
+    observed = [(u, w) for u, w in zip(utils, weights, strict=True) if u is not None]
+    total_w = sum(w for _u, w in observed)
+    weighted = sum(u * w for u, w in observed) / total_w if total_w else 0.0
     return WeightedUtil(mean_util_pct=100.0 * weighted, median_cadence_s=med, max_gap_s=max(gaps))
 
 

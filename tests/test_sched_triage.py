@@ -396,3 +396,37 @@ def test_mutation_gap_conditioned_util_counts_a_single_core() -> None:
     """One core is enough to compute utilisation."""
     poll = PollSample(ts=5.0, inflight=1, per_server_jobs={"pc1": 1}, per_server_cores={"pc1": 1})
     assert conditioned_util([poll], [])["idle"].mean_util_pct == 100.0
+
+
+def _poll(ts: float, inflight: int, jobs: int | None) -> PollSample:
+    """A 32-core poll running ``jobs``, or one that lists no server when ``jobs`` is None."""
+    if jobs is None:
+        return PollSample(ts=ts, inflight=inflight, per_server_jobs={}, per_server_cores={})
+    return PollSample(ts=ts, inflight=inflight, per_server_jobs={"pc1": jobs}, per_server_cores={"pc1": 32})
+
+
+def test_conditioned_util_leaves_out_an_empty_poll() -> None:
+    """A poll that lists no server is counted in no supply bucket figure."""
+    bucket = conditioned_util([_poll(1.0, 16, 16), _poll(2.0, 0, None)], [])["idle"]
+    assert bucket.polls == 1
+    assert bucket.mean_util_pct == 50.0
+    assert bucket.per_node_ratio == {"pc1": 0.5}
+
+
+@pytest.mark.parametrize(
+    "series",
+    [
+        [_poll(0.0, 16, 16), _poll(10.0, 0, None)],
+        [_poll(0.0, 0, None), _poll(10.0, 16, 16)],
+        [_poll(0.0, 16, 16), _poll(10.0, 0, None), _poll(20.0, 16, 16)],
+    ],
+    ids=["last", "first", "middle"],
+)
+def test_time_weighted_util_leaves_out_an_empty_poll(series: list[PollSample]) -> None:
+    """The span of a poll that lists no server carries no weight."""
+    assert time_weighted_util(series).mean_util_pct == 50.0
+
+
+def test_time_weighted_util_of_a_single_empty_poll_is_zero() -> None:
+    """With no observed server there is no utilisation to report."""
+    assert time_weighted_util([_poll(0.0, 3, None)]).mean_util_pct == 0.0
