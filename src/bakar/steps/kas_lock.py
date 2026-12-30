@@ -537,7 +537,11 @@ def removal_gate_verdict(cfg: BuildConfig) -> GateVerdict:
         marker = lock_gate.lock_marker_path(cfg)
         hint = f" {neutralize(lock_gate.manual_clear_hint(marker))}" if marker.exists() else ""
         # `bakar stop` signals only a recorded launch; a capture, prefetch or `shell -c` writes none.
-        recorded = any(_launch_record_state(d).live for d in _run_dirs_newest_first(cfg) if _has_launch_record(d))
+        recorded = any(
+            _launch_record_state(d).live or bool(launch_record.live_procs(d))
+            for d in _run_dirs_newest_first(cfg)
+            if _has_launch_record(d)
+        )
         advice = (
             "Run `bakar stop` first."
             if recorded

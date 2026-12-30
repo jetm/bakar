@@ -598,6 +598,15 @@ def stop(
         if cfg is None:
             console.print("name the run to stop:  bakar stop --run <id>", highlight=False)
             raise typer.Exit(code=1)
+        runs = cfg.runs_dir.iterdir() if cfg.runs_dir.is_dir() else ()
+        holder = lock_marker.other_marker_holder(lock_gate.lock_marker_path(cfg))
+        if holder is not None and not any(launch_record.is_build_running(d)[0] for d in runs):
+            console.print(
+                f"[yellow]not stopping[/]: another bakar command (pid {holder}) uses {neutralize(cfg.runs_dir.parent)}",
+                soft_wrap=True,
+                highlight=False,
+            )
+            raise typer.Exit(code=1)
         _stop_build_dir(cfg, force=force, timeout=timeout)
         return
 

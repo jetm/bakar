@@ -677,11 +677,13 @@ def _host_target(pgid: int | None, req: _StopRequest) -> _StopTarget:
 
     def escalate() -> None:
         leader_known = req.record.leader_start is not None
-        if leader_known and launch_record.leader_identity_matches(req.record) is not True:
+        verdict = launch_record.leader_identity_matches(req.record) if leader_known else True
+        if verdict is not True:
             # The leader ended during the wait, so a cooker found by its command
-            # line can be a later session's by now.
+            # line can be a later session's by now. False is proof that the group
+            # number is another process's too.
             with sigint_ignored():
-                _escalate_host(pgid, None)
+                _escalate_host(None if verdict is False else pgid, None)
                 _escalate_survivors(run_dir, _survivor_tree(run_dir))
             return
         _escalate_host(pgid, run_dir)
@@ -747,7 +749,11 @@ def _drive_stop(req: _StopRequest, target: _StopTarget, pgid: int | None) -> boo
     # Only while a second stop has something that it may signal.
     live, _pgid, leader_ok = launch_record.is_build_running(run_dir)
     if (live and leader_ok) or launch_record.live_procs(run_dir):
-        command = ["bakar", "stop", "--run", run_dir.name]
+        command = ["bakar", "stop"]
+        # A kas file picks its own build directory, which a workspace search can miss.
+        if req.cfg is not None and req.cfg.kas_yaml_override is not None:
+            command.append(str(req.cfg.kas_yaml_override))
+        command += ["--run", run_dir.name]
         if req.cfg is not None:
             command += ["-w", str(req.cfg.workspace)]
         lock_gate._say(f"to try again: {shlex.join(command)}")

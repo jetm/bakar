@@ -12,7 +12,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import detach_records, run_discovery
+from bakar import detach_records
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
@@ -20,6 +20,7 @@ from bakar.commands._helpers import (
     _normalize_dispatch,
     _resolve_workspace,
 )
+from bakar.commands._run_roots import candidate_runs_dirs
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.config_resolve import resolve
 from bakar.output_mode import silence_stdout as _silence_stdout
@@ -257,8 +258,8 @@ def _find_workspace_run(ws: Path, run: str | None) -> Path:
     if run is None:
         print("bakar log: name the run to follow with --run <id>", file=sys.stderr)
         raise typer.Exit(code=1)
-    scan = run_discovery.enumerate_workspace_runs(ws, user_config=_state._USER_CONFIG)
-    matches = [c.run_dir for c in scan.candidates if c.run_dir.name == run]
+    # Reading a log needs no lock ownership, which run discovery asks of every root.
+    matches = [d / run for d, _family in candidate_runs_dirs(ws) if (d / run).is_dir()]
     if len(matches) != 1:
         count = "more than one run" if matches else "no run"
         print(f"bakar log: {count} matching {run!r} in this workspace", file=sys.stderr)
