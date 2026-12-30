@@ -1,7 +1,7 @@
 """bakar drift subcommand - compare workspace sources against pinned state.
 
 For each cloned source repo under the workspace, reports the pinned SHA (from
-the manifest XML for NXP/TI families, or the lockfile ``kas lock`` writes next
+the manifest XML for the NXP family, or the lockfile ``kas lock`` writes next
 to the kas YAML for BYO/bbsetup)
 against the actual on-disk HEAD. Sources whose HEAD matches the pin are clean;
 ``--all`` includes them in the output. The exit status follows drift alone.
@@ -10,7 +10,8 @@ Pin-key reconciliation: manifest pins use keys like ``"sources/meta-imx"``
 (relative to ``bsp_root``), while :func:`~bakar.layers.discover_source_repos`
 returns bare names like ``"meta-imx"``. This module normalises by stripping any
 leading path component (``"sources/"``, ``"layers/"`` etc.) when building the
-name-to-pin map for NXP/TI families.
+name-to-pin map for the manifest families. TI's layer config is not read yet,
+so ``drift`` refuses a TI workspace.
 """
 
 from __future__ import annotations
@@ -40,9 +41,6 @@ from bakar.worktree import meta_avocado_checkout
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-# Reuse the authoritative constant from pin_state so the two modules stay in sync.
-_MANIFEST_FAMILIES = pin_state._MANIFEST_FAMILIES
 
 
 def _locate_lockfile(cfg_bsp_root: Path, kas_yaml: Path) -> Path | None:
@@ -95,7 +93,8 @@ def drift(
 
     Pin sources differ by workspace family:
 
-    - NXP/TI: pins are read from the manifest XML (`--manifest/-f`).
+    - NXP: pins are read from the manifest XML (`--manifest/-f`).
+    - TI: refused, because its layer config file is not read yet.
     - BYO/bbsetup: pins are read from the lockfile `kas lock` writes next
       to the kas YAML (`<name>.lock.yml` for `<name>.yml`; a legacy
       `kas.lock` is still read), falling back to each source's current git
@@ -126,7 +125,7 @@ def drift(
     )
 
     # -- meta-avocado: pins come from the kas file's merged configuration ----
-    if kas_yaml is not None and family not in _MANIFEST_FAMILIES and is_meta_avocado_yaml(kas_yaml):
+    if kas_yaml is not None and family not in pin_state.MANIFEST_PIN_FAMILIES and is_meta_avocado_yaml(kas_yaml):
         checkout = meta_avocado_checkout(kas_yaml)
         if checkout is not None:
             rows = _meta_avocado_rows(kas_yaml, checkout, ws, show_all)
@@ -134,7 +133,7 @@ def drift(
 
     # -- Resolve pin source -----------------------------------------------
     raw_pins: dict[str, str]
-    if family in _MANIFEST_FAMILIES:
+    if family in pin_state.MANIFEST_PIN_FAMILIES:
         if not cfg.manifest_path.is_file():
             console.print(
                 f"[red]Manifest not found:[/] {cfg.manifest_path}\n"
@@ -158,7 +157,7 @@ def drift(
             console.print(f"[red]Cannot read pins:[/] {escape(str(exc))}")
             raise typer.Exit(code=2) from None
 
-    pin_lookup = pin_state._normalize_pin_keys(raw_pins, is_manifest=family in _MANIFEST_FAMILIES)
+    pin_lookup = pin_state._normalize_pin_keys(raw_pins, is_manifest=family in pin_state.MANIFEST_PIN_FAMILIES)
 
     # -- Enumerate sources ------------------------------------------------
     sources = discover_source_repos(cfg)

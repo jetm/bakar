@@ -30,9 +30,9 @@ from bakar.workspace import parse_manifest_pins
 if TYPE_CHECKING:
     from pathlib import Path
 
-# Families whose pins live in a manifest (XML for NXP; TI's config is refused);
+# Families that resolve pins from a manifest path (XML for NXP; TI's config is refused);
 # everything else reads a kas lockfile (with a git-HEAD fallback).
-_MANIFEST_FAMILIES = frozenset({"nxp", "ti"})
+MANIFEST_PIN_FAMILIES = frozenset({"nxp", "ti"})
 
 # Subdirectories scanned for cloned source repos, mirroring
 # ``layers.discover_source_repos``.
@@ -225,7 +225,8 @@ def read_pins(
 
     Args:
         family: one of ``nxp``, ``ti``, ``bbsetup``, ``generic``.
-        manifest: manifest XML path (NXP), or the TI layer config path.
+        manifest: manifest XML path (NXP). The TI layer config path is accepted
+            only to be named in the refusal.
         lockfile: kas lockfile path, YAML or JSON (BYO/bbsetup).
         workspace: workspace root for the git-HEAD fallback (BYO/bbsetup).
 
@@ -234,7 +235,7 @@ def read_pins(
             a lockfile family is requested with neither a lockfile nor a
             workspace, or the family is ``ti``.
     """
-    if family in _MANIFEST_FAMILIES:
+    if family in MANIFEST_PIN_FAMILIES:
         if manifest is None:
             raise ValueError(f"family {family!r} requires a manifest path")
         if family == "ti":
