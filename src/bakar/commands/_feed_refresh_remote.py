@@ -9,7 +9,7 @@ file tree, and a refusal raises before anything is pulled or written.
 first, so a second refresh is refused before the host is contacted. It builds
 nothing: the host's own build data is described, the described files are pulled
 into a private staging directory, and the shared publishing tail
-(:func:`bakar.feed_refresh.publish_delta`) swaps the delta in.
+(:func:`bakar.feed.refresh.publish_delta`) swaps the delta in.
 """
 
 from __future__ import annotations
@@ -23,8 +23,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import feed, feed_describe, feed_lock, feed_ops
+from bakar import feed, feed_describe
 from bakar.commands._feed_refresh import _warn_of_old_named_delta
+from bakar.feed import lock as feed_lock
+from bakar.feed import ops as feed_ops
 from bakar.feed.pins import (
     DELIVERED_REPO,
     DeliveredFacts,
@@ -33,9 +35,7 @@ from bakar.feed.pins import (
     describe_refusal,
     judge_delivered,
 )
-from bakar.feed_consolidate import publish_pair_refusal
-from bakar.feed_describe import LayerCommit
-from bakar.feed_refresh import (
+from bakar.feed.refresh import (
     RefreshFailedError,
     RefreshRequest,
     RefreshResult,
@@ -47,7 +47,9 @@ from bakar.feed_refresh import (
     refresh_lock,
     resolve_publish_pair,
 )
-from bakar.feed_refresh_recipes import rpm_files, split_multiconfig
+from bakar.feed.refresh_recipes import rpm_files, split_multiconfig
+from bakar.feed_consolidate import publish_pair_refusal
+from bakar.feed_describe import LayerCommit
 from bakar.gitutil import run_git
 from bakar.release_workspace import ReleaseRoutingError
 from bakar.steps import dispatch_ssh, host_copy, kas_pins
@@ -60,7 +62,7 @@ from bakar.worktree import meta_avocado_checkout
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from bakar.feed_delta import RecipeEntry
+    from bakar.feed.delta import RecipeEntry
     from bakar.feed_describe import BuildDescription
     from bakar.steps.host_copy_script import HostBakar
 

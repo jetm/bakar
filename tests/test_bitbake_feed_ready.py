@@ -16,7 +16,7 @@ from rich.console import Console
 
 from bakar.commands._feed_ready_build import NarrowingResult
 from bakar.commands.bitbake import BuildResult, build_targets
-from bakar.feed_ready import FeedSelection
+from bakar.feed.ready import FeedSelection
 
 pytestmark = pytest.mark.unit
 

@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed_merge
-from bakar.feed_merge import FeedMergeError
+from bakar.feed import merge as feed_merge
+from bakar.feed.merge import FeedMergeError
 from tests._feed_sync_fakes import listed, make_rpm
 from tests.test_feed_sync_safety import KERNEL, NEW_SDK, OLD_SDK, SDK, TARGET, World, second, world
 

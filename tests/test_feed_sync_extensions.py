@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bakar.feed.merge import FeedMergeError
 from bakar.feed_compose_source import primary_entries
-from bakar.feed_merge import FeedMergeError
 from tests._feed_compose_src import Pkg, snapshot_tree, write_repo
 from tests._feed_sync_fakes import install, listed
 from tests.test_feed_sync_safety import SDK, TARGET, World, _drop_carried_at

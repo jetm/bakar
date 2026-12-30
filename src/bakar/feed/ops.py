@@ -14,7 +14,7 @@ that is the one place they genuinely differ: ``bakar feed sync`` exits 1 because
 syncing was the whole request, while ``--feed`` warns and leaves the build's exit
 code alone because the build itself succeeded.
 
-This module sits above ``feed``, ``feed_index`` and ``feed_preflight`` and below
+This module sits above ``feed``, ``feed_index`` and ``feed.preflight`` and below
 the command layer. It imports no command module, so the command modules can
 import it without a cycle.
 """
@@ -26,7 +26,9 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import feed, feed_consolidate, feed_index, feed_lock, feed_preflight
+from bakar import feed, feed_consolidate, feed_index
+from bakar.feed import lock as feed_lock
+from bakar.feed import preflight as feed_preflight
 
 if TYPE_CHECKING:
     from bakar.config import BuildConfig

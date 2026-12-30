@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 import typer
 
 from bakar import log_text
-from bakar.feed_ready import (
+from bakar.feed.ready import (
     FeedReadyError,
     FeedSelection,
     judge,

@@ -57,8 +57,8 @@ from bakar import central_service, daemon_log, proc_tree
 from bakar.atomic_write import atomic_write_text
 from bakar.feed import DEFAULT_CHANNEL, DEFAULT_RELEASE, channel_root
 from bakar.feed import layout as feed_layout
+from bakar.feed.retention import pinned_snapshots, pool_entries
 from bakar.feed_index import derive_targets
-from bakar.feed_retention import pinned_snapshots, pool_entries
 
 if TYPE_CHECKING:
     from pathlib import Path

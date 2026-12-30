@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bakar import feed
-from bakar.feed_refresh import RefreshFailedError, resolve_publish_pair
+from bakar.feed.refresh import RefreshFailedError, resolve_publish_pair
 from tests._feed_world import World, make_world
 from tests.test_feed_describe import Host
 

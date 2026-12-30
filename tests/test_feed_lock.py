@@ -22,8 +22,9 @@ import pytest
 from typer.testing import CliRunner
 
 from bakar import feed as feed_mod
-from bakar import feed_lock, feed_ops
 from bakar.commands import app
+from bakar.feed import lock as feed_lock
+from bakar.feed import ops as feed_ops
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -33,7 +34,7 @@ pytestmark = pytest.mark.unit
 
 _HOLDER = """
 import sys, time, pathlib
-from bakar import feed_lock
+from bakar.feed import lock as feed_lock
 root, ready, release, done = (pathlib.Path(a) for a in sys.argv[1:5])
 with feed_lock.feed_lock(root):
     ready.write_text("held")
@@ -44,7 +45,7 @@ done.write_text("done")
 
 _WAITER = """
 import sys, pathlib
-from bakar import feed_lock
+from bakar.feed import lock as feed_lock
 root, got = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 with feed_lock.feed_lock(root):
     got.write_text("acquired")
@@ -343,7 +344,7 @@ def test_each_writer_command_takes_the_lock_around_its_work(
         events.clear()
         with (
             mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-            mock.patch("bakar.feed_lock.feed_lock", _recording_lock(events)),
+            mock.patch("bakar.feed.lock.feed_lock", _recording_lock(events)),
             mock.patch("bakar.commands.feed.feed_ops.preflight_results", return_value=[]),
             mock.patch("bakar.commands.feed.feed_ops.scripts_dir", return_value=scripts),
             mock.patch("bakar.commands.feed.feed_ops.deploy_dir", return_value=tmp_path),
@@ -368,10 +369,10 @@ def test_sync_then_index_takes_the_lock_once_around_both_steps(cfg, tmp_path: Pa
         return feed_root / "targets.json"
 
     with (
-        mock.patch("bakar.feed_lock.feed_lock", _recording_lock(events)),
-        mock.patch("bakar.feed_ops.feed.sync", side_effect=synced),
-        mock.patch("bakar.feed_ops.feed.meta_avocado_scripts", return_value=tmp_path),
-        mock.patch("bakar.feed_ops.feed_index.write_targets_index", side_effect=indexed),
+        mock.patch("bakar.feed.lock.feed_lock", _recording_lock(events)),
+        mock.patch("bakar.feed.ops.feed.sync", side_effect=synced),
+        mock.patch("bakar.feed.ops.feed.meta_avocado_scripts", return_value=tmp_path),
+        mock.patch("bakar.feed.ops.feed_index.write_targets_index", side_effect=indexed),
     ):
         feed_ops.sync_then_index(cfg, tmp_path / "m.yml")
 

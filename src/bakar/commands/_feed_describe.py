@@ -37,8 +37,6 @@ from bakar import (
     feed_consolidate,
     feed_describe,
     feed_filter,
-    feed_refresh,
-    feed_refresh_recipes,
     launch_record,
     layers,
     observability,
@@ -46,14 +44,16 @@ from bakar import (
 )
 from bakar.commands import _feed_config
 from bakar.commands import _feed_refresh as refresh
+from bakar.feed import refresh as feed_refresh
+from bakar.feed import refresh_recipes as feed_refresh_recipes
 from bakar.gitutil import run_git
 from bakar.release_workspace import REPO_POLICY_ENV
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from bakar import feed_delta
     from bakar.config import BuildConfig
+    from bakar.feed import delta as feed_delta
 
 CHUNK_SIZE = 1024 * 1024
 VENDOR_FAMILIES = ("nxp", "ti")

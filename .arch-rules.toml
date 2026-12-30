@@ -263,8 +263,8 @@ paths = ["src/bakar/insights_*.py"]
 [[modules]]
 name = "feed"
 paths = ["src/bakar/feed/**", "src/bakar/feed_*.py"]
-# Package-feed publishing pipeline (feed/, feed_index, feed_ops, feed_preflight,
-# feed_retention, feed_serve, feed_consolidate). Cross-imports
+# Package-feed publishing pipeline (feed/, feed_index, feed_serve,
+# feed_consolidate). Cross-imports
 # inside the family are intentional and
 # ungoverned; outward it reaches only foundation (config, bsp_detect, worktree) and
 # diagnostics (core, outside the order). Nothing below commands imports it.

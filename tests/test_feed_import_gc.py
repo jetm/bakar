@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed_retention
 from bakar.feed import channel_root
+from bakar.feed import retention as feed_retention
 from bakar.feed.importer import ImportRequest, import_directory
 
 if TYPE_CHECKING:

@@ -1,6 +1,6 @@
 """What a delta refresh reads about its recipes: layers, pkgdata, versions and built RPMs.
 
-``feed_refresh`` must not import this module; only the error it raises comes from there.
+``feed.refresh`` must not import this module; only the error it raises comes from there.
 """
 
 from __future__ import annotations
@@ -12,8 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bakar import feed, feed_delta, feed_filter, feed_ready
-from bakar.feed_refresh import RefreshFailedError
+from bakar import feed, feed_filter
+from bakar.feed import delta as feed_delta
+from bakar.feed import ready as feed_ready
+from bakar.feed.refresh import RefreshFailedError
 from bakar.gitutil import run_git
 from bakar.kas import _bblayers_bodies
 

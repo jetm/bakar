@@ -1245,7 +1245,7 @@ is worse than a missing repository.
 > Gap: `--keep` is the only retention control on the CLI, and it bounds
 > snapshots by age only. The rules deciding which pool entries count as orphaned
 > and which metadata counts as stale are not surfaced in `--help`; see
-> `src/bakar/feed_retention.py` for the plan/apply model behind them.
+> `src/bakar/feed/retention.py` for the plan/apply model behind them.
 
 ## Concurrent writers
 

@@ -18,8 +18,10 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from bakar import feed, feed_merge, feed_retention
+from bakar import feed
 from bakar.commands import app
+from bakar.feed import merge as feed_merge
+from bakar.feed import retention as feed_retention
 
 pytestmark = pytest.mark.unit
 
@@ -79,7 +81,7 @@ def _real_scripts(tmp_path: Path) -> Path:
 def _tools_present():
     """Stub every external tool as present, so preflight is not the thing under
     test in a sync test."""
-    return mock.patch("bakar.feed_preflight.shutil.which", side_effect=lambda tool: f"/usr/bin/{tool}")
+    return mock.patch("bakar.feed.preflight.shutil.which", side_effect=lambda tool: f"/usr/bin/{tool}")
 
 
 # --- registration ----------------------------------------------------------
@@ -293,7 +295,7 @@ def test_sync_holds_one_lock_around_the_sync_and_the_index(cli: CliRunner, cfg, 
         return channel / "targets.json"
 
     with (
-        mock.patch("bakar.feed_lock.feed_lock", lock),
+        mock.patch("bakar.feed.lock.feed_lock", lock),
         mock.patch("bakar.feed_index.write_targets_index", side_effect=indexed),
     ):
         result = _invoke_sync(cli, cfg, tmp_path, synced=mock.Mock(side_effect=stage))
@@ -704,7 +706,7 @@ def test_doctor_is_registered_and_runs_without_a_kas_yaml(cli: CliRunner, cfg) -
 def test_doctor_exits_nonzero_when_a_prerequisite_is_missing(cli: CliRunner, cfg) -> None:
     with (
         _patch_cfg(cfg),
-        mock.patch("bakar.feed_preflight.shutil.which", return_value=None),
+        mock.patch("bakar.feed.preflight.shutil.which", return_value=None),
     ):
         result = cli.invoke(app, ["feed", "doctor"])
 
@@ -720,7 +722,7 @@ def test_sync_runs_preflight_and_stages_nothing_when_it_blocks(cli: CliRunner, c
     with (
         _patch_cfg(cfg),
         mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=tmp_path / "scripts"),
-        mock.patch("bakar.feed_preflight.shutil.which", return_value=None),
+        mock.patch("bakar.feed.preflight.shutil.which", return_value=None),
         mock.patch("bakar.commands.feed.feed_mod.sync") as synced,
     ):
         result = cli.invoke(app, ["feed", "sync", str(_yaml(tmp_path))])
@@ -754,7 +756,7 @@ def test_doctor_still_blocks_on_a_missing_tool_with_no_workspace(cli: CliRunner)
     """The host tier must keep its teeth when the workspace tier is skipped."""
     with (
         mock.patch("bakar.commands.feed._resolve_daemon_cfg", side_effect=typer.Exit(code=2)),
-        mock.patch("bakar.feed_preflight.shutil.which", return_value=None),
+        mock.patch("bakar.feed.preflight.shutil.which", return_value=None),
     ):
         result = cli.invoke(app, ["feed", "doctor"])
 
@@ -763,7 +765,7 @@ def test_doctor_still_blocks_on_a_missing_tool_with_no_workspace(cli: CliRunner)
 
 
 def test_preflight_omits_the_root_checks_when_no_roots_are_given() -> None:
-    from bakar import feed_preflight
+    from bakar.feed import preflight as feed_preflight
 
     names = {r.name for r in feed_preflight.preflight()}
 
@@ -831,7 +833,7 @@ def _refresh_defaults_request(
         preflight,
         port,
         present,
-        mock.patch("bakar.feed_ops.declared_release_channel", return_value=declared),
+        mock.patch("bakar.feed.ops.declared_release_channel", return_value=declared),
     ):
         cli = CliRunner()
         result = cli.invoke(
@@ -905,7 +907,7 @@ def test_refresh_refused_port_exits_before_build(cli: CliRunner, cfg, tmp_path: 
 
 
 def test_refresh_failure_is_reported_not_raised(cli: CliRunner, cfg, tmp_path: Path) -> None:
-    from bakar.feed_refresh import RefreshFailedError
+    from bakar.feed.refresh import RefreshFailedError
 
     project = tmp_path / "proj"
     project.mkdir()
@@ -1096,7 +1098,7 @@ def _local_refresh_run(cfg, tmp_path: Path, *flags: str, notes: tuple[str, ...] 
         preflight,
         port,
         present,
-        mock.patch("bakar.feed_ops.declared_release_channel", return_value=declared),
+        mock.patch("bakar.feed.ops.declared_release_channel", return_value=declared),
     ):
         ran.return_value = mock.Mock(notes=notes, warnings=(), release=None, channel=None)
         result = CliRunner().invoke(
@@ -1348,7 +1350,7 @@ def test_refresh_from_prints_stanzas_through_the_shared_output(cli: CliRunner, c
 
 
 def test_refresh_from_failure_exits_1_with_message(cli: CliRunner, cfg, tmp_path: Path) -> None:
-    from bakar.feed_refresh import RefreshFailedError
+    from bakar.feed.refresh import RefreshFailedError
 
     project = tmp_path / "proj"
     project.mkdir(exist_ok=True)
@@ -1383,7 +1385,7 @@ def test_refresh_from_advertises_the_pair_the_delta_was_published_under(
     # A node with no local build falls back to 2024/edge; the host build declared
     # 2026-wrynose/local, and that is where the delta landed.
     from bakar.commands import _feed_refresh_output
-    from bakar.feed_refresh import RefreshResult
+    from bakar.feed.refresh import RefreshResult
 
     project = tmp_path / "proj"
     project.mkdir(exist_ok=True)
@@ -1405,7 +1407,7 @@ def test_refresh_from_advertises_the_pair_the_delta_was_published_under(
         mock.patch("bakar.commands._feed_config._resolve_refresh_cfg", return_value=cfg),
         mock.patch("bakar.commands.feed._feed_refresh_output.preflight_blocks", return_value=False),
         mock.patch("bakar.commands.feed._feed_refresh_output.check_port", return_value=None),
-        mock.patch("bakar.feed_ops.declared_release_channel", return_value=(None, None)),
+        mock.patch("bakar.feed.ops.declared_release_channel", return_value=(None, None)),
         mock.patch.object(_feed_refresh_output, "start_serving", return_value=4242),
         mock.patch("bakar.commands.feed._feed_refresh_remote.run_refresh_remote", return_value=published),
     ):

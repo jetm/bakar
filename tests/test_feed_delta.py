@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import feed_delta
+from bakar.feed import delta as feed_delta
 
 if TYPE_CHECKING:
     from pathlib import Path

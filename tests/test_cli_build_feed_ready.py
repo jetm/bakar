@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed_ready
 from bakar.cli import app
 from bakar.commands import _build_dispatch
 from bakar.commands import build as build_cmd
+from bakar.feed import ready as feed_ready
 from bakar.steps import avocado_dispatch
 from bakar.steps import remote_dispatch as rd
 

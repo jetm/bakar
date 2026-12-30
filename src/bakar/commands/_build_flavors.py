@@ -26,7 +26,7 @@ import typer
 from rich.markup import escape
 
 import bakar.commands._app as _state
-from bakar import bounded_probe, bsp_detect, build_layout, feed_ops, lock_gate, run_records
+from bakar import bounded_probe, bsp_detect, build_layout, lock_gate, run_records
 from bakar.commands import _doctor_gate
 from bakar.commands._app import console
 from bakar.commands._build_common import _finish_build, _make_kas_ctx, _open_run_logger
@@ -55,7 +55,8 @@ from bakar.commands._tree_removal import (
     _sweep_dead_trash,
 )
 from bakar.config import BSPSpec, ResolveRequest
-from bakar.feed_ready import FeedSelection
+from bakar.feed import ops as feed_ops
+from bakar.feed.ready import FeedSelection
 from bakar.fmt import neutralize
 from bakar.kas import translate_bbsetup_config, write_bbsetup_yaml
 from bakar.kas_errors import KasConfigError

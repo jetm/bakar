@@ -2,8 +2,8 @@
 
 :func:`run_refresh` builds the named recipes, publishes only their packages
 head-only into the delta root, and records what was built in ``delta.json`` and
-``recipe-map.json``. The guards and the publish live in :mod:`bakar.feed_refresh`,
-and what is read about each recipe in :mod:`bakar.feed_refresh_recipes`. What
+``recipe-map.json``. The guards and the publish live in :mod:`bakar.feed.refresh`,
+and what is read about each recipe in :mod:`bakar.feed.refresh_recipes`. What
 needs a build, the layer analysis or the console stays here, because the feed
 modules may not import those.
 """
@@ -19,17 +19,17 @@ from typing import TYPE_CHECKING
 from bakar import (
     feed,
     feed_consolidate,
-    feed_delta,
     feed_filter,
-    feed_lock,
-    feed_ops,
-    feed_ready,
-    feed_refresh,
-    feed_refresh_recipes,
     layers,
 )
 from bakar.commands import bitbake as bitbake_cmd
+from bakar.feed import delta as feed_delta
 from bakar.feed import layout as feed_layout
+from bakar.feed import lock as feed_lock
+from bakar.feed import ops as feed_ops
+from bakar.feed import ready as feed_ready
+from bakar.feed import refresh as feed_refresh
+from bakar.feed import refresh_recipes as feed_refresh_recipes
 from bakar.fmt import neutralize
 
 if TYPE_CHECKING:

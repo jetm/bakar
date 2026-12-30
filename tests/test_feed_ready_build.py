@@ -10,7 +10,7 @@ import pytest
 import typer
 
 from bakar.commands import _feed_ready_build as mod
-from bakar.feed_ready import overlay_name, select
+from bakar.feed.ready import overlay_name, select
 from bakar.kas_errors import KasConfigError
 from bakar.steps import kas_yaml as step_yaml
 

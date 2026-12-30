@@ -40,12 +40,6 @@ from bakar import (
     feed_compose_source,
     feed_describe,
     feed_index,
-    feed_lock,
-    feed_merge,
-    feed_ops,
-    feed_preflight,
-    feed_refresh,
-    feed_retention,
     feed_serve,
     feed_shadow,
 )
@@ -58,7 +52,13 @@ from bakar.diagnostics import Status, markup_safe
 from bakar.feed import import_args as feed_import_args
 from bakar.feed import importer as feed_import
 from bakar.feed import layout as feed_layout
+from bakar.feed import lock as feed_lock
+from bakar.feed import merge as feed_merge
 from bakar.feed import mirror as feed_mirror
+from bakar.feed import ops as feed_ops
+from bakar.feed import preflight as feed_preflight
+from bakar.feed import refresh as feed_refresh
+from bakar.feed import retention as feed_retention
 from bakar.fmt import fmt_bytes_iec, neutralize
 
 feed_app = typer.Typer(

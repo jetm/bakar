@@ -1161,19 +1161,26 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/commands/_cache_reset_guards.py",
     "src/bakar/commands/_cache_reset_wipe.py",
     "src/bakar/commands/_cache_reset_cluster.py",
+    "src/bakar/feed/delta.py",
     "src/bakar/feed/import_args.py",
     "src/bakar/feed/import_guard.py",
     "src/bakar/feed/import_source.py",
     "src/bakar/feed/importer.py",
     "src/bakar/feed/layout.py",
+    "src/bakar/feed/lock.py",
+    "src/bakar/feed/merge.py",
     "src/bakar/feed/mirror.py",
     "src/bakar/feed/mirror_meta.py",
     "src/bakar/feed/mirror_paths.py",
+    "src/bakar/feed/ops.py",
     "src/bakar/feed/pins.py",
+    "src/bakar/feed/preflight.py",
+    "src/bakar/feed/ready.py",
+    "src/bakar/feed/refresh.py",
+    "src/bakar/feed/refresh_recipes.py",
+    "src/bakar/feed/retention.py",
     "src/bakar/feed/sbom.py",
     "src/bakar/feed/selfcontained.py",
-    "src/bakar/feed_refresh.py",
-    "src/bakar/feed_refresh_recipes.py",
     "src/bakar/commands/_feed_config.py",
     "src/bakar/eventlog_normalize.py",
     "src/bakar/run_records.py",
@@ -2004,7 +2011,7 @@ def test_worktree_and_kas_wrapper_do_not_import_bsp_detect() -> None:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("module", ["feed_refresh", "feed_refresh_recipes"])
+@pytest.mark.parametrize("module", ["feed.refresh", "feed.refresh_recipes"])
 def test_feed_refresh_split_outs_stay_below_the_command_layer(module: str) -> None:
     """The feed family may load no command, step or layer analysis module, however indirectly."""
     result = subprocess.run(

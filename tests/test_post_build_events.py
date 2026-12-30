@@ -18,9 +18,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from bakar import cve_report, feed_ops, sbom_publish
+from bakar import cve_report, sbom_publish
 from bakar.commands import _post_build as post_build
 from bakar.commands import build as build_mod
+from bakar.feed import ops as feed_ops
 from bakar.observability import RunLogger
 from bakar.steps.kas_build import KasBuildContext
 

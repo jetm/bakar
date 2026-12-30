@@ -17,9 +17,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from bakar import feed, feed_delta, feed_refresh, feed_refresh_recipes, layers
+from bakar import feed, layers
 from bakar.commands import _feed_refresh as refresh
 from bakar.commands.bitbake import RecipeFiles
+from bakar.feed import delta as feed_delta
+from bakar.feed import refresh as feed_refresh
+from bakar.feed import refresh_recipes as feed_refresh_recipes
 from tests._feed_world import HASH, World, make_world
 from tests._feed_world import make_rpm as _make_rpm
 

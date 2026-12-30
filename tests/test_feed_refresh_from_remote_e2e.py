@@ -24,11 +24,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from typer.testing import CliRunner
 
-from bakar import feed, feed_delta, feed_describe, feed_refresh, layers
+from bakar import feed, feed_describe, layers
 from bakar.commands import _feed_describe as describe
 from bakar.commands import _feed_refresh as refresh
 from bakar.commands import _feed_refresh_remote as remote_mod
 from bakar.commands import app
+from bakar.feed import delta as feed_delta
+from bakar.feed import refresh as feed_refresh
 from bakar.feed_describe import DescribedFile
 from bakar.steps import dispatch_ssh, remote_pull
 from tests.test_feed_describe import RUN_ID, Host, git_repo

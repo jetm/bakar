@@ -12,8 +12,9 @@ from typing import Any
 
 import pytest
 
-from bakar import feed, feed_refresh, run_discovery
+from bakar import feed, run_discovery
 from bakar.diagnostics import Status
+from bakar.feed import refresh as feed_refresh
 
 pytestmark = pytest.mark.unit
 

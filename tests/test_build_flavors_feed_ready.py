@@ -11,7 +11,7 @@ import typer
 
 from bakar.commands import _build_flavors as flavors
 from bakar.commands._feed_ready_build import NarrowingResult
-from bakar.feed_ready import select
+from bakar.feed.ready import select
 from bakar.steps.kas_build import KasBuildContext
 
 if TYPE_CHECKING:

@@ -46,7 +46,7 @@ from bakar.commands._helpers import (
     split_kas_yaml_arg,
 )
 from bakar.commands._query_on import run_query_on
-from bakar.feed_ready import FeedSelection
+from bakar.feed.ready import FeedSelection
 from bakar.observability import RunLogger
 from bakar.steps.kas_artifacts import persist_run_artifacts
 from bakar.steps.kas_build import KasBuildContext, run_shell_live

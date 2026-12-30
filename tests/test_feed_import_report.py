@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed_retention
 from bakar.feed import channel_root
+from bakar.feed import retention as feed_retention
 from bakar.feed.importer import ImportRequest, import_directory
 from tests._feed_import_render import FakeRender
 from tests._feed_import_src import build_source

@@ -1,12 +1,12 @@
-"""Tests for the feed-ready recipe-name parsing in ``bakar.feed_ready``."""
+"""Tests for the feed-ready recipe-name parsing in ``bakar.feed.ready``."""
 
 from __future__ import annotations
 
 import pytest
 
-from bakar.feed_ready import FeedReadyError, split_recipe_name
-from bakar.feed_refresh import RefreshFailedError
-from bakar.feed_refresh_recipes import split_multiconfig
+from bakar.feed.ready import FeedReadyError, split_recipe_name
+from bakar.feed.refresh import RefreshFailedError
+from bakar.feed.refresh_recipes import split_multiconfig
 
 
 def test_plain_name_is_primary_multiconfig() -> None:
@@ -40,7 +40,7 @@ def test_split_multiconfig_delegates_valid_names() -> None:
 def test_overlay_per_selection_kind() -> None:
     import yaml
 
-    from bakar.feed_ready import TARGET, overlay_name, overlay_text, select
+    from bakar.feed.ready import TARGET, overlay_name, overlay_text, select
 
     sels = [select(["htop"]), select(["mc:a:b"]), select(["htop", "mc:a:b", "htop"])]
     assert len({overlay_name(s) for s in sels}) == 3
@@ -62,7 +62,7 @@ def test_overlay_per_selection_kind() -> None:
 def test_overlay_writes_multiconfig_pairs_and_empty_addon_feeds() -> None:
     import yaml
 
-    from bakar.feed_ready import overlay_text, select
+    from bakar.feed.ready import overlay_text, select
 
     sel = select(["mc:jetson-l4t:linux-noble-nvidia-tegra", "htop"])
     lines = yaml.safe_load(overlay_text(sel))["local_conf_header"]["bakar-feed-ready"].splitlines()
@@ -71,14 +71,14 @@ def test_overlay_writes_multiconfig_pairs_and_empty_addon_feeds() -> None:
 
 
 def test_select_empty_refused() -> None:
-    from bakar.feed_ready import select
+    from bakar.feed.ready import select
 
     with pytest.raises(FeedReadyError, match="name at least one recipe"):
         select([])
 
 
 def test_parse_probe_skips_note_and_validates_codename() -> None:
-    from bakar.feed_ready import parse_probe
+    from bakar.feed.ready import parse_probe
 
     facts = parse_probe("NOTE: parsing\nhtop:do_build mc::a:b:do_build|2026/edge\n")
     assert facts.entries == {"htop:do_build", "mc::a:b:do_build"}
@@ -89,7 +89,7 @@ def test_parse_probe_skips_note_and_validates_codename() -> None:
 
 
 def test_judge_cases() -> None:
-    from bakar.feed_ready import judge, parse_probe, select
+    from bakar.feed.ready import judge, parse_probe, select
 
     sel = select(["htop", "mc:a:b"])
     base = "htop:do_build mc::a:b:do_build"
@@ -105,14 +105,14 @@ def test_judge_cases() -> None:
 
 @pytest.mark.parametrize("name", ["avocado-distro", "mc:jetson:avocado-distro"])
 def test_the_narrowed_recipe_itself_is_refused(name: str) -> None:
-    from bakar.feed_ready import FeedReadyError, select
+    from bakar.feed.ready import FeedReadyError, select
 
     with pytest.raises(FeedReadyError, match="recipe being narrowed"):
         select(["htop", name])
 
 
 def test_judge_ignores_target_suffixed_cross_toolchain_from_a_real_probe() -> None:
-    from bakar.feed_ready import judge, parse_probe, select
+    from bakar.feed.ready import judge, parse_probe, select
 
     sel = select(["mc:jetson-l4t:linux-noble-nvidia-tegra", "mc:jetson-l4t:nvidia-kernel-oot"])
     entries = (
@@ -126,7 +126,7 @@ def test_judge_ignores_target_suffixed_cross_toolchain_from_a_real_probe() -> No
 
 
 def test_judge_checks_a_toolchain_recipe_the_user_named() -> None:
-    from bakar.feed_ready import judge, parse_probe, select
+    from bakar.feed.ready import judge, parse_probe, select
 
     sel = select(["foo-cross"])
     assert judge(sel, parse_probe("foo-cross:do_build|2026/edge")) is None
@@ -139,7 +139,7 @@ def test_judge_checks_a_toolchain_recipe_the_user_named() -> None:
     ['x"', "a b", "x\nFOO", 'a"\nDISTRO_FEATURES = "x', "mc:a b:r", 'mc:m:r"x', "-x", "mc:-m:r", "x$y"],
 )
 def test_names_that_could_change_the_assignment_are_refused(name: str) -> None:
-    from bakar.feed_ready import select
+    from bakar.feed.ready import select
 
     with pytest.raises(FeedReadyError):
         select([name])
@@ -147,13 +147,13 @@ def test_names_that_could_change_the_assignment_are_refused(name: str) -> None:
 
 @pytest.mark.parametrize("name", ["gtk+3", "linux-noble-nvidia-tegra", "python3-3.12.1", "mc:jetson-l4t:glibc_2.39"])
 def test_ordinary_recipe_names_are_accepted(name: str) -> None:
-    from bakar.feed_ready import select
+    from bakar.feed.ready import select
 
     assert select([name]).names == (name,)
 
 
 def test_multiconfig_starting_with_a_digit_is_refused_naming_it() -> None:
-    from bakar.feed_ready import select
+    from bakar.feed.ready import select
 
     with pytest.raises(FeedReadyError, match=r"multiconfig '1board'.*cannot start with a digit"):
         select(["mc:1board:linux"])
@@ -161,7 +161,7 @@ def test_multiconfig_starting_with_a_digit_is_refused_naming_it() -> None:
 
 @pytest.mark.parametrize("name", ["7zip", "mc:foo_bar.v+1:linux", "mc:board1:7zip"])
 def test_digit_leading_recipe_and_symbol_multiconfig_names_are_accepted(name: str) -> None:
-    from bakar.feed_ready import select
+    from bakar.feed.ready import select
 
     assert select([name]).names == (name,)
 

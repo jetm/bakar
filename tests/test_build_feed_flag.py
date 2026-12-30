@@ -39,10 +39,10 @@ import pytest
 import typer
 
 from bakar import feed as feed_mod
-from bakar import feed_ops
 from bakar.commands import build as build_mod
 from bakar.diagnostics import CheckResult, Severity, Status
-from bakar.feed_merge import FeedMergeError
+from bakar.feed import ops as feed_ops
+from bakar.feed.merge import FeedMergeError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -327,7 +327,7 @@ def test_a_kas_file_outside_meta_avocado_is_refused_without_earlier_output(monke
 
 
 def test_an_unwritable_feed_root_is_refused_without_earlier_output(monkeypatch, capsys, ready_host, cfg) -> None:
-    monkeypatch.setattr("bakar.feed_preflight.os.access", lambda _path, mode: mode != os.W_OK)
+    monkeypatch.setattr("bakar.feed.preflight.os.access", lambda _path, mode: mode != os.W_OK)
 
     printed = _refusal(capsys, cfg)
 

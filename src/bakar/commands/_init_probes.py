@@ -18,8 +18,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from bakar import diagnostics, feed_preflight, user_config
+from bakar import diagnostics, user_config
 from bakar.diagnostics import Status
+from bakar.feed import preflight as feed_preflight
 from bakar.log_text import one_line
 from bakar.setup.actions.central_tier import CentralTierAction, CentralTierConfig
 from bakar.steps import host_copy, remote_dispatch

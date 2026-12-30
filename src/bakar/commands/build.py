@@ -14,7 +14,7 @@ from rich.markup import escape
 from rich.table import Table
 
 import bakar.commands._app as _state
-from bakar import build_layout, feed_ready
+from bakar import build_layout
 from bakar.bsp_detect import is_meta_avocado_yaml
 from bakar.commands import _build_dispatch, _detach_cmd, _doctor_gate, _helpers, _hints
 from bakar.commands._app import app, console
@@ -111,7 +111,8 @@ from bakar.commands._post_build import (
 )
 from bakar.commands._tree_removal import _clean_build_dir, _refuse_if_build_live
 from bakar.config import BSPSpec, ResolveRequest
-from bakar.feed_ready import overlay_name
+from bakar.feed import ready as feed_ready
+from bakar.feed.ready import overlay_name
 from bakar.preset_config import PresetEntry, load_presets
 
 # step_kas, step_override and step_qcom_build are read only by the flavor

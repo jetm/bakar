@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from bakar.feed_delta import RecipeEntry
+from bakar.feed.delta import RecipeEntry
 from bakar.feed_describe import (
     BuildDescription,
     DescribedFile,

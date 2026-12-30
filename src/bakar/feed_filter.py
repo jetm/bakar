@@ -17,7 +17,7 @@ import os
 import shutil
 from typing import TYPE_CHECKING
 
-from bakar.feed_delta import parse_nevra
+from bakar.feed.delta import parse_nevra
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

@@ -16,10 +16,12 @@ from typing import TYPE_CHECKING, cast
 
 import typer
 
-from bakar import cve_report, feed_ops, feed_preflight, sbom_publish
+from bakar import cve_report, sbom_publish
 from bakar.bsp_detect import machine_from_stack, machine_from_yaml
 from bakar.commands._app import console
 from bakar.diagnostics import Status, markup_safe
+from bakar.feed import ops as feed_ops
+from bakar.feed import preflight as feed_preflight
 from bakar.fmt import neutralize
 from bakar.run_records import last_run_event
 from bakar.steps import kas_build as step_kas

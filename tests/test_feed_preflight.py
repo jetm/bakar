@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from bakar import bounded_probe, feed_preflight
+from bakar import bounded_probe
 from bakar.diagnostics import Severity, Status
 from bakar.feed import FeedRoots
+from bakar.feed import preflight as feed_preflight
 
 pytestmark = pytest.mark.unit
 

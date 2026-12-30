@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed_preflight
 from bakar.diagnostics import Status
+from bakar.feed import preflight as feed_preflight
 
 if TYPE_CHECKING:
     from pathlib import Path

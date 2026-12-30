@@ -40,7 +40,7 @@ def test_import_refuses_entity_repomd_naming_source(tmp_path) -> None:
     before = _listing(tmp_path)
 
     with (
-        mock.patch("bakar.feed_preflight.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"),
+        mock.patch("bakar.feed.preflight.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"),
         mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
     ):
         result = CliRunner().invoke(

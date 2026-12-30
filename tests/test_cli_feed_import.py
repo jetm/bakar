@@ -16,10 +16,10 @@ import pytest
 from typer.testing import CliRunner
 
 from bakar import feed as feed_mod
-from bakar import feed_lock
 from bakar.commands import app
 from bakar.feed import import_args as feed_import_args
 from bakar.feed import importer as feed_import
+from bakar.feed import lock as feed_lock
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -63,7 +63,7 @@ def scripts(tmp_path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def _tools_present():
-    with mock.patch("bakar.feed_preflight.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"):
+    with mock.patch("bakar.feed.preflight.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"):
         yield
 
 
@@ -154,7 +154,7 @@ def test_scripts_without_renderer_exits_1(cli: CliRunner, cfg, source: Path, tmp
 def test_missing_createrepo_exits_1_with_hint(cli: CliRunner, cfg, source: Path, scripts: Path) -> None:
     library = mock.Mock()
     with mock.patch(
-        "bakar.feed_preflight.shutil.which",
+        "bakar.feed.preflight.shutil.which",
         side_effect=lambda name: None if name == "createrepo_c" else f"/usr/bin/{name}",
     ):
         result = _run(cli, cfg, _args(source, scripts), library=library)

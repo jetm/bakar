@@ -11,10 +11,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import feed_preflight
 from bakar.commands import _init_probes
 from bakar.commands._init_probes import PROBES
 from bakar.diagnostics import CheckResult, Severity, Status
+from bakar.feed import preflight as feed_preflight
 from bakar.setup import features
 from bakar.setup.actions import central_tier
 from bakar.steps import dispatch_ssh, host_copy, remote_dispatch

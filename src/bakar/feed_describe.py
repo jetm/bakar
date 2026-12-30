@@ -4,7 +4,7 @@ The document is untrusted input: it comes from another machine over ssh. Parsing
 is therefore strict. It rejects anything but one JSON object of exactly the
 expected keys and types, so a later step can rely on the shapes it gets back.
 
-Foundation module: standard library and ``bakar.feed_delta`` only. ``files`` paths
+Foundation module: standard library and ``bakar.feed.delta`` only. ``files`` paths
 are relative to the deploy root (the directory holding ``rpm`` and ``images``).
 """
 
@@ -15,7 +15,7 @@ import re
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
-from bakar.feed_delta import RecipeEntry
+from bakar.feed.delta import RecipeEntry
 
 SCHEMA_VERSION = 1
 MAX_DOCUMENT_BYTES = 4 * 1024 * 1024

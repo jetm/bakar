@@ -22,13 +22,14 @@ import typer
 
 import bakar.commands._app as _state
 import bakar.steps.kas_build as step_kas
-from bakar import feed_ops, launch_record, lock_gate, run_records, sbom_publish
+from bakar import launch_record, lock_gate, run_records, sbom_publish
 from bakar.build_layout import _overlay_dir
 from bakar.cli import app
 from bakar.commands import _build_flavors as flavors_cmd
 from bakar.commands import build as build_cmd
 from bakar.commands._overlays import _hashequiv_extra_overlays
 from bakar.config import BuildConfig
+from bakar.feed import ops as feed_ops
 from bakar.observability import RunLogger
 from bakar.steps import kas_dryrun, kas_env, kas_pty, kas_shell
 from bakar.steps.build_ui_render import plain_status_line

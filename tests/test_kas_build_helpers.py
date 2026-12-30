@@ -2556,7 +2556,7 @@ def test_build_targets_persists_exit_status(
 ) -> None:
     from bakar.commands._feed_ready_build import NarrowingResult
     from bakar.commands.bitbake import build_targets
-    from bakar.feed_ready import FeedSelection
+    from bakar.feed.ready import FeedSelection
 
     with (
         patch(
@@ -2606,7 +2606,7 @@ def test_byo_feed_ready_refusal_persists_exit_status(tmp_path: Path) -> None:
 
     from bakar.commands import _build_flavors as flavors
     from bakar.commands._feed_ready_build import NarrowingResult
-    from bakar.feed_ready import select
+    from bakar.feed.ready import select
 
     cfg = _make_nxp_cfg(tmp_path)
     ctx = flavors._BuildCtx(

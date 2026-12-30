@@ -16,8 +16,9 @@ import shutil
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from bakar import feed, feed_refresh, layers, run_discovery
+from bakar import feed, layers, run_discovery
 from bakar.commands import _feed_refresh as refresh
+from bakar.feed import refresh as feed_refresh
 
 if TYPE_CHECKING:
     from collections.abc import Callable

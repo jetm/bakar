@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bakar import feed_retention
+from bakar.feed import retention as feed_retention
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -47,11 +47,12 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from bakar import feed_index, feed_merge
+from bakar import feed_index
 from bakar.atomic_write import atomic_write_text
 from bakar.bsp_detect import detect_kas_workspace
 from bakar.config import FEED_STAGE_SUFFIX
 from bakar.feed import layout as feed_layout
+from bakar.feed import merge as feed_merge
 from bakar.feed import sbom as feed_sbom
 from bakar.feed_filter import map_writers_hint
 from bakar.worktree import meta_avocado_worktree

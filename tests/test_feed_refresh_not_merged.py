@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bakar import feed, feed_refresh
+from bakar import feed
+from bakar.feed import refresh as feed_refresh
 from tests._feed_sync_fakes import install, listed, make_rpm
 
 if TYPE_CHECKING:

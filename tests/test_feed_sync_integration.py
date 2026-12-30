@@ -21,7 +21,9 @@ from typing import Any
 
 import pytest
 
-from bakar import feed, feed_compose_source, feed_merge, feed_retention
+from bakar import feed, feed_compose_source
+from bakar.feed import merge as feed_merge
+from bakar.feed import retention as feed_retention
 from bakar.feed import selfcontained as feed_selfcontained
 
 _SCRIPTS_VAR = "BAKAR_META_AVOCADO_SCRIPTS"

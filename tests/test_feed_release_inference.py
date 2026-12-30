@@ -19,9 +19,10 @@ import pytest
 from typer.testing import CliRunner
 
 from bakar import feed as feed_mod
-from bakar import feed_consolidate, feed_ops
+from bakar import feed_consolidate
 from bakar.commands import _post_build, app
 from bakar.diagnostics import Status
+from bakar.feed import ops as feed_ops
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -106,7 +107,7 @@ def _run_sync(cli: CliRunner, cfg, tmp_path: Path, *flags: str):
     """Invoke ``feed sync`` with staging stubbed; return (result, sync mock)."""
     with (
         mock.patch("bakar.commands.feed._resolve_daemon_cfg", return_value=cfg),
-        mock.patch("bakar.feed_preflight.shutil.which", side_effect=lambda tool: f"/usr/bin/{tool}"),
+        mock.patch("bakar.feed.preflight.shutil.which", side_effect=lambda tool: f"/usr/bin/{tool}"),
         mock.patch("bakar.commands.feed.feed_mod.meta_avocado_scripts", return_value=_scripts(tmp_path)),
         mock.patch("bakar.commands.feed.feed_mod.sync") as synced,
     ):
@@ -328,7 +329,7 @@ def test_build_feed_pre_check_reads_the_built_machine(cfg) -> None:
     _two_machines(cfg, built=_WRYNOSE, other="2024/edge")
     cfg.kas_yaml = cfg.workspace / "machine.yml"
 
-    with mock.patch("bakar.feed_ops.preflight_results", return_value=[]):
+    with mock.patch("bakar.feed.ops.preflight_results", return_value=[]):
         request = _post_build._resolve_feed_request(
             cfg, feed=True, dry_run=False, release="2026-wrynose", channel="local"
         )
