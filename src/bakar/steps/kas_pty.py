@@ -707,8 +707,10 @@ def _run_pty_with_ui(ctx: _PtyCtx) -> _PtyOutcome:
             )
             emitter.close()
         # A second Ctrl-C leaves the wait while the build still runs, and
-        # `bakar stop` needs the record to find it.
-        if child is None or child.poll() is not None:
+        # `bakar stop` needs the record to find it. A stop can also end kas and
+        # leave the detached cooker: the record stays then too. The child leads
+        # the build's process group, so its pid names the group.
+        if child is None or (child.poll() is not None and not build_stop.survives_stop(child.pid, log.run_dir)):
             launch_record.remove_pid(log.run_dir)
         if slave_fd != -1:
             try:

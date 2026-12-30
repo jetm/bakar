@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
+from bakar import observability, proc_tree
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_env, kas_pty
@@ -96,6 +98,36 @@ def test_exited_child_leaves_no_record(launch, waits: list[int | type[BaseExcept
 
     assert not (run_dirs[0] / "build.pid").exists()
     assert not (run_dirs[0] / "build.meta.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("requested", "cooker_alive", "kept"),
+    [(True, True, True), (False, True, False), (True, False, False)],
+    ids=["stopped-cooker-lives", "no-stop-request", "stopped-nothing-alive"],
+)
+def test_record_survives_stop_only_while_the_build_lives(
+    launch, monkeypatch: pytest.MonkeyPatch, requested: bool, cooker_alive: bool, kept: bool
+) -> None:
+    run, run_dirs = launch
+    groups: list[int] = []
+    monkeypatch.setattr(proc_tree, "_pgid_alive", lambda pgid: groups.append(pgid) or False)
+    monkeypatch.setattr(proc_tree, "_bitbake_server_alive", lambda _rd: cooker_alive)
+    monkeypatch.setattr(proc_tree, "_collect_build_pids", lambda *_a: SimpleNamespace(cooker=set()))
+    monkeypatch.setattr(kas_pty.build_stop, "_SURVIVOR_GRACE_SECONDS", 0.0)
+
+    class _StoppedProc(_FakeProc):
+        def wait(self) -> int:
+            if requested:
+                (run_dir,) = (run_dirs[0].parent).iterdir()
+                assert observability.write_stop_request(run_dir)
+            return super().wait()
+
+    run(lambda *_a, **_kw: _StoppedProc([-9]))
+
+    assert (run_dirs[0] / "build.pid").exists() is kept
+    assert (run_dirs[0] / "build.meta.json").exists() is kept
+    # The child leads the build's process group, so its pid is the one asked about.
+    assert set(groups) == ({_FakeProc.pid} if requested else set())
 
 
 def test_child_never_started_still_removes_the_record(launch, monkeypatch: pytest.MonkeyPatch) -> None:
