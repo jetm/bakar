@@ -63,6 +63,16 @@ def _run_machine(candidate: run_discovery.RunCandidate) -> str:
     return _recorded_identity(candidate.run_dir, candidate.root.family, candidate.cfg.machine)[1]
 
 
+def _run_row(candidate: run_discovery.RunCandidate, now: float) -> str:
+    """Return the identifying row of a run: run id, family, machine, elapsed time."""
+    start = _run_started_epoch(candidate.run_dir)
+    elapsed = fmt_duration(max(0.0, now - start)) if start is not None else "unknown"
+    return (
+        f"{escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
+        f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
+    )
+
+
 def _confirm_host_wide(candidate: run_discovery.RunCandidate) -> bool:
     """Ask before stopping a run outside the caller's own workspace.
 
@@ -75,12 +85,7 @@ def _confirm_host_wide(candidate: run_discovery.RunCandidate) -> bool:
     ``_is_tty``'s own docstring: a direct stdlib call cannot be monkeypatched
     once the CLI test runner has swapped stdin.
     """
-    start = _run_started_epoch(candidate.run_dir)
-    elapsed = fmt_duration(max(0.0, time.time() - start)) if start is not None else "unknown"
-    console.print(
-        f"  {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-        f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
-    )
+    console.print(f"  {_run_row(candidate, time.time())}")
     if not _is_tty():
         return False
     return typer.confirm(f"Stop {candidate.run_dir.name}?", default=False)
@@ -286,6 +291,183 @@ def _named_kas_config(ws: Path, family: BspFamily, kas_yaml: Path, manifest: str
     return cfg
 
 
+def _stop_candidate(candidate: run_discovery.RunCandidate, *, force: bool, timeout: float | None) -> None:
+    """Stop one run the caller has already settled on; exit 1 when it does not stop."""
+    grace_seconds = timeout if timeout is not None else candidate.cfg.stop_grace_seconds
+    if not build_stop.stop_run(candidate.run_dir, candidate.cfg, force=force, grace_seconds=grace_seconds):
+        raise typer.Exit(code=1)
+
+
+def _stop_build_dir(cfg: BuildConfig, *, force: bool, timeout: float | None) -> None:
+    """Stop whatever runs in the build directory of ``cfg``; exit 1 when nothing was stopped."""
+    grace_seconds = timeout if timeout is not None else cfg.stop_grace_seconds
+    if not build_stop.stop_build(cfg.bsp_root, cfg, force=force, grace_seconds=grace_seconds):
+        raise typer.Exit(code=1)
+
+
+def _refuse_local_selectors(kas_yaml: Path | None, workspace: Path | None, manifest: str | None) -> None:
+    """Exit 2 when an argument that names a local path is combined with ``--on``."""
+    for given, label in (
+        (kas_yaml, "the positional kas YAML"),
+        (workspace, "-w/--workspace"),
+        (manifest, "-f/--manifest"),
+    ):
+        if given is not None:
+            print(f"bakar stop: {label} names a local path and cannot be combined with --on", file=sys.stderr)
+            raise typer.Exit(code=2)
+
+
+def _stop_on_host(on: str, *, run_id: str | None, all_units: bool, force: bool, timeout: float | None) -> None:
+    """Stop the detached build, or with ``all_units`` every one, dispatched to ``on``."""
+    if run_id is not None and all_units:
+        print("bakar stop: --run stops one build and --all stops every one; choose one of them", file=sys.stderr)
+        raise typer.Exit(code=2)
+    grace = timeout if timeout is not None else _REMOTE_STOP_GRACE_SECONDS
+    if not dispatch_stop.stop_remote_dispatch(
+        on, force=force, grace_seconds=grace, stop_all=all_units, selector=run_id, confirm=_confirm_remote
+    ):
+        raise typer.Exit(code=1)
+
+
+def _pick_live_build(live: list[run_discovery.RunCandidate], where: str) -> run_discovery.RunCandidate:
+    """List two or more live builds and return the one picked at a terminal.
+
+    Without a TTY nobody can pick, so the listing ends in a refusal (exit 1).
+    """
+    now = time.time()
+    rows = [_run_row(candidate, now) for candidate in live]
+    console.print(f"[yellow]{len(live)} live builds are running {where}[/]:")
+    if not _is_tty():
+        for row in rows:
+            console.print(f"  {row}")
+        console.print("refusing to stop more than one - pick one:  bakar stop --run <id>")
+        raise typer.Exit(code=1)
+    for i, row in enumerate(rows, start=1):
+        console.print(f"  [{i}] {row}")
+    choice = typer.prompt("Stop which build", type=int)
+    if choice < 1 or choice > len(live):
+        console.print(f"[red]{choice} is not a valid choice[/].")
+        raise typer.Exit(code=1)
+    return live[choice - 1]
+
+
+def _stop_host_wide_run(run_id: str, *, force: bool, timeout: float | None) -> None:
+    """Stop the run named by ``--run`` when no workspace is known.
+
+    Searches every live host-mode build on this host rather than exiting with
+    "Not inside a BSP workspace" for an operator who has simply lost track of
+    which directory they are in.
+    """
+    candidates, skipped = _host_wide_candidates(run_id)
+    stopped = _stop_matched_run(
+        run_id,
+        candidates=candidates,
+        live_run_dirs={c.run_dir for c in candidates},
+        skipped=skipped,
+        scope_desc="among live builds on this host",
+        confirm=(None if force else _confirm_host_wide),
+        force=force,
+        timeout=timeout,
+    )
+    if not stopped:
+        raise typer.Exit(code=1)
+
+
+def _stop_host_wide_unnamed(*, force: bool, timeout: float | None) -> None:
+    """Stop a live build on this host when neither a workspace nor ``--run`` was given.
+
+    Mirrors :func:`_stop_live_in_workspace` but host-wide. Warnings for skipped
+    (peer-held / unconfirmable) roots print unconditionally, before branching
+    on candidate count.
+
+    Unlike the workspace-scoped sole-live-build path (which stops with no
+    prompt), a build found host-wide is not guaranteed to belong to the
+    invoking operator - always confirm, regardless of ``--force``. There is no
+    explicit ``--run`` id on this path for the operator to have already
+    committed to.
+    """
+    candidates, skipped = _host_wide_candidates()
+    for skipped_root in skipped:
+        _print_skipped_root(skipped_root)
+    if not candidates:
+        console.print("no running build found")
+        raise typer.Exit(code=1)
+    sole = len(candidates) == 1
+    chosen = candidates[0] if sole else _pick_live_build(candidates, "on this host")
+    if not _confirm_host_wide(chosen):
+        console.print(f"[red]not stopping {escape(chosen.run_dir.name)}[/].")
+        if sole:
+            console.print(f"  bakar stop --run {escape(chosen.run_dir.name)}")
+        raise typer.Exit(code=1)
+    _stop_candidate(chosen, force=force, timeout=timeout)
+
+
+def _stop_scoped_run(run_id: str, scope: Path, scope_desc: str, *, force: bool, timeout: float | None) -> None:
+    """Stop the run named by ``--run`` inside ``scope``, a workspace or one runs dir."""
+    scan = run_discovery.enumerate_workspace_runs(scope, user_config=_state._USER_CONFIG)
+    # A single membership check against the live runs in
+    # _stop_matched_run answers whether the target is running.
+    live = run_discovery.live_workspace_runs(scope, user_config=_state._USER_CONFIG)
+    survivors, _held = _survivors(scan.candidates, live, run_id)
+    stopped = _stop_matched_run(
+        run_id,
+        candidates=scan.candidates,
+        live_run_dirs={c.run_dir for c in [*live, *survivors]},
+        skipped=scan.skipped,
+        scope_desc=scope_desc,
+        force=force,
+        timeout=timeout,
+    )
+    if not stopped:
+        raise typer.Exit(code=1)
+
+
+def _stop_live_in_workspace(ws: Path, *, force: bool, timeout: float | None) -> set[Path] | None:
+    """Stop the live build of ``ws`` when neither ``--run`` nor a kas file was given.
+
+    Discovers what is actually live across every family root. Exactly one live
+    build is stopped directly - no listing, no prompt, matching what an
+    operator expects from a bare `bakar stop`. Two or more is ambiguous (which
+    one?): an interactive terminal gets a numbered pick, everything else gets a
+    refuse-and-list, mirroring `stop_remote_dispatch`'s multi-unit refusal
+    shape. A survivor of an earlier stop counts as a live build here.
+
+    Returns None once a build was stopped. With zero live builds it returns the
+    held runs dirs of :func:`_survivors`, which the caller must leave alone
+    when it falls back to the single-root `stop_build` call, including that
+    call's own stale-lock-cleanup path and messaging.
+    """
+    scan = run_discovery.enumerate_workspace_runs(ws, user_config=_state._USER_CONFIG)
+    # A root the NFS lock-ownership gate refuses is excluded from `live`
+    # entirely, so surface it explicitly here - otherwise a peer-held root
+    # hiding a real build is indistinguishable from a root with genuinely
+    # nothing running, in every branch below (zero, one, or two-or-more live).
+    for skipped_root in scan.skipped:
+        _print_skipped_root(skipped_root)
+    live = run_discovery.live_workspace_runs(ws, user_config=_state._USER_CONFIG)
+    survivors, held = _survivors(scan.candidates, live)
+    live = [*live, *survivors]
+    if not live:
+        return held
+    if len(live) == 1:
+        _stop_candidate(live[0], force=force, timeout=timeout)
+        return None
+    # Translate the pick to a run id and dispatch through the exact same code
+    # path the non-interactive `--run` flag uses - there is no separate
+    # stopping logic for the interactive case.
+    stopped = _stop_matched_run(
+        _pick_live_build(live, "in this workspace").run_dir.name,
+        candidates=scan.candidates,
+        live_run_dirs={c.run_dir for c in live},
+        skipped=scan.skipped,
+        force=force,
+        timeout=timeout,
+    )
+    if not stopped:
+        raise typer.Exit(code=1)
+    return None
+
+
 @app.command("stop")
 def stop(
     kas_yaml: Annotated[
@@ -377,22 +559,8 @@ def stop(
         print("bakar stop: --all stops every build dispatched to a host and needs --on", file=sys.stderr)
         raise typer.Exit(code=2)
     if on is not None:
-        for given, label in (
-            (kas_yaml, "the positional kas YAML"),
-            (workspace, "-w/--workspace"),
-            (manifest, "-f/--manifest"),
-        ):
-            if given is not None:
-                print(f"bakar stop: {label} names a local path and cannot be combined with --on", file=sys.stderr)
-                raise typer.Exit(code=2)
-        if run_id is not None and all_units:
-            print("bakar stop: --run stops one build and --all stops every one; choose one of them", file=sys.stderr)
-            raise typer.Exit(code=2)
-        grace = timeout if timeout is not None else _REMOTE_STOP_GRACE_SECONDS
-        if not dispatch_stop.stop_remote_dispatch(
-            on, force=force, grace_seconds=grace, stop_all=all_units, selector=run_id, confirm=_confirm_remote
-        ):
-            raise typer.Exit(code=1)
+        _refuse_local_selectors(kas_yaml, workspace, manifest)
+        _stop_on_host(on, run_id=run_id, all_units=all_units, force=force, timeout=timeout)
         return
 
     # Split the colon-joined overlay form before dispatching, exactly as `build`
@@ -405,91 +573,14 @@ def stop(
     kas_yaml, _extra_overlays = split_kas_yaml_arg(kas_yaml)
     family, _bsp, kas_yaml, manifest = _normalize_dispatch(kas_yaml, manifest)
 
-    # No workspace signal at all (no --workspace, no kas file, and the cwd walk
-    # finds nothing) plus an explicit --run: search every live host-mode build
-    # on this host rather than exiting with "Not inside a BSP workspace" for an
-    # operator who has simply lost track of which directory they are in.
     # Checked ahead of `_resolve_workspace` because that call itself exits 2 on
     # exactly this condition - it must never run on this branch.
-    if _host_wide_fallback_applies(workspace, kas_yaml) and run_id is not None:
-        candidates, skipped = _host_wide_candidates(run_id)
-        stopped = _stop_matched_run(
-            run_id,
-            candidates=candidates,
-            live_run_dirs={c.run_dir for c in candidates},
-            skipped=skipped,
-            scope_desc="among live builds on this host",
-            confirm=(None if force else _confirm_host_wide),
-            force=force,
-            timeout=timeout,
-        )
-        if not stopped:
-            raise typer.Exit(code=1)
+    if _host_wide_fallback_applies(workspace, kas_yaml):
+        if run_id is not None:
+            _stop_host_wide_run(run_id, force=force, timeout=timeout)
+        else:
+            _stop_host_wide_unnamed(force=force, timeout=timeout)
         return
-
-    # Same no-workspace-signal condition, no explicit --run this time: scan
-    # the whole host and dispatch on what is actually live there, mirroring
-    # the workspace-scoped no-selector path below but host-wide. Warnings for
-    # skipped (peer-held / unconfirmable) roots print unconditionally, before
-    # branching on candidate count, matching the existing workspace-scoped
-    # path's ordering exactly.
-    if _host_wide_fallback_applies(workspace, kas_yaml) and run_id is None:
-        candidates, skipped = _host_wide_candidates()
-        for skipped_root in skipped:
-            _print_skipped_root(skipped_root)
-        if len(candidates) == 0:
-            console.print("no running build found")
-            raise typer.Exit(code=1)
-        if len(candidates) == 1:
-            # Unlike the workspace-scoped sole-live-build path (which stops
-            # with no prompt), a sole live build found host-wide is not
-            # guaranteed to belong to the invoking operator - always confirm,
-            # regardless of --force. --force has no bypass effect here: there
-            # is no explicit --run id on this path for the operator to have
-            # already committed to.
-            only = candidates[0]
-            if not _confirm_host_wide(only):
-                console.print(f"[red]not stopping {escape(only.run_dir.name)}[/].")
-                console.print(f"  bakar stop --run {escape(only.run_dir.name)}")
-                raise typer.Exit(code=1)
-            grace_seconds = timeout if timeout is not None else only.cfg.stop_grace_seconds
-            stopped = build_stop.stop_run(only.run_dir, only.cfg, force=force, grace_seconds=grace_seconds)
-            if not stopped:
-                raise typer.Exit(code=1)
-            return
-        now = time.time()
-        rows: list[tuple[run_discovery.RunCandidate, str]] = []
-        for candidate in candidates:
-            start = _run_started_epoch(candidate.run_dir)
-            elapsed = fmt_duration(max(0.0, now - start)) if start is not None else "unknown"
-            rows.append((candidate, elapsed))
-        console.print(f"[yellow]{len(candidates)} live builds are running on this host[/]:")
-        if _is_tty():
-            for i, (candidate, elapsed) in enumerate(rows, start=1):
-                console.print(
-                    f"  [{i}] {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-                    f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
-                )
-            choice = typer.prompt("Stop which build", type=int)
-            if choice < 1 or choice > len(candidates):
-                console.print(f"[red]{choice} is not a valid choice[/].")
-                raise typer.Exit(code=1)
-            chosen = candidates[choice - 1]
-            if not _confirm_host_wide(chosen):
-                console.print(f"[red]not stopping {escape(chosen.run_dir.name)}[/].")
-                raise typer.Exit(code=1)
-            grace_seconds = timeout if timeout is not None else chosen.cfg.stop_grace_seconds
-            stopped = build_stop.stop_run(chosen.run_dir, chosen.cfg, force=force, grace_seconds=grace_seconds)
-            if not stopped:
-                raise typer.Exit(code=1)
-            return
-        for candidate, elapsed in rows:
-            console.print(
-                f"  {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-                f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
-            )
-        console.print("refusing to stop more than one - pick one:  bakar stop --run <id>")
-        raise typer.Exit(code=1)
 
     ws = _resolve_workspace(workspace, kas_yaml=kas_yaml, family=family, strict_routing=False)
 
@@ -498,23 +589,7 @@ def stop(
         if kas_yaml is not None and (named := _named_kas_config(ws, family, kas_yaml, manifest)) is not None:
             scope = named.runs_dir.absolute()
             scope_desc = f"in the build directory of {escape(kas_yaml.name)}"
-        scan = run_discovery.enumerate_workspace_runs(scope, user_config=_state._USER_CONFIG)
-        skipped = scan.skipped
-        # A single membership check against the live runs in
-        # _stop_matched_run answers whether the target is running.
-        live = run_discovery.live_workspace_runs(scope, user_config=_state._USER_CONFIG)
-        survivors, _held = _survivors(scan.candidates, live, run_id)
-        stopped = _stop_matched_run(
-            run_id,
-            candidates=scan.candidates,
-            live_run_dirs={c.run_dir for c in [*live, *survivors]},
-            skipped=skipped,
-            scope_desc=scope_desc,
-            force=force,
-            timeout=timeout,
-        )
-        if not stopped:
-            raise typer.Exit(code=1)
+        _stop_scoped_run(run_id, scope, scope_desc, force=force, timeout=timeout)
         return
 
     if kas_yaml is not None:
@@ -523,85 +598,14 @@ def stop(
         if cfg is None:
             console.print("name the run to stop:  bakar stop --run <id>", highlight=False)
             raise typer.Exit(code=1)
-        grace_seconds = timeout if timeout is not None else cfg.stop_grace_seconds
-        if not build_stop.stop_build(cfg.bsp_root, cfg, force=force, grace_seconds=grace_seconds):
-            raise typer.Exit(code=1)
+        _stop_build_dir(cfg, force=force, timeout=timeout)
         return
 
-    # Neither --run nor a kas file: discover what is actually live across every
-    # family root before falling back to the single-root path below. Exactly one
-    # live build is stopped directly - no listing, no prompt, matching what an
-    # operator expects from a bare `bakar stop`. Two or more is ambiguous (which
-    # one?): an interactive terminal gets a numbered pick, everything else gets
-    # today's refuse-and-list, mirroring `stop_remote_dispatch`'s multi-unit
-    # refusal shape. A survivor of an earlier stop counts as a live build here.
-    # Zero live builds falls through to the existing single-root `stop_build`
-    # call below, including its own stale-lock-cleanup path and messaging.
-    #
-    # A root the NFS lock-ownership gate refuses is excluded from `live`
-    # entirely, so surface it explicitly here - otherwise a peer-held root
-    # hiding a real build is indistinguishable from a root with genuinely
-    # nothing running, in every branch below (zero, one, or two-or-more live).
-    scan = run_discovery.enumerate_workspace_runs(ws, user_config=_state._USER_CONFIG)
-    skipped = scan.skipped
-    for skipped_root in skipped:
-        _print_skipped_root(skipped_root)
-    live = run_discovery.live_workspace_runs(ws, user_config=_state._USER_CONFIG)
-    survivors, held = _survivors(scan.candidates, live)
-    live = [*live, *survivors]
-    if len(live) == 1:
-        only = live[0]
-        grace_seconds = timeout if timeout is not None else only.cfg.stop_grace_seconds
-        stopped = build_stop.stop_run(only.run_dir, only.cfg, force=force, grace_seconds=grace_seconds)
-        if not stopped:
-            raise typer.Exit(code=1)
+    held = _stop_live_in_workspace(ws, force=force, timeout=timeout)
+    if held is None:
         return
-    if len(live) >= 2:
-        now = time.time()
-        rows: list[tuple[run_discovery.RunCandidate, str]] = []
-        for candidate in live:
-            start = _run_started_epoch(candidate.run_dir)
-            elapsed = fmt_duration(max(0.0, now - start)) if start is not None else "unknown"
-            rows.append((candidate, elapsed))
-        console.print(f"[yellow]{len(live)} live builds are running in this workspace[/]:")
-        if _is_tty():
-            for i, (candidate, elapsed) in enumerate(rows, start=1):
-                console.print(
-                    f"  [{i}] {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-                    f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
-                )
-            choice = typer.prompt("Stop which build", type=int)
-            if choice < 1 or choice > len(live):
-                console.print(f"[red]{choice} is not a valid choice[/].")
-                raise typer.Exit(code=1)
-            # Translate the chosen index to a run id and dispatch through the
-            # exact same code path the non-interactive `--run` flag uses -
-            # there is no separate stopping logic for the interactive case.
-            chosen_run_id = live[choice - 1].run_dir.name
-            stopped = _stop_matched_run(
-                chosen_run_id,
-                candidates=scan.candidates,
-                live_run_dirs={c.run_dir for c in live},
-                skipped=skipped,
-                force=force,
-                timeout=timeout,
-            )
-            if not stopped:
-                raise typer.Exit(code=1)
-            return
-        for candidate, elapsed in rows:
-            console.print(
-                f"  {escape(candidate.run_dir.name)}  family={escape(candidate.root.family)}  "
-                f"machine={escape(_run_machine(candidate))}  elapsed={elapsed}"
-            )
-        console.print("refusing to stop more than one - pick one:  bakar stop --run <id>")
-        raise typer.Exit(code=1)
-
     cfg = _resolve_stop_config(ws, family, kas_yaml, manifest)
     if cfg.runs_dir in held:
         # stop_build would pick the survivor that _survivors just left alone.
         raise typer.Exit(code=1)
-    grace_seconds = timeout if timeout is not None else cfg.stop_grace_seconds
-    stopped = build_stop.stop_build(cfg.bsp_root, cfg, force=force, grace_seconds=grace_seconds)
-    if not stopped:
-        raise typer.Exit(code=1)
+    _stop_build_dir(cfg, force=force, timeout=timeout)
