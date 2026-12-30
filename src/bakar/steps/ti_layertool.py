@@ -26,6 +26,7 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
+from bakar.steps.qcom_setup_env import SetupEnvError, fail
 from bakar.workspace import missing_ti_conf
 
 if TYPE_CHECKING:
@@ -96,6 +97,19 @@ def _strip_dl_dir(local_conf: Path) -> None:
         local_conf.write_text(new + ("\n" if not new.endswith("\n") else ""))
 
 
+def _layers_with_local_commits(sources: Path) -> list[str]:
+    """Return the layers under ``sources`` whose HEAD holds commits no remote or tag has."""
+    if not sources.is_dir():
+        return []
+    args = ("rev-list", "-n1", "HEAD", "--not", "--remotes", "--tags")
+    return [
+        layer.name
+        for layer in sorted(sources.iterdir())
+        if (layer / ".git").exists()
+        and subprocess.run(["git", "-C", str(layer), *args], capture_output=True, text=True, check=False).stdout.strip()
+    ]
+
+
 def populate(
     cfg: BuildConfig,
     log: RunLogger,
@@ -142,6 +156,14 @@ def populate(
     # from its own directory.
     layertool_dir = ti_root / "oe-layertool"
     cmd = _build_layertool_cmd(cfg, force_init=force_init)
+    # Without -r the script merges upstream into the checked-out branch and then detaches
+    # every layer at its pin, so the build would silently leave local commits out.
+    if not force_init and (local := _layers_with_local_commits(ti_root / "sources")):
+        message = (
+            f"not running oe-layertool-setup.sh: local commits in {', '.join(local)} under {ti_root / 'sources'} "
+            "would be left out of the build. Push them, or move those layers aside, then run again."
+        )
+        raise fail(log, SetupEnvError(message), message, step="ti_layertool")
     # Before the script: it moves the layers one by one, so a failure leaves them matching neither config.
     _record_active_config(cfg, complete=False)
     subprocess.run(cmd, cwd=layertool_dir, check=True)  # pragma: no cover

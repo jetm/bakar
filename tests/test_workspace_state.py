@@ -24,6 +24,7 @@ from bakar.bsp_model import get_model
 from bakar.commands._build_flavors import _preview_sync_and_setup, _sync_and_setup
 from bakar.commands.sync import _run_sync_body
 from bakar.config import DEFAULT_QCOM_MANIFEST, DEFAULT_QCOM_REPO_BRANCH, DEFAULT_QCOM_REPO_URL, BuildConfig
+from bakar.steps.qcom_setup_env import SetupEnvError
 from bakar.workspace import WorkspaceState, detect
 
 if TYPE_CHECKING:
@@ -394,6 +395,23 @@ def test_ti_sync_with_an_existing_bblayers_still_runs_setup(
     ti_run(cfg, get_model("ti"))
 
     _assert_ti_switched(tmp_path, calls)
+
+
+def test_ti_rerun_is_refused_over_local_layer_commits(
+    tmp_path: Path, ti_run: Callable[[BuildConfig, BspModel], None]
+) -> None:
+    cfg = _ti_cfg(tmp_path, recorded=_TI_NEW)
+    cfg.bblayers_conf.unlink()
+    layer = tmp_path / "ti" / "sources" / "meta-mine"
+    layer.mkdir()
+    for args in (
+        ["init", "-q"],
+        ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "x"],
+    ):
+        subprocess.run(["git", "-C", str(layer), *args], check=True)
+
+    with pytest.raises(SetupEnvError, match="local commits in meta-mine"):
+        ti_run(cfg, get_model("ti"))
 
 
 _CONF_FILES = ("local.conf", "bblayers.conf")
