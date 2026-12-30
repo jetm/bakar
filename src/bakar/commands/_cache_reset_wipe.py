@@ -1,0 +1,116 @@
+"""The local deletes of ``bakar clean-cache --full``: empty a cache in place, or remove it whole.
+
+``_cache_reset`` imports this module, so nothing here may import it back.
+"""
+
+from __future__ import annotations
+
+import errno
+import shutil
+import stat
+from pathlib import Path
+
+from bakar.commands import _cache_reset_guards
+from bakar.commands._app import console
+from bakar.commands._helpers import _find_workspace_from_cwd
+from bakar.commands._tree_removal import _print_leftover, _remove_tree_report
+from bakar.fmt import neutralize
+from bakar.fsremove import _with_residue, parallel_apply
+
+
+def _remove_child(child: Path) -> tuple[Path, BaseException] | None:
+    """Remove one direct child of an emptied root; return ``(path, error)`` on residue.
+
+    A directory goes through ``shutil.rmtree``, which walks by descriptor and
+    refuses a symlink, so a symlink a peer swaps into a peer-writable sstate tree
+    after listing cannot redirect the delete outside it. The path-based
+    :func:`bakar.fsremove.parallel_rmtree` re-resolves names and would follow it.
+    An entry already gone (another node emptied it first) is not residue.
+    """
+    try:
+        st = child.lstat()
+        if not stat.S_ISDIR(st.st_mode):
+            child.unlink()
+            return None
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return (child, exc)
+
+    errors: list[tuple[Path, OSError]] = []
+
+    def _onexc(func: object, p: str, exc: BaseException) -> None:
+        if isinstance(exc, FileNotFoundError):
+            return
+        if isinstance(exc, OSError):
+            errors.append((Path(p), exc.with_traceback(None)))
+
+    shutil.rmtree(child, onexc=_onexc)
+    if not errors:
+        return None
+    # A directory refused as non-empty only repeats the residue below it.
+    causes = [e for e in errors if e[1].errno not in (errno.ENOTEMPTY, errno.EEXIST)] or errors
+    first_path, first_err = causes[0]
+    return (first_path, _with_residue(first_err, len(causes), errors))
+
+
+def _empty_dir_in_place(path: Path) -> list[tuple[Path, BaseException]]:
+    """Delete every child of *path* but keep *path* itself (NFS-safe).
+
+    Removing and recreating an NFS-exported directory swaps its inode and breaks
+    every client mount (the secondary sees ESTALE). Emptying its contents in place
+    cools the shared cache for all nodes while preserving the export root. Creates
+    *path* first when absent - bakar doctor needs it to exist.
+
+    Returns ``(path, error)`` for each child that could not be fully removed, or
+    the root itself when it cannot be created or listed; an empty list means
+    *path* is now empty. Children are removed across the shared pool, each by
+    :func:`_remove_child`.
+    """
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        children = list(path.iterdir())
+    except OSError as exc:
+        return [(path, exc)]
+    results = parallel_apply(children, _remove_child, f"Emptying {neutralize(path.name)}/", show_eta=False)
+    return [r for r in results if r is not None]
+
+
+def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
+    """Wipe a local cache dir; return the leftover count.
+
+    A symlinked root is resolved and its target emptied in place, keeping the
+    link: removing only the link would report the cache removed while every
+    cached object in the target stays warm. A target that
+    :func:`_refused_wipe_target` rejects is refused and counted as a leftover,
+    so a cache link cannot be pointed at the workspace.
+    """
+    if not c.is_symlink():
+        return 0 if _remove_tree_report(c, f"Removing {neutralize(c.name)}/") else 1
+    target = c.resolve()
+    if not target.is_dir():
+        _cache_reset_guards._log(f"{neutralize(c)} is a symlink that does not reach a directory; nothing to wipe")
+        return 0
+    protected = [p.resolve() for p in (extra_protected or [])]
+    ws = _find_workspace_from_cwd()
+    if ws is not None:
+        protected.append(ws.resolve())
+        protected.extend(b.resolve() for b in ws.glob("build-*") if b.is_dir())
+    reset_ws = _cache_reset_guards._reset_workspace_from_cwd()
+    if reset_ws is not None:
+        protected.append(reset_ws)
+    reason = _cache_reset_guards._refused_wipe_target(target, protected)
+    if reason is not None:
+        shown_link, shown_target, shown_why = neutralize(c), neutralize(target), neutralize(reason)
+        console.print(
+            f"[red]refusing to empty[/] {shown_link} -> {shown_target}: the target is {shown_why}",
+            highlight=False,
+        )
+        return 1
+    leftover = _empty_dir_in_place(target)
+    for path, err in leftover:
+        _print_leftover(target, path, err)
+    if not leftover:
+        shown_target, shown_link = neutralize(target), neutralize(c)
+        console.print(f"[green]emptied[/] {shown_target} (via symlink {shown_link})", highlight=False)
+    return len(leftover)

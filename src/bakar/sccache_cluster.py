@@ -7,8 +7,9 @@ size). These helpers do the arithmetic and text-parsing side of the
 command layer runs over ssh/subprocess. They import no ``bakar.commands`` or
 ``bakar.fsremove`` symbol, so they sit in the foundation layer; the printing
 (``console.print``) and prompting (``typer.confirm``/``typer.Exit``) wrappers
-around them stay in ``commands/_cache_reset.py``, which is the layer allowed to
-reach those effects.
+around them stay in ``commands/_cache_reset.py`` and
+``commands/_cache_reset_cluster.py``, which is the layer allowed to reach those
+effects.
 """
 
 from __future__ import annotations

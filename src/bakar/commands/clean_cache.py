@@ -20,7 +20,7 @@ from typing import Annotated
 
 import typer
 
-from bakar.commands import _cache_prune, _cache_reset, _tree_removal
+from bakar.commands import _cache_prune, _cache_reset, _cache_reset_guards, _tree_removal
 from bakar.commands._app import app, console
 from bakar.commands._cache_reset import _resolve_ccache_dir, _resolve_sstate_dir
 from bakar.fmt import neutralize
@@ -227,10 +227,12 @@ def _clean_cache_impl(ctx: _CleanCacheCtx) -> None:
         elif not sstate_effective.is_dir():
             console.print(f"[red]SSTATE_DIR does not exist:[/] {sstate_effective}")
         else:
-            ws = _cache_reset._reset_workspace_from_cwd()
-            reason = _cache_reset._refused_wipe_target(sstate_effective.resolve(), [ws] if ws is not None else [])
+            ws = _cache_reset_guards._reset_workspace_from_cwd()
+            reason = _cache_reset_guards._refused_wipe_target(
+                sstate_effective.resolve(), [ws] if ws is not None else []
+            )
             if reason is not None:
-                refusal = f"SSTATE_DIR {_cache_reset._link_desc(sstate_effective)} is {reason}"
+                refusal = f"SSTATE_DIR {_cache_reset_guards._link_desc(sstate_effective)} is {reason}"
                 console.print(
                     f"[red]refusing to prune:[/] {neutralize(refusal)}; nothing was removed",
                     highlight=False,

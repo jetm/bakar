@@ -526,8 +526,9 @@ RELOCATED_HELPER_SYMBOLS: list[tuple[str, str]] = [
 ]
 
 # Names that moved off ``bakar.commands.clean_cache``, the command that deletes
-# data. It reads them as ``_cache_prune.name`` and ``_cache_reset.name``, so a stale
-# patch raises instead of letting a test scan the host or delete for real.
+# data. It reads them through ``_cache_prune``, ``_cache_reset`` and the modules split
+# out of that, so a stale patch raises instead of letting a test scan the host or
+# delete for real.
 RELOCATED_CLEAN_CACHE_SYMBOLS: list[tuple[str, str]] = [
     ("bakar.commands.clean_cache", name)
     for name in (
@@ -544,7 +545,7 @@ RELOCATED_CLEAN_CACHE_SYMBOLS: list[tuple[str, str]] = [
         "_staging_dir",
         "_stage_and_delete",
         "_still_stale",
-        # _cache_reset
+        # _cache_reset and its guards, wipe and cluster modules
         "_DIST_VERIFY_RETRIES",
         "_DIST_VERIFY_INTERVAL",
         "_log",
@@ -986,6 +987,56 @@ RELOCATED_AVOCADO_ARGV_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.commands._cache_reset``. It reads them through the
+# module that defines them, so a stale patch raises instead of letting a test
+# scan the host, ask a node or delete for real.
+RELOCATED_CACHE_RESET_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.commands._cache_reset", name)
+    for name in (
+        # _cache_reset_guards
+        "_PROC",
+        "_log",
+        "_bitbake_build_running",
+        "_link_desc",
+        "_is_reset_workspace_root",
+        "_reset_workspace_from_cwd",
+        "_refused_wipe_target",
+        "_lacks_bitbake_conf",
+        "_full_reset_refusal",
+        "_refuse_if_build_running_here",
+        "_build_started_here",
+        # _cache_reset_wipe
+        "_remove_child",
+        "_empty_dir_in_place",
+        "_wipe_local_dir",
+        # _cache_reset_cluster
+        "_DIST_VERIFY_RETRIES",
+        "_DIST_VERIFY_INTERVAL",
+        "_NODE_ANSWER_TIMEOUT",
+        "_verify_distribution",
+        "_valid_nodes",
+        "_ask_nodes",
+        "_listed_nodes",
+        "_check_for_builds",
+        # imports that left with them
+        "errno",
+        "shutil",
+        "stat",
+        "time",
+        "SCCACHE_DIST_DIRS",
+        "_cache_inside_reason",
+        "_is_workspace_root",
+        "_unplaceable_reason",
+        "_with_residue",
+        "build_probe_script",
+        "is_build_process",
+        "markup_safe",
+        "parallel_apply",
+        "parse_build_probe",
+        "require_ssh_host",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -1058,6 +1109,9 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/commands/_global_flags.py",
     "src/bakar/commands/_cache_prune.py",
     "src/bakar/commands/_cache_reset.py",
+    "src/bakar/commands/_cache_reset_guards.py",
+    "src/bakar/commands/_cache_reset_wipe.py",
+    "src/bakar/commands/_cache_reset_cluster.py",
     "src/bakar/feed_refresh.py",
     "src/bakar/feed_refresh_recipes.py",
     "src/bakar/commands/_feed_config.py",
@@ -1338,6 +1392,15 @@ def test_relocated_avocado_argv_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_AVOCADO_ARGV_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_cache_reset_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_CACHE_RESET_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1743,9 +1806,32 @@ def test_avocado_argv_does_not_import_avocado_dispatch() -> None:
     assert not found, f"avocado_argv imports avocado_dispatch on lines {found}"
 
 
-@pytest.mark.parametrize("module", ["_cache_prune", "_cache_reset"])
+@pytest.mark.parametrize("module", ["_cache_reset_guards", "_cache_reset_wipe", "_cache_reset_cluster"])
+def test_cache_reset_split_outs_do_not_import_cache_reset(module: str) -> None:
+    """``_cache_reset`` imports all three, so none may import it back.
+
+    Reads the AST because ``sys.modules`` cannot show an import inside a function
+    body, which would hold the cycle open unseen.
+    """
+    source = Path(import_module(f"bakar.commands.{module}").__file__ or "").read_text(encoding="utf-8")
+    imported: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.extend((node.lineno, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
+            imported.append((node.lineno, node.module or ""))
+    found = [line for line, name in imported if name == "bakar.commands._cache_reset"]
+
+    assert not found, f"{module} imports _cache_reset on lines {found}"
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["_cache_prune", "_cache_reset", "_cache_reset_guards", "_cache_reset_wipe", "_cache_reset_cluster"],
+)
 def test_cache_split_outs_do_not_import_clean_cache(module: str) -> None:
-    """``clean_cache`` imports both, so neither may load it."""
+    """``clean_cache`` imports all of them, some through ``_cache_reset``, so none may load it."""
     result = subprocess.run(
         [
             sys.executable,

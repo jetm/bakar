@@ -1,0 +1,230 @@
+"""What ``bakar clean-cache`` refuses to delete, and the scan of this host for a running build.
+
+``_cache_reset``, its wipe and cluster modules and ``clean_cache`` import this
+module, so nothing here may import them back.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import typer
+
+import bakar.commands._app as _state
+from bakar.commands._app import console
+from bakar.commands._tree_removal import _cache_inside_reason, _unplaceable_reason
+from bakar.commands._workspace import _is_workspace_root
+from bakar.diagnostics import markup_safe
+from bakar.fmt import neutralize
+from bakar.sccache_cluster import SCCACHE_DIST_DIRS, is_build_process
+
+_PROC = Path("/proc")
+
+
+def _log(msg: str) -> None:
+    """Print one cold-reset progress line, mirroring the script's ``log`` output."""
+    console.print(f"cold-reset: {markup_safe(msg)}", highlight=False)
+
+
+def _bitbake_build_running() -> tuple[bool, str | None]:
+    """Return ``(running, evidence)`` if a bitbake build is live on this host.
+
+    The ``--full`` cold-reset kills the sccache client daemon and restarts the
+    sccache-dist server machine-wide; doing that mid-build SIGKILLs an in-flight
+    compile and aborts the whole build. The build dir passed to ``--full`` does
+    not bound the blast radius (the daemon/server ops are host-global and a build
+    may run from any workspace), so the guard is a host-wide procfs scan for a
+    live bitbake cooker/worker rather than a per-run-dir check. ``evidence`` is
+    the matching cmdline, for the refusal message.
+
+    Raises ``OSError`` when the scan read no process at all, or found no build and
+    cannot read process 1, because neither says that no build runs.
+    """
+    scanned = 0
+    for proc in _PROC.iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            cmdline = (proc / "cmdline").read_bytes()
+        except OSError:
+            continue
+        scanned += 1
+        if is_build_process(cmdline.split(b"\x00")):
+            return (True, cmdline.replace(b"\x00", b" ").decode("utf-8", "replace").strip())
+    if not scanned:
+        raise OSError(f"no process's command line could be read in {_PROC}")
+    # Process 1 is readable by everyone, unless /proc hides the processes of other users.
+    (_PROC / "1" / "cmdline").read_bytes()
+    return (False, None)
+
+
+def _link_desc(c: Path) -> str:
+    """``<path>``, or ``<link> -> <resolved target>`` when *c* is a symlink."""
+    if c.is_symlink():
+        return f"{c} -> {c.resolve()}"
+    return str(c)
+
+
+def _is_reset_workspace_root(path: Path) -> bool:
+    """``_is_workspace_root``, plus a directory holding ``qcom/``.
+
+    The qcom layout is recognised only by this deletion guard:
+    ``_find_workspace_from_cwd`` selects a workspace, and a wider match there
+    would change what every other command resolves to.
+    """
+    return _is_workspace_root(path) or (path / "qcom").is_dir()
+
+
+def _reset_workspace_from_cwd() -> Path | None:
+    """The nearest workspace root at or above the cwd, a ``qcom/`` one included."""
+    cur = Path.cwd().resolve()
+    return next((c for c in (cur, *cur.parents) if _is_reset_workspace_root(c)), None)
+
+
+def _refused_wipe_target(target: Path, protected: list[Path]) -> str | None:
+    """Why emptying *target* is refused, or None when it is a legitimate cache root.
+
+    Refused: ``/``, the home directory or an ancestor of it, a workspace root,
+    and any directory that equals or contains a protected path (the current
+    workspace, a build dir). A target nested inside the workspace is not an
+    ancestor and stays allowed. All paths must already be resolved.
+    """
+    if target == Path("/"):
+        return "the filesystem root"
+    try:
+        home = Path.home().resolve()
+    except RuntimeError, OSError:
+        home = None
+    if home is not None and target == home:
+        return "the home directory"
+    if home is not None and target in home.parents:
+        return "an ancestor of the home directory"
+    if _is_reset_workspace_root(target):
+        return "a workspace root"
+    for p in protected:
+        if target == p:
+            return "a build directory or the working directory"
+        if target in p.parents:
+            return f"an ancestor of the workspace {p}" if _is_reset_workspace_root(p) else f"an ancestor of {p}"
+    return None
+
+
+def _lacks_bitbake_conf(path: Path) -> bool:
+    """True for an existing, non-empty directory that is not recognisably a build directory.
+
+    A ``build-*`` name may hold its configuration directly or under ``build/``.
+    Any other directory must hold it directly and no source tree: a poky
+    checkout or a BSP root also has ``build/conf/bblayers.conf``.
+    A directory that cannot be listed counts as non-empty, so it is refused.
+    """
+    if not path.is_dir():
+        return False
+    direct = (path / "conf" / "bblayers.conf").is_file()
+    if path.resolve().name.startswith("build-"):
+        if direct or (path / "build" / "conf" / "bblayers.conf").is_file():
+            return False
+    elif direct and not any((path / marker).exists() for marker in (".git", ".repo", "sources")):
+        return False
+    try:
+        return any(path.iterdir())
+    except OSError:
+        return True
+
+
+def _full_reset_refusal(
+    *,
+    sstate: tuple[str, Path],
+    build: tuple[str, list[Path]],
+    ccache: tuple[str, Path | None],
+    client_caches: list[Path],
+) -> str | None:
+    """Why the first unsafe directory is refused, or None.
+
+    Each pair holds the setting's name and what it resolved to; ``client_caches``
+    are the sccache client directories, which no setting names. A ccache
+    root that is a symlink is left to :func:`_wipe_local_dir`, which refuses it
+    at its own step after the others ran, except when the downloads lie in its target.
+    """
+    # First: resolving a relative path below would judge a directory the build never uses.
+    unplaceable = _unplaceable_reason(*sstate)
+    if unplaceable is None and ccache[1] is not None:
+        unplaceable = _unplaceable_reason(ccache[0], ccache[1])
+    if unplaceable is not None:
+        return unplaceable
+    build_setting, build_dirs = build
+    ws = _reset_workspace_from_cwd()
+    workspace = [ws] if ws is not None else []
+    cache_protected = [*workspace, *(b.resolve() for b in build_dirs)]
+
+    checks = [(*sstate, cache_protected)]
+    ccache_setting, ccache_dir = ccache
+    if ccache_dir is not None and not ccache_dir.is_symlink():
+        checks.append((ccache_setting, ccache_dir, cache_protected))
+    checks.extend((build_setting, b, workspace) for b in build_dirs)
+    for setting, path, protected in checks:
+        reason = _refused_wipe_target(path.resolve(), protected)
+        if reason is not None:
+            return f"{setting} {_link_desc(path)} is {reason}"
+
+    if build_setting == "BUILD_DIR":
+        for b in build_dirs:
+            if _lacks_bitbake_conf(b):
+                return (
+                    f"{build_setting} {_link_desc(b)} is not empty and is not a BitBake build directory "
+                    "(name it with --build-dir to remove it anyway)"
+                )
+    # The caches are emptied anyway; the downloads are not the reset's to delete.
+    user_cfg = _state._USER_CONFIG
+    # The reset removes the sccache-dist directories with sudo, so a link there
+    # loses the link only, and their root-only contents need not be resolved.
+    return _cache_inside_reason(
+        [*build_dirs, *SCCACHE_DIST_DIRS],
+        {"DL_DIR": user_cfg.dl_dir if user_cfg is not None else None},
+        emptied=[
+            sstate[1],
+            *([ccache_dir] if ccache_dir is not None else []),
+            *client_caches,
+        ],
+    )
+
+
+def _refuse_if_build_running_here() -> None:
+    """Exit 1 when a bitbake build runs on this host, or when the scan cannot tell."""
+    try:
+        running, evidence = _bitbake_build_running()
+    except OSError as exc:
+        console.print(
+            f"[red]Refusing --full: could not check this host for a running bitbake build[/] ({neutralize(exc)}); "
+            "nothing was removed. Pass --force to reset without the check.",
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1) from exc
+    if running:
+        console.print(
+            "[red]Refusing --full: a bitbake build is running.[/] The cold-reset "
+            "restarts the sccache-dist server and would abort it.\n"
+            f"[dim]{neutralize(evidence)}[/]\n"
+            "Stop the build (`bakar stop`) and retry, or pass --force to override.",
+            highlight=False,
+        )
+        raise typer.Exit(code=1)
+
+
+def _build_started_here() -> bool:
+    """Whether the reset must stop midway: a build runs on this host now, or the scan cannot tell."""
+    try:
+        running, evidence = _bitbake_build_running()
+    except OSError as exc:
+        why = f"could not check this host again for a running bitbake build ({exc})"
+    else:
+        if not running:
+            return False
+        why = f"a bitbake build started on this host: {evidence}"
+    console.print(
+        f"[red]cold-reset stopped:[/] {neutralize(why)}. The remaining steps are skipped; "
+        "run the reset again when no build runs.",
+        highlight=False,
+        soft_wrap=True,
+    )
+    return True

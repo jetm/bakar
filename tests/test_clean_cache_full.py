@@ -23,9 +23,10 @@ from typing import TYPE_CHECKING
 import pytest
 from typer.testing import CliRunner
 
-import bakar.commands._cache_reset as cache_reset
+import bakar.commands._cache_reset_guards as cache_reset_guards
+import bakar.commands._cache_reset_wipe as cache_reset_wipe
 from bakar.cli import app
-from bakar.commands._cache_reset import _empty_dir_in_place
+from bakar.commands._cache_reset_wipe import _empty_dir_in_place
 from bakar.commands._tree_removal import _cache_inside_reason
 from bakar.sccache_cluster import (
     SCCACHE_DIST_DIRS,
@@ -250,7 +251,7 @@ def test_empty_dir_in_place_creates_missing_root(tmp_path: Path) -> None:
 
 def _patch_no_secondaries(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SECONDARY_NODES", raising=False)
-    monkeypatch.setattr("bakar.commands._cache_reset.shutil.which", lambda _n: None)
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster.shutil.which", lambda _n: None)
 
 
 def _patch_full_reset_gates(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,14 +261,14 @@ def _patch_full_reset_gates(monkeypatch: pytest.MonkeyPatch) -> None:
     /proc scan and the verify poll are environment-dependent, so stub both. Every
     secondary node answers that no build runs there.
     """
-    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", lambda: (False, None))
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._bitbake_build_running", lambda: (False, None))
     monkeypatch.setattr(
         "bakar.steps.dispatch_ssh._ssh_bash_capture",
         lambda host, _script, **_k: subprocess.CompletedProcess(
             ["ssh", host], 0, stdout="bakar-build: idle\n", stderr=""
         ),
     )
-    monkeypatch.setattr("bakar.commands._cache_reset._verify_distribution", lambda: None)
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster._verify_distribution", lambda: None)
 
 
 def test_full_dry_run_prints_plan_and_runs_no_destructive_subprocess(
@@ -287,7 +288,7 @@ def test_full_dry_run_prints_plan_and_runs_no_destructive_subprocess(
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("SECONDARY_NODES", raising=False)
-    monkeypatch.setattr("bakar.commands._cache_reset.shutil.which", lambda _n: "/usr/bin/sccache")
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster.shutil.which", lambda _n: "/usr/bin/sccache")
 
     calls: list[list[str]] = []
     monkeypatch.setattr(
@@ -420,13 +421,13 @@ def test_full_stops_daemons_before_emptying_sstate(tmp_path: Path, monkeypatch: 
         lambda _state_key, *, binary_root, bind_host="localhost": order.append("prserv") or False,
     )
 
-    real_empty = cache_reset._empty_dir_in_place
+    real_empty = cache_reset_wipe._empty_dir_in_place
 
     def _tracked_empty(path):
         order.append("empty_sstate")
         return real_empty(path)
 
-    monkeypatch.setattr("bakar.commands._cache_reset._empty_dir_in_place", _tracked_empty)
+    monkeypatch.setattr("bakar.commands._cache_reset_wipe._empty_dir_in_place", _tracked_empty)
     monkeypatch.setattr(
         "bakar.commands._cache_reset.subprocess.run",
         lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0),
@@ -510,7 +511,7 @@ def test_full_refuses_when_bitbake_build_running(tmp_path: Path, monkeypatch: py
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(
-        "bakar.commands._cache_reset._bitbake_build_running",
+        "bakar.commands._cache_reset_guards._bitbake_build_running",
         lambda: (True, "python3 /ws/bitbake/bin/bitbake -c build core-image-minimal"),
     )
 
@@ -536,8 +537,8 @@ def test_full_force_overrides_running_build_guard(tmp_path: Path, monkeypatch: p
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
     monkeypatch.setenv("HOME", str(tmp_path))
     _patch_no_secondaries(monkeypatch)
-    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", lambda: (True, "bitbake"))
-    monkeypatch.setattr("bakar.commands._cache_reset._verify_distribution", lambda: None)
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._bitbake_build_running", lambda: (True, "bitbake"))
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster._verify_distribution", lambda: None)
 
     build = tmp_path / "build-x"
     build.mkdir()
@@ -559,7 +560,7 @@ def test_full_dry_run_not_blocked_by_running_build(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
     monkeypatch.setenv("HOME", str(tmp_path))
     _patch_no_secondaries(monkeypatch)
-    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", lambda: (True, "bitbake"))
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._bitbake_build_running", lambda: (True, "bitbake"))
 
     result = runner.invoke(app, ["clean-cache", "--full", "-n"])
 
@@ -577,9 +578,9 @@ def test_full_verifies_distribution_reports_ok(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("SECONDARY_NODES", raising=False)
-    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", lambda: (False, None))
-    monkeypatch.setattr("bakar.commands._cache_reset.shutil.which", lambda _n: "/usr/bin/sccache")
-    monkeypatch.setattr("bakar.commands._cache_reset.time.sleep", lambda *_a: None)
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._bitbake_build_running", lambda: (False, None))
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster.shutil.which", lambda _n: "/usr/bin/sccache")
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster.time.sleep", lambda *_a: None)
     monkeypatch.setattr(
         "bakar.commands._cache_reset.subprocess.run",
         lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout='{"Disabled":"disabled"}'),
@@ -608,9 +609,9 @@ def test_full_verify_distribution_warns_when_no_server(tmp_path: Path, monkeypat
     monkeypatch.setenv("SSTATE_DIR", str(sstate))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("SECONDARY_NODES", raising=False)
-    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", lambda: (False, None))
-    monkeypatch.setattr("bakar.commands._cache_reset.shutil.which", lambda _n: "/usr/bin/sccache")
-    monkeypatch.setattr("bakar.commands._cache_reset.time.sleep", lambda *_a: None)
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._bitbake_build_running", lambda: (False, None))
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster.shutil.which", lambda _n: "/usr/bin/sccache")
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster.time.sleep", lambda *_a: None)
     monkeypatch.setattr(
         "bakar.commands._cache_reset.subprocess.run",
         lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout='{"Disabled":"disabled"}'),
@@ -803,7 +804,7 @@ def test_full_reset_exits_one_with_leftover_after_all_steps(tmp_path: Path, monk
     build = tmp_path / "build-one"
     build.mkdir()
     verified: list[str] = []
-    monkeypatch.setattr("bakar.commands._cache_reset._verify_distribution", lambda: verified.append("v"))
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster._verify_distribution", lambda: verified.append("v"))
     monkeypatch.setattr("bakar.fsremove.parallel_rmtree", _stuck_rmtree({build}))
 
     result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
@@ -842,9 +843,9 @@ def test_full_reset_keeps_sstate_root_with_leftover(tmp_path: Path, monkeypatch:
     stuck_child = sstate / "ab"
     stuck_child.mkdir()
     (sstate / "loose.zst").write_bytes(b"x")
-    real_remove = cache_reset._remove_child
+    real_remove = cache_reset_wipe._remove_child
     monkeypatch.setattr(
-        "bakar.commands._cache_reset._remove_child",
+        "bakar.commands._cache_reset_wipe._remove_child",
         lambda c: (c / "stuck.o", OSError("Device or resource busy")) if c == stuck_child else real_remove(c),
     )
 
@@ -871,7 +872,7 @@ def test_full_reset_clean_run_reports_no_leftover_and_exits_zero(
     build = tmp_path / "build-one"
     build.mkdir()
     verified: list[str] = []
-    monkeypatch.setattr("bakar.commands._cache_reset._verify_distribution", lambda: verified.append("v"))
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster._verify_distribution", lambda: verified.append("v"))
 
     result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(build), "-y"])
 
@@ -955,7 +956,7 @@ def test_full_reset_step_raising_oserror_is_counted_and_loop_continues(
     def _boom(_p: Path):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr("bakar.commands._cache_reset._empty_dir_in_place", _boom)
+    monkeypatch.setattr("bakar.commands._cache_reset_wipe._empty_dir_in_place", _boom)
 
     result = runner.invoke(app, ["clean-cache", "--full", "-y"])
 
@@ -1006,7 +1007,7 @@ def test_empty_dir_in_place_swapped_symlink_deletes_nothing_outside(
     (victim / "bb").mkdir(parents=True)
     (victim / "precious").write_text("keep me")
     (victim / "bb" / "precious").write_text("keep me")
-    real_apply = cache_reset.parallel_apply
+    real_apply = cache_reset_wipe.parallel_apply
     target = root / swapped
 
     def _racing_apply(items, fn, description, **kw):
@@ -1014,7 +1015,7 @@ def test_empty_dir_in_place_swapped_symlink_deletes_nothing_outside(
         target.symlink_to(victim)
         return real_apply(items, fn, description, **kw)
 
-    monkeypatch.setattr("bakar.commands._cache_reset.parallel_apply", _racing_apply)
+    monkeypatch.setattr("bakar.commands._cache_reset_wipe.parallel_apply", _racing_apply)
 
     assert _empty_dir_in_place(root) == []
 
@@ -1099,7 +1100,7 @@ def test_wipe_local_dir_symlinked_sccache_cache_root_empties_target(tmp_path: Pa
     link = tmp_path / "sccache-link"
     link.symlink_to(target)
 
-    assert cache_reset._wipe_local_dir(link) == 0
+    assert cache_reset_wipe._wipe_local_dir(link) == 0
     assert link.is_symlink()
     assert list(target.iterdir()) == []
 
@@ -1112,16 +1113,16 @@ def test_full_reset_escape_in_entry_name_reaches_no_terminal(tmp_path: Path, mon
     stuck = sstate / evil
     stuck.mkdir()
     descriptions: list[str] = []
-    real_apply = cache_reset.parallel_apply
+    real_apply = cache_reset_wipe.parallel_apply
 
     def _recording_apply(items, fn, description, **kw):
         descriptions.append(description)
         return real_apply(items, fn, description, **kw)
 
-    monkeypatch.setattr("bakar.commands._cache_reset.parallel_apply", _recording_apply)
-    real_remove = cache_reset._remove_child
+    monkeypatch.setattr("bakar.commands._cache_reset_wipe.parallel_apply", _recording_apply)
+    real_remove = cache_reset_wipe._remove_child
     monkeypatch.setattr(
-        "bakar.commands._cache_reset._remove_child",
+        "bakar.commands._cache_reset_wipe._remove_child",
         lambda c: (c / evil, OSError("busy")) if c == stuck else real_remove(c),
     )
 
@@ -1142,13 +1143,13 @@ def test_empty_dir_in_place_escape_in_root_name_stays_out_of_description(
     root.mkdir()
     (root / "obj").write_bytes(b"x")
     descriptions: list[str] = []
-    real_apply = cache_reset.parallel_apply
+    real_apply = cache_reset_wipe.parallel_apply
 
     def _recording_apply(items, fn, description, **kw):
         descriptions.append(description)
         return real_apply(items, fn, description, **kw)
 
-    monkeypatch.setattr("bakar.commands._cache_reset.parallel_apply", _recording_apply)
+    monkeypatch.setattr("bakar.commands._cache_reset_wipe.parallel_apply", _recording_apply)
 
     assert _empty_dir_in_place(root) == []
     assert descriptions == ["Emptying evil]0;x/"], descriptions
@@ -1452,7 +1453,7 @@ def test_full_refuses_an_sstate_dir_it_cannot_place(
     else:
         options = ["--sstate-dir", value]
     # A missing check must fail this test without creating a directory outside tmp_path.
-    monkeypatch.setattr("bakar.commands._cache_reset._empty_dir_in_place", lambda p: calls.append([str(p)]) or [])
+    monkeypatch.setattr("bakar.commands._cache_reset_wipe._empty_dir_in_place", lambda p: calls.append([str(p)]) or [])
 
     result = runner.invoke(app, ["clean-cache", "--full", *options, "-y"])
 
@@ -1890,7 +1891,9 @@ def test_full_resolves_the_nodes_once_and_never_in_a_dry_run(tmp_path: Path, mon
     """The nodes that are reset are the ones that were asked, not a second listing."""
     build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, ""), "node-b": (0, _IDLE, "")})
     listings = [["node-a"], ["node-b"]]
-    monkeypatch.setattr("bakar.commands._cache_reset._resolve_secondaries", lambda: listings.pop(0))
+    # The checks list the nodes in one module, and a second listing by the reset itself would read the other.
+    for reader in ("_cache_reset_cluster", "_cache_reset"):
+        monkeypatch.setattr(f"bakar.commands.{reader}._resolve_secondaries", lambda: listings.pop(0))
 
     dry = _invoke_full(build, "--dry-run")
 
@@ -1924,10 +1927,10 @@ def test_local_check_is_unknown_when_other_users_are_hidden(tmp_path: Path, monk
     """Without process 1 an empty result says nothing about another user's build."""
     proc = _fake_proc(tmp_path / "proc", b"bash\0")
     (proc / "1" / "cmdline").unlink()
-    monkeypatch.setattr("bakar.commands._cache_reset._PROC", proc)
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._PROC", proc)
 
     with pytest.raises(OSError):
-        cache_reset._bitbake_build_running()
+        cache_reset_guards._bitbake_build_running()
 
 
 @pytest.mark.parametrize("case", ["missing", "no-command-line"])
@@ -1935,13 +1938,13 @@ def test_full_refuses_when_local_processes_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """A scan that saw no process is not an idle host; ``--force`` still resets."""
-    real_check = cache_reset._bitbake_build_running
+    real_check = cache_reset_guards._bitbake_build_running
     build, calls, asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
-    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", real_check)
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._bitbake_build_running", real_check)
     proc = tmp_path / "proc"
     if case == "no-command-line":
         _fake_proc(proc, None, None)
-    monkeypatch.setattr("bakar.commands._cache_reset._PROC", proc)
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._PROC", proc)
 
     result = _invoke_full(build, "-y")
 
@@ -1969,9 +1972,9 @@ def test_local_check_counts_only_a_program_that_is_bitbake(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cmdline: bytes, running: bool
 ) -> None:
     """A BitBake path in an argument is not a build."""
-    monkeypatch.setattr("bakar.commands._cache_reset._PROC", _fake_proc(tmp_path / "proc", None, cmdline))
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._PROC", _fake_proc(tmp_path / "proc", None, cmdline))
 
-    found, evidence = cache_reset._bitbake_build_running()
+    found, evidence = cache_reset_guards._bitbake_build_running()
 
     assert found is running
     assert evidence == ("python3 /ws/bitbake/bin/bitbake core-image-minimal" if running else None)
@@ -1981,7 +1984,7 @@ def test_full_local_refusal_neutralizes_the_command_line(tmp_path: Path, monkeyp
     """Markup and escape bytes in the local build's command line print as plain text."""
     build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {})
     monkeypatch.setattr(
-        "bakar.commands._cache_reset._bitbake_build_running", lambda: (True, "bitbake [bold]x[/]\x1b]0;t")
+        "bakar.commands._cache_reset_guards._bitbake_build_running", lambda: (True, "bitbake [bold]x[/]\x1b]0;t")
     )
 
     result = _invoke_full(build, "-y")
@@ -2014,7 +2017,7 @@ def test_full_refuses_a_local_build_started_while_the_question_was_open(
     build, calls, _asked = _nodes_env(tmp_path, monkeypatch, {"node-a": (0, _IDLE, "")})
     running: list[str] = []
     monkeypatch.setattr(
-        "bakar.commands._cache_reset._bitbake_build_running",
+        "bakar.commands._cache_reset_guards._bitbake_build_running",
         lambda: (True, running[0]) if running else (False, None),
     )
     _while_the_question_is_open(monkeypatch, lambda: running.append("bitbake core-image-minimal"))
@@ -2077,7 +2080,7 @@ def test_full_without_a_checked_question_has_no_second_round(
         local.append("checked")
         return (False, None)
 
-    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", _local_check)
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._bitbake_build_running", _local_check)
 
     result = _invoke_full(build, option, answer="y\n")
 
@@ -2104,7 +2107,7 @@ def _scan_finds_a_build_when(
             raise error
         return (True, "bitbake [bold]late-image[/]")
 
-    monkeypatch.setattr("bakar.commands._cache_reset._bitbake_build_running", _scan)
+    monkeypatch.setattr("bakar.commands._cache_reset_guards._bitbake_build_running", _scan)
 
 
 @pytest.mark.parametrize("error", [None, OSError("proc is gone")], ids=["build", "scan-fails"])
@@ -2148,7 +2151,7 @@ def test_full_stops_before_the_next_step_once_a_local_build_started(
         sentinel.write_text("keep")
     monkeypatch.setattr("bakar.commands._cache_reset._sccache_client_cache_dirs", lambda: [tmp_path / "client-cache"])
     verified: list[str] = []
-    monkeypatch.setattr("bakar.commands._cache_reset._verify_distribution", lambda: verified.append("v"))
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster._verify_distribution", lambda: verified.append("v"))
 
     def _ran() -> list[str]:
         programs = {c[0] for c in calls}
@@ -2259,7 +2262,7 @@ def test_a_build_starting_after_the_last_local_step_skips_the_secondaries(
 
     _scan_finds_a_build_when(monkeypatch, _started)
     verified: list[None] = []
-    monkeypatch.setattr("bakar.commands._cache_reset._verify_distribution", lambda: verified.append(None))
+    monkeypatch.setattr("bakar.commands._cache_reset_cluster._verify_distribution", lambda: verified.append(None))
 
     result = _invoke_full(build, "--yes", answer="y\n")
 
@@ -2369,7 +2372,7 @@ def test_relative_ccache_setting_refuses_the_full_reset(tmp_path: Path, monkeypa
     """Called directly: the refusal only reads, so no reset step can run from this test."""
     monkeypatch.chdir(tmp_path)
 
-    reason = cache_reset._full_reset_refusal(
+    reason = cache_reset_guards._full_reset_refusal(
         sstate=("SSTATE_DIR", tmp_path / "sstate"),
         build=("build directory", []),
         ccache=("ccache_dir", Path("ccache")),
