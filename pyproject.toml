@@ -94,7 +94,7 @@ exclude_lines = [
 # value; omitting the option would print the plain table) because rendering it
 # cost about 0.8 s per run; the 80 percent floor is still enforced. The table is
 # opt-in with `--cov-report=term-missing` on the command line.
-addopts = ["-v", "--tb=short", "--cov=bakar", "--cov-report=", "-n", "auto", "--maxprocesses=16", "--dist=worksteal"]
+addopts = ["-v", "--tb=short", "--strict-markers", "--strict-config", "--cov=bakar", "--cov-report=", "-n", "auto", "--maxprocesses=16", "--dist=worksteal"]
 filterwarnings = ["error:.*unknown (key|top-level section):UserWarning"]
 markers = [
   "unit: fast hermetic tests with no external tools or services",
@@ -159,7 +159,6 @@ max-args = 5
 known-first-party = ["bakar"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/bakar/cli.py" = ["B008"]
 # Typer evaluates annotations at runtime via inspect.signature(eval_str=True), so a name a
 # command signature reads must resolve at import time. Neither the stdlib types (TC003) nor the
 # first-party Annotated aliases in _build_options (TC001) may be TYPE_CHECKING-guarded: obeying
@@ -178,11 +177,7 @@ known-first-party = ["bakar"]
 "tests/test_kas_env.py" = ["PLR0913"]
 # Test helpers mirror BuildConfig overrides / synthetic buildstats fixtures - many params by design.
 "tests/test_build_parallelism_derivation.py" = ["PLR0913"]
-"tests/test_measure.py" = ["PLR0913"]
 "tests/test_build_parallelism_config.py" = ["PLR0913"]
-# Fake run_shell_capture stand-ins mirror the real signature - many params by design.
-"tests/_fakes.py" = ["PLR0913"]
-"tests/test_getvar.py" = ["PLR0913"]
 
 [tool.ty.rules]
 # A `# ty: ignore[...]` that no longer matches a diagnostic hides nothing and
