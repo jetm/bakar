@@ -10,7 +10,11 @@ many independent subtrees rather than one serial rmtree).
 
 from __future__ import annotations
 
+import itertools
 import os
+import signal
+import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -393,3 +397,72 @@ def test_parallel_rmtree_counts_an_undeletable_skeleton_directory(
 
     assert count == 2
     assert sorted(names) == ["stuck", "work"]
+
+
+@pytest.fixture
+def sigint_raises():
+    """Deliver SIGINT as KeyboardInterrupt even when the runner ignores it."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, previous)
+
+
+def _ctrl_c_on_call(nth: int) -> Any:
+    """Return a callable that signals the main thread on its *nth* call only.
+
+    A late call leaves every worker thread started, so the signal lands while the
+    main thread waits for results rather than while it is still submitting.
+    """
+    main = threading.main_thread().ident
+    assert main is not None
+    calls = itertools.count(1)
+
+    def _send() -> None:
+        if next(calls) == nth:
+            signal.pthread_kill(main, signal.SIGINT)
+
+    return _send
+
+
+@pytest.mark.usefixtures("sigint_raises")
+def test_parallel_apply_interrupt_stops_further_items() -> None:
+    ctrl_c = _ctrl_c_on_call(40)
+    done: list[int] = []
+
+    def _work(item: int) -> None:
+        ctrl_c()
+        time.sleep(0.01)
+        done.append(item)
+
+    with pytest.raises(KeyboardInterrupt):
+        parallel_apply(list(range(800)), _work, "d")
+
+    finished = len(done)
+    assert finished < 400, "items not yet started must not run"
+    time.sleep(0.05)
+    assert len(done) == finished, "workers must be joined before the interrupt propagates"
+
+
+@pytest.mark.usefixtures("sigint_raises")
+def test_parallel_rmtree_interrupt_stops_further_deletion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import bakar.fsremove as fsremove
+
+    root = tmp_path / "build"
+    _populate(root, dirs=400, files_per_dir=1)
+    ctrl_c = _ctrl_c_on_call(40)
+    real_remove = fsremove._remove_entry
+
+    def _slow_remove(parent_fd, name, onexc) -> None:
+        ctrl_c()
+        time.sleep(0.01)
+        real_remove(parent_fd, name, onexc)
+
+    monkeypatch.setattr(fsremove, "_remove_entry", _slow_remove)
+
+    with pytest.raises(KeyboardInterrupt):
+        parallel_rmtree(root)
+
+    remaining = len(list(root.iterdir()))
+    assert remaining > 200, "units not yet started must remain"
+    time.sleep(0.05)
+    assert len(list(root.iterdir())) == remaining, "no deletion may continue after the interrupt"

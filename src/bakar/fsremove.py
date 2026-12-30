@@ -40,6 +40,10 @@ def parallel_apply(items: list, fn, description: str, *, show_eta: bool = True) 
     ``show_eta=False`` drops the time-remaining column. The ETA is item-count
     based, so it is meaningless when the items are subtrees of wildly different
     size (see :func:`parallel_rmtree`), where it only ever shows a wrong number.
+
+    An exception reaching the caller, Ctrl-C included, stops the workers: each
+    finishes the item it is on and starts no other, and they are joined before
+    the exception propagates.
     """
     if not items:
         return []
@@ -66,16 +70,26 @@ def parallel_apply(items: list, fn, description: str, *, show_eta: bool = True) 
     ) as progress:
         task = progress.add_task(description, total=len(items))
 
+        stop = threading.Event()
+
         def _run_chunk(chunk: list) -> list:
             out: list = []
             for item in chunk:
+                if stop.is_set():
+                    break
                 out.append(fn(item))
                 progress.advance(task)
             return out
 
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            for chunk_result in ex.map(_run_chunk, chunks):
-                results.extend(chunk_result)
+            try:
+                for chunk_result in ex.map(_run_chunk, chunks):
+                    results.extend(chunk_result)
+            except BaseException:
+                # Set before the pool's exit joins the workers, or they would
+                # finish their whole chunk first.
+                stop.set()
+                raise
     return results
 
 
