@@ -208,7 +208,7 @@ def _stop_request_lines(*, force: bool) -> list[str]:
 
     Runs on the host without bakar: the unit's run registry (``<unit>.runs``)
     names each run directory, and the record shape mirrors
-    ``observability.write_stop_request``. The ``run_dir`` pattern excludes quote
+    ``run_records.write_stop_request``. The ``run_dir`` pattern excludes quote
     and backslash, so an escaped or hostile registry value never matches, and
     every expansion is quoted. Nothing here aborts the loop or changes the exit
     status: a unit with no registry or no registered run is stopped as before.

@@ -4,7 +4,7 @@ bitbake's setscene tasks (``*_setscene``) probe the sstate cache before a
 recipe's real task runs: a probe that succeeds is a cache *hit* (the recipe
 skips real work), a probe that comes back empty is a cache *miss* (the recipe
 falls through to the real task). The normalized ``bitbake-events.json``
-artifact (see :mod:`bakar.eventlog`) records each setscene probe as an
+artifact (see :mod:`bakar.eventlog_normalize`) records each setscene probe as an
 ordinary row in ``tasks`` - ``TaskSucceeded`` means the sstate object was
 found (hit), ``TaskFailedSilent`` means it was not (miss, per
 ``eventlog_normalize.normalize``'s docstring: "mirrors bitbake's ``BBUIHelper``").
@@ -69,7 +69,7 @@ def sstate_report(artifact: dict | list) -> SstateReport:
     """Compute the per-recipe sstate hit/miss report for one run.
 
     ``artifact`` is either the normalized artifact dict (as returned by
-    :func:`bakar.eventlog.normalize`) or its already-extracted ``tasks``
+    :func:`bakar.eventlog_normalize.normalize`) or its already-extracted ``tasks``
     list. Tasks-list extraction is delegated to
     :func:`bakar.task_rollup.tasks_from` rather than re-parsed here.
 
