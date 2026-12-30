@@ -2,9 +2,9 @@
 
 Drives the command through the Typer ``CliRunner``, monkeypatching
 ``run_shell`` so no real kas/kas-container invocation happens. The prefetch
-command calls ``step_kas.run_shell(...)`` where ``step_kas`` is the imported
-``bakar.steps.kas_build`` module, so the stub is installed on
-``prefetch_module.step_kas`` (the attribute the command actually looks up).
+command calls ``kas_shell.run_shell(...)`` where ``kas_shell`` is the imported
+``bakar.steps.kas_shell`` module, so the stub is installed on
+``prefetch_module.kas_shell`` (the attribute the command actually looks up).
 
 The stub captures the ``command=`` kwarg and the resolved ``cfg`` so the tests
 can assert on the fetch command string and the resolved machine.
@@ -22,7 +22,7 @@ import pytest
 
 import bakar.commands.prefetch as prefetch_module
 from bakar.cli import app
-from bakar.steps import kas_build
+from bakar.steps import kas_shell
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -100,7 +100,7 @@ def test_prefetch_invokes_runall_fetch_with_image(
 ) -> None:
     """prefetch calls run_shell with a ``bitbake --runall=fetch <image>`` command."""
     stub = _ShellStub(rc=0)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(app, ["prefetch", "--workspace", str(nxp_workspace)])
     assert result.exit_code == 0, result.output
     assert stub.called
@@ -117,7 +117,7 @@ def test_prefetch_machine_override_reaches_invocation(
 ) -> None:
     """``-m imx95-var-dart`` makes the resolved cfg.machine reach run_shell."""
     stub = _ShellStub(rc=0)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(
         app,
         ["prefetch", "-m", "imx95-var-dart", "--workspace", str(nxp_workspace)],
@@ -133,7 +133,7 @@ def test_prefetch_nonzero_return_propagates(
 ) -> None:
     """A non-zero run_shell return makes the command exit non-zero."""
     stub = _ShellStub(rc=3)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(app, ["prefetch", "--workspace", str(nxp_workspace)])
     assert result.exit_code != 0, result.output
 
@@ -160,7 +160,7 @@ def test_prefetch_records_its_exit_code(
     """The terminal record carries the fetch rc, so ``bakar status`` reports the real outcome."""
     import bakar.commands.status as status_cmd
 
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", _ShellStub(rc=rc))
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", _ShellStub(rc=rc))
     result = runner.invoke(app, ["prefetch", "--workspace", str(nxp_workspace)])
     assert result.exit_code == rc, result.output
 
@@ -181,7 +181,7 @@ def test_prefetch_takes_the_lock_marker(
 ) -> None:
     """prefetch runs a full bitbake, so it opts in to the stale-lock gate and marker."""
     stub = _ShellStub(rc=0)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(app, ["prefetch", "--workspace", str(nxp_workspace)])
     assert result.exit_code == 0, result.output
     assert stub.take_lock_marker is True
@@ -193,7 +193,7 @@ def test_prefetch_exits_nonzero_when_the_launcher_refuses(
 ) -> None:
     """A refused launch (run_shell returns 1 for a live peer lock) exits non-zero."""
     stub = _ShellStub(rc=1)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(app, ["prefetch", "--workspace", str(nxp_workspace)])
     assert stub.take_lock_marker is True
     assert result.exit_code == 1, result.output
@@ -205,7 +205,7 @@ def test_prefetch_bbsetup_workspace_defaults_to_core_image_minimal(
 ) -> None:
     """bbsetup workspace, no ``--image``: fetch target is core-image-minimal, never generic."""
     stub = _ShellStub(rc=0)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(
         app,
         ["prefetch", "--workspace", str(bbsetup_workspace), "-m", "qemux86-64"],
@@ -223,7 +223,7 @@ def test_prefetch_bbsetup_workspace_image_overrides_target(
 ) -> None:
     """bbsetup workspace with an explicit ``--image`` overrides the fetch target."""
     stub = _ShellStub(rc=0)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(
         app,
         [
@@ -253,7 +253,7 @@ def test_prefetch_byo_generic_yaml_defaults_to_core_image_minimal(
     test never caught this because it only exercises ``nxp_workspace``.
     """
     stub = _ShellStub(rc=0)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(app, ["prefetch", str(generic_yaml)])
     assert result.exit_code == 0, result.output
     assert stub.called
@@ -274,7 +274,7 @@ def test_prefetch_bbsetup_no_machine_exits_cleanly(
     ``bitbake-setup config error`` exit ``build.py`` already gives for this input.
     """
     stub = _ShellStub(rc=0)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(app, ["prefetch", "--workspace", str(bbsetup_workspace)])
     assert result.exit_code == 2, result.output
     assert "bitbake-setup config error" in result.output
@@ -295,7 +295,7 @@ def test_prefetch_bbsetup_honors_bakar_image_env(
     """
     monkeypatch.setenv("BAKAR_IMAGE", "my-env-image")
     stub = _ShellStub(rc=0)
-    monkeypatch.setattr(prefetch_module.step_kas, "run_shell", stub)
+    monkeypatch.setattr(prefetch_module.kas_shell, "run_shell", stub)
     result = runner.invoke(
         app,
         ["prefetch", "--workspace", str(bbsetup_workspace), "-m", "qemux86-64"],
@@ -311,10 +311,10 @@ def test_prefetch_with_a_refused_cache_mount_starts_no_bitbake(
 ) -> None:
     """The opt-in lock branch of run_shell checks the cache mount like the other launchers."""
     popen_calls: list[object] = []
-    monkeypatch.setattr(kas_build.subprocess, "Popen", lambda *a, **k: popen_calls.append(a))
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg: "cache mount wedged")
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", lambda *a, **k: popen_calls.append(a))
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda _cfg: "cache mount wedged")
     gate_calls: list[object] = []
-    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", gate_calls.append)
+    monkeypatch.setattr(kas_shell, "clear_stale_bitbake_locks", gate_calls.append)
 
     result = runner.invoke(app, ["prefetch", "--workspace", str(nxp_workspace)])
 

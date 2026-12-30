@@ -36,7 +36,8 @@ from bakar.commands._helpers import (
 )
 from bakar.inspect_parse import parse_env_vars, parse_getvar_value
 from bakar.observability import RunLogger
-from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_capture
+from bakar.steps.kas_build import KasBuildContext
+from bakar.steps.kas_shell import ShellCapture, run_shell_capture
 
 # ---------------------------------------------------------------------------
 # Parsing helpers

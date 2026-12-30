@@ -49,14 +49,9 @@ from bakar.commands._query_on import run_query_on
 from bakar.feed_ready import FeedSelection
 from bakar.observability import RunLogger
 from bakar.steps.kas_artifacts import persist_run_artifacts
-from bakar.steps.kas_build import (
-    KasBuildContext,
-    ShellCapture,
-    run_shell,
-    run_shell_capture,
-    run_shell_live,
-)
+from bakar.steps.kas_build import KasBuildContext, run_shell_live
 from bakar.steps.kas_graph_capture import GRAPH_CAPTURE_TIMEOUT_S
+from bakar.steps.kas_shell import ShellCapture, run_shell, run_shell_capture
 
 _QUERY_TASK = "listtasks"
 

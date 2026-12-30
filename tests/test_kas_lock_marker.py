@@ -463,7 +463,7 @@ def test_replaced_marker_mode_honours_umask(env: tuple[BuildConfig, Path, RunLog
 def test_unattributable_marker_at_capture_site_logs_manual_clear(
     env: tuple[BuildConfig, Path, RunLogger], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from bakar.steps import kas_build
+    from bakar.steps import kas_build, kas_shell
 
     cfg, build, log = env
     _on_nfs(monkeypatch, True)
@@ -471,8 +471,8 @@ def test_unattributable_marker_at_capture_site_logs_manual_clear(
     marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
     _break_read(monkeypatch, marker)
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg, **_kw: None)
-    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: lock_gate.LockClearOutcome(removed=[]))
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda _cfg, **_kw: None)
+    monkeypatch.setattr(kas_shell, "clear_stale_bitbake_locks", lambda _cfg: lock_gate.LockClearOutcome(removed=[]))
     failures: list[str] = []
     monkeypatch.setattr(log, "step_fail", lambda _step, reason="", **_kw: failures.append(reason))
     kas_yaml = cfg.bsp_root / "kas.yml"
@@ -480,7 +480,7 @@ def test_unattributable_marker_at_capture_site_logs_manual_clear(
     ctx = kas_build.KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=kas_yaml)
 
     with log:
-        rc = kas_build.run_shell_capture(ctx, "true", kas_build.ShellCapture(stdout_path=tmp_path / "out.log"))
+        rc = kas_shell.run_shell_capture(ctx, "true", kas_shell.ShellCapture(stdout_path=tmp_path / "out.log"))
 
     assert rc == 1
     assert len(failures) == 1

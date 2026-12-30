@@ -37,7 +37,7 @@ def host_run(meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch):
     def local_run(*_a, **_k):
         raise AssertionError("the dump ran locally")
 
-    monkeypatch.setattr("bakar.commands.dump.step_kas.run_kas_subcommand", local_run)
+    monkeypatch.setattr("bakar.commands.dump.kas_shell.run_kas_subcommand", local_run)
 
     class Run:
         outcome = avocado_dispatch.QueryOutcome(kind="ran", rc=0)

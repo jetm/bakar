@@ -238,17 +238,17 @@ def _real_probe(
     from contextlib import nullcontext
 
     from bakar.observability import RunLogger
-    from bakar.steps import kas_build, kas_env
+    from bakar.steps import kas_build, kas_env, kas_shell
 
     cfg: Any = SimpleNamespace(bsp_root=tmp_path, workspace=tmp_path)
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg: cache_refusal)
-    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: SimpleNamespace(removed=[], refusal=None))
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda _cfg: cache_refusal)
+    monkeypatch.setattr(kas_shell, "clear_stale_bitbake_locks", lambda _cfg: SimpleNamespace(removed=[], refusal=None))
     monkeypatch.setattr(step_yaml, "_build_kas_arg", lambda *_a, **_k: "kas.yml")
     monkeypatch.setattr(kas_env, "_build_env", lambda *_a, **_k: {})
-    monkeypatch.setattr(kas_build, "lock_owner_marker", lambda *_a, **_k: nullcontext())
-    monkeypatch.setattr(kas_build.repo_reuse, "keep_in_use_until_exit", lambda *_a, **_k: None)
-    monkeypatch.setattr(kas_build.build_stop, "escalate_process_tree", lambda *_a, **_k: None)
-    monkeypatch.setattr(kas_build.subprocess, "Popen", _FakePopen)
+    monkeypatch.setattr(kas_shell, "lock_owner_marker", lambda *_a, **_k: nullcontext())
+    monkeypatch.setattr(kas_shell.repo_reuse, "keep_in_use_until_exit", lambda *_a, **_k: None)
+    monkeypatch.setattr(kas_shell.build_stop, "escalate_process_tree", lambda *_a, **_k: None)
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(_FakePopen, "code", code)
     monkeypatch.setattr(_FakePopen, "hang", hang)
     with RunLogger(runs_dir=tmp_path / "runs") as log:

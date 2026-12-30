@@ -8,7 +8,7 @@ from typing import Any, cast
 from rich.console import Console
 
 from bakar.observability import RunLogger
-from bakar.steps import kas_build, kas_graph_capture
+from bakar.steps import kas_build, kas_graph_capture, kas_shell
 
 TOKEN = "[/x] [build]"
 
@@ -24,7 +24,7 @@ def test_multi_target_notice_prints_a_bracketed_target_verbatim(monkeypatch, tmp
         invocation.capture_to.write_text(f"target:\n  - '{TOKEN}'\n  - other\n")
         return 0
 
-    monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
+    monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
     ctx: Any = type("Ctx", (), {"target": None})()
 
     with _logger(tmp_path)[0] as log:
@@ -62,7 +62,7 @@ def test_captured_notice_prints_a_bracketed_target_verbatim(monkeypatch, tmp_pat
         return 0
 
     monkeypatch.setattr(kas_graph_capture, "_wait_for_cooker_idle", lambda *_a, **_k: True)
-    monkeypatch.setattr(kas_build, "run_shell_capture", _fake_capture)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", _fake_capture)
     monkeypatch.setattr(kas_build.time, "time", lambda: start_time)
 
     with _logger(tmp_path)[0] as log:

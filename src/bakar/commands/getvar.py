@@ -32,13 +32,11 @@ from bakar.observability import RunLogger
 from bakar.steps.kas_build import (
     KasBuildContext,
     LockHeldByPeerError,
-    ShellCapture,
     _lock_refusal_message,
-    cache_mount_refusal,
     clear_stale_bitbake_locks,
     peer_lock_reason,
-    run_shell_capture,
 )
+from bakar.steps.kas_shell import ShellCapture, cache_mount_refusal, run_shell_capture
 
 
 @dataclass(frozen=True, kw_only=True)

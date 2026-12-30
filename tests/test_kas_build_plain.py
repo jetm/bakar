@@ -18,7 +18,7 @@ from rich.table import Table
 from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
-from bakar.steps import kas_artifacts, kas_build
+from bakar.steps import kas_artifacts, kas_build, kas_shell
 from bakar.steps.kas_build import BuildUIState, KasBuildContext, _PlainFrameController
 from bakar.steps.lock_marker import LockHeldByPeerError
 
@@ -141,11 +141,11 @@ def test_run_shell_emits_step_ok_or_step_fail_matching_rc(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rc: int
 ) -> None:
     monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _p: False)
-    monkeypatch.setattr(kas_build.subprocess, "Popen", lambda *args, **kwargs: _FakeProc(rc))
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", lambda *args, **kwargs: _FakeProc(rc))
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = _make_ctx(tmp_path, log)
-        result = kas_build.run_shell(ctx, args=[])
+        result = kas_shell.run_shell(ctx, args=[])
         events_path = log.events_path
 
     assert result == rc
@@ -168,20 +168,20 @@ def test_run_shell_capture_emits_step_ok_or_step_fail_matching_rc(
     # Not exercising the cache-mount/daemon-state launch gate here - it probes
     # real subprocesses via bakar.mounts, which would otherwise pick up the
     # global subprocess.Popen patch below meant only for the kas launch itself.
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg, **_kw: None)
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda _cfg, **_kw: None)
     # clear_stale_bitbake_locks's is_path_on_nfs classification also spawns a
     # real ``realpath`` child now (bug 1's bounded, symlink-following
     # resolution) - stub it directly so the same global Popen patch below,
     # meant only for the kas launch itself, is not also asked to stand in for
     # that unrelated subprocess call.
     monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _p: False)
-    monkeypatch.setattr(kas_build.subprocess, "Popen", lambda *args, **kwargs: _FakeProc(rc))
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", lambda *args, **kwargs: _FakeProc(rc))
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = _make_ctx(tmp_path, log)
         stdout_path = tmp_path / "capture.log"
-        result = kas_build.run_shell_capture(
-            ctx, command="bitbake -c listtasks foo", capture=kas_build.ShellCapture(stdout_path=stdout_path)
+        result = kas_shell.run_shell_capture(
+            ctx, command="bitbake -c listtasks foo", capture=kas_shell.ShellCapture(stdout_path=stdout_path)
         )
         events_path = log.events_path
 
@@ -288,13 +288,13 @@ class _MarkerProbingPopen:
 def test_run_shell_without_the_opt_in_takes_no_gate_or_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg, kas_yaml, overlay, marker = _shell_lock_env(tmp_path, monkeypatch)
     probe = _MarkerProbingPopen(marker)
-    monkeypatch.setattr(kas_build.subprocess, "Popen", probe)
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", probe)
     gate_calls: list[object] = []
-    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", gate_calls.append)
+    monkeypatch.setattr(kas_shell, "clear_stale_bitbake_locks", gate_calls.append)
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
-        assert kas_build.run_shell(ctx, args=[], command="bitbake -e") == 0
+        assert kas_shell.run_shell(ctx, args=[], command="bitbake -e") == 0
 
     assert gate_calls == []
     assert probe.launches == [None]
@@ -307,11 +307,11 @@ def test_run_shell_with_the_opt_in_writes_the_marker_around_the_launch(
 ) -> None:
     cfg, kas_yaml, overlay, marker = _shell_lock_env(tmp_path, monkeypatch)
     probe = _MarkerProbingPopen(marker)
-    monkeypatch.setattr(kas_build.subprocess, "Popen", probe)
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", probe)
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
-        assert kas_build.run_shell(ctx, args=[], command="bitbake -e", take_lock_marker=True) == 0
+        assert kas_shell.run_shell(ctx, args=[], command="bitbake -e", take_lock_marker=True) == 0
 
     assert probe.launches == ["this-host"]
 
@@ -323,11 +323,11 @@ def test_run_shell_with_the_opt_in_refuses_on_a_peer_held_lock_without_launching
     cfg, kas_yaml, overlay, marker = _shell_lock_env(tmp_path, monkeypatch)
     marker.write_text("peer-host")
     probe = _MarkerProbingPopen(marker)
-    monkeypatch.setattr(kas_build.subprocess, "Popen", probe)
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", probe)
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
-        rc = kas_build.run_shell(ctx, args=[], command="bitbake -e", take_lock_marker=True)
+        rc = kas_shell.run_shell(ctx, args=[], command="bitbake -e", take_lock_marker=True)
         events_path = log.events_path
 
     assert rc == 1
@@ -353,11 +353,11 @@ def test_run_shell_lock_marker_race_refusal_records_exit_code(tmp_path: Path, mo
         def __exit__(self, *_exc: Any) -> None:
             return None
 
-    monkeypatch.setattr(kas_build, "lock_owner_marker", _PeerWins)
+    monkeypatch.setattr(kas_shell, "lock_owner_marker", _PeerWins)
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
-        rc = kas_build.run_shell(ctx, args=[], command="bitbake -e", take_lock_marker=True)
+        rc = kas_shell.run_shell(ctx, args=[], command="bitbake -e", take_lock_marker=True)
         events_path = log.events_path
 
     assert rc == 1
@@ -372,11 +372,11 @@ def test_run_shell_with_the_opt_in_removes_the_marker_when_the_lock_is_absent(
 ) -> None:
     cfg, kas_yaml, overlay, marker = _shell_lock_env(tmp_path, monkeypatch)
     probe = _MarkerProbingPopen(marker, rc=3)
-    monkeypatch.setattr(kas_build.subprocess, "Popen", probe)
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", probe)
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
-        rc = kas_build.run_shell(ctx, args=[], take_lock_marker=True)
+        rc = kas_shell.run_shell(ctx, args=[], take_lock_marker=True)
 
     assert rc == 3
     assert probe.launches == ["this-host"]
@@ -390,11 +390,11 @@ def test_run_shell_unexpected_oserror_records_step_fail(tmp_path: Path, monkeypa
     def boom(*_a: Any, **_k: Any) -> None:
         raise OSError(5, "EIO")
 
-    monkeypatch.setattr(kas_build.subprocess, "Popen", boom)
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", boom)
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
         with pytest.raises(OSError, match="EIO"):
-            kas_build.run_shell(ctx, args=[], command="bitbake -e", take_lock_marker=True)
+            kas_shell.run_shell(ctx, args=[], command="bitbake -e", take_lock_marker=True)
         events_path = log.events_path
     fails = [e for e in _step_events(events_path) if e["step"] == "kas_shell" and e["event"] == "step_fail"]
     assert len(fails) == 1
@@ -412,11 +412,11 @@ def test_run_shell_capture_marker_refusal_from_the_stale_gate_records_step_fail(
     def gate(_cfg: object) -> None:
         raise LockMarkerFileError(marker, OSError(5, "EIO"), "remove the marker")
 
-    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", gate)
+    monkeypatch.setattr(kas_shell, "clear_stale_bitbake_locks", gate)
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
-        cap = kas_build.ShellCapture(stdout_path=tmp_path / "out.log", step="getvar")
-        rc = kas_build.run_shell_capture(ctx, "bitbake -e", cap)
+        cap = kas_shell.ShellCapture(stdout_path=tmp_path / "out.log", step="getvar")
+        rc = kas_shell.run_shell_capture(ctx, "bitbake -e", cap)
         events_path = log.events_path
     assert rc == 1
     fails = [e for e in _step_events(events_path) if e["step"] == "getvar" and e["event"] == "step_fail"]
@@ -466,11 +466,11 @@ def test_run_shell_unexpected_oserror_text_is_escaped_once(tmp_path: Path, monke
     def gate(_cfg: object) -> None:
         raise OSError("bad [/x]")
 
-    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", gate)
+    monkeypatch.setattr(kas_shell, "clear_stale_bitbake_locks", gate)
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = KasBuildContext(cfg=cfg, log=log, kas_yaml=kas_yaml, overlay_source=overlay)
         with pytest.raises(OSError, match="bad"):
-            kas_build.run_shell(ctx, ["x"], "bitbake x", take_lock_marker=True)
+            kas_shell.run_shell(ctx, ["x"], "bitbake x", take_lock_marker=True)
         events_path = log.events_path
     fails = [e for e in _step_events(events_path) if e["step"] == "kas_shell" and e["event"] == "step_fail"]
     assert Text.from_markup(fails[0]["reason"]).plain == "unexpected OSError: bad [/x]"

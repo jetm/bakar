@@ -21,7 +21,7 @@ from bakar.commands._helpers import (
 )
 from bakar.config import BSPSpec, ResolveRequest
 from bakar.observability import RunLogger
-from bakar.steps import kas_build as step_kas
+from bakar.steps import kas_shell
 from bakar.steps.kas_build import KasBuildContext
 
 
@@ -86,9 +86,9 @@ def lock(
             cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning([], cfg)
         )
         try:
-            rc = step_kas.run_kas_subcommand(
+            rc = kas_shell.run_kas_subcommand(
                 kas_ctx,
-                step_kas.KasSubcommand(subcommand="lock", extra_args=[]),
+                kas_shell.KasSubcommand(subcommand="lock", extra_args=[]),
             )
         except FileNotFoundError:
             console.print("[red]kas not found[/]; install kas and put it on PATH")

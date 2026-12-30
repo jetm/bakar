@@ -36,8 +36,7 @@ from bakar.fmt import neutralize
 from bakar.fork_race_signatures import scan
 from bakar.observability import RunLogger  # noqa: TC001
 from bakar.steps import bitbake_override as step_override
-from bakar.steps import kas_build as step_kas
-from bakar.steps import kas_lock
+from bakar.steps import kas_lock, kas_shell
 from bakar.steps.kas_build import KasBuildContext
 
 
@@ -406,10 +405,10 @@ def run(ctx: StressParseContext) -> dict:
         )
         t0 = time.monotonic()
         kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=list(extra_overlays or []))
-        rc = step_kas.run_shell_capture(
+        rc = kas_shell.run_shell_capture(
             kas_ctx,
             command,
-            step_kas.ShellCapture(
+            kas_shell.ShellCapture(
                 stdout_path=iter_log,
                 step=f"stress_parse_iter_{i:02d}",
                 python_executable=python_executable,

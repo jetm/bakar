@@ -85,7 +85,7 @@ def _patch_run_shell_capture(monkeypatch: pytest.MonkeyPatch, payloads: list[str
         )
         return 0
 
-    monkeypatch.setattr(stress_parse.step_kas, "run_shell_capture", fake_capture)
+    monkeypatch.setattr(stress_parse.kas_shell, "run_shell_capture", fake_capture)
     return calls
 
 
@@ -398,7 +398,7 @@ def test_cache_cleared_between_iterations(tmp_path: Path, monkeypatch: pytest.Mo
         stdout_path.write_text(_benign_payload())
         return 0
 
-    monkeypatch.setattr(stress_parse.step_kas, "run_shell_capture", fake_capture)
+    monkeypatch.setattr(stress_parse.kas_shell, "run_shell_capture", fake_capture)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         summary = stress_parse.run(
@@ -496,7 +496,7 @@ def test_runtime_cleared_between_iterations(tmp_path: Path, monkeypatch: pytest.
         stdout_path.write_text(_benign_payload())
         return 0
 
-    monkeypatch.setattr(stress_parse.step_kas, "run_shell_capture", fake_capture)
+    monkeypatch.setattr(stress_parse.kas_shell, "run_shell_capture", fake_capture)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         summary = stress_parse.run(
@@ -781,7 +781,7 @@ def _seed_between_iteration_state(
     _patch_override_status(monkeypatch)
     _clear_fork_race_env(monkeypatch)
     calls = _patch_run_shell_capture(monkeypatch, [_benign_payload(), _benign_payload()])
-    stub_capture = stress_parse.step_kas.run_shell_capture
+    stub_capture = stress_parse.kas_shell.run_shell_capture
 
     def capture_then_appear(ctx, command, capture):
         rc = stub_capture(ctx, command, capture)
@@ -792,7 +792,7 @@ def _seed_between_iteration_state(
                 path.write_text("rebuilt-by-iteration-1")
         return rc
 
-    monkeypatch.setattr(stress_parse.step_kas, "run_shell_capture", capture_then_appear)
+    monkeypatch.setattr(stress_parse.kas_shell, "run_shell_capture", capture_then_appear)
     return kept, calls
 
 

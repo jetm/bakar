@@ -14,7 +14,7 @@ from bakar.commands._helpers import (
     resolve_query_target,
 )
 from bakar.observability import RunLogger
-from bakar.steps import kas_build as step_kas
+from bakar.steps import kas_shell
 from bakar.steps.kas_build import KasBuildContext
 
 
@@ -81,9 +81,9 @@ def dump(
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
         kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
         try:
-            rc = step_kas.run_kas_subcommand(
+            rc = kas_shell.run_kas_subcommand(
                 kas_ctx,
-                step_kas.KasSubcommand(subcommand="dump", extra_args=[], capture_to=output),
+                kas_shell.KasSubcommand(subcommand="dump", extra_args=[], capture_to=output),
             )
         except FileNotFoundError:
             console.print("[red]kas not found[/]; install kas and put it on PATH")

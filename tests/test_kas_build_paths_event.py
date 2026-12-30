@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from bakar.observability import RunLogger, iter_run_events, last_build_paths
-from bakar.steps import kas_build
+from bakar.steps import kas_build, kas_pty, kas_shell
 from bakar.steps.kas_build import _record_build_paths
 
 if TYPE_CHECKING:
@@ -92,11 +92,11 @@ def _spy_entry(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         raise _StopHereError
 
     monkeypatch.setattr(kas_build, "_record_build_paths", record)
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda _cfg: None)
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda _cfg: None)
     monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda _cfg: SimpleNamespace(removed=[], refusal=None))
     monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *_a, **_k: None)
     monkeypatch.setattr(kas_build, "_run_pty_with_ui", spawn)
-    monkeypatch.setattr(kas_build.subprocess, "Popen", spawn)
+    monkeypatch.setattr(kas_pty.subprocess, "Popen", spawn)
     return order
 
 

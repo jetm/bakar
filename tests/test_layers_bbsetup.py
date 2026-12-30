@@ -235,7 +235,7 @@ def patched_layers_cli(cfg, fake_capture, *, family="nxp", bsp=_UNSET, bblayer_p
     """Patch the shared dependencies every layers inspect/status test needs.
 
     Owns the RunLogger context-manager wiring plus the resolve_query_target,
-    KasBuildContext, and step_kas.run_shell_capture patches.
+    KasBuildContext, and kas_shell.run_shell_capture patches.
     Each caller supplies only its own ``fake_capture`` payload. Pass
     ``bblayer_paths`` for the inspect subcommand (which reads bblayers.conf);
     omit it for status (which does not) - that is the one-patch difference
@@ -246,7 +246,7 @@ def patched_layers_cli(cfg, fake_capture, *, family="nxp", bsp=_UNSET, bblayer_p
         target = QueryTarget(family, bsp_val, cfg, MagicMock(), [])
         es.enter_context(patch("bakar.commands.layers.resolve_query_target", return_value=target))
         es.enter_context(patch("bakar.commands.layers.KasBuildContext"))
-        es.enter_context(patch("bakar.commands.layers.step_kas.run_shell_capture", side_effect=fake_capture))
+        es.enter_context(patch("bakar.commands.layers.kas_shell.run_shell_capture", side_effect=fake_capture))
         if bblayer_paths is not _UNSET:
             es.enter_context(patch("bakar.commands.layers._collect_bblayer_paths", return_value=bblayer_paths))
         mock_rl = es.enter_context(patch("bakar.commands.layers.RunLogger"))
@@ -635,7 +635,7 @@ def test_layers_stack_overlay_lands_in_extra_overlays(
 
     with (
         patch("bakar.commands.layers.KasBuildContext", wraps=KasBuildContext) as ctx_cls,
-        patch("bakar.commands.layers.step_kas.run_shell_capture", side_effect=_empty_capture),
+        patch("bakar.commands.layers.kas_shell.run_shell_capture", side_effect=_empty_capture),
     ):
         result = runner.invoke(app, ["layers", verb, f"{machine}:{overlay}", "--workspace", str(nxp_workspace)])
 
@@ -652,7 +652,7 @@ def test_layers_stack_missing_segment_exits_2(
     machine, _overlay = stack_yamls
     missing = tmp_path / "missing-overlay.yml"
 
-    with patch("bakar.commands.layers.step_kas.run_shell_capture", side_effect=_empty_capture) as capture:
+    with patch("bakar.commands.layers.kas_shell.run_shell_capture", side_effect=_empty_capture) as capture:
         result = runner.invoke(app, ["layers", verb, f"{machine}:{missing}", "--workspace", str(nxp_workspace)])
 
     assert result.exit_code == 2

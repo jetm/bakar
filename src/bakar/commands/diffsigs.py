@@ -25,7 +25,8 @@ from bakar.commands._helpers import (
 )
 from bakar.observability import RunLogger
 from bakar.sigdiff_parse import _extract_dep_diff, _recipe_from_task
-from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_capture
+from bakar.steps.kas_build import KasBuildContext
+from bakar.steps.kas_shell import ShellCapture, run_shell_capture
 
 # ---------------------------------------------------------------------------
 # Output parsing helpers

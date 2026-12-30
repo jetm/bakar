@@ -45,6 +45,7 @@ both sides, no difference.
 
 from __future__ import annotations
 
+import ast
 import inspect
 import subprocess
 import sys
@@ -775,6 +776,37 @@ RELOCATED_LOCK_MARKER_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.steps.kas_build``. It reads the ones it still uses
+# as ``kas_shell.name``. ``clear_stale_bitbake_locks`` and ``lock_owner_marker``
+# are not listed: both modules read them, so a test patches the module it drives.
+RELOCATED_KAS_SHELL_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.steps.kas_build", name)
+    for name in (
+        "cache_mount_refusal",
+        "ShellCapture",
+        "KasSubcommand",
+        "_HOST_PREREQUISITE_ERRORS",
+        "_HOST_PREREQUISITE_REASON",
+        "_preparing_step",
+        "_kas_arg_for_step",
+        "_finish_step",
+        "run_shell",
+        "_CAPTURE_REAP_TIMEOUT_S",
+        "run_shell_capture",
+        "_run_kas_child",
+        "run_kas_subcommand",
+        # imports that left with them
+        "subprocess",
+        "cache_mounts",
+        "hashserv",
+        "kas_env",
+        "repo_reuse",
+        "step_yaml",
+        "KasConfigError",
+        "ReleaseRoutingError",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -825,6 +857,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/steps/kas_graph_capture.py",
     "src/bakar/steps/kas_lock.py",
     "src/bakar/steps/lock_marker.py",
+    "src/bakar/steps/kas_shell.py",
     "src/bakar/steps/kas_overlay.py",
     "src/bakar/steps/kas_pty.py",
     "src/bakar/steps/build_ui_phase.py",
@@ -1037,6 +1070,15 @@ def test_relocated_lock_marker_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_LOCK_MARKER_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_kas_shell_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_KAS_SHELL_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1323,7 +1365,7 @@ def test_dispatch_split_outs_do_not_import_remote_dispatch(module: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("module", ["kas_env", "kas_artifacts", "kas_yaml", "kas_dryrun"])
+@pytest.mark.parametrize("module", ["kas_env", "kas_artifacts", "kas_yaml", "kas_dryrun", "kas_shell"])
 def test_kas_split_outs_do_not_import_kas_build(module: str) -> None:
     """``kas_build`` imports each of them, so none may load it."""
     result = subprocess.run(
@@ -1338,6 +1380,32 @@ def test_kas_split_outs_do_not_import_kas_build(module: str) -> None:
     )
 
     assert result.returncode == 0, result.stderr
+
+
+def test_kas_graph_capture_does_not_import_kas_build() -> None:
+    """``kas_build`` imports the capture, so only its type-checking block may name ``kas_build``.
+
+    Reads the AST because ``sys.modules`` cannot show an import inside a function
+    body, which is how this cycle was held open.
+    """
+    source = Path(import_module("bakar.steps.kas_graph_capture").__file__ or "").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    type_only = {
+        id(node)
+        for block in tree.body
+        if isinstance(block, ast.If) and isinstance(block.test, ast.Name) and block.test.id == "TYPE_CHECKING"
+        for stmt in block.body
+        for node in ast.walk(stmt)
+    }
+    found = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        and id(node) not in type_only
+        and "kas_build" in ast.unparse(node)
+    ]
+
+    assert not found, f"kas_graph_capture imports kas_build at run time on lines {found}"
 
 
 @pytest.mark.parametrize("module", ["_cache_prune", "_cache_reset"])

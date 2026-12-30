@@ -28,7 +28,8 @@ from bakar.feed_ready import (
     parse_probe,
     probe_command,
 )
-from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_capture
+from bakar.steps.kas_build import KasBuildContext
+from bakar.steps.kas_shell import ShellCapture, run_shell_capture
 
 if TYPE_CHECKING:
     from bakar.config import BuildConfig

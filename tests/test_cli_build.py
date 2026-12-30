@@ -28,7 +28,7 @@ from bakar.commands import build as build_cmd
 from bakar.commands._overlays import _hashequiv_extra_overlays
 from bakar.config import BuildConfig, _overlay_dir
 from bakar.observability import RunLogger
-from bakar.steps import kas_dryrun, kas_env
+from bakar.steps import kas_dryrun, kas_env, kas_pty, kas_shell
 from bakar.steps.build_ui_render import plain_status_line
 from bakar.steps.kas_build import KasBuildContext, _PtyOutcome
 from bakar.user_config import UserConfig
@@ -1115,7 +1115,7 @@ def test_run_build_writes_then_removes_build_pid(
     # Not exercising the cache-mount/daemon-state launch gate here - it probes
     # real subprocesses via bakar.mounts, which would otherwise pick up the
     # fake Popen patched below onto the shared subprocess module.
-    monkeypatch.setattr(step_kas, "cache_mount_refusal", lambda cfg, **_kw: None)
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda cfg, **_kw: None)
     # Same reason for the build env: it starts the prserv/hashserv daemons,
     # which spawn through the faked Popen.
     monkeypatch.setattr(kas_env, "_build_env", lambda cfg, **_kw: {})
@@ -1129,7 +1129,7 @@ def test_run_build_writes_then_removes_build_pid(
         def poll(self) -> int:
             return 0
 
-    monkeypatch.setattr(step_kas.subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    monkeypatch.setattr(kas_pty.subprocess, "Popen", lambda *a, **kw: _FakeProc())
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         ctx = _build_ctx(tmp_path, log)

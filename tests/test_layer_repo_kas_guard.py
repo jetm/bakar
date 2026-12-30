@@ -33,9 +33,10 @@ import bakar
 from bakar.config import GENERATED_BUILD_YAML, BuildConfig
 from bakar.diagnostics import Status, check_kas_yaml_syntax
 from bakar.observability import RunLogger
-from bakar.steps import kas_build, kas_graph_capture
+from bakar.steps import kas_graph_capture, kas_shell
 from bakar.steps import kas_yaml as step_yaml
-from bakar.steps.kas_build import KasBuildContext, KasSubcommand, ShellCapture, graph_capture_command
+from bakar.steps.kas_build import KasBuildContext, graph_capture_command
+from bakar.steps.kas_shell import KasSubcommand, ShellCapture
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -337,7 +338,7 @@ def _run_all_scenarios(rec: Recorder, cfg: BuildConfig, entry: Path, overlay: Pa
         assert target == "core-image-minimal"
 
         rec.scenario = "post-build graph capture: shell"
-        rc = kas_build.run_shell_capture(
+        rc = kas_shell.run_shell_capture(
             ctx,
             graph_capture_command(target),
             ShellCapture(
@@ -351,14 +352,14 @@ def _run_all_scenarios(rec: Recorder, cfg: BuildConfig, entry: Path, overlay: Pa
         assert rc == 0
 
         rec.scenario = "kas subcommand"
-        rc = kas_build.run_kas_subcommand(
+        rc = kas_shell.run_kas_subcommand(
             ctx,
             KasSubcommand(subcommand="dump", extra_args=[], capture_to=tmp_path / "dump.out"),
         )
         assert rc == 0
 
         rec.scenario = "shell"
-        assert kas_build.run_shell(ctx, [], command="true") == 0
+        assert kas_shell.run_shell(ctx, [], command="true") == 0
 
 
 @pytest.fixture

@@ -1,6 +1,6 @@
 """Tests for the cache-mount/daemon-state launch gate (task 3.2).
 
-``cache_mount_refusal(cfg)`` (``bakar.steps.kas_build``) is called at the
+``cache_mount_refusal(cfg)`` (``bakar.steps.kas_shell``) is called at the
 head of every bitbake launch function - ``run_build``, ``run_shell_live``,
 ``run_shell_capture`` - and by ``bakar getvar``'s ``_getvar_impl``, before
 ``clear_stale_bitbake_locks`` and before any environment assembly or PTY
@@ -10,7 +10,7 @@ launch-gate requirement), then falls through to
 hard-stop requirement) only when no cache mount is blocking.
 
 Both underlying probes are patched at their owning module (``bakar.cache_mounts``,
-``bakar.hashserv``) rather than as a name imported into ``kas_build`` -
+``bakar.hashserv``) rather than as a name imported into ``kas_shell`` -
 ``cache_mount_refusal`` calls them through the module attribute
 (``cache_mounts.assess_cache_mounts``, ``hashserv.daemon_state_refusal``), matching
 the pattern the rest of this file's dependencies already use (see
@@ -30,7 +30,7 @@ from bakar.cache_mounts import CacheMountStatus
 from bakar.commands.getvar import _getvar_impl, _GetvarCtx
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
-from bakar.steps import kas_build
+from bakar.steps import kas_build, kas_shell
 from bakar.steps.kas_build import KasBuildContext
 
 if TYPE_CHECKING:
@@ -131,14 +131,14 @@ def test_run_shell_capture_refuses_on_unresponsive_cache_mount(tmp_path: Path, m
     cfg = _make_cfg(tmp_path)
     status = _unresponsive_status(cfg.bsp_root / "sstate")
     monkeypatch.setattr("bakar.cache_mounts.assess_cache_mounts", lambda _targets, **_kw: [status])
-    monkeypatch.setattr("bakar.steps.kas_build.clear_stale_bitbake_locks", _never_called("clear_stale_bitbake_locks"))
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.Popen", _never_called("subprocess.Popen"))
+    monkeypatch.setattr("bakar.steps.kas_shell.clear_stale_bitbake_locks", _never_called("clear_stale_bitbake_locks"))
+    monkeypatch.setattr("bakar.steps.kas_shell.subprocess.Popen", _never_called("subprocess.Popen"))
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         ctx = _ctx(cfg, log)
         stdout_path = tmp_path / "capture.log"
-        rc = kas_build.run_shell_capture(
-            ctx, "bitbake -c listtasks foo", kas_build.ShellCapture(stdout_path=stdout_path)
+        rc = kas_shell.run_shell_capture(
+            ctx, "bitbake -c listtasks foo", kas_shell.ShellCapture(stdout_path=stdout_path)
         )
         events_path = log.events_path
 
@@ -203,7 +203,7 @@ def test_run_build_dry_run_never_calls_the_gate(tmp_path: Path, monkeypatch: pyt
         "bakar.hashserv.daemon_state_refusal",
         _never_called("daemon_state_refusal"),
     )
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.Popen", _never_called("subprocess.Popen"))
+    monkeypatch.setattr("bakar.steps.kas_pty.subprocess.Popen", _never_called("subprocess.Popen"))
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         ctx = _ctx(cfg, log, dry_run=True)
@@ -223,7 +223,7 @@ def test_getvar_refusal_creates_no_run_directory(tmp_path: Path) -> None:
 
     with (
         patch("bakar.cache_mounts.assess_cache_mounts", lambda _targets, **_kw: [status]),
-        patch("bakar.steps.kas_build.clear_stale_bitbake_locks", _never_called("clear_stale_bitbake_locks")),
+        patch("bakar.commands.getvar.clear_stale_bitbake_locks", _never_called("clear_stale_bitbake_locks")),
         patch("bakar.commands.getvar.run_shell_capture", _never_called("run_shell_capture")),
         pytest.raises(typer.Exit) as exc_info,
     ):

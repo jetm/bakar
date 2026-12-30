@@ -42,7 +42,7 @@ def host_run(meta_avocado_worktree_layout, monkeypatch: pytest.MonkeyPatch):
     def local_run(*_a, **_k):
         raise AssertionError("layers ran locally")
 
-    monkeypatch.setattr("bakar.steps.kas_build.run_shell_capture", local_run)
+    monkeypatch.setattr("bakar.steps.kas_shell.run_shell_capture", local_run)
 
     class Run:
         outcome = avocado_dispatch.QueryOutcome(kind="ran", rc=0)
@@ -156,7 +156,7 @@ def test_bare_layers_on_is_still_refused_with_a_reason(
 def test_local_run_leaves_no_run_directory_or_capture_file(runner: CliRunner, nxp_workspace: Path, verb: str) -> None:
     fake = make_fake_run_shell_capture([('MACHINE = "m"\n', 0)], [])
 
-    with patch("bakar.steps.kas_build.run_shell_capture", fake):
+    with patch("bakar.steps.kas_shell.run_shell_capture", fake):
         result = runner.invoke(
             app,
             ["layers", verb, "--manifest", "imx-6.6.52-2.2.0.xml", "--workspace", str(nxp_workspace)],
@@ -174,7 +174,7 @@ def test_a_failed_local_capture_shows_bitbakes_own_text(runner: CliRunner, nxp_w
     # The capture file goes away with the ephemeral run directory, so the text must reach the terminal.
     fake = make_fake_run_shell_capture([("ERROR: bitbake boom\n", 1)], [])
 
-    with patch("bakar.steps.kas_build.run_shell_capture", fake):
+    with patch("bakar.steps.kas_shell.run_shell_capture", fake):
         result = runner.invoke(
             app,
             ["layers", verb, "--manifest", "imx-6.6.52-2.2.0.xml", "--workspace", str(nxp_workspace)],

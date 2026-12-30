@@ -48,23 +48,25 @@ from bakar.steps.kas_artifacts import (
 )
 from bakar.steps.kas_build import (
     KasBuildContext,
-    KasSubcommand,
     LockHeldByPeerError,
-    ShellCapture,
     _autocalibrate_psi,
     _build_fail_reason,
-    _finish_step,
     _inject_literal_ccache,
     clear_stale_bitbake_locks,
     lock_owner_marker,
     run_build,
-    run_kas_subcommand,
-    run_shell_capture,
     run_shell_live,
 )
 from bakar.steps.kas_env import _build_env
 from bakar.steps.kas_overlay import materialize_overlay
 from bakar.steps.kas_pty import _PtyOutcome
+from bakar.steps.kas_shell import (
+    KasSubcommand,
+    ShellCapture,
+    _finish_step,
+    run_kas_subcommand,
+    run_shell_capture,
+)
 from bakar.steps.kas_yaml import (
     _build_kas_arg,
     _entry_without_bakar_sections,
@@ -1297,13 +1299,13 @@ def _stub_capture_launch(monkeypatch: pytest.MonkeyPatch, proc: _FakeCaptureProc
     Popen kwargs are recorded into.
     """
     monkeypatch.setattr(
-        "bakar.steps.kas_build.clear_stale_bitbake_locks",
+        "bakar.steps.kas_shell.clear_stale_bitbake_locks",
         lambda _cfg: lock_gate.LockClearOutcome(removed=[], refusal=None),
     )
     # Not exercising the cache-mount/daemon-state launch gate here - it probes
     # real subprocesses via bakar.mounts, which would otherwise pick up the
     # fake Popen patched below onto the shared subprocess module.
-    monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
+    monkeypatch.setattr("bakar.steps.kas_shell.cache_mount_refusal", lambda _cfg, **_kw: None)
     # _build_env pre-starts the prserv/hashserv daemons, which probe
     # real subprocesses and would pick up the fake Popen patched below.
     monkeypatch.setattr("bakar.steps.kas_env.prserv.ensure_running", lambda *_a, **_kw: None)
@@ -1313,7 +1315,7 @@ def _stub_capture_launch(monkeypatch: pytest.MonkeyPatch, proc: _FakeCaptureProc
     def _noop_marker(_cfg: object, _log: object):
         yield
 
-    monkeypatch.setattr("bakar.steps.kas_build.lock_owner_marker", _noop_marker)
+    monkeypatch.setattr("bakar.steps.kas_shell.lock_owner_marker", _noop_marker)
 
     launches: list[dict[str, object]] = []
 
@@ -1321,7 +1323,7 @@ def _stub_capture_launch(monkeypatch: pytest.MonkeyPatch, proc: _FakeCaptureProc
         launches.append(kwargs)
         return proc
 
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.Popen", _fake_popen)
+    monkeypatch.setattr("bakar.steps.kas_shell.subprocess.Popen", _fake_popen)
     return launches
 
 
@@ -1380,7 +1382,7 @@ def test_run_shell_capture_keyboard_interrupt_skips_escalation_when_not_isolated
     _stub_capture_launch(monkeypatch, proc)
     escalate_calls: list[object] = []
     monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_process_tree",
+        "bakar.steps.kas_shell.build_stop.escalate_process_tree",
         lambda *a, **k: escalate_calls.append((a, k)) or [],
     )
 
@@ -1440,7 +1442,7 @@ def test_run_shell_capture_timeout_escalates_the_tree_and_raises(
 
     escalated: list[tuple[int, Path]] = []
     monkeypatch.setattr(
-        "bakar.steps.kas_build.build_stop.escalate_process_tree",
+        "bakar.steps.kas_shell.build_stop.escalate_process_tree",
         lambda pid, run_dir: escalated.append((pid, run_dir)) or [],
     )
 
@@ -1478,7 +1480,7 @@ def test_run_kas_subcommand_stays_unbounded_by_default(tmp_path: Path, monkeypat
         seen.update(kwargs)
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.run", _fake_run)
+    monkeypatch.setattr("bakar.steps.kas_shell.subprocess.run", _fake_run)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         ctx = _capture_ctx(cfg, log)
@@ -1499,7 +1501,7 @@ def test_run_kas_subcommand_timeout_returns_124_without_raising(
     def _fake_run(_cmd, *, timeout, **_kwargs):
         raise subprocess.TimeoutExpired(cmd="kas", timeout=timeout)
 
-    monkeypatch.setattr("bakar.steps.kas_build.subprocess.run", _fake_run)
+    monkeypatch.setattr("bakar.steps.kas_shell.subprocess.run", _fake_run)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         ctx = _capture_ctx(cfg, log)
@@ -2013,7 +2015,7 @@ def _run_build_with_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sum
         "bakar.steps.kas_build.clear_stale_bitbake_locks",
         lambda _cfg: lock_gate.LockClearOutcome(removed=[]),
     )
-    monkeypatch.setattr("bakar.steps.kas_build.cache_mount_refusal", lambda _cfg, **_kw: None)
+    monkeypatch.setattr("bakar.steps.kas_shell.cache_mount_refusal", lambda _cfg, **_kw: None)
     monkeypatch.setattr("bakar.steps.kas_build.build_stop.check_unclean_stop", lambda *a, **kw: None)
     monkeypatch.setattr("bakar.steps.kas_build._run_pty_with_ui", lambda *a, **kw: _PtyOutcome(rc=0))
     monkeypatch.setattr("bakar.steps.kas_artifacts.persist_run_artifacts", lambda *a, **kw: summary)

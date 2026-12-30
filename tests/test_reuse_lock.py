@@ -21,7 +21,7 @@ from bakar import lock_gate
 from bakar.config import BuildConfig
 from bakar.kas_errors import KasConfigError
 from bakar.observability import RunLogger
-from bakar.steps import kas_build, kas_env, kas_pty, repo_reuse
+from bakar.steps import kas_build, kas_env, kas_pty, kas_shell, repo_reuse
 from bakar.steps import kas_yaml as step_yaml
 from bakar.steps.build_ui import BuildUIState
 from bakar.steps.repo_reuse import RepoState, workspace_lock
@@ -449,14 +449,14 @@ def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[kas
     holders: list[tuple[Path, int]] = []
     monkeypatch.setattr(step_yaml, "_build_kas_arg", build_kas_arg)
     monkeypatch.setattr(kas_env, "_build_env", lambda *_a, **_k: {})
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda *_a, **_k: None)
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        kas_build, "clear_stale_bitbake_locks", lambda _cfg: lock_gate.LockClearOutcome(removed=[], refusal=None)
+        kas_shell, "clear_stale_bitbake_locks", lambda _cfg: lock_gate.LockClearOutcome(removed=[], refusal=None)
     )
-    monkeypatch.setattr(kas_build, "lock_owner_marker", no_marker)
-    monkeypatch.setattr(kas_build.subprocess, "Popen", lambda *_a, **_k: _FakeProc())
+    monkeypatch.setattr(kas_shell, "lock_owner_marker", no_marker)
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", lambda *_a, **_k: _FakeProc())
     monkeypatch.setattr(
-        kas_build.repo_reuse, "keep_in_use_until_exit", lambda ws, child: holders.append((ws, child.pid))
+        kas_shell.repo_reuse, "keep_in_use_until_exit", lambda ws, child: holders.append((ws, child.pid))
     )
     log = RunLogger(runs_dir=cfg.runs_dir)
     with log:
@@ -465,7 +465,7 @@ def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[kas
 
 def test_run_shell_hands_the_lock_to_a_holder(wired: tuple[kas_build.KasBuildContext, list]) -> None:
     ctx, holders = wired
-    assert kas_build.run_shell(ctx, [], "true") == 0
+    assert kas_shell.run_shell(ctx, [], "true") == 0
     assert holders == [(ctx.cfg.workspace, _FakeProc.pid)]
 
 
@@ -473,8 +473,8 @@ def test_run_shell_capture_hands_the_lock_to_a_holder(
     wired: tuple[kas_build.KasBuildContext, list], tmp_path: Path
 ) -> None:
     ctx, holders = wired
-    capture = kas_build.ShellCapture(stdout_path=tmp_path / "out.log")
-    assert kas_build.run_shell_capture(ctx, "true", capture) == 0
+    capture = kas_shell.ShellCapture(stdout_path=tmp_path / "out.log")
+    assert kas_shell.run_shell_capture(ctx, "true", capture) == 0
     assert holders == [(ctx.cfg.workspace, _FakeProc.pid)]
 
 
@@ -483,10 +483,10 @@ def test_run_kas_subcommand_hands_the_lock_to_a_holder(
     wired: tuple[kas_build.KasBuildContext, list], tmp_path: Path, *, capture: bool
 ) -> None:
     ctx, holders = wired
-    invocation = kas_build.KasSubcommand(
+    invocation = kas_shell.KasSubcommand(
         subcommand="dump", extra_args=[], capture_to=tmp_path / "dump.yml" if capture else None
     )
-    assert kas_build.run_kas_subcommand(ctx, invocation) == 0
+    assert kas_shell.run_kas_subcommand(ctx, invocation) == 0
     assert holders == [(ctx.cfg.workspace, _FakeProc.pid)]
 
 
@@ -505,9 +505,9 @@ def test_run_kas_subcommand_timeout_kills_the_held_child(
         def kill(self) -> None:
             killed.append(True)
 
-    monkeypatch.setattr(kas_build.subprocess, "Popen", lambda *_a, **_k: _Hung())
-    invocation = kas_build.KasSubcommand(subcommand="dump", extra_args=[], timeout=5.0)
-    assert kas_build.run_kas_subcommand(ctx, invocation) == 124
+    monkeypatch.setattr(kas_shell.subprocess, "Popen", lambda *_a, **_k: _Hung())
+    invocation = kas_shell.KasSubcommand(subcommand="dump", extra_args=[], timeout=5.0)
+    assert kas_shell.run_kas_subcommand(ctx, invocation) == 124
     assert killed == [True]
 
 

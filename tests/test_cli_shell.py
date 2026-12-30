@@ -1,6 +1,6 @@
 """Tests for the ``bakar shell`` command.
 
-``step_kas.run_shell`` is patched to capture its arguments and return a chosen
+``kas_shell.run_shell`` is patched to capture its arguments and return a chosen
 exit code, so no kas process starts. The workspace is a tmp
 dir with an ``nxp/`` subdirectory and the user config is a clean default, so
 the real ``~/.config/bakar/config.toml`` is never read.
@@ -51,7 +51,7 @@ def _fake_run_shell(rc: int, calls: list[dict]):
 
 def _invoke(runner: _CliRunner, workspace: Path, rc: int, *args: str):
     calls: list[dict] = []
-    with patch("bakar.steps.kas_build.run_shell", _fake_run_shell(rc, calls)):
+    with patch("bakar.steps.kas_shell.run_shell", _fake_run_shell(rc, calls)):
         result = runner.invoke(
             app,
             ["shell", "--manifest", _MANIFEST, "--workspace", str(workspace), *args],
@@ -108,7 +108,7 @@ def test_extra_args_are_passed_through(runner: _CliRunner, nxp_workspace: Path) 
     kas_yaml.write_text("machine: qemux86-64\n")
     calls: list[dict] = []
 
-    with patch("bakar.steps.kas_build.run_shell", _fake_run_shell(0, calls)):
+    with patch("bakar.steps.kas_shell.run_shell", _fake_run_shell(0, calls)):
         result = runner.invoke(
             app,
             ["shell", str(kas_yaml), "-c", "true", "--workspace", str(nxp_workspace), "--", "--flag", "value"],

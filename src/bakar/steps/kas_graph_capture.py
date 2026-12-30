@@ -6,11 +6,9 @@
 ``_wait_for_cooker_idle`` and ``_resolve_capture_target`` on THIS module,
 because the calls to them are bare names resolved against this module's
 globals. ``run_kas_subcommand``, ``KasSubcommand``, ``run_shell_capture`` and
-``ShellCapture`` are defined in ``kas_build``, which imports this module back,
-so they are reached through a function-body deferred
-``from bakar.steps import kas_build``. That import exists to break the cycle,
-not to keep a patch alive; those four names are patched on ``kas_build``
-because that is where they are defined.
+``ShellCapture`` are defined in :mod:`bakar.steps.kas_shell` and read through
+that module object, so those four names are patched there. ``kas_build`` imports
+this module, so nothing here may import it at run time.
 """
 
 from __future__ import annotations
@@ -27,6 +25,7 @@ from typing import TYPE_CHECKING
 import yaml
 from rich.markup import escape
 
+from bakar.steps import kas_shell
 from bakar.steps.kas_lock import _lock_holder_has_activity
 
 if TYPE_CHECKING:
@@ -164,18 +163,14 @@ def _resolve_capture_target(ctx: KasBuildContext, log: RunLogger) -> str | None:
     re-dumps with the reuse overlay and pin in its file list, never as a bare
     dump against the shared workspace.
     """
-    # Deferred: kas_build defines run_kas_subcommand and KasSubcommand and
-    # imports this module back, so a module-level import would be a cycle.
-    from bakar.steps import kas_build
-
     if ctx.target:
         return ctx.target
     with tempfile.NamedTemporaryFile(suffix=".yml", delete=False) as fh:
         dump_path = Path(fh.name)
     try:
-        rc = kas_build.run_kas_subcommand(
+        rc = kas_shell.run_kas_subcommand(
             ctx,
-            kas_build.KasSubcommand(
+            kas_shell.KasSubcommand(
                 subcommand="dump",
                 extra_args=[],
                 step="graph_capture_kas_dump",
@@ -225,10 +220,6 @@ def _capture_dependency_graph(ctx: KasBuildContext, log: RunLogger) -> dict[str,
     the cooker-idle wait deliberately: that wait is up to 60s of pure waiting,
     and declining the capture has to cost nothing.
     """
-    # Deferred for the same cycle reason as in _resolve_capture_target:
-    # run_shell_capture and ShellCapture live in kas_build.
-    from bakar.steps import kas_build
-
     cfg = ctx.cfg
     if not cfg.capture_graph:
         log.info("dependency graph: capture declined (capture_graph off); skipping")
@@ -264,10 +255,10 @@ def _capture_dependency_graph(ctx: KasBuildContext, log: RunLogger) -> dict[str,
         # choosing a shell. The login shell here is fish, which rejects the
         # `rc=$?` idiom above with "Unsupported use of '='" at exit 127 - before
         # bitbake starts, so the traceback names bitbake and not the shell.
-        rc = kas_build.run_shell_capture(
+        rc = kas_shell.run_shell_capture(
             ctx,
             graph_capture_command(target),
-            kas_build.ShellCapture(
+            kas_shell.ShellCapture(
                 stdout_path=log.run_dir / "depgraph.log",
                 step="graph_capture",
                 env_overrides={"SHELL": "/bin/bash"},

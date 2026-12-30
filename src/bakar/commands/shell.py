@@ -21,7 +21,7 @@ from bakar.commands._helpers import (
 )
 from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.observability import RunLogger
-from bakar.steps import kas_build as step_kas
+from bakar.steps import kas_shell
 from bakar.steps import run_qemu as step_run
 from bakar.steps.kas_build import KasBuildContext
 
@@ -74,7 +74,7 @@ def shell(
         kas_ctx = KasBuildContext(
             cfg, log, cfg.kas_yaml, overlay_source, extra_overlays=_combine_overlays_with_tuning([], cfg)
         )
-        rc = step_kas.run_shell(
+        rc = kas_shell.run_shell(
             kas_ctx,
             list(extra or []),
             command=command,

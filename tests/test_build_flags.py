@@ -32,7 +32,7 @@ import pytest
 from bakar.cli import app
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
-from bakar.steps import kas_build
+from bakar.steps import kas_build, kas_pty
 from bakar.steps.kas_dryrun import KasBuildArgs, dry_run_preview_lines
 
 if TYPE_CHECKING:
@@ -90,7 +90,7 @@ def _run_dry(
     def _boom(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("subprocess.Popen must not be called on dry-run")
 
-    monkeypatch.setattr(kas_build.subprocess, "Popen", _boom)
+    monkeypatch.setattr(kas_pty.subprocess, "Popen", _boom)
 
     with RunLogger(runs_dir=cfg.runs_dir) as log:
         ctx = kas_build.KasBuildContext(

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from bakar import cache_mounts, diagnostics
-from bakar.steps import kas_build
+from bakar.steps import kas_shell
 
 
 def _st(state, *, fstype="nfs4", source="srv:/x", fstab_source="srv:/x", declared_nfs=True, detail="", label="sstate"):  # noqa: PLR0913
@@ -36,10 +36,10 @@ CASES = [
 def test_launch_gate_and_doctor_share_text(status, monkeypatch):
     """The launch-gate refusal and the doctor check say the same thing for the same status."""
     doctor = diagnostics._cache_mounts_result([status])
-    gate = kas_build.cache_mounts.cache_mount_blocking_detail([status])
+    gate = kas_shell.cache_mounts.cache_mount_blocking_detail([status])
     assert doctor.message == gate
     assert not hasattr(diagnostics, "_cache_mount_server")
-    assert not hasattr(kas_build, "_cache_mount_server")
+    assert not hasattr(kas_shell, "_cache_mount_server")
 
 
 def test_blocking_detail_matches_diagnostics_text():

@@ -20,7 +20,7 @@ import yaml
 from bakar.bsp_detect import LayerRepo
 from bakar.config import BuildConfig, _overlay_dir
 from bakar.release_workspace import ReleaseRoutingError
-from bakar.steps import kas_build, kas_env, kas_graph_capture
+from bakar.steps import kas_build, kas_env, kas_graph_capture, kas_shell
 from bakar.steps import kas_yaml as step_yaml
 from bakar.steps.kas_yaml import _build_kas_arg, _run_kas_dump, _write_meta_avocado_wrapper
 from bakar.steps.repo_reuse import PATCHES_BLOCKING, RepoFacts, RepoState
@@ -1080,7 +1080,7 @@ def test_post_build_graph_capture_dump_carries_the_reuse_overlay(
         patch.object(step_yaml.kas_pins, "read_merged_config_layer", return_value=LAYER_MERGED),
         patch.object(step_yaml.repo_reuse, "classify", return_value=_layer_states(cfg.workspace)),
         patch("bakar.steps.kas_yaml.subprocess.run", return_value=_completed(0, stdout=DUMP_YAML)) as run,
-        patch.object(kas_build, "_run_kas_child", return_value=0),
+        patch.object(kas_shell, "_run_kas_child", return_value=0),
         patch.object(kas_env, "_build_env", return_value={}),
     ):
         kas_graph_capture._resolve_capture_target(ctx, log)

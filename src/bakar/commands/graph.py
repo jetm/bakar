@@ -48,7 +48,8 @@ from bakar.fmt import neutralize
 from bakar.graph_analyze import UnparsableGraphError, analyze, top_runtime_packages
 from bakar.inspect_parse import parse_getvar_value
 from bakar.observability import RunLogger
-from bakar.steps.kas_build import KasBuildContext, ShellCapture, run_shell_capture
+from bakar.steps.kas_build import KasBuildContext
+from bakar.steps.kas_shell import ShellCapture, run_shell_capture
 
 if TYPE_CHECKING:
     from bakar.config import BuildConfig

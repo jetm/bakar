@@ -16,7 +16,7 @@ from bakar import launch_record, lock_gate
 from bakar.config import BuildConfig
 from bakar.kas_errors import KasConfigError
 from bakar.observability import RunLogger
-from bakar.steps import kas_build, kas_env
+from bakar.steps import kas_build, kas_env, kas_pty, kas_shell
 from bakar.steps.kas_build import KasBuildContext, _PtyOutcome
 from bakar.steps.kas_pty import _build_fail_error
 
@@ -122,7 +122,7 @@ def test_run_build_through_real_pty_pump_records_error(tmp_path: Path, monkeypat
     monkeypatch.setattr(launch_record, "remove_pid", lambda run_dir: None)
     monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *a, **kw: None)
     monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda cfg, **_kw: None)
     monkeypatch.setattr(kas_env, "_build_env", lambda cfg, **_kw: {})
 
     class _FakeProc:
@@ -138,7 +138,7 @@ def test_run_build_through_real_pty_pump_records_error(tmp_path: Path, monkeypat
         os.write(kw["stdout"], b"ERROR: boom\r\n")
         return _FakeProc()
 
-    monkeypatch.setattr(kas_build.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(kas_pty.subprocess, "Popen", _fake_popen)
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         rc = kas_build.run_build(_ctx(tmp_path, log))
@@ -158,7 +158,7 @@ def test_run_shell_live_through_real_pty_pump_records_error(tmp_path: Path, monk
     monkeypatch.setattr(launch_record, "remove_pid", lambda run_dir: None)
     monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *a, **kw: None)
     monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda cfg, **_kw: None)
     monkeypatch.setattr(kas_env, "_build_env", lambda cfg, **_kw: {})
 
     class _FakeProc:
@@ -174,7 +174,7 @@ def test_run_shell_live_through_real_pty_pump_records_error(tmp_path: Path, monk
         os.write(kw["stdout"], b"ERROR: shell boom\r\n")
         return _FakeProc()
 
-    monkeypatch.setattr(kas_build.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(kas_pty.subprocess, "Popen", _fake_popen)
 
     with RunLogger(runs_dir=tmp_path / "runs") as log:
         rc = kas_build.run_shell_live(_ctx(tmp_path, log), "bitbake -e")
@@ -225,8 +225,8 @@ def test_run_build_records_host_prerequisite_message(tmp_path: Path, monkeypatch
     "exc",
     [
         kas_env.BuildtoolsMissingError("no buildtools"),
-        kas_build.hashserv.NetworkStateDirError("bad state dir"),
-        kas_build.ReleaseRoutingError("bad routing"),
+        kas_shell.hashserv.NetworkStateDirError("bad state dir"),
+        kas_shell.ReleaseRoutingError("bad routing"),
     ],
 )
 def test_run_build_records_each_host_prerequisite_error(
@@ -279,20 +279,20 @@ def test_run_shell_live_pty_runtime_error_still_wrapper_crash(tmp_path: Path, mo
 
 
 def _capture(tmp_path: Path, ctx: KasBuildContext, *, emit: bool = True) -> int:
-    capture = kas_build.ShellCapture(stdout_path=tmp_path / "out.log", step="my_capture", emit_events=emit)
-    return kas_build.run_shell_capture(ctx, "true", capture)
+    capture = kas_shell.ShellCapture(stdout_path=tmp_path / "out.log", step="my_capture", emit_events=emit)
+    return kas_shell.run_shell_capture(ctx, "true", capture)
 
 
 # Each launcher with the step it must fail.
 _LAUNCHERS: dict[str, tuple[str, Callable[[Path, KasBuildContext], int]]] = {
     "run_build": ("kas_build", lambda _tmp, ctx: kas_build.run_build(ctx)),
     "run_shell_live": ("kas_shell_live", lambda _tmp, ctx: kas_build.run_shell_live(ctx, "true")),
-    "run_shell": ("kas_shell", lambda _tmp, ctx: kas_build.run_shell(ctx, [], "true")),
+    "run_shell": ("kas_shell", lambda _tmp, ctx: kas_shell.run_shell(ctx, [], "true")),
     "run_shell_capture": ("my_capture", _capture),
     "run_kas_subcommand": (
         "my_subcommand",
-        lambda _tmp, ctx: kas_build.run_kas_subcommand(
-            ctx, kas_build.KasSubcommand(subcommand="dump", extra_args=[], step="my_subcommand")
+        lambda _tmp, ctx: kas_shell.run_kas_subcommand(
+            ctx, kas_shell.KasSubcommand(subcommand="dump", extra_args=[], step="my_subcommand")
         ),
     ),
 }
@@ -300,8 +300,10 @@ _LAUNCHERS: dict[str, tuple[str, Callable[[Path, KasBuildContext], int]]] = {
 
 def _open_the_gates(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(kas_build.build_stop, "check_unclean_stop", lambda *a, **kw: None)
-    monkeypatch.setattr(kas_build, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
-    monkeypatch.setattr(kas_build, "cache_mount_refusal", lambda cfg, **_kw: None)
+    # run_build and run_shell_live look the gate up in kas_build, the other launchers in kas_shell.
+    for module in (kas_build, kas_shell):
+        monkeypatch.setattr(module, "clear_stale_bitbake_locks", lambda cfg: lock_gate.LockClearOutcome(removed=[]))
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda cfg, **_kw: None)
 
 
 def _raise(exc: Exception) -> Callable[..., Any]:
@@ -328,7 +330,7 @@ def test_kas_config_error_fails_the_launcher_step_once(
     step, call = _LAUNCHERS[name]
     exc = KasConfigError("kas dump failed (exit 2):\nERROR - broken", summary="kas dump failed (exit 2)")
     _open_the_gates(monkeypatch)
-    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", _raise(exc))
+    monkeypatch.setattr(kas_shell.step_yaml, "_build_kas_arg", _raise(exc))
     fails = _launch_raising(tmp_path, call, exc)
     assert [(f["step"], f["reason"], f["exit_code"], f["error"]) for f in fails] == [
         (step, "kas-config", 1, "kas dump failed (exit 2)")
@@ -341,7 +343,7 @@ def test_kas_config_error_records_nothing_when_the_caller_owns_the_step(
 ) -> None:
     exc = KasConfigError("broken")
     _open_the_gates(monkeypatch)
-    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", _raise(exc))
+    monkeypatch.setattr(kas_shell.step_yaml, "_build_kas_arg", _raise(exc))
     assert _launch_raising(tmp_path, lambda tmp, ctx: _capture(tmp, ctx, emit=False), exc) == []
 
 
@@ -352,7 +354,7 @@ def test_other_runtime_error_is_not_recorded_as_kas_config(
 ) -> None:
     exc = RuntimeError("something else")
     _open_the_gates(monkeypatch)
-    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", _raise(exc))
+    monkeypatch.setattr(kas_shell.step_yaml, "_build_kas_arg", _raise(exc))
     fails = _launch_raising(tmp_path, _LAUNCHERS[name][1], exc)
     assert not any(f["reason"] == "kas-config" for f in fails)
 
@@ -368,7 +370,7 @@ def test_kas_config_stage_records_buildtools_missing(
     step, call = _LAUNCHERS[name]
     exc = kas_env.BuildtoolsMissingError("no buildtools")
     _open_the_gates(monkeypatch)
-    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", lambda *_a, **_kw: "kas.yml")
+    monkeypatch.setattr(kas_shell.step_yaml, "_build_kas_arg", lambda *_a, **_kw: "kas.yml")
     monkeypatch.setattr(kas_env, "_build_env", _raise(exc))
     fails = _launch_raising(tmp_path, call, exc)
     assert [(f["step"], f["reason"], f["exit_code"], f["error"]) for f in fails] == [
@@ -380,7 +382,7 @@ def test_kas_config_stage_records_buildtools_missing(
 def test_kas_config_stage_buildtools_missing_without_events(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     exc = kas_env.BuildtoolsMissingError("no buildtools")
     _open_the_gates(monkeypatch)
-    monkeypatch.setattr(kas_build.step_yaml, "_build_kas_arg", lambda *_a, **_kw: "kas.yml")
+    monkeypatch.setattr(kas_shell.step_yaml, "_build_kas_arg", lambda *_a, **_kw: "kas.yml")
     monkeypatch.setattr(kas_env, "_build_env", _raise(exc))
     assert _launch_raising(tmp_path, lambda tmp, ctx: _capture(tmp, ctx, emit=False), exc) == []
 

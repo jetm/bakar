@@ -54,7 +54,7 @@ def test_dump_no_output_streams_to_stdout(
 ) -> None:
     """Dump without ``--output`` calls the stub with ``capture_to=None`` and exits 0."""
     stub = _Stub(rc=0)
-    monkeypatch.setattr(dump_module.step_kas, "run_kas_subcommand", stub)
+    monkeypatch.setattr(dump_module.kas_shell, "run_kas_subcommand", stub)
     result = runner.invoke(app, ["dump", "--workspace", str(nxp_workspace)])
     assert result.exit_code == 0, result.output
     assert len(stub.calls) == 1
@@ -68,7 +68,7 @@ def test_dump_output_passes_capture_to_path(
 ) -> None:
     """``--output resolved.yml`` passes ``capture_to`` equal to that path."""
     stub = _Stub(rc=0)
-    monkeypatch.setattr(dump_module.step_kas, "run_kas_subcommand", stub)
+    monkeypatch.setattr(dump_module.kas_shell, "run_kas_subcommand", stub)
     result = runner.invoke(app, ["dump", "--workspace", str(nxp_workspace), "--output", "resolved.yml"])
     assert result.exit_code == 0, result.output
     assert len(stub.calls) == 1
@@ -83,7 +83,7 @@ def test_dump_nonzero_return_propagates(
 ) -> None:
     """A non-zero return from the stub makes the command exit non-zero."""
     stub = _Stub(rc=3)
-    monkeypatch.setattr(dump_module.step_kas, "run_kas_subcommand", stub)
+    monkeypatch.setattr(dump_module.kas_shell, "run_kas_subcommand", stub)
     result = runner.invoke(app, ["dump", "--workspace", str(nxp_workspace)])
     assert result.exit_code != 0, result.output
 
@@ -94,7 +94,7 @@ def test_yaml_and_manifest_mutually_exclusive(
 ) -> None:
     """Passing both a positional kas YAML and ``--manifest`` exits code 2."""
     stub = _Stub(rc=0)
-    monkeypatch.setattr(dump_module.step_kas, "run_kas_subcommand", stub)
+    monkeypatch.setattr(dump_module.kas_shell, "run_kas_subcommand", stub)
     result = runner.invoke(
         app,
         [
@@ -124,7 +124,7 @@ def test_dump_applies_sccache_tuning_overlay_when_enabled(
     from bakar.user_config import UserConfig
 
     stub = _Stub(rc=0)
-    monkeypatch.setattr(dump_module.step_kas, "run_kas_subcommand", stub)
+    monkeypatch.setattr(dump_module.kas_shell, "run_kas_subcommand", stub)
     uc = UserConfig(sccache_dist=True, sccache_scheduler_url="http://localhost:10600")
     monkeypatch.setattr("bakar.commands._app._load_user_config_safe", lambda: uc)
 
@@ -147,7 +147,7 @@ def test_dump_sccache_dist_flag_applies_overlay(
     is set here, proving the flag alone enables it.
     """
     stub = _Stub(rc=0)
-    monkeypatch.setattr(dump_module.step_kas, "run_kas_subcommand", stub)
+    monkeypatch.setattr(dump_module.kas_shell, "run_kas_subcommand", stub)
 
     result = runner.invoke(app, ["--sccache-dist", "dump", "--workspace", str(nxp_workspace)])
 
@@ -167,7 +167,7 @@ def test_dump_manifest_stack_lands_overlay_in_extra_overlays(
     overlay = tmp_path / "overlay.yml"
     overlay.write_text("header:\n  version: 16\n")
     stub = _Stub(rc=0)
-    monkeypatch.setattr(dump_module.step_kas, "run_kas_subcommand", stub)
+    monkeypatch.setattr(dump_module.kas_shell, "run_kas_subcommand", stub)
 
     result = runner.invoke(app, ["dump", "-f", f"{machine}:{overlay}", "--workspace", str(nxp_workspace)])
 

@@ -27,7 +27,7 @@ from bakar.inspect_parse import parse_env_vars, parse_layer_conf
 from bakar.kas import parse_bblayers
 from bakar.layers import _parse_bbsetup_layer_repos, collect_layer_hashes
 from bakar.observability import RunLogger
-from bakar.steps import kas_build as step_kas
+from bakar.steps import kas_shell
 from bakar.steps.kas_build import KasBuildContext
 
 # ---------------------------------------------------------------------------
@@ -176,10 +176,10 @@ def layers_inspect(
     with tempfile.TemporaryDirectory() as runs_tmp, RunLogger(runs_dir=Path(runs_tmp)) as log:
         kas_ctx = KasBuildContext(cfg, log, cfg.kas_yaml, target.overlay_source, extra_overlays=target.extra_overlays)
         capture_path = Path(runs_tmp) / "layers_inspect.txt"
-        rc = step_kas.run_shell_capture(
+        rc = kas_shell.run_shell_capture(
             kas_ctx,
             "bitbake-layers show-layers",
-            step_kas.ShellCapture(stdout_path=capture_path, step="layers_inspect"),
+            kas_shell.ShellCapture(stdout_path=capture_path, step="layers_inspect"),
         )
         if rc == 0 and capture_path.is_file():
             _merge_show_layers(capture_path.read_text(), layer_records)
@@ -303,10 +303,10 @@ def layers_status(
         # replaces the eight per-var bitbake-getvar calls (getvar takes exactly
         # one positional). Same values: getvar is a subset of the -e dump.
         capture_path = Path(runs_tmp) / "layers_status_env.txt"
-        rc = step_kas.run_shell_capture(
+        rc = kas_shell.run_shell_capture(
             kas_ctx,
             "bitbake -e",
-            step_kas.ShellCapture(stdout_path=capture_path, step="layers_status"),
+            kas_shell.ShellCapture(stdout_path=capture_path, step="layers_status"),
         )
         if rc == 0 and capture_path.is_file():
             var_values = {

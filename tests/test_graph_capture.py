@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bakar.steps import kas_graph_capture
+from bakar.steps import kas_graph_capture, kas_shell
 from bakar.steps.kas_build import GRAPH_ARTIFACTS, GRAPH_MARKER_NAME, graph_capture_command
 
 
@@ -156,12 +156,11 @@ class _FakeLog:
 
 def test_explicit_ctx_target_wins_without_shelling_out(monkeypatch) -> None:
     """A command-line target needs no kas dump."""
-    from bakar.steps import kas_build
 
     def _fail(*_a, **_k):
         raise AssertionError("kas dump must not run when ctx.target is set")
 
-    monkeypatch.setattr(kas_build, "run_kas_subcommand", _fail)
+    monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fail)
     ctx = type("Ctx", (), {"target": "my-image"})()
 
     # Ctx stands in for KasBuildContext.
@@ -175,14 +174,13 @@ def test_resolve_capture_target_reads_the_kas_dump_yaml_round_trip(monkeypatch) 
     a layered configuration's effective ``target:`` can come from any file in
     the stack, which reading the top-level YAML directly would get wrong.
     """
-    from bakar.steps import kas_build
 
     def _fake_dump(_ctx, invocation):
         capture_to = invocation.capture_to
         capture_to.write_text("target: core-image-minimal\n")
         return 0
 
-    monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
+    monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
     ctx = type("Ctx", (), {"target": None})()
 
     # Ctx stands in for KasBuildContext.
@@ -193,14 +191,13 @@ def test_resolve_capture_target_graphs_the_first_of_several_targets(monkeypatch)
     """kas allows a list of targets; graph the first and say so rather than
     silently graphing one of several as though it were the whole build.
     """
-    from bakar.steps import kas_build
 
     def _fake_dump(_ctx, invocation):
         capture_to = invocation.capture_to
         capture_to.write_text("target:\n  - image-a\n  - image-b\n")
         return 0
 
-    monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
+    monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
     ctx = type("Ctx", (), {"target": None})()
     log = _FakeLog()
 
@@ -210,14 +207,13 @@ def test_resolve_capture_target_graphs_the_first_of_several_targets(monkeypatch)
 
 
 def test_resolve_capture_target_returns_none_for_an_empty_target_list(monkeypatch) -> None:
-    from bakar.steps import kas_build
 
     def _fake_dump(_ctx, invocation):
         capture_to = invocation.capture_to
         capture_to.write_text("target: []\n")
         return 0
 
-    monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
+    monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
     ctx = type("Ctx", (), {"target": None})()
 
     # Ctx stands in for KasBuildContext.
@@ -226,14 +222,13 @@ def test_resolve_capture_target_returns_none_for_an_empty_target_list(monkeypatc
 
 def test_resolve_capture_target_guards_a_non_dict_dump(monkeypatch) -> None:
     """`kas dump` is trusted to emit a mapping; a list or scalar must not crash."""
-    from bakar.steps import kas_build
 
     def _fake_dump(_ctx, invocation):
         capture_to = invocation.capture_to
         capture_to.write_text("- not\n- a\n- mapping\n")
         return 0
 
-    monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
+    monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
     ctx = type("Ctx", (), {"target": None})()
 
     # Ctx stands in for KasBuildContext.
@@ -246,7 +241,6 @@ def test_resolve_capture_target_labels_its_dump_call_with_a_distinct_step_name(m
     _POST_BUILD_STEPS exclusion keys on this name, and a shared name would let
     a genuine dump/lock failure be silently swallowed as a post-build capture
     artifact."""
-    from bakar.steps import kas_build
 
     calls: list[str] = []
 
@@ -256,7 +250,7 @@ def test_resolve_capture_target_labels_its_dump_call_with_a_distinct_step_name(m
         capture_to.write_text("target: core-image-minimal\n")
         return 0
 
-    monkeypatch.setattr(kas_build, "run_kas_subcommand", _fake_dump)
+    monkeypatch.setattr(kas_shell, "run_kas_subcommand", _fake_dump)
     ctx = type("Ctx", (), {"target": None})()
 
     # Ctx stands in for KasBuildContext.
@@ -305,7 +299,7 @@ def test_capture_opts_into_a_bound_and_its_own_process_group(monkeypatch, tmp_pa
         seen.update(timeout=capture.timeout, isolate_process_group=capture.isolate_process_group)
         return 1  # stop before the artifact copy; the kwargs are what is under test
 
-    monkeypatch.setattr(kas_build, "run_shell_capture", _fake_capture)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", _fake_capture)
 
     assert kas_build._capture_dependency_graph(ctx, log) is None
 
@@ -342,7 +336,7 @@ def test_capture_reports_a_hang_distinctly_from_a_failure(monkeypatch, tmp_path)
     def _hang(*_a, **_k):
         raise subprocess.TimeoutExpired(cmd="kas", timeout=900.0)
 
-    monkeypatch.setattr(kas_build, "run_shell_capture", _hang)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", _hang)
 
     assert kas_build._capture_dependency_graph(ctx, log) is None
     assert any("exceeded" in w and "killed" in w for w in log.warnings), log.warnings
@@ -366,7 +360,7 @@ def test_declining_the_capture_skips_the_cooker_idle_wait(monkeypatch, tmp_path)
 
     monkeypatch.setattr(kas_graph_capture, "_wait_for_cooker_idle", _must_not_run)
     monkeypatch.setattr(kas_graph_capture, "_resolve_capture_target", _must_not_run)
-    monkeypatch.setattr(kas_build, "run_shell_capture", _must_not_run)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", _must_not_run)
 
     assert kas_build._capture_dependency_graph(ctx, log) is None
     assert log.warnings == [], "declining is a choice, not a problem to warn about"
@@ -395,7 +389,7 @@ def test_stale_artifact_is_rejected_rather_than_published(monkeypatch, tmp_path)
         os.utime(artifact, (old_time, old_time))
 
     monkeypatch.setattr(kas_graph_capture, "_wait_for_cooker_idle", lambda *_a, **_k: True)
-    monkeypatch.setattr(kas_build, "run_shell_capture", lambda *_a, **_k: 0)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", lambda *_a, **_k: 0)
     monkeypatch.setattr(kas_build.time, "time", lambda: old_time + 3600)
 
     assert kas_build._capture_dependency_graph(ctx, log) is None
@@ -431,7 +425,7 @@ def test_fresh_artifact_is_published(monkeypatch, tmp_path) -> None:
         return 0
 
     monkeypatch.setattr(kas_graph_capture, "_wait_for_cooker_idle", lambda *_a, **_k: True)
-    monkeypatch.setattr(kas_build, "run_shell_capture", _fake_capture)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", _fake_capture)
     monkeypatch.setattr(kas_build.time, "time", lambda: start_time)
 
     result = kas_build._capture_dependency_graph(ctx, log)
@@ -467,7 +461,7 @@ def test_capture_copies_artifacts_and_writes_a_marker_with_provenance(monkeypatc
         return 0
 
     monkeypatch.setattr(kas_graph_capture, "_wait_for_cooker_idle", lambda *_a, **_k: True)
-    monkeypatch.setattr(kas_build, "run_shell_capture", _fake_capture)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", _fake_capture)
     monkeypatch.setattr(kas_build.time, "time", lambda: start_time)
 
     result = kas_build._capture_dependency_graph(ctx, log)
@@ -509,7 +503,7 @@ def test_capture_aborts_the_copy_loop_when_an_artifact_is_missing(monkeypatch, t
         return 0
 
     monkeypatch.setattr(kas_graph_capture, "_wait_for_cooker_idle", lambda *_a, **_k: True)
-    monkeypatch.setattr(kas_build, "run_shell_capture", _fake_capture)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", _fake_capture)
     monkeypatch.setattr(kas_build.time, "time", lambda: start_time)
 
     assert kas_build._capture_dependency_graph(ctx, log) is None
@@ -544,7 +538,7 @@ def test_capture_reads_topdir_from_build_dir_name_not_resolved_tmpdir(monkeypatc
         return 0
 
     monkeypatch.setattr(kas_graph_capture, "_wait_for_cooker_idle", lambda *_a, **_k: True)
-    monkeypatch.setattr(kas_build, "run_shell_capture", _fake_capture)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", _fake_capture)
     monkeypatch.setattr(kas_build.time, "time", lambda: start_time)
 
     result = kas_build._capture_dependency_graph(ctx, log)
@@ -572,7 +566,7 @@ def test_keyboard_interrupt_during_capture_is_swallowed_not_reported_as_a_failur
     def _interrupt(*_a, **_k):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(kas_build, "run_shell_capture", _interrupt)
+    monkeypatch.setattr(kas_shell, "run_shell_capture", _interrupt)
 
     assert kas_build._capture_dependency_graph(ctx, log) is None
     assert any("interrupted" in w for w in log.warnings), log.warnings
