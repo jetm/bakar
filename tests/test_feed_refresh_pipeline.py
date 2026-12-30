@@ -1848,6 +1848,167 @@ def test_atomic_swap_that_cannot_be_undone_keeps_the_old_tree_and_names_it(
     assert not aside.exists()
 
 
+@pytest.mark.parametrize("marker_fails", [False, True])
+def test_swap_keeps_old_delta_when_every_rename_fails(
+    world: World, monkeypatch: pytest.MonkeyPatch, *, marker_fails: bool
+) -> None:
+    world.recipe("htop")
+    world.run()
+    delta = feed.channel_root(world.req.delta_root, release="2026", channel="edge")
+    (delta / "previous").write_text("previous")
+    files = _tree(delta)
+    kept = feed.channel_root(world.tmp / f"{world.req.delta_root.name}.new", release="2026", channel="edge")
+    real_exchange, real_rename = feed_refresh._exchange, Path.rename
+    calls: list[Path] = []
+
+    def only_the_first(first: Path, second: Path) -> bool:
+        calls.append(second)
+        if len(calls) == 1:
+            return real_exchange(first, second)
+        raise OSError(5, "Input/output error")
+
+    def rename(self: Path, target: Path) -> Path:
+        if self == kept:
+            raise OSError(5, "Input/output error")
+        return real_rename(self, target)
+
+    def touch(self: Path, *_a: Any, **_k: Any) -> None:
+        raise OSError(30, "Read-only file system")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(feed_refresh, "_exchange", only_the_first)
+        patch.setattr(Path, "rename", rename)
+        if marker_fails:
+            patch.setattr(Path, "touch", touch)
+        with pytest.raises(feed_refresh.RefreshFailedError, match=re.escape(str(kept))) as caught:
+            world.run()
+
+    assert _tree(kept) == files
+    assert ("next refresh deletes it" in str(caught.value)) is marker_fails
+    if marker_fails:
+        return
+
+    world.build_calls.clear()
+    with pytest.raises(feed_refresh.RefreshFailedError, match=re.escape(str(kept))):
+        world.run()
+    assert world.build_calls == []
+    assert _tree(kept) == files
+
+    kept.rename(world.tmp / "rescued")
+    world.run()
+
+    assert not kept.parent.exists()
+    assert "previous" not in _tree(delta)
+
+
+class _Killed(BaseException):
+    """Stands for a kill: nothing after it runs."""
+
+
+def _kill_during_removal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Die inside the first removal of a tree, with one of its files gone."""
+    real_wipe = feed_refresh._wipe
+
+    def wipe(path: Path) -> None:
+        if not path.exists():
+            return real_wipe(path)
+        next(p for p in sorted(path.rglob("*")) if p.is_file()).unlink()
+        raise _Killed
+
+    monkeypatch.setattr(feed_refresh, "_wipe", wipe)
+
+
+def test_swap_killed_while_removing_the_set_aside_tree_leaves_nothing_to_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pairs = _swap_pairs(tmp_path)
+    monkeypatch.setattr(feed_refresh, "_exchange", _no_exchange)
+    _kill_during_removal(monkeypatch)
+
+    with pytest.raises(_Killed):
+        feed_refresh._swap_all(pairs[:1])
+
+    final = pairs[0][1]
+    assert _tree(final) == {"f": b"delta new"}
+    assert not final.with_name(".bakar-aside-edge").exists()
+    shutil.rmtree(final)
+    assert feed_refresh._set_aside_trees(tmp_path / "delta") == []
+
+
+def test_swap_killed_while_rolling_back_keeps_old_delta_restorable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pairs = _swap_pairs(tmp_path)
+    shutil.rmtree(pairs[1][0])
+    monkeypatch.setattr(feed_refresh, "_exchange", _no_exchange)
+    _kill_during_removal(monkeypatch)
+
+    with pytest.raises(_Killed):
+        feed_refresh._swap_all(pairs)
+
+    final = pairs[0][1]
+    aside = final.with_name(".bakar-aside-edge")
+    assert feed_refresh._set_aside_trees(tmp_path / "delta") == [(aside, final)]
+    assert _tree(aside) == {"f": b"delta old"}
+
+
+def test_swap_rollback_that_cannot_move_the_new_tree_names_the_old_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pairs = _swap_pairs(tmp_path)
+    shutil.rmtree(pairs[1][0])
+    monkeypatch.setattr(feed_refresh, "_exchange", _no_exchange)
+    aside = pairs[0][1].with_name(".bakar-aside-edge")
+
+    def refuse(_tree: Path) -> None:
+        raise OSError(5, "Input/output error")
+
+    real_discard = feed_refresh._discard
+    monkeypatch.setattr(feed_refresh, "_discard", lambda t: refuse(t) if t == pairs[0][1] else real_discard(t))
+
+    with pytest.raises(feed_refresh.RefreshFailedError, match=re.escape(str(aside))):
+        feed_refresh._swap_all(pairs)
+
+    assert _tree(aside) == {"f": b"delta old"}
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_interrupt_after_every_swap_finishes_cleanup_and_says_the_delta_is_published(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, supported: bool
+) -> None:
+    world.recipe("htop")
+    world.recipe("nano")
+    world.run()
+    if not supported:
+        monkeypatch.setattr(feed_refresh, "_exchange", _no_exchange)
+    delta = feed.channel_root(world.req.delta_root, release="2026", channel="edge")
+    real_swap_all, real_wipe = feed_refresh._swap_all, feed_refresh._wipe
+    swapping: list[bool] = []
+
+    def swap_all(pairs: list[tuple[Path, Path]]) -> None:
+        swapping.append(True)
+        real_swap_all(pairs)
+
+    def wipe(path: Path) -> None:
+        # Every removal, those after `_swap_all` included, gets a Ctrl-C.
+        if swapping and path.exists() and "nano" in str(_delta_rpms(world)):
+            signal.raise_signal(signal.SIGINT)
+        real_wipe(path)
+
+    monkeypatch.setattr(feed_refresh, "_swap_all", swap_all)
+    monkeypatch.setattr(feed_refresh, "_wipe", wipe)
+    capsys.readouterr()
+
+    with pytest.raises(KeyboardInterrupt):
+        world.run(_with(world, recipes=("nano",)))
+
+    assert f"already published at {delta}" in capsys.readouterr().err
+    assert _delta_rpms(world) == ["nano-1.0-r0.1.core2_64.rpm"]
+    assert not list(world.tmp.rglob(".bakar-*-edge"))
+    assert not any(root.with_name(f"{root.name}.new").exists() for root in _roots(world))
+    assert not list(world.deploy.parent.glob("feed-view-*"))
+
+
 @pytest.mark.parametrize("code", [errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, errno.EPERM, errno.EIO, None])
 def test_atomic_swap_exchange_reports_only_an_unsupported_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int | None

@@ -342,15 +342,30 @@ a filesystem that cannot exchange two directories, the served tree is renamed to
 `.bakar-aside-<channel>` in the same `<release>` directory and the new one is
 renamed into place, which leaves a short gap. The delta and its stage are
 replaced one after the other, and if the second fails the first is put back.
-A `.bakar-aside-<channel>` tree can be left behind in two ways:
+A previous tree can be left behind in three ways:
 
 - A refresh killed between the two renames leaves `<channel>` missing. The next
-  refresh puts the tree back by itself.
+  refresh puts the `.bakar-aside-<channel>` tree back by itself.
 - An exchange that could not be undone after the second replacement failed
   leaves the new tree at `<channel>` and the previous one at
   `.bakar-aside-<channel>`. The error names that path. Nothing puts it back
   automatically: to return to it, remove `<channel>` and rename the tree to
   `<channel>`. The next refresh that succeeds removes it.
+- When that rename fails too, the previous tree stays where the new one was
+  rendered, `<feed_root>-delta.new/<release>/<channel>` (or
+  `<feed_root>-delta-stage.new/...` for the stage). The error names it, and
+  every later refresh refuses until you move that directory away or remove it.
+  If the error says the tree could not be marked, move it away at once: the
+  next refresh deletes it.
+
+A tree on its way out is renamed to `.bakar-discard-<channel>` first, so a
+refresh killed while it deletes one never puts half of it back. You can delete
+a `.bakar-discard-<channel>` left by such a kill when no refresh is running.
+
+Ctrl-C before both trees are in place puts the previous delta back. Ctrl-C
+after that, while the old trees are deleted, finishes the cleanup and prints
+`interrupted, but the delta was already published at <path>`. The command then
+stops without printing the stanza, and `--serve` and `--run-avocado` do not run.
 
 **Pipeline.** The feed-ready build runs first; a build that fails leaves the previous
 delta untouched. Then bakar builds a filtered view of the deploy directory that

@@ -19,9 +19,10 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -40,6 +41,10 @@ LOCK_SUFFIX = "-delta.lock"
 # Where :func:`_swap_in` puts the served tree while the new one takes its place, on
 # a filesystem that cannot exchange the two.
 _ASIDE_PREFIX = ".bakar-aside-"
+# A tree on its way out; see :func:`_discard`.
+_DISCARD_PREFIX = ".bakar-discard-"
+# An empty file beside a previous tree that a failed swap left in the unfinished one.
+_KEEP_PREFIX = ".bakar-keep-"
 # `renameat2` arguments, from <fcntl.h> and <linux/fs.h>.
 _AT_FDCWD = -100
 _RENAME_EXCHANGE = 2
@@ -184,6 +189,10 @@ def preflight_results(
 
 class RefreshFailedError(RuntimeError):
     """The refresh could not complete; the message says what was missing and what was left untouched."""
+
+
+class _TreeKeptError(RefreshFailedError):
+    """A previous tree is still inside an unfinished ``.new`` tree, which must not be wiped."""
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -339,6 +348,19 @@ def _aside_of(final: Path) -> Path:
     return final.with_name(_ASIDE_PREFIX + final.name)
 
 
+def _discard(tree: Path) -> None:
+    """Remove the channel tree ``tree`` under a name that no refresh puts back.
+
+    Renamed first, so that a removal cut short never leaves half a tree at the
+    served path or at an aside path, from where the next refresh would restore it.
+    """
+    doomed = tree.with_name(_DISCARD_PREFIX + tree.name.removeprefix(_ASIDE_PREFIX))
+    _wipe(doomed)
+    if tree.exists(follow_symlinks=False):
+        tree.rename(doomed)
+        _wipe(doomed)
+
+
 def _exchange(first: Path, second: Path) -> bool:
     """Swap two existing paths in one step; False when the system or the filesystem cannot."""
     try:
@@ -363,7 +385,7 @@ def _swap_in(new: Path, final: Path) -> Path | None:
         if _exchange(new, final):
             return new
         aside = _aside_of(final)
-        _wipe(aside)
+        _discard(aside)
         final.rename(aside)
     try:
         new.rename(final)
@@ -378,12 +400,19 @@ def _put_back(new: Path, final: Path, old: Path | None) -> None:
     """Undo one :func:`_swap_in` that returned ``old``.
 
     An exchange that cannot be undone leaves the old tree at its aside path, because
-    :func:`publish_delta` wipes the tree that holds ``new``.
+    :func:`publish_delta` wipes the tree that holds ``new``. When the old tree cannot
+    be moved there either, it stays at ``new``, marked, and :class:`_TreeKeptError`
+    tells the caller not to wipe it.
     """
     if old != new:
-        _wipe(final)
-        if old is not None:
-            old.rename(final)
+        try:
+            _discard(final)
+            if old is not None:
+                old.rename(final)
+        except OSError as exc:
+            if old is None:
+                raise
+            raise RefreshFailedError(f"{final} could not be put back ({exc}); the previous tree is at {old}") from exc
         return
     try:
         if _exchange(new, final):
@@ -391,12 +420,23 @@ def _put_back(new: Path, final: Path, old: Path | None) -> None:
         cause = None
     except OSError as exc:
         cause = exc
+    failed = f"the swap failed and {final} could not be put back; it holds the new tree, and the previous one is at"
     aside = _aside_of(final)
-    _wipe(aside)
-    new.rename(aside)
-    raise RefreshFailedError(
-        f"the swap failed and {final} could not be put back; it holds the new tree, and the previous one is at {aside}"
-    ) from cause
+    try:
+        _discard(aside)
+        new.rename(aside)
+    except OSError as exc:
+        raise _TreeKeptError(f"{failed} {new}; {_mark_kept(new)}") from exc
+    raise RefreshFailedError(f"{failed} {aside}") from cause
+
+
+def _mark_kept(tree: Path) -> str:
+    """Mark ``tree`` for :func:`_refuse_over_kept_tree`; return what the user must know about it."""
+    try:
+        tree.with_name(_KEEP_PREFIX + tree.name).touch()
+    except OSError as exc:
+        return f"move it away now, because it could not be marked ({exc}) and the next refresh deletes it"
+    return "no refresh runs until it is moved away or removed"
 
 
 @contextmanager
@@ -424,7 +464,10 @@ def _sigint_held() -> Generator[list[int]]:
 
 
 def _swap_all(pairs: list[tuple[Path, Path]]) -> None:
-    """Swap every ``(new, final)`` pair into place, or restore every old directory and re-raise."""
+    """Swap every ``(new, final)`` pair into place, or restore every old directory and re-raise.
+
+    A Ctrl-C that comes once every pair is swapped is raised after the old trees are removed.
+    """
     done: list[tuple[Path, Path, Path | None]] = []
     # An interrupt between a swap and its record, or during the rollback, would
     # leave a pair swapped, and the caller then wipes the tree holding the old files.
@@ -435,20 +478,36 @@ def _swap_all(pairs: list[tuple[Path, Path]]) -> None:
             if interrupted:
                 raise KeyboardInterrupt
         except BaseException as exc:
-            stuck: list[str] = []
+            stuck: list[OSError | RefreshFailedError] = []
             for new, final, old in reversed(done):
                 try:
                     _put_back(new, final, old)
                 except (OSError, RefreshFailedError) as failure:
-                    stuck.append(str(failure))
+                    stuck.append(failure)
             if stuck:
-                raise RefreshFailedError(f"{str(exc) or type(exc).__name__}; {'; '.join(stuck)}") from exc
+                kept = any(isinstance(failure, _TreeKeptError) for failure in stuck)
+                error = _TreeKeptError if kept else RefreshFailedError
+                raise error(f"{str(exc) or type(exc).__name__}; {'; '.join(map(str, stuck))}") from exc
             raise
-    for _new, final, old in done:
-        if old is not None:
-            _wipe(old)
-            # An earlier exchange that could not be undone left its old tree here.
-            _wipe(_aside_of(final))
+        for new, final, old in done:
+            if old is None:
+                continue
+            if old == new:
+                _wipe(old)
+            # Also what an earlier exchange that could not be undone left here. The new
+            # trees are in place, so a tree that will not go is no failure of the refresh.
+            with suppress(OSError):
+                _discard(_aside_of(final))
+
+
+def _marked_channels(root: Path, prefix: str) -> list[tuple[Path, Path]]:
+    """``(path, channel path)`` of every ``<prefix><channel>`` entry in a release directory below ``root``."""
+    pattern = feed.channel_root(Path(), release="*", channel=f"{prefix}*")
+    return [
+        (path, path.with_name(path.name.removeprefix(prefix)))
+        for path in sorted(root.glob(str(pattern)))
+        if path.name.removeprefix(prefix) not in _NOT_A_CHANNEL
+    ]
 
 
 def _set_aside_trees(root: Path) -> list[tuple[Path, Path]]:
@@ -457,13 +516,19 @@ def _set_aside_trees(root: Path) -> list[tuple[Path, Path]]:
     Only :func:`_swap_in`'s own name counts: a channel or a hand-made copy that
     merely looks old is left alone.
     """
-    pattern = feed.channel_root(Path(), release="*", channel=f"{_ASIDE_PREFIX}*")
-    pairs = [
-        (aside, aside.with_name(aside.name.removeprefix(_ASIDE_PREFIX)))
-        for aside in sorted(root.glob(str(pattern)))
-        if aside.name.removeprefix(_ASIDE_PREFIX) not in _NOT_A_CHANNEL
-    ]
+    pairs = _marked_channels(root, _ASIDE_PREFIX)
     return [(aside, final) for aside, final in pairs if aside.is_dir() and not final.exists(follow_symlinks=False)]
+
+
+def _refuse_over_kept_tree(roots: tuple[Path, ...]) -> None:
+    """Refuse while an unfinished tree of ``roots`` holds a delta that :func:`_put_back` had to leave there."""
+    for root in roots:
+        for marker, kept in _marked_channels(_sibling(root, ".new"), _KEEP_PREFIX):
+            if kept.exists(follow_symlinks=False):
+                raise RefreshFailedError(
+                    f"{kept} is the previous tree of {root}, which a failed swap could not put back, and a refresh "
+                    f"would delete it; move it away or remove it, then retry (marked by {marker})"
+                )
 
 
 def _restore_interrupted_swap(req: RefreshRequest) -> None:
@@ -475,6 +540,7 @@ def _restore_interrupted_swap(req: RefreshRequest) -> None:
     have filled the place while this one waited.
     """
     roots = (req.delta_root, req.work_root)
+    _refuse_over_kept_tree(roots)
     try:
         if not any(_set_aside_trees(root) for root in roots):
             return
@@ -502,7 +568,9 @@ def publish_delta(  # noqa: PLR0913
 
     Shared by the local refresh and a refresh from another host, so both publish
     through the same filtered view, ``feed.sync``, self-contained repositories,
-    ``delta.json`` and swap. Every failure leaves the previous delta in place.
+    ``delta.json`` and swap. Every failure leaves the previous delta in place, or
+    names where it is. A Ctrl-C once both trees are in place waits for the cleanup,
+    says that the delta is published, and is then raised.
     ``source`` is the remote-refresh record for ``delta.json``; a local refresh
     passes none.
     """
@@ -525,6 +593,7 @@ def publish_delta(  # noqa: PLR0913
         raise RefreshFailedError(
             f"could not create a scratch directory: {exc}; the previous delta is untouched"
         ) from exc
+    scratches = (view, new_delta, new_stage)
     try:
         try:
             view_dir = feed_filter.build_filtered_view(deploy, view, own_names, recipes=recipes)
@@ -579,10 +648,23 @@ def publish_delta(  # noqa: PLR0913
             with feed_lock.feed_lock(req.delta_root), feed_lock.feed_lock(req.work_root):
                 check_no_mirror_markers(channel_dir)
                 check_no_mirror_markers(stage_dir)
-                _swap_all([(new_channel, channel_dir), (new_stage_channel, stage_dir)])
+                with _sigint_held() as interrupted:
+                    _swap_all([(new_channel, channel_dir), (new_stage_channel, stage_dir)])
+                    for scratch in scratches:
+                        _wipe(scratch)
+                    if interrupted:
+                        print(
+                            f"interrupted, but the delta was already published at {channel_dir}; "
+                            "nothing that follows the publish was run",
+                            file=sys.stderr,
+                            flush=True,
+                        )
         except (feed_lock.FeedLockTimeout, ValueError) as exc:
             raise RefreshFailedError(f"{exc}; the previous delta is untouched") from exc
+        except _TreeKeptError:
+            scratches = (view,)
+            raise
     finally:
-        for scratch in (view, new_delta, new_stage):
+        for scratch in scratches:
             _wipe(scratch)
     return sync, channel_dir
