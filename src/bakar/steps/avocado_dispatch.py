@@ -21,6 +21,7 @@ import shlex
 import socket
 import subprocess
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -355,6 +356,376 @@ def _held_back_kas(request: AvocadoDispatchRequest, remote_kas: str) -> tuple[li
     return layer_delivery.held_back_kas_files(checkout, untracked, included), untracked
 
 
+@dataclass(frozen=True, kw_only=True, slots=True)
+class _Prepared:
+    """The local half of a delivery: the commit, the remote command and the names both use on the host."""
+
+    host: str
+    request: AvocadoDispatchRequest
+    flags: rd.DispatchFlags
+    # A delivery for a read-only command, see :func:`_deliver`.
+    query: bool
+    target: DispatchTarget
+    remote_argv: list[str]
+    remote_kas: str
+    remote_repo: str
+    commit: str
+    snapshot: bool
+    ref_name: str
+    # Untracked paths the snapshot carries, for the plan.
+    untracked: list[str]
+    held_back: list[str]
+    # Submodules and nested repositories whose content is not delivered.
+    unsent: list[str]
+
+    @property
+    def target_dir(self) -> Path:
+        """The delivered worktree on the host."""
+        return self.target.worktree_root / self.target.delivered_name / self.target.checkout_dirname
+
+
+def _check_local_settings(request: AvocadoDispatchRequest) -> int:
+    """Refuse an unusable repo policy or worktree root; 0, or the exit status with its reason printed."""
+    try:
+        # The remote is always sent `reuse`, but a typo here would build with
+        # `kas` locally, so it is refused rather than overridden silently.
+        parse_repo_policy(os.environ.get(REPO_POLICY_ENV))
+    except ReleaseRoutingError as exc:
+        console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
+        return 2
+    worktree_root = request.worktree_root
+    if worktree_root is not None and not worktree_root.is_absolute():
+        console.print(
+            f"[red]cannot dispatch:[/] '\\[dispatch] worktree_root' must be an absolute path on the host, "
+            f"got {escape(repr(str(worktree_root)))}"
+        )
+        return 2
+    return 0
+
+
+def _snapshot(
+    request: AvocadoDispatchRequest, held_back: list[str], listing: list[str], *, dry_run: bool
+) -> tuple[str, bool, list[str]]:
+    """Return ``(commit, is_snapshot, untracked)`` for the checkout; a dry run writes no git object."""
+    checkout, cap_mb = request.checkout, request.cap_mb
+    hold = {"held_back": held_back} if request.checkout_label != _LAYER_LABEL else {}
+    if dry_run:
+        # Same refusal checks as snapshot_commit, but no git object is written.
+        preview = layer_delivery.snapshot_preview(checkout, cap_mb=cap_mb, **hold)
+        return preview.head, preview.dirty, preview.untracked
+    commit, snapshot = layer_delivery.snapshot_commit(checkout, cap_mb=cap_mb, **hold)
+    if not snapshot:
+        return commit, snapshot, []
+    if hold:
+        return commit, snapshot, layer_delivery.snapshot_plan_paths(checkout, listing, held_back)
+    listing = layer_delivery.snapshot_untracked_paths(checkout)
+    return commit, snapshot, layer_delivery.snapshot_plan_paths(checkout, listing)
+
+
+def _prepare(
+    host: str,
+    request: AvocadoDispatchRequest,
+    flags: rd.DispatchFlags,
+    make_target: Callable[[AvocadoDispatchRequest], DispatchTarget],
+    *,
+    query: bool,
+) -> _Prepared | int:
+    """Run every local check and take the snapshot, without contacting ``host``; an int is a refusal's status."""
+    if status := _check_local_settings(request):
+        return status
+    checkout, kas_arg = request.checkout, request.kas_arg
+    cwd = request.invoking_cwd if request.invoking_cwd is not None else Path.cwd()
+    try:
+        remote_kas = avocado_argv.rewrite_kas_arg(kas_arg, checkout, cwd, request.checkout_label)
+        remote_argv = avocado_argv.build_remote_argv(request.local_args, kas_arg, remote_kas)
+    except avocado_argv.KasArgError as exc:
+        console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
+        return 2
+
+    try:
+        target = make_target(request)
+        remote_repo = _remote_repo(target, request.workspace)
+        if target.forward_workspace:
+            remote_argv = avocado_argv.with_workspace_option(remote_argv, request.workspace)
+        held_back, listing = _held_back_kas(request, remote_kas)
+        unsent = layer_delivery.undelivered_repos(checkout)
+        commit, snapshot, untracked = _snapshot(request, held_back, listing, dry_run=flags.dry_run)
+    except ReleaseRoutingError as exc:
+        console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
+        return 2
+    except layer_delivery.DeliveryError as exc:
+        console.print(f"[red]cannot deliver {escape(str(checkout))}:[/] {escape(str(exc))}")
+        return 1
+
+    ref_leaf = commit[:12]
+    if flags.dry_run and snapshot:
+        ref_leaf = f"<snapshot of HEAD {ref_leaf}, computed at dispatch>"
+    return _Prepared(
+        host=host,
+        request=request,
+        flags=flags,
+        query=query,
+        target=target,
+        remote_argv=remote_argv,
+        remote_kas=remote_kas,
+        remote_repo=remote_repo,
+        commit=commit,
+        snapshot=snapshot,
+        ref_name=f"refs/bakar/{target.delivered_name}/{ref_leaf}",
+        untracked=untracked,
+        held_back=held_back,
+        unsent=unsent,
+    )
+
+
+def _own_bakar_ok(prepared: _Prepared, reason: str) -> bool:
+    """Say whether the host's own bakar may run, ``reason`` being why a copy of this one cannot."""
+    host, query, capability_key = prepared.host, prepared.query, prepared.target.capability_key
+    if query:
+        if not _query_preflight(host, reason=reason):
+            raise _QueryPreflightFailedError
+    elif not rd.own_bakar_ok(host, reason, assume_yes=prepared.flags.assume_yes):
+        return False
+    status = 0 if capability_key is None else _check_remote_capability(host, capability_key)
+    if status == 0:
+        return True
+    console.print(f"bakar could not use a copy of itself on {host}: {reason}", markup=False, soft_wrap=True)
+    if query and status == _SSH_FAILURE_EXIT:
+        raise _QueryPreflightFailedError
+    return False
+
+
+def _dispatch_plan(prepared: _Prepared, found: host_copy.CopyProbe) -> rd.DispatchPlan:
+    """Everything the delivery writes on the host."""
+    target, remote_repo = prepared.target, prepared.remote_repo
+    name, root = target.delivered_name, target.worktree_root
+    writes = [
+        f"worktree {prepared.target_dir} (created, or moved to the delivered commit), with its git admin directory "
+        f"an entry under {_admin_dir(target, remote_repo)}/worktrees holding the delivery marker "
+        f"{layer_delivery_remote.MARKER_FILENAME}",
+        f"bookkeeping files in {root} (created if missing): .{name}.lock, .{name}.pending, .{name}.build.lock",
+        f"ref {prepared.ref_name} in {remote_repo}",
+        f"build directory {prepared.request.workspace}/{target.build_dir}",
+    ]
+    if target.ensure_repo_script is not None:
+        writes.insert(0, f"bare repository {remote_repo} (created if absent)")
+    if found.state == "installable":
+        writes.insert(0, f"copy of the local bakar in {found.copy_dir}, with its lock file beside it")
+    return rd.DispatchPlan(workspace=target.workspace_line, writes=writes, bakar=host_copy.plan_line(found))
+
+
+def _print_plan_paths(heading: str, paths: list[str]) -> None:
+    """Print ``paths`` under ``heading``, summarising the ones past the plan's limit; nothing when empty."""
+    if not paths:
+        return
+    console.print(f"  {heading}:")
+    for path in paths[:_PLAN_UNTRACKED_SHOWN]:
+        console.print(f"    {path}", markup=False)
+    if len(paths) > _PLAN_UNTRACKED_SHOWN:
+        console.print(f"    and {len(paths) - _PLAN_UNTRACKED_SHOWN} more")
+
+
+def _show_plan(prepared: _Prepared, plan: rd.DispatchPlan, side_repos: list[repo_reuse.RepoState]) -> None:
+    """Print the dispatch plan and what the snapshot carries and leaves behind."""
+    rd.print_dispatch_plan(prepared.host, plan)
+    if prepared.target.pin_check_note is not None:
+        console.print(f"  {prepared.target.pin_check_note}", markup=False)
+    if side_repos:
+        console.print("  side checkouts the host build will use:")
+        for st in side_repos:
+            console.print(
+                f"    {repo_reuse.printable(st.name)}: {repo_reuse.printable(st.side_path)}",
+                markup=False,
+                soft_wrap=True,
+            )
+    console.print(f"  snapshot of uncommitted changes: {'yes' if prepared.snapshot else 'no'}")
+    _print_plan_paths("untracked paths the snapshot carries", prepared.untracked)
+    _print_plan_paths("untracked kas files the stack does not include, not delivered", prepared.held_back)
+    if prepared.unsent:
+        console.print(f"  warning: {_UNSENT_HEADING}:")
+        for path in prepared.unsent:
+            console.print(f"    {path}", markup=False, soft_wrap=True)
+
+
+def _show_query_notes(prepared: _Prepared) -> None:
+    """Print what a query's delivery leaves behind, in place of the plan."""
+    if prepared.unsent:
+        console.print(f"warning: {_UNSENT_HEADING}: {', '.join(prepared.unsent)}", markup=False, soft_wrap=True)
+    held_back = prepared.held_back
+    if held_back:
+        shown = ", ".join(held_back[:_PLAN_UNTRACKED_SHOWN])
+        more = len(held_back) - _PLAN_UNTRACKED_SHOWN
+        tail = f" and {more} more" if more > 0 else ""
+        console.print(
+            f"untracked kas files the stack does not include, not delivered: {shown}{tail}",
+            markup=False,
+            soft_wrap=True,
+        )
+
+
+def _print_pin_refusal(prepared: _Prepared, states: list[repo_reuse.RepoState]) -> None:
+    repair = _sync_repair(prepared.request.kas_yaml, prepared.host)
+    console.print(repo_reuse.render_refusal(states, repair=repair), markup=False, soft_wrap=True)
+
+
+def _check_pins(prepared: _Prepared) -> list[repo_reuse.RepoState] | int:
+    """Classify the host's shared clones by the build's own rules; an int is a refusal's status.
+
+    ``--yes`` does not reach this check. A target with a pin-check note leaves the
+    classification to the host's own build. A dry run gets blocking states back,
+    because it prints the plan and the table before it refuses.
+    """
+    host, request = prepared.host, prepared.request
+    if prepared.target.pin_check_note is not None:
+        return []
+    repos = request.pinned_repos
+    if repos is None:
+        try:
+            repos = kas_pins.read_merged_config(request.kas_yaml, checkout=request.checkout).get("repos") or {}
+        except ReleaseRoutingError as exc:
+            console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
+            return 2
+    entries = repo_reuse.pinned_entries(repos, request.workspace)
+    if not entries:
+        return []
+    try:
+        facts = pin_probe.probe_host(host, entries)
+    except pin_probe.PinProbeIncomplete as exc:
+        console.print(
+            f"[red]the shared-clone pin check on {escape(host)} did not complete:[/] "
+            f"{escape(repo_reuse.printable(exc))}"
+        )
+        return _SSH_FAILURE_EXIT if prepared.query and exc.lost_host else 1
+    states = repo_reuse.classify_facts(entries, facts, pair_core_with_bitbake=True)
+    if repo_reuse.blocking(states) and not prepared.flags.dry_run:
+        _print_pin_refusal(prepared, states)
+        return 1
+    return states
+
+
+def _finish_dry_run(
+    prepared: _Prepared,
+    found: host_copy.CopyProbe,
+    states: list[repo_reuse.RepoState],
+    own_ok: Callable[[str], bool],
+) -> int:
+    """End a preview after every read-only check, writing nothing on the host."""
+    host = prepared.host
+    if states:
+        console.print("  shared-clone pin states on the host:")
+        for line in repo_reuse.render_pin_table(states):
+            console.print(f"    {line}", markup=False)
+    if repo_reuse.blocking(states):
+        _print_pin_refusal(prepared, states)
+        return 1
+    # A copy already on the host can be asked without a write; settling a ready one installs nothing.
+    if found.state == "ready":
+        ready = host_copy.settle(found, own_ok)
+        if ready is None:
+            return 1
+        # A preview documents 1 for every refusal, so the status of the check is not passed on.
+        if _check_copy_loads(host, ready):
+            return 1
+    console.print(f"dry run: nothing was pushed or created on {escape(host)}")
+    return 0
+
+
+def _print_remote_output(result: subprocess.CompletedProcess[str]) -> None:
+    for text in (result.stdout.strip(), result.stderr.strip()):
+        if text:
+            console.print(text, markup=False)
+
+
+def _ensure_remote_repo(prepared: _Prepared) -> int:
+    """Make the target's repository exist on the host; 0, or the failed script's status."""
+    host, script = prepared.host, prepared.target.ensure_repo_script
+    if script is None:
+        return 0
+    created = dispatch_ssh._ssh_bash_capture(host, script)
+    if created.returncode != 0:
+        console.print(
+            f"[red]could not prepare the repository {escape(prepared.remote_repo)} on {escape(host)}:[/] "
+            f"{escape(layer_delivery_remote.describe_exit(created.returncode))}"
+        )
+        _print_remote_output(created)
+    return created.returncode
+
+
+def _push_commit(prepared: _Prepared) -> int:
+    """Push the delivered commit to its ref on the host; 0, or the exit status with its reason printed."""
+    host, checkout, remote_repo = prepared.host, prepared.request.checkout, prepared.remote_repo
+    try:
+        push = layer_delivery.push_argv(checkout, host, remote_repo, prepared.commit, prepared.target.delivered_name)
+    except layer_delivery.DeliveryError as exc:
+        console.print(f"[red]cannot deliver {escape(str(checkout))}:[/] {escape(str(exc))}")
+        return 1
+    push_env = os.environ.copy()
+    if not _user_ssh_configured(checkout, push_env):
+        push_env["GIT_SSH_COMMAND"] = _PUSH_SSH_COMMAND
+    # ``push`` is an argv list run without a shell, and the look for a copy or
+    # the check of the host's own bakar in ``_deliver`` already refused a host that
+    # begins with ``-``, so the host cannot parse as an ssh or git option.
+    # The directive must stay on the line directly above the call.
+    # nosemgrep: python.django.security.injection.command.subprocess-injection.subprocess-injection
+    push_rc = subprocess.run(push, check=False, env=push_env).returncode
+    if push_rc == 0:
+        return 0
+    console.print(f"[red]git push failed (exit {push_rc})[/]; remote build not started.")
+    if layer_delivery.is_shallow(checkout):
+        console.print(
+            f"{checkout} is a shallow checkout, which the host rejects when it lacks the boundary commit. "
+            f"Run `ssh {host} git -C {remote_repo} fetch` and retry.",
+            markup=False,
+        )
+    # git exits 128 for a lost ssh and for a rejected push alike, and a
+    # query has a status of its own for a lost host.
+    if prepared.query and dispatch_ssh._ssh_bash_capture(host, "true").returncode == _SSH_FAILURE_EXIT:
+        console.print(f"{host} stopped answering over ssh", markup=False)
+        return _SSH_FAILURE_EXIT
+    return push_rc
+
+
+def _place_worktree(prepared: _Prepared) -> int:
+    """Check the pushed commit out in the delivered worktree; 0, or the exit status with its reason printed."""
+    host, target, checkout = prepared.host, prepared.target, prepared.request.checkout
+    root = target.worktree_root
+    script = layer_delivery_remote.ensure_worktree_script(
+        layer_delivery_remote.DeliveryTarget(
+            workspace=str(prepared.request.workspace),
+            worktree_root=str(root),
+            repo_git=target.repo_git,
+            checkout_dirname=target.checkout_dirname,
+        ),
+        layer_delivery_remote.MarkerFields(
+            source_host=socket.gethostname(),
+            source_path=os.path.realpath(checkout),
+            name=target.delivered_name,
+            commit=prepared.commit,
+            snapshot=prepared.snapshot,
+        ),
+        # Markers written before the canonical spelling carry the logical path,
+        # which differs from it when the checkout is reached through a symlink.
+        source_path_aliases=(str(checkout),),
+    )
+    ensured = dispatch_ssh._ssh_bash_capture(host, script, timeout=rd.DELIVERY_SCRIPT_TIMEOUT_SECONDS)
+    if isinstance(ensured, dispatch_ssh.CaptureTimedOut):
+        # Only the local ssh was killed. The host answered the preflight, so
+        # "could not reach" would be false, and the script may still be running.
+        console.print(
+            f"[red]the delivery script did not finish within {ensured.timeout:g}s on {escape(host)}:[/] "
+            f"{escape(host)} was reachable, but the script may still be running there, so retrying right away "
+            f"can hit the delivery lock. Wait a few minutes, or inspect {escape(host)} (the worktree under "
+            f"{escape(str(root))}), before retrying."
+        )
+    elif ensured.returncode != 0:
+        console.print(
+            f"[red]could not place the worktree {escape(str(prepared.target_dir))} on {escape(host)}:[/] "
+            f"{escape(layer_delivery_remote.describe_exit(ensured.returncode))}"
+        )
+        _print_remote_output(ensured)
+    return ensured.returncode
+
+
 def _deliver(
     host: str,
     request: AvocadoDispatchRequest,
@@ -372,95 +743,13 @@ def _deliver(
     the dispatch's own, its reason already printed; a dry run returns 0. A query
     that cannot use the host raises :class:`_QueryPreflightFailedError` instead.
     """
-    workspace, checkout = request.workspace, request.checkout
-    kas_yaml, kas_arg, local_args = request.kas_yaml, request.kas_arg, request.local_args
-    release, invoking_cwd = request.release, request.invoking_cwd
-    worktree_root, cap_mb = request.worktree_root, request.cap_mb
-    assume_yes = flags.assume_yes
     # Everything up to the look for a copy is local, so a request that cannot be
     # dispatched is refused before the host is contacted at all.
-    try:
-        # The remote is always sent `reuse`, but a typo here would build with
-        # `kas` locally, so it is refused rather than overridden silently.
-        parse_repo_policy(os.environ.get(REPO_POLICY_ENV))
-    except ReleaseRoutingError as exc:
-        console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
-        return 2
-    if worktree_root is not None and not worktree_root.is_absolute():
-        console.print(
-            f"[red]cannot dispatch:[/] '\\[dispatch] worktree_root' must be an absolute path on the host, "
-            f"got {escape(repr(str(worktree_root)))}"
-        )
-        return 2
-
-    cwd = invoking_cwd if invoking_cwd is not None else Path.cwd()
-    try:
-        remote_kas = avocado_argv.rewrite_kas_arg(kas_arg, checkout, cwd, request.checkout_label)
-        remote_argv = avocado_argv.build_remote_argv(local_args, kas_arg, remote_kas)
-    except avocado_argv.KasArgError as exc:
-        console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
-        return 2
-
-    try:
-        target = make_target(request)
-        name, build_dir, root = target.delivered_name, target.build_dir, target.worktree_root
-        remote_repo = _remote_repo(target, workspace)
-        if target.forward_workspace:
-            remote_argv = avocado_argv.with_workspace_option(remote_argv, workspace)
-        held_back, listing = _held_back_kas(request, remote_kas)
-        hold = {"held_back": held_back} if request.checkout_label != _LAYER_LABEL else {}
-        unsent = layer_delivery.undelivered_repos(checkout)
-        if flags.dry_run:
-            # Same refusal checks as snapshot_commit, but no git object is written.
-            preview = layer_delivery.snapshot_preview(checkout, cap_mb=cap_mb, **hold)
-            commit, snapshot, untracked = preview.head, preview.dirty, preview.untracked
-            ref_name = (
-                f"refs/bakar/{name}/<snapshot of HEAD {commit[:12]}, computed at dispatch>"
-                if snapshot
-                else f"refs/bakar/{name}/{commit[:12]}"
-            )
-        else:
-            commit, snapshot = layer_delivery.snapshot_commit(checkout, cap_mb=cap_mb, **hold)
-            if not snapshot:
-                untracked = []
-            elif hold:
-                untracked = layer_delivery.snapshot_plan_paths(checkout, listing, held_back)
-            else:
-                listing = layer_delivery.snapshot_untracked_paths(checkout)
-                untracked = layer_delivery.snapshot_plan_paths(checkout, listing)
-            ref_name = f"refs/bakar/{name}/{commit[:12]}"
-    except ReleaseRoutingError as exc:
-        console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
-        return 2
-    except layer_delivery.DeliveryError as exc:
-        console.print(f"[red]cannot deliver {escape(str(checkout))}:[/] {escape(str(exc))}")
-        return 1
-
-    target_dir = root / name / target.checkout_dirname
-    writes = [
-        f"worktree {target_dir} (created, or moved to the delivered commit), with its git admin directory "
-        f"an entry under {_admin_dir(target, remote_repo)}/worktrees holding the delivery marker "
-        f"{layer_delivery_remote.MARKER_FILENAME}",
-        f"bookkeeping files in {root} (created if missing): .{name}.lock, .{name}.pending, .{name}.build.lock",
-        f"ref {ref_name} in {remote_repo}",
-        f"build directory {workspace}/{build_dir}",
-    ]
-    if target.ensure_repo_script is not None:
-        writes.insert(0, f"bare repository {remote_repo} (created if absent)")
-
-    def own_ok(reason: str) -> bool:
-        if query:
-            if not _query_preflight(host, reason=reason):
-                raise _QueryPreflightFailedError
-        elif not rd.own_bakar_ok(host, reason, assume_yes=assume_yes):
-            return False
-        status = 0 if target.capability_key is None else _check_remote_capability(host, target.capability_key)
-        if status == 0:
-            return True
-        console.print(f"bakar could not use a copy of itself on {host}: {reason}", markup=False, soft_wrap=True)
-        if query and status == _SSH_FAILURE_EXIT:
-            raise _QueryPreflightFailedError
-        return False
+    prepared = _prepare(host, request, flags, make_target, query=query)
+    if isinstance(prepared, int):
+        return prepared
+    target = prepared.target
+    own_ok = partial(_own_bakar_ok, prepared)
 
     found = host_copy.probe(host)
     if found.state == "unreachable":
@@ -469,119 +758,30 @@ def _deliver(
             raise _QueryPreflightFailedError
         rd.report_unreachable(host, found.reason)
         return 1
-    if found.state == "installable":
-        writes.insert(0, f"copy of the local bakar in {found.copy_dir}, with its lock file beside it")
-    plan = rd.DispatchPlan(workspace=target.workspace_line, writes=writes, bakar=host_copy.plan_line(found))
-
-    def show_plan(side_repos: list[repo_reuse.RepoState]) -> None:
-        rd.print_dispatch_plan(host, plan)
-        if target.pin_check_note is not None:
-            console.print(f"  {target.pin_check_note}", markup=False)
-        if side_repos:
-            console.print("  side checkouts the host build will use:")
-            for st in side_repos:
-                console.print(
-                    f"    {repo_reuse.printable(st.name)}: {repo_reuse.printable(st.side_path)}",
-                    markup=False,
-                    soft_wrap=True,
-                )
-        console.print(f"  snapshot of uncommitted changes: {'yes' if snapshot else 'no'}")
-        if untracked:
-            console.print("  untracked paths the snapshot carries:")
-            for path in untracked[:_PLAN_UNTRACKED_SHOWN]:
-                console.print(f"    {path}", markup=False)
-            if len(untracked) > _PLAN_UNTRACKED_SHOWN:
-                console.print(f"    and {len(untracked) - _PLAN_UNTRACKED_SHOWN} more")
-        if held_back:
-            console.print("  untracked kas files the stack does not include, not delivered:")
-            for path in held_back[:_PLAN_UNTRACKED_SHOWN]:
-                console.print(f"    {path}", markup=False)
-            if len(held_back) > _PLAN_UNTRACKED_SHOWN:
-                console.print(f"    and {len(held_back) - _PLAN_UNTRACKED_SHOWN} more")
-        if unsent:
-            console.print(f"  warning: {_UNSENT_HEADING}:")
-            for path in unsent:
-                console.print(f"    {path}", markup=False, soft_wrap=True)
+    plan = _dispatch_plan(prepared, found)
 
     # A copy that is there or can be installed needs no check of the host's own bakar.
     host_bakar = host_copy.settle(found, own_ok) if found.state == "unavailable" else None
     if found.state == "unavailable" and host_bakar is None:
         return 1
     try:
-        rd.check_remote_workspace(host, str(workspace), release)
+        rd.check_remote_workspace(host, str(request.workspace), request.release)
     except rd.DispatchError as exc:
         if flags.dry_run and target.plan_before_refusal:
-            show_plan([])
+            _show_plan(prepared, plan, [])
         console.print(f"[red]remote workspace check failed:[/] {escape(str(exc))}")
         return _SSH_FAILURE_EXIT if query and isinstance(exc, rd.DispatchTransportError) else 1
 
-    # Classified on the host by the build's own rules, before anything is written
-    # there; --yes does not reach this check. A target with a pin-check note leaves
-    # the classification to the host's own build.
-    entries: list = []
-    if target.pin_check_note is None:
-        repos = request.pinned_repos
-        if repos is None:
-            try:
-                repos = kas_pins.read_merged_config(kas_yaml, checkout=checkout).get("repos") or {}
-            except ReleaseRoutingError as exc:
-                console.print(f"[red]cannot dispatch:[/] {escape(str(exc))}")
-                return 2
-        entries = repo_reuse.pinned_entries(repos, workspace)
-    states: list[repo_reuse.RepoState] = []
-    blocked = False
-    if entries:
-        try:
-            facts = pin_probe.probe_host(host, entries)
-        except pin_probe.PinProbeIncomplete as exc:
-            console.print(
-                f"[red]the shared-clone pin check on {escape(host)} did not complete:[/] "
-                f"{escape(repo_reuse.printable(exc))}"
-            )
-            return _SSH_FAILURE_EXIT if query and exc.lost_host else 1
-        states = repo_reuse.classify_facts(entries, facts, pair_core_with_bitbake=True)
-        blocked = bool(repo_reuse.blocking(states))
-        # A dry run still prints the table before it refuses, so the refusal waits for it.
-        if blocked and not flags.dry_run:
-            console.print(
-                repo_reuse.render_refusal(states, repair=_sync_repair(kas_yaml, host)), markup=False, soft_wrap=True
-            )
-            return 1
-    if query and unsent:
-        console.print(f"warning: {_UNSENT_HEADING}: {', '.join(unsent)}", markup=False, soft_wrap=True)
-    if not query:
-        show_plan([st for st in states if st.state == "side" and st.blocking is None])
-    elif held_back:
-        shown = ", ".join(held_back[:_PLAN_UNTRACKED_SHOWN])
-        more = len(held_back) - _PLAN_UNTRACKED_SHOWN
-        tail = f" and {more} more" if more > 0 else ""
-        console.print(
-            f"untracked kas files the stack does not include, not delivered: {shown}{tail}",
-            markup=False,
-            soft_wrap=True,
-        )
-
+    states = _check_pins(prepared)
+    if isinstance(states, int):
+        return states
+    if query:
+        _show_query_notes(prepared)
+    else:
+        _show_plan(prepared, plan, [st for st in states if st.state == "side" and st.blocking is None])
+    # Every read-only check has run; nothing below this point is reachable in a preview.
     if flags.dry_run:
-        if states:
-            console.print("  shared-clone pin states on the host:")
-            for line in repo_reuse.render_pin_table(states):
-                console.print(f"    {line}", markup=False)
-        # Every read-only check has run; nothing below this point is reachable in a preview.
-        if blocked:
-            console.print(
-                repo_reuse.render_refusal(states, repair=_sync_repair(kas_yaml, host)), markup=False, soft_wrap=True
-            )
-            return 1
-        # A copy already on the host can be asked without a write; settling a ready one installs nothing.
-        if found.state == "ready":
-            ready = host_copy.settle(found, own_ok)
-            if ready is None:
-                return 1
-            # A preview documents 1 for every refusal, so the status of the check is not passed on.
-            if _check_copy_loads(host, ready):
-                return 1
-        console.print(f"dry run: nothing was pushed or created on {escape(host)}")
-        return 0
+        return _finish_dry_run(prepared, found, states, own_ok)
 
     # The first write on the host. Every check above passed, so a refusal leaves no copy behind.
     if host_bakar is None:
@@ -590,94 +790,17 @@ def _deliver(
             return 1
     if host_bakar.copy_dir is not None and (status := _check_copy_loads(host, host_bakar, query=query)):
         return status
-    if target.ensure_repo_script is not None:
-        created = dispatch_ssh._ssh_bash_capture(host, target.ensure_repo_script)
-        if created.returncode != 0:
-            console.print(
-                f"[red]could not prepare the repository {escape(remote_repo)} on {escape(host)}:[/] "
-                f"{escape(layer_delivery_remote.describe_exit(created.returncode))}"
-            )
-            for text in (created.stdout.strip(), created.stderr.strip()):
-                if text:
-                    console.print(text, markup=False)
-            return created.returncode
-
-    try:
-        push = layer_delivery.push_argv(checkout, host, remote_repo, commit, name)
-    except layer_delivery.DeliveryError as exc:
-        console.print(f"[red]cannot deliver {escape(str(checkout))}:[/] {escape(str(exc))}")
-        return 1
-    push_env = os.environ.copy()
-    if not _user_ssh_configured(checkout, push_env):
-        push_env["GIT_SSH_COMMAND"] = _PUSH_SSH_COMMAND
-    # ``push`` is an argv list run without a shell, and the look for a copy or
-    # the check of the host's own bakar above already refused a host that begins
-    # with ``-``, so the host cannot parse as an ssh or git option.
-    # The directive must stay on the line directly above the call.
-    # nosemgrep: python.django.security.injection.command.subprocess-injection.subprocess-injection
-    push_rc = subprocess.run(push, check=False, env=push_env).returncode
-    if push_rc != 0:
-        console.print(f"[red]git push failed (exit {push_rc})[/]; remote build not started.")
-        if layer_delivery.is_shallow(checkout):
-            console.print(
-                f"{checkout} is a shallow checkout, which the host rejects when it lacks the boundary commit. "
-                f"Run `ssh {host} git -C {remote_repo} fetch` and retry.",
-                markup=False,
-            )
-        # git exits 128 for a lost ssh and for a rejected push alike, and a
-        # query has a status of its own for a lost host.
-        if query and dispatch_ssh._ssh_bash_capture(host, "true").returncode == _SSH_FAILURE_EXIT:
-            console.print(f"{host} stopped answering over ssh", markup=False)
-            return _SSH_FAILURE_EXIT
-        return push_rc
-
-    script = layer_delivery_remote.ensure_worktree_script(
-        layer_delivery_remote.DeliveryTarget(
-            workspace=str(workspace),
-            worktree_root=str(root),
-            repo_git=target.repo_git,
-            checkout_dirname=target.checkout_dirname,
-        ),
-        layer_delivery_remote.MarkerFields(
-            source_host=socket.gethostname(),
-            source_path=os.path.realpath(checkout),
-            name=name,
-            commit=commit,
-            snapshot=snapshot,
-        ),
-        # Markers written before the canonical spelling carry the logical path,
-        # which differs from it when the checkout is reached through a symlink.
-        source_path_aliases=(str(checkout),),
-    )
-    ensured = dispatch_ssh._ssh_bash_capture(host, script, timeout=rd.DELIVERY_SCRIPT_TIMEOUT_SECONDS)
-    if isinstance(ensured, dispatch_ssh.CaptureTimedOut):
-        # Only the local ssh was killed. The host answered the preflight, so
-        # "could not reach" would be false, and the script may still be running.
-        console.print(
-            f"[red]the delivery script did not finish within {ensured.timeout:g}s on {escape(host)}:[/] "
-            f"{escape(host)} was reachable, but the script may still be running there, so retrying right away "
-            f"can hit the delivery lock. Wait a few minutes, or inspect {escape(host)} (the worktree under "
-            f"{escape(str(root))}), before retrying."
-        )
-        return ensured.returncode
-    if ensured.returncode != 0:
-        console.print(
-            f"[red]could not place the worktree {escape(str(target_dir))} on {escape(host)}:[/] "
-            f"{escape(layer_delivery_remote.describe_exit(ensured.returncode))}"
-        )
-        for text in (ensured.stdout.strip(), ensured.stderr.strip()):
-            if text:
-                console.print(text, markup=False)
-        return ensured.returncode
+    if status := _ensure_remote_repo(prepared) or _push_commit(prepared) or _place_worktree(prepared):
+        return status
     return _Delivered(
         target=target,
-        remote_argv=remote_argv,
-        remote_kas=remote_kas,
-        target_dir=target_dir,
-        root=root,
-        name=name,
-        commit=commit,
-        held_back=held_back,
+        remote_argv=prepared.remote_argv,
+        remote_kas=prepared.remote_kas,
+        target_dir=prepared.target_dir,
+        root=target.worktree_root,
+        name=target.delivered_name,
+        commit=prepared.commit,
+        held_back=prepared.held_back,
         host_bakar=host_bakar,
     )
 
