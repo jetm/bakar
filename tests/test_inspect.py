@@ -294,6 +294,27 @@ def test_recursive_flag_short_form(runner: _CliRunner, nxp_workspace: Path) -> N
     assert len(calls) == 5
 
 
+@pytest.mark.unit
+def test_recursive_drops_log_line_from_transitive_deps(runner: _CliRunner, nxp_workspace: Path) -> None:
+    """kas log lines in the captured pn-buildlist are not dependencies."""
+    captured = (
+        "2026-06-03 15:03:32 - INFO     - kas 5.2 started\n"
+        "2026-06-03 15:03:33 - WARNING  - repo has no commit set\n"
+        "virtual/libc\n"
+        "389-ds-base\n"
+    )
+    payloads = [*_RECURSIVE_PAYLOADS[:-1], (captured, 0)]
+
+    with patch("bakar.commands.inspect.run_shell_capture", _make_fake_capture(payloads, [])):
+        result = runner.invoke(
+            app,
+            ["inspect", _RECIPE, "--manifest", _MANIFEST, "--workspace", str(nxp_workspace), "--json", "-r"],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["dependencies"]["transitive_forward"] == ["virtual/libc", "389-ds-base"]
+
+
 # ---------------------------------------------------------------------------
 # --json output
 # ---------------------------------------------------------------------------

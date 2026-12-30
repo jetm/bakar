@@ -34,6 +34,7 @@ from bakar.commands._helpers import (
     failed_capture_tail,
     resolve_query_target,
 )
+from bakar.graph_analyze import _is_log_line
 from bakar.inspect_parse import parse_env_vars, parse_getvar_value
 from bakar.observability import RunLogger
 from bakar.steps.kas_build import KasBuildContext
@@ -132,18 +133,15 @@ def _parse_packages_rdepends(env_text: str) -> list[dict[str, str | list[str]]]:
 
 
 def _parse_recursive_deps(text: str) -> dict[str, list[str]]:
-    """Parse ``bitbake -g <recipe>`` pn-buildlist output for transitive deps.
+    """Parse the captured ``pn-buildlist`` for transitive deps.
 
-    ``bitbake -g`` writes ``pn-buildlist`` and ``task-depends.dot`` to the
-    build dir. When we capture stdout, it contains the recipe list emitted
-    to stdout. Returns a dict with ``forward`` and ``reverse`` lists.
-
-    In practice we parse the captured output lines which contain recipe names.
+    The capture merges stderr, so kas log lines are skipped. Returns a dict
+    with ``forward`` and ``reverse`` lists; ``reverse`` is always empty.
     """
     forward: list[str] = []
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped and not stripped.startswith("#") and not stripped.startswith("NOTE"):
+        if stripped and not stripped.startswith("#") and not _is_log_line(stripped):
             forward.append(stripped)
     return {"forward": forward, "reverse": []}
 
