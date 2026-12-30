@@ -1103,7 +1103,7 @@ def test_wipe_local_dir_symlinked_sccache_cache_root_empties_target(tmp_path: Pa
     link = tmp_path / "sccache-link"
     link.symlink_to(target)
 
-    assert cache_reset_wipe._wipe_local_dir(link) == 0
+    assert cache_reset_wipe._wipe_local_dir(link, []) == 0
     assert link.is_symlink()
     assert list(target.iterdir()) == []
 
@@ -1415,7 +1415,7 @@ def test_full_refuses_an_sstate_inside_a_removed_dir(
 ) -> None:
     """The plan keeps the sstate root, so no other step may delete it, also when a link leads there."""
     if removed == "build-a" and (linked == "root" or not nested):
-        pytest.skip("a linked build dir loses the link only; an sstate dir that is the build dir is refused earlier")
+        pytest.skip("a linked build dir has tests of its own; an sstate dir that is the build dir is refused earlier")
     _sstate, calls = _guard_env(tmp_path, monkeypatch)
     root = tmp_path / removed
     real = tmp_path / "disk" / "cache" if linked == "root" else root
@@ -2519,3 +2519,178 @@ def test_relative_ccache_setting_is_refused_by_the_age_prune(tmp_path: Path, mon
     assert result.exit_code == 2, result.output
     assert "ccache_dir ccache" in " ".join((result.output + result.stderr).split())
     assert victim.read_text() == "data"
+
+
+# ---------------------------------------------------------------------------
+# Linked build directories, and a start from inside a removed one
+# ---------------------------------------------------------------------------
+
+
+def _linked_build(tmp_path: Path, conf: str | None = "conf/bblayers.conf") -> tuple[Path, Path]:
+    """A ``build-a`` link in a workspace and its non-empty target, with *conf* inside when given."""
+    ws = _workspace(tmp_path / "ws")
+    real = tmp_path / "disk" / "tree"
+    (real / "tmp").mkdir(parents=True)
+    (real / "tmp" / "obj").write_text("warm")
+    if conf is not None:
+        (real / conf).parent.mkdir(parents=True)
+        (real / conf).write_text("")
+    link = ws / "build-a"
+    link.symlink_to(real)
+    return link, real
+
+
+@pytest.mark.parametrize("conf", ["conf/bblayers.conf", "build/conf/bblayers.conf"])
+@pytest.mark.parametrize("named", [False, True], ids=["found", "flag"])
+def test_full_linked_build_dir_is_emptied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, conf: str, *, named: bool
+) -> None:
+    """The target's content goes and the link stays, whether the directory was named or found."""
+    _guard_env(tmp_path, monkeypatch)
+    link, real = _linked_build(tmp_path, conf)
+    if named:
+        options = ["--build-dir", str(link)]
+    else:
+        options = []
+        monkeypatch.chdir(link.parent)
+
+    dry = runner.invoke(app, ["clean-cache", "--full", *options, "--dry-run"])
+
+    assert dry.exit_code == 0, dry.output
+    assert _flat(f"empty in place (keep the link): {link} -> {real}") in _flat(dry.output)
+    assert (real / "tmp" / "obj").exists()
+
+    result = runner.invoke(app, ["clean-cache", "--full", *options, "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert link.is_symlink()
+    assert list(real.iterdir()) == []
+
+    again = runner.invoke(app, ["clean-cache", "--full", *options, "--dry-run"])
+    rerun = runner.invoke(app, ["clean-cache", "--full", *options, "-y"])
+
+    assert _flat(f"nothing to empty (already empty): {link} -> {real}") in _flat(again.output)
+    assert rerun.exit_code == 0, rerun.output
+    assert link.is_symlink()
+    assert real.is_dir()
+
+
+def test_full_linked_build_dir_filled_after_the_plan_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A target that was empty in the plan is judged again at its step, and never emptied without a build."""
+    _guard_env(tmp_path, monkeypatch)
+    link, real = _linked_build(tmp_path, None)
+    (real / "tmp" / "obj").unlink()
+    (real / "tmp").rmdir()
+    monkeypatch.setattr("bakar.hashserv.stop", lambda _key: (real / "file").write_text("keep"))
+
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(link), "-y"])
+
+    assert result.exit_code == 1, result.output
+    assert (real / "file").exists()
+
+
+@pytest.mark.parametrize("marker", [None, ".git", ".repo", "sources"])
+def test_full_linked_build_dir_without_a_build_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: str | None
+) -> None:
+    """A link to something else, a source checkout included, loses nothing and counts as a leftover."""
+    _guard_env(tmp_path, monkeypatch)
+    link, real = _linked_build(tmp_path, None if marker is None else "build/conf/bblayers.conf")
+    if marker is not None:
+        (real / marker).mkdir()
+
+    dry = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(link), "--dry-run"])
+    result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(link), "-y"])
+
+    assert _flat(f"keep (no BitBake configuration there): {link} -> {real}") in _flat(dry.output)
+    assert result.exit_code == 1, result.output
+    assert _flat(f"kept {link} -> {real}") in _flat(result.output)
+    assert "1leftover(s)" in _flat(result.output)
+    assert link.is_symlink()
+    assert (real / "tmp" / "obj").exists()
+
+
+def test_full_link_to_another_build_dir_of_the_reset_is_no_leftover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The target is gone when the link's turn comes, which leaves nothing warm."""
+    _guard_env(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path / "ws")
+    conf = ws / "build-a" / "conf" / "bblayers.conf"
+    conf.parent.mkdir(parents=True)
+    conf.write_text("")
+    link = ws / "build-latest"
+    link.symlink_to("build-a")
+    monkeypatch.chdir(ws)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 0, result.output
+    assert link.is_symlink()
+    assert not (ws / "build-a").exists()
+
+
+def test_full_linked_build_dir_holding_another_build_dir_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the emptied target itself leaves the protected set, not the other build directories."""
+    _guard_env(tmp_path, monkeypatch)
+    link, real = _linked_build(tmp_path)
+    (real / "nested").mkdir()
+    (link.parent / "build-b").symlink_to(real / "nested")
+    monkeypatch.chdir(link.parent)
+
+    result = runner.invoke(app, ["clean-cache", "--full", "-y"])
+
+    assert result.exit_code == 1, result.output
+    assert (real / "tmp" / "obj").exists()
+
+
+@pytest.mark.parametrize("setting", ["SSTATE_DIR", "DL_DIR"])
+@pytest.mark.parametrize("written", ["target", "link"])
+def test_full_refuses_a_cache_inside_the_target_of_a_linked_build_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str, written: str
+) -> None:
+    """The target is emptied, so a cache in it would go too."""
+    _sstate, calls = _guard_env(tmp_path, monkeypatch)
+    link, real = _linked_build(tmp_path)
+    (real / "shared").mkdir()
+    (real / "shared" / "keep").write_text("keep")
+    value = (real if written == "target" else link) / "shared"
+    monkeypatch.setenv(setting, str(value))
+
+    for mode in ("--dry-run", "-y"):
+        result = runner.invoke(app, ["clean-cache", "--full", "--build-dir", str(link), mode])
+        _assert_refused(result, calls, f"{setting} {value} is inside {link}")
+    assert (real / "shared" / "keep").exists()
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["dir", "link"])
+def test_full_from_inside_a_build_dir_empties_the_linked_client_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, linked: bool
+) -> None:
+    """The start directory is gone by then, so the step must not look at it."""
+    _guard_env(tmp_path, monkeypatch)
+    options: list[str] = []
+    if linked:
+        link, _real = _linked_build(tmp_path)
+        start = link / "tmp"
+        options = ["--build-dir", str(link)]
+    else:
+        start = _workspace(tmp_path / "ws") / "build-a" / "tmp"
+        start.mkdir(parents=True)
+    cache = tmp_path / "disk" / "sccache"
+    cache.mkdir(parents=True)
+    (cache / "obj").write_text("warm")
+    client = tmp_path / ".cache" / "sccache"
+    client.parent.mkdir()
+    client.symlink_to(cache)
+    monkeypatch.chdir(start)
+
+    result = runner.invoke(app, ["clean-cache", "--full", *options, "-y"])
+
+    assert not start.exists()
+    assert "step failed" not in result.output, result.output
+    assert result.exit_code == 0, result.output
+    assert client.is_symlink()
+    assert list(cache.iterdir()) == []

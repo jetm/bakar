@@ -76,22 +76,13 @@ def _empty_dir_in_place(path: Path) -> list[tuple[Path, BaseException]]:
     return [r for r in results if r is not None]
 
 
-def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
-    """Wipe a local cache dir; return the leftover count.
+def _protected_paths(paths: list[Path]) -> list[Path]:
+    """*paths*, the workspace and its build directories, resolved, for :func:`_wipe_local_dir`.
 
-    A symlinked root is resolved and its target emptied in place, keeping the
-    link: removing only the link would report the cache removed while every
-    cached object in the target stays warm. A target that
-    :func:`_refused_wipe_target` rejects is refused and counted as a leftover,
-    so a cache link cannot be pointed at the workspace.
+    Call this before the first delete: it reads the cwd, which may be a
+    directory that the reset removes.
     """
-    if not c.is_symlink():
-        return 0 if _remove_tree_report(c, f"Removing {neutralize(c.name)}/") else 1
-    target = c.resolve()
-    if not target.is_dir():
-        _cache_reset_guards._log(f"{neutralize(c)} is a symlink that does not reach a directory; nothing to wipe")
-        return 0
-    protected = [p.resolve() for p in (extra_protected or [])]
+    protected = [p.resolve() for p in paths]
     ws = _find_workspace_from_cwd()
     if ws is not None:
         protected.append(ws.resolve())
@@ -99,6 +90,52 @@ def _wipe_local_dir(c: Path, extra_protected: list[Path] | None = None) -> int:
     reset_ws = _cache_reset_guards._reset_workspace_from_cwd()
     if reset_ws is not None:
         protected.append(reset_ws)
+    return protected
+
+
+def _empty_linked_build_dir(link: Path, protected: list[Path]) -> int:
+    """Empty the target of a linked build dir, keeping the link; return the leftover count.
+
+    The target is itself one of the *protected* build directories, so it alone is taken out.
+    """
+    target = link.resolve()
+    return _wipe_local_dir(link, [p for p in protected if p != target])
+
+
+def _keep_linked_dir(link: Path) -> int:
+    """Report a ``build-*`` link whose target is no build directory; return the leftover count.
+
+    An empty target, such as one an earlier reset emptied, is no leftover.
+    """
+    if _cache_reset_guards._is_empty_dir(link):
+        _cache_reset_guards._log(f"{neutralize(link)} is a link to an empty directory; nothing to empty")
+        return 0
+    shown_link, shown_target = neutralize(link), neutralize(link.resolve())
+    console.print(
+        f"[red]kept[/] {shown_link} -> {shown_target}: the target holds no BitBake configuration "
+        "or is a source checkout",
+        highlight=False,
+        soft_wrap=True,
+    )
+    return 1
+
+
+def _wipe_local_dir(c: Path, protected: list[Path]) -> int:
+    """Wipe a local cache dir; return the leftover count.
+
+    A symlinked root is resolved and its target emptied in place, keeping the
+    link: removing only the link would report the cache removed while every
+    cached object in the target stays warm. A target that
+    :func:`_refused_wipe_target` rejects is refused and counted as a leftover,
+    so a cache link cannot be pointed at the workspace. *protected* comes from
+    :func:`_protected_paths`.
+    """
+    if not c.is_symlink():
+        return 0 if _remove_tree_report(c, f"Removing {neutralize(c.name)}/") else 1
+    target = c.resolve()
+    if not target.is_dir():
+        _cache_reset_guards._log(f"{neutralize(c)} is a symlink that does not reach a directory; nothing to wipe")
+        return 0
     reason = _cache_reset_guards._refused_wipe_target(target, protected)
     if reason is not None:
         shown_link, shown_target, shown_why = neutralize(c), neutralize(target), neutralize(reason)

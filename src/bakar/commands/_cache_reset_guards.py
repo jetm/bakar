@@ -109,26 +109,46 @@ def _refused_wipe_target(target: Path, protected: list[Path]) -> str | None:
     return None
 
 
+def _has_bitbake_conf(path: Path) -> bool:
+    """Whether *path* is recognisably a build directory, a link judged by its target.
+
+    A ``build-*`` name may hold its configuration directly or under ``build/``.
+    Any other directory must hold no source tree: a poky checkout or a BSP root
+    also has ``build/conf/bblayers.conf``. A link named ``build-*`` is such an
+    other directory that may use either place.
+    """
+    direct = (path / "conf" / "bblayers.conf").is_file()
+    nested = (path / "build" / "conf" / "bblayers.conf").is_file()
+    if path.resolve().name.startswith("build-"):
+        return direct or nested
+    if any((path / marker).exists() for marker in (".git", ".repo", "sources")):
+        return False
+    return direct or (nested and path.name.startswith("build-"))
+
+
+def _is_emptied_link(build_dir: Path) -> bool:
+    """Whether the reset empties the target of *build_dir* and keeps the link.
+
+    A link to anything but a build directory is left alone with its target, which
+    is a leftover unless :func:`_is_empty_dir`.
+    """
+    return build_dir.is_symlink() and _has_bitbake_conf(build_dir)
+
+
 def _lacks_bitbake_conf(path: Path) -> bool:
     """True for an existing, non-empty directory that is not recognisably a build directory.
 
-    A ``build-*`` name may hold its configuration directly or under ``build/``.
-    Any other directory must hold it directly and no source tree: a poky
-    checkout or a BSP root also has ``build/conf/bblayers.conf``.
     A directory that cannot be listed counts as non-empty, so it is refused.
     """
-    if not path.is_dir():
-        return False
-    direct = (path / "conf" / "bblayers.conf").is_file()
-    if path.resolve().name.startswith("build-"):
-        if direct or (path / "build" / "conf" / "bblayers.conf").is_file():
-            return False
-    elif direct and not any((path / marker).exists() for marker in (".git", ".repo", "sources")):
-        return False
+    return path.is_dir() and not _has_bitbake_conf(path) and not _is_empty_dir(path)
+
+
+def _is_empty_dir(path: Path) -> bool:
+    """Whether *path* is a directory, or a link to one, that was listed and has no entry."""
     try:
-        return any(path.iterdir())
+        return not any(path.iterdir())
     except OSError:
-        return True
+        return False
 
 
 def _full_reset_refusal(
@@ -175,8 +195,9 @@ def _full_reset_refusal(
                 )
     # The reset removes the sccache-dist directories with sudo, so a link there
     # loses the link only, and their root-only contents need not be resolved.
-    trees = [*build_dirs, *SCCACHE_DIST_DIRS]
-    emptied = [*([ccache_dir] if ccache_dir is not None else []), *client_caches]
+    emptied_links = [b for b in build_dirs if _is_emptied_link(b)]
+    trees = [*(b for b in build_dirs if b not in emptied_links), *SCCACHE_DIST_DIRS]
+    emptied = [*emptied_links, *([ccache_dir] if ccache_dir is not None else []), *client_caches]
     # The sstate root is kept for its NFS clients, so no other step may take it along.
     # Not _cache_inside_reason: there SSTATE_DIR would win over --sstate-dir.
     reason = _containment_reason([sstate], trees, emptied=emptied)

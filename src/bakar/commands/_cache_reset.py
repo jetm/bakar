@@ -188,20 +188,38 @@ def _run_full_reset(
             _cache_reset_guards._log("shared sstate emptied")
         return len(leftover)
 
+    # Judged before any delete: the current directory and a link's configuration may be gone later.
+    protected = _cache_reset_wipe._protected_paths([*build_dirs, binary_root])
+    emptied_links = [b for b in build_dirs if _cache_reset_guards._is_emptied_link(b)]
+    kept_links = [b for b in build_dirs if b.is_symlink() and b not in emptied_links]
+
+    def _build_dir_desc(b: Path) -> str:
+        if b in emptied_links:
+            return f"empty in place (keep the link): {_cache_reset_guards._link_desc(b)}"
+        if b in kept_links and _cache_reset_guards._is_empty_dir(b):
+            return f"nothing to empty (already empty): {_cache_reset_guards._link_desc(b)}"
+        if b in kept_links:
+            return f"keep (no BitBake configuration there): {_cache_reset_guards._link_desc(b)}"
+        return f"rm -rf (local): {b}"
+
     def _wipe_build_dir(b: Path) -> int:
+        if b in kept_links:
+            return _cache_reset_wipe._keep_linked_dir(b)
         _sweep_dead_trash(b.parent)
         _cache_reset_guards._log(f"wiping local build dir {b} ...")
+        if b in emptied_links:
+            return _cache_reset_wipe._empty_linked_build_dir(b, protected)
         return 0 if _remove_tree_report(b, f"Removing {b.name}/") else 1
 
     def _wipe_cache_dir(c: Path) -> int:
         _cache_reset_guards._log(f"wiping sccache client disk cache {neutralize(c)} ...")
-        return _cache_reset_wipe._wipe_local_dir(c, [*build_dirs, binary_root])
+        return _cache_reset_wipe._wipe_local_dir(c, protected)
 
     def _wipe_ccache_dir(c: Path) -> int:
         # --full is a cold reset: age-based ccache eviction is not enough, the
         # local ccache dir is wiped whole so the next build starts empty.
         _cache_reset_guards._log(f"wiping local ccache dir {neutralize(c)} ...")
-        return _cache_reset_wipe._wipe_local_dir(c, [*build_dirs, binary_root])
+        return _cache_reset_wipe._wipe_local_dir(c, protected)
 
     def _stop_client_daemon() -> int:
         _cache_reset_guards._log("stopping the sccache client daemon (if running) ...")
@@ -273,7 +291,7 @@ def _run_full_reset(
         ("stop hashserv/prserv daemons (if running)", _stop_daemons),
         (f"empty in place (keep root): {sstate}", _empty_sstate),
     ]
-    actions.extend((f"rm -rf (local): {b}", lambda b=b: _wipe_build_dir(b)) for b in build_dirs)
+    actions.extend((_build_dir_desc(b), lambda b=b: _wipe_build_dir(b)) for b in build_dirs)
     actions.extend(
         (f"rm -rf (local): {_cache_reset_guards._link_desc(c)}", lambda c=c: _wipe_cache_dir(c)) for c in cache_dirs
     )
