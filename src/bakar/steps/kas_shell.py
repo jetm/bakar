@@ -15,6 +15,8 @@ from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from rich.markup import escape
+
 from bakar import build_stop, cache_mounts, hashserv
 from bakar.fmt import neutralize
 from bakar.kas_errors import KasConfigError
@@ -275,7 +277,7 @@ def run_shell_capture(ctx: KasBuildContext, command: str, capture: ShellCapture)
         if emit:
             log.step_fail(step, reason=reason, **fields)
         else:
-            log.warn(f"{step}: {reason}")
+            log.warn(f"{step}: {escape(reason)}")
 
     def refused(reason: str) -> int:
         step_fail(reason, exit_code=1)

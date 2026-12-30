@@ -209,7 +209,7 @@ def _getvar_impl(ctx: _GetvarCtx) -> None:
         console.print(f"[red]{escape(peer_lock_reason(exc))}[/]")
         raise typer.Exit(1) from exc
     if lock_outcome.refusal is not None:
-        console.print(f"[red]{_lock_refusal_message(lock_outcome.refusal)}[/]")
+        console.print(f"[red]{escape(_lock_refusal_message(lock_outcome.refusal))}[/]")
         raise typer.Exit(1)
 
     # getvar is not a build: an ephemeral run dir keeps it out of the build

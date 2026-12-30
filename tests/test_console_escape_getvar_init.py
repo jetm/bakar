@@ -1,4 +1,4 @@
-"""Console sinks in commands/getvar, init and insights survive markup-shaped text."""
+"""Console sinks in commands/getvar, init, insights and the kas_shell warn survive markup-shaped text."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ import typer
 from rich.console import Console
 
 from bakar.commands import getvar, init, insights
+from bakar.observability import RunLogger
+from bakar.steps import kas_shell
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -48,6 +50,35 @@ def test_getvar_peer_lock_reason_with_markup(monkeypatch: pytest.MonkeyPatch) ->
     with pytest.raises(typer.Exit):
         getvar._getvar_impl(ctx)
     assert machines == ["m1"]
+    assert HOSTILE in buf.getvalue()
+
+
+def test_getvar_lock_refusal_brackets_printed_verbatim(monkeypatch: pytest.MonkeyPatch) -> None:
+    con, buf = _capture()
+    monkeypatch.setattr(getvar, "console", con)
+    target = SimpleNamespace(cfg=SimpleNamespace(), overlay_source=None, extra_overlays=[])
+    monkeypatch.setattr(getvar, "resolve_query_target", lambda *a, **k: target)
+    monkeypatch.setattr(getvar, "cache_mount_refusal", lambda cfg: None)
+    outcome = SimpleNamespace(refusal=object(), removed=[])
+    monkeypatch.setattr(getvar, "clear_stale_bitbake_locks", lambda cfg: outcome)
+    monkeypatch.setattr(getvar, "_lock_refusal_message", lambda refusal: HOSTILE)
+    ctx = cast(
+        "Any",
+        SimpleNamespace(var="X", flag=None, history=False, kas_yaml=None, manifest=None, workspace=None, machine=None),
+    )
+    with pytest.raises(typer.Exit):
+        getvar._getvar_impl(ctx)
+    assert HOSTILE in buf.getvalue()
+
+
+def test_kas_shell_warn_refusal_brackets_printed_verbatim(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    con, buf = _capture()
+    monkeypatch.setattr(kas_shell, "cache_mount_refusal", lambda cfg: HOSTILE)
+    capture = kas_shell.ShellCapture(stdout_path=tmp_path / "out.log", emit_events=False)
+    with RunLogger(runs_dir=tmp_path / "runs", render_console=con) as log:
+        ctx = cast("Any", SimpleNamespace(cfg=SimpleNamespace(), log=log))
+        with pytest.raises(RuntimeError):
+            kas_shell.run_shell_capture(ctx, "true", capture)
     assert HOSTILE in buf.getvalue()
 
 
