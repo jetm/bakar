@@ -198,16 +198,16 @@ def graph(
         topdir_text = topdir_out.read_text(errors="replace") if topdir_out.exists() else ""
 
         if rc_topdir != 0:
-            console.print(f"[red]bitbake-getvar TOPDIR failed for recipe '{recipe}' (exit {rc_topdir}).[/]")
+            console.print(f"[red]bitbake-getvar TOPDIR failed for recipe '{escape(recipe)}' (exit {rc_topdir}).[/]")
             if topdir_text.strip():
-                console.print(topdir_text)
+                console.print(failed_capture_tail(topdir_text), markup=False, highlight=False)
             raise typer.Exit(code=rc_topdir)
 
         topdir = parse_getvar_value(topdir_text, "TOPDIR").strip()
         if not topdir or "\n" in topdir:
-            console.print(f"[red]could not resolve TOPDIR for recipe '{recipe}'.[/]")
+            console.print(f"[red]could not resolve TOPDIR for recipe '{escape(recipe)}'.[/]")
             if topdir_text.strip():
-                console.print(topdir_text)
+                console.print(failed_capture_tail(topdir_text), markup=False, highlight=False)
             raise typer.Exit(code=1)
 
         # --- Step 2: generate the dependency graph ---
@@ -220,9 +220,9 @@ def graph(
         graph_text = graph_out.read_text(errors="replace") if graph_out.exists() else ""
 
         if rc_graph != 0:
-            console.print(f"[red]bitbake -g {recipe} failed (exit {rc_graph}).[/]")
+            console.print(f"[red]bitbake -g {escape(recipe)} failed (exit {rc_graph}).[/]")
             if graph_text.strip():
-                console.print(graph_text)
+                console.print(failed_capture_tail(graph_text), markup=False, highlight=False)
             raise typer.Exit(code=rc_graph)
 
         # --- Step 3: retrieve the two artifacts from ${TOPDIR} ---
@@ -238,7 +238,7 @@ def graph(
         dot_text = dot_out.read_text(errors="replace") if dot_out.exists() else ""
 
         if rc_dot != 0:
-            console.print(f"[red]could not read {topdir}/task-depends.dot (exit {rc_dot}).[/]")
+            console.print(f"[red]could not read {escape(topdir)}/task-depends.dot (exit {rc_dot}).[/]")
             dot_err_text = dot_err.read_text(errors="replace") if dot_err.exists() else ""
             for failed_text in (dot_text, dot_err_text):
                 if failed_text.strip():
@@ -260,9 +260,9 @@ def graph(
         buildlist_text = buildlist_out.read_text(errors="replace") if buildlist_out.exists() else ""
 
         if rc_buildlist != 0:
-            console.print(f"[red]could not read {topdir}/pn-buildlist (exit {rc_buildlist}).[/]")
+            console.print(f"[red]could not read {escape(topdir)}/pn-buildlist (exit {rc_buildlist}).[/]")
             if buildlist_text.strip():
-                console.print(buildlist_text)
+                console.print(failed_capture_tail(buildlist_text), markup=False, highlight=False)
             raise typer.Exit(code=rc_buildlist)
 
     try:

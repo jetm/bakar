@@ -75,7 +75,7 @@ def _render_diffsigs(text: str) -> None:
         label = "Root cause" if len(causes) == 1 else f"Root causes ({len(causes)})"
         console.print(f"[bold yellow]{escape(label)}:[/]", highlight=False)
         for c in causes:
-            console.print(f"  {c}", highlight=False)
+            console.print(f"  {escape(c)}", highlight=False)
         if basehash_changed and (added or removed):
             console.print(
                 "  [dim](basehash changed because the dep list changed above)[/dim]",
@@ -96,16 +96,18 @@ def _render_diffsigs(text: str) -> None:
         root_recipe = _recipe_from_task(chain[-1][1])
         cross_note = ""
         if depth > 1 and root_recipe != requested_recipe:
-            cross_note = f"  [dim]cross-recipe: {root_recipe} → {requested_recipe}[/dim]"
+            cross_note = f"  [dim]cross-recipe: {escape(root_recipe)} → {escape(requested_recipe)}[/dim]"
 
         console.print(f"[bold]Rebuild chain[/]  ({depth_note}){cross_note}:", highlight=False)
         for i, (_, task_name) in enumerate(chain):
             if i == 0:
-                console.print(f"  {task_name}  [dim]← requested[/dim]", highlight=False)
+                console.print(f"  {escape(task_name)}  [dim]← requested[/dim]", highlight=False)
             elif i == depth - 1:
-                console.print(f"  {'  ' * i}↳ {task_name}  [bold yellow]← root cause[/bold yellow]", highlight=False)
+                console.print(
+                    f"  {'  ' * i}↳ {escape(task_name)}  [bold yellow]← root cause[/bold yellow]", highlight=False
+                )
             else:
-                console.print(f"  {'  ' * i}↳ {task_name}", highlight=False)
+                console.print(f"  {'  ' * i}↳ {escape(task_name)}", highlight=False)
         console.print()
 
     # 3. Dep-list diff with count summary
@@ -118,14 +120,14 @@ def _render_diffsigs(text: str) -> None:
         summary = ", ".join(parts)
         console.print(f"[bold]Dependency list diff[/]  ({summary}):", highlight=False)
         for a in added:
-            console.print(f"  [green]+ {a}[/green]", highlight=False)
+            console.print(f"  [green]+ {escape(a)}[/green]", highlight=False)
         for r in removed:
-            console.print(f"  [red]- {r}[/red]", highlight=False)
+            console.print(f"  [red]- {escape(r)}[/red]", highlight=False)
         console.print()
 
     if not causes and not chain:
         # Fallback: no structure found, print the kas-stripped text
-        console.print("\n".join(clean), highlight=False)
+        console.print("\n".join(clean), markup=False, highlight=False)
 
 
 @app.command("diffsigs")
@@ -205,7 +207,7 @@ def diffsigs(
         )
         if rc_printdiff != 0:
             console.print(
-                f"[red]bitbake -S printdiff {recipe} failed (exit {rc_printdiff}).[/]\n"
+                f"[red]bitbake -S printdiff {escape(recipe)} failed (exit {rc_printdiff}).[/]\n"
                 "Check that the workspace is synced and the recipe name is correct."
             )
             # The capture is removed with the ephemeral run directory, so only its tail survives, on the terminal.
@@ -228,12 +230,13 @@ def diffsigs(
             missing_sigdata = "No such file" in err_text or not err_text.strip()
             if missing_sigdata:
                 console.print(
-                    f"[red]Required sigdata for {recipe}:{task} does not exist.[/]\n"
+                    f"[red]Required sigdata for {escape(recipe)}:{escape(task)} does not exist.[/]\n"
                     "Run a build first so bitbake writes the reference sigdata stamps,\n"
                     "then re-run: bakar diffsigs"
                 )
             else:
-                console.print(f"[red]bitbake-diffsigs failed (exit {rc_diffsigs}).[/]\n{err_text}")
+                console.print(f"[red]bitbake-diffsigs failed (exit {rc_diffsigs}).[/]")
+                console.print(failed_capture_tail(err_text), markup=False, highlight=False)
             raise typer.Exit(code=rc_diffsigs)
 
         diff_text = diffsigs_out.read_text(errors="replace") if diffsigs_out.exists() else ""

@@ -210,3 +210,102 @@ def test_remote_version_markup_shaped_is_printed(monkeypatch: pytest.MonkeyPatch
     assert remote_dispatch.check_versions("2.0 [/x]", assume_yes=False) is False
     assert "'1.0 [/y]'" in buf.getvalue()
     assert "'2.0 [/x]'" in buf.getvalue()
+
+
+def _invoke_query(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: _CliRunner,
+    workspace: Path,
+    argv: tuple[str, ...],
+    steps: dict[str, tuple[int, str]],
+) -> tuple[Result, str]:
+    """Run ``bakar graph`` or ``diffsigs`` with each capture step faked from ``steps``."""
+    module = importlib.import_module(f"bakar.commands.{argv[0]}")
+    con, buf = _capture()
+
+    def fake_capture(ctx, cmd, capture):
+        rc, text = steps.get(capture.step, (0, ""))
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text(text)
+        return rc
+
+    monkeypatch.setattr(module, "run_shell_capture", fake_capture)
+    monkeypatch.setattr(module, "console", con)
+    result = runner.invoke(
+        app,
+        [*argv, "--manifest", "imx-6.6.52-2.2.0.xml", "--workspace", str(workspace)],
+    )
+    return result, buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("graph_topdir", 7, CAPTURED, "bad[/r]"),
+        ("graph_topdir", 0, f"NOTE\n{CAPTURED}", "bad[/r]"),
+        ("graph_generate", 7, CAPTURED, "bad[/r]"),
+        ("graph_task_depends", 7, CAPTURED, "/build/[/x]"),
+        ("graph_pn_buildlist", 7, CAPTURED, "/build/[/x]"),
+    ],
+)
+def test_graph_captured_output_of_failed_step_is_plain_text(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    case: tuple[str, int, str, str],
+) -> None:
+    step, rc, text, named = case
+    steps = {"graph_topdir": (0, 'TOPDIR="/build/[/x]"\n'), step: (rc, text)}
+    result, out = _invoke_query(monkeypatch, runner, nxp_workspace, ("graph", "bad[/r]"), steps)
+    assert result.exit_code == (rc or 1), result.exception
+    assert CAPTURED in out
+    assert named in out
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("diffsigs_printdiff", CAPTURED, (CAPTURED, "bad[/r]")),
+        ("diffsigs_render", CAPTURED, (CAPTURED,)),
+        ("diffsigs_render", "No such file [/build]", ("bad[/r]:do[/t]",)),
+    ],
+)
+def test_diffsigs_captured_output_of_failed_step_is_plain_text(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    case: tuple[str, str, tuple[str, ...]],
+) -> None:
+    step, text, expected = case
+    result, out = _invoke_query(
+        monkeypatch, runner, nxp_workspace, ("diffsigs", "bad[/r]", "do[/t]"), {step: (7, text)}
+    )
+    assert result.exit_code == 7, result.exception
+    for part in expected:
+        assert part in out
+
+
+def test_diffsigs_captured_output_parsed_lines_are_plain_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = importlib.import_module("bakar.commands.diffsigs")
+    con, buf = _capture()
+    monkeypatch.setattr(module, "console", con)
+    module._render_diffsigs(
+        "Dependency on variable A[/build] was changed\n"
+        "Hash for task dependency a[/x]:do_compile changed\n"
+        "  Hash for task dependency m[/y]:do_fetch changed\n"
+        "    Hash for task dependency z[/z]:do_patch changed\n"
+        "Task dependencies changed from: ['gone[/g]'] to: ['new[/n]']\n"
+    )
+    out = buf.getvalue()
+    for part in ("A[/build]", "a[/x]:do_compile", "m[/y]:do_fetch", "z[/z]:do_patch", "z[/z] → a[/x]"):
+        assert part in out
+    assert "+ new[/n]" in out
+    assert "- gone[/g]" in out
+
+
+def test_diffsigs_captured_output_without_structure_is_plain_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = importlib.import_module("bakar.commands.diffsigs")
+    con, buf = _capture()
+    monkeypatch.setattr(module, "console", con)
+    module._render_diffsigs(CAPTURED)
+    assert CAPTURED in buf.getvalue()
