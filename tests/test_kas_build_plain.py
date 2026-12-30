@@ -20,7 +20,7 @@ from bakar.config import BuildConfig
 from bakar.observability import RunLogger
 from bakar.steps import kas_artifacts, kas_build
 from bakar.steps.kas_build import BuildUIState, KasBuildContext, _PlainFrameController
-from bakar.steps.kas_lock import LockHeldByPeerError
+from bakar.steps.lock_marker import LockHeldByPeerError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -405,7 +405,7 @@ def test_run_shell_unexpected_oserror_records_step_fail(tmp_path: Path, monkeypa
 def test_run_shell_capture_marker_refusal_from_the_stale_gate_records_step_fail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from bakar.steps.kas_lock import LockMarkerFileError
+    from bakar.steps.lock_marker import LockMarkerFileError
 
     cfg, kas_yaml, overlay, marker = _shell_lock_env(tmp_path, monkeypatch)
 
@@ -430,7 +430,7 @@ def test_marker_refusal_from_the_stale_gate_closes_the_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
 ) -> None:
     """run_shell_live and run_build turn a lock-removal refusal into rc 1 and a terminal step_fail."""
-    from bakar.steps.kas_lock import LockMarkerFileError
+    from bakar.steps.lock_marker import LockMarkerFileError
 
     cfg, kas_yaml, overlay, _marker = _shell_lock_env(tmp_path, monkeypatch)
     sock = cfg.bsp_root / cfg.build_dir_name / "bitbake.sock"

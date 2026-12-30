@@ -23,9 +23,11 @@ from bakar import build_scope, build_stop, launch_record, proc_tree
 from bakar.fmt import neutralize
 from bakar.steps import kas_lock
 from bakar.steps.kas_lock import (
-    LockHeldByPeerError,
     _lock_refusal_message,
     clear_stale_bitbake_locks,
+)
+from bakar.steps.lock_marker import (
+    LockHeldByPeerError,
     lock_owner_marker,
     peer_lock_reason,
 )

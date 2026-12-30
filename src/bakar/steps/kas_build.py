@@ -64,11 +64,8 @@ from bakar.steps.kas_graph_capture import (
     graph_capture_command,  # noqa: F401 - re-exported for external/test imports
 )
 from bakar.steps.kas_lock import (
-    LockHeldByPeerError,
     _lock_refusal_message,
     clear_stale_bitbake_locks,
-    lock_owner_marker,
-    peer_lock_reason,
 )
 from bakar.steps.kas_overlay import (
     _inject_literal_ccache,  # noqa: F401 - re-exported for external/test imports
@@ -86,6 +83,11 @@ from bakar.steps.kas_pty import (
     _PtyCtx,
     _PtyOutcome,
     _run_pty_with_ui,
+)
+from bakar.steps.lock_marker import (
+    LockHeldByPeerError,
+    lock_owner_marker,
+    peer_lock_reason,
 )
 from bakar.triage import write_error_report
 

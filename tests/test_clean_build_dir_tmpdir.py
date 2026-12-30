@@ -347,7 +347,7 @@ def test_clean_build_dir_warns_and_proceeds_on_shared_inaction(tmp_path: Path, m
     refusal = lock_gate.LockRefusal(reason="shared-inaction", marker=marker)
     monkeypatch.setattr("bakar.lock_gate.lock_mutation_guard", lambda c: refusal)
     monkeypatch.setattr("bakar.steps.kas_lock.local_build_holder", lambda c: None)
-    monkeypatch.setattr("bakar.steps.kas_lock._MARKER_REREAD_DELAY_S", 0)
+    monkeypatch.setattr("bakar.steps.lock_marker._MARKER_REREAD_DELAY_S", 0)
 
     with console.capture() as cap:
         _clean_build_dir(cfg)
@@ -371,7 +371,7 @@ def test_clean_build_dir_rereads_after_one_failed_marker_read_and_refuses(
     marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer-node-that-is-not-this-host")
     monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda p: True)
-    monkeypatch.setattr("bakar.steps.kas_lock._MARKER_REREAD_DELAY_S", 0)
+    monkeypatch.setattr("bakar.steps.lock_marker._MARKER_REREAD_DELAY_S", 0)
     real = RealPath.read_bytes
     calls = {"n": 0}
 

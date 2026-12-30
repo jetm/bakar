@@ -16,8 +16,8 @@ import pytest
 from bakar import launch_record, lock_gate, observability
 from bakar.config import BuildConfig
 from bakar.observability import RunLogger
-from bakar.steps import kas_lock
-from bakar.steps.kas_lock import (
+from bakar.steps import kas_lock, lock_marker
+from bakar.steps.lock_marker import (
     LockHeldByPeerError,
     LockMarkerFileError,
     LockMarkerUnsupportedError,
@@ -52,7 +52,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[BuildConfig, P
     build.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(socket, "gethostname", lambda: "this-host")
-    monkeypatch.setattr(kas_lock.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(lock_marker.time, "sleep", lambda _s: None)
     return cfg, build, RunLogger(runs_dir=cfg.runs_dir)
 
 
@@ -81,7 +81,7 @@ def _break_read(monkeypatch: pytest.MonkeyPatch, marker: Path) -> None:
 def test_marker_created_with_full_content_and_no_temp_left(env: tuple[BuildConfig, Path, RunLogger]) -> None:
     cfg, build, _log = env
     marker = lock_gate.lock_marker_path(cfg)
-    assert kas_lock._create_marker_exclusive(marker, "this-host") is True
+    assert lock_marker._create_marker_exclusive(marker, "this-host") is True
     assert marker.read_text() == "this-host"
     assert [p.name for p in build.iterdir()] == [marker.name]
 
@@ -107,7 +107,7 @@ def test_existing_marker_reports_false(env: tuple[BuildConfig, Path, RunLogger])
     cfg, build, _log = env
     marker = lock_gate.lock_marker_path(cfg)
     marker.write_text("peer")
-    assert kas_lock._create_marker_exclusive(marker, "this-host") is False
+    assert lock_marker._create_marker_exclusive(marker, "this-host") is False
     assert marker.read_text() == "peer"
     assert [p.name for p in build.iterdir()] == [marker.name]
 
@@ -124,7 +124,7 @@ def test_link_error_with_marker_naming_this_host_is_success(
         raise OSError(5, "reply lost")
 
     monkeypatch.setattr(os, "link", lost_reply)
-    assert kas_lock._create_marker_exclusive(marker, "this-host") is True
+    assert lock_marker._create_marker_exclusive(marker, "this-host") is True
     assert marker.read_text() == "this-host"
 
 
@@ -141,7 +141,7 @@ def test_link_failure_without_host_naming_marker_raises_unsupported(
 
     monkeypatch.setattr(os, "link", fail)
     with pytest.raises(LockMarkerUnsupportedError) as ei:
-        kas_lock._create_marker_exclusive(marker, "this-host")
+        lock_marker._create_marker_exclusive(marker, "this-host")
     assert isinstance(ei.value, LockHeldByPeerError)
     assert os.strerror(err) in str(ei.value)
     assert str(marker) in str(ei.value)
@@ -161,7 +161,7 @@ def test_link_lost_reply_with_other_host_marker_is_refused(
 
     monkeypatch.setattr(os, "link", fail)
     with pytest.raises(LockMarkerUnsupportedError):
-        kas_lock._create_marker_exclusive(marker, "this-host")
+        lock_marker._create_marker_exclusive(marker, "this-host")
     assert marker.read_text() == "peer"
 
 
@@ -368,16 +368,16 @@ def test_marker_absent_but_never_creatable_retries_then_refuses(
     marker.write_text("peer")
     monkeypatch.setattr(lock_gate, "read_marker", lambda _c: ("absent", None))
     creates: list[int] = []
-    real_create = kas_lock._create_marker_exclusive
+    real_create = lock_marker._create_marker_exclusive
 
     def counting(m: Path, h: str) -> bool:
         creates.append(1)
         return real_create(m, h)
 
-    monkeypatch.setattr(kas_lock, "_create_marker_exclusive", counting)
+    monkeypatch.setattr(lock_marker, "_create_marker_exclusive", counting)
     with pytest.raises(LockUnattributableError), lock_owner_marker(cfg, log):
         pass
-    assert len(creates) == 1 + kas_lock._MARKER_CREATE_ATTEMPTS
+    assert len(creates) == 1 + lock_marker._MARKER_CREATE_ATTEMPTS
     assert marker.read_bytes() == b"peer"
 
 
@@ -405,7 +405,7 @@ def test_marker_readable_on_reread_is_honoured(
     def fill(_s: float) -> None:
         marker.write_text("peer")
 
-    monkeypatch.setattr(kas_lock.time, "sleep", fill)
+    monkeypatch.setattr(lock_marker.time, "sleep", fill)
     with pytest.raises(LockHeldByPeerError) as ei, lock_owner_marker(cfg, log):
         pass
     assert ei.value.host == "peer"
@@ -442,7 +442,7 @@ def test_created_marker_mode_matches_open_x(tmp_path: Path, umask: int) -> None:
         with open(ref, "x", encoding="utf-8") as fh:
             fh.write("h")
         marker = tmp_path / "marker"
-        assert kas_lock._create_marker_exclusive(marker, "h") is True
+        assert lock_marker._create_marker_exclusive(marker, "h") is True
         assert marker.stat().st_mode & 0o777 == ref.stat().st_mode & 0o777
     finally:
         os.umask(old)
@@ -499,10 +499,10 @@ def test_create_marker_refuses_clearly_when_hard_links_unsupported(
     def no_link(_src: object, _dst: object) -> None:
         raise OSError(err, os.strerror(err))
 
-    monkeypatch.setattr(kas_lock.os, "link", no_link)
+    monkeypatch.setattr(lock_marker.os, "link", no_link)
     marker = tmp_path / "bitbake.lock.owner"
     with pytest.raises(LockMarkerUnsupportedError) as exc:
-        kas_lock._create_marker_exclusive(marker, "this-host")
+        lock_marker._create_marker_exclusive(marker, "this-host")
     assert isinstance(exc.value, LockHeldByPeerError)
     assert "does not support hard links" in str(exc.value)
     assert str(marker) in str(exc.value)
@@ -516,10 +516,10 @@ def test_create_marker_other_link_errors_refuse_with_errno_text(
     def full(_src: object, _dst: object) -> None:
         raise OSError(errno.ENOSPC, "no space")
 
-    monkeypatch.setattr(kas_lock.os, "link", full)
+    monkeypatch.setattr(lock_marker.os, "link", full)
     marker = tmp_path / "bitbake.lock.owner"
     with pytest.raises(LockMarkerUnsupportedError) as exc:
-        kas_lock._create_marker_exclusive(marker, "this-host")
+        lock_marker._create_marker_exclusive(marker, "this-host")
     assert os.strerror(errno.ENOSPC) in str(exc.value)
     assert not marker.exists()
     assert list(tmp_path.iterdir()) == []
@@ -533,7 +533,7 @@ def test_lock_owner_marker_on_hardlink_less_fs_never_enters_or_leaves_a_marker(
     def no_link(_src: object, _dst: object) -> None:
         raise OSError(errno.EOPNOTSUPP, os.strerror(errno.EOPNOTSUPP))
 
-    monkeypatch.setattr(kas_lock.os, "link", no_link)
+    monkeypatch.setattr(lock_marker.os, "link", no_link)
     entered = False
     with pytest.raises(LockHeldByPeerError), lock_owner_marker(cfg, log):
         entered = True
@@ -614,7 +614,7 @@ def test_link_lost_reply_outcome_unprovable_is_refused_with_marker_named(
     with pytest.raises(LockHeldByPeerError) as ei, lock_owner_marker(cfg, log):
         entered = True
     assert not entered
-    assert isinstance(ei.value, kas_lock.LockMarkerOutcomeUnknownError)
+    assert isinstance(ei.value, lock_marker.LockMarkerOutcomeUnknownError)
     assert str(marker) in str(ei.value)
     assert "by hand" in str(ei.value)
     assert "does not name this host" not in str(ei.value)
@@ -626,7 +626,7 @@ def test_temp_unlink_failure_never_replaces_the_result(
     cfg, _build, _log = env
     marker = lock_gate.lock_marker_path(cfg)
     _failing_unlink_of(monkeypatch, f".{marker.name}.")
-    assert kas_lock._create_marker_exclusive(marker, "this-host") is True
+    assert lock_marker._create_marker_exclusive(marker, "this-host") is True
 
     marker.unlink()
     monkeypatch.undo()
@@ -638,7 +638,7 @@ def test_temp_unlink_failure_never_replaces_the_result(
 
     monkeypatch.setattr(os, "link", no_link)
     with pytest.raises(LockMarkerUnsupportedError):
-        kas_lock._create_marker_exclusive(marker, "this-host")
+        lock_marker._create_marker_exclusive(marker, "this-host")
 
 
 def test_replace_lost_reply_is_refused_as_unknown_outcome(
@@ -653,8 +653,8 @@ def test_replace_lost_reply_is_refused_as_unknown_outcome(
 
     monkeypatch.setattr(os, "replace", fail)
     _failing_unlink_of(monkeypatch, f".{marker.name}.")
-    with pytest.raises(kas_lock.LockMarkerOutcomeUnknownError) as ei:
-        kas_lock._replace_marker(marker, "this-host")
+    with pytest.raises(lock_marker.LockMarkerOutcomeUnknownError) as ei:
+        lock_marker._replace_marker(marker, "this-host")
     assert str(marker) in str(ei.value)
     assert isinstance(ei.value, LockHeldByPeerError)
 
@@ -683,7 +683,7 @@ def test_link_failure_proven_not_landed_names_marker_and_manual_clear(
 
     monkeypatch.setattr(os, "link", fail)
     with pytest.raises(LockMarkerUnsupportedError) as ei:
-        kas_lock._create_marker_exclusive(marker, "this-host")
+        lock_marker._create_marker_exclusive(marker, "this-host")
     assert str(marker) in str(ei.value)
     assert "by hand" in str(ei.value)
 
@@ -1026,7 +1026,7 @@ def test_lock_pid_liveness_rejects_unprobeable_pids(pid: int) -> None:
 
 
 def test_marker_names_host_non_utf8_marker_is_not_a_match(tmp_path: Path) -> None:
-    from bakar.steps.kas_lock import _marker_names_host
+    from bakar.steps.lock_marker import _marker_names_host
 
     marker = tmp_path / ".bakar-lock-host"
     marker.write_bytes(b"\xff\xfehost")
@@ -1113,7 +1113,7 @@ def test_unknown_outcome_message_carries_the_errno_text(
 ) -> None:
     cfg, _build, _log = env
     marker = lock_gate.lock_marker_path(cfg)
-    exc = kas_lock.LockMarkerOutcomeUnknownError(marker, OSError(errno.EIO, "x"))
+    exc = lock_marker.LockMarkerOutcomeUnknownError(marker, OSError(errno.EIO, "x"))
     assert os.strerror(errno.EIO) in str(exc)
     assert str(marker) in str(exc)
 

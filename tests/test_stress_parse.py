@@ -862,7 +862,7 @@ def test_one_shot_marker_read_error_between_iterations_is_reread_and_refuses(
     cfg = _cfg(tmp_path)
     monkeypatch.setattr("bakar.lock_gate.socket.gethostname", lambda: "this-host")
     monkeypatch.setattr("bakar.mounts.is_path_on_nfs", lambda _p: True)
-    monkeypatch.setattr("bakar.steps.kas_lock._MARKER_REREAD_DELAY_S", 0)
+    monkeypatch.setattr("bakar.steps.lock_marker._MARKER_REREAD_DELAY_S", 0)
     marker = lock_gate.lock_marker_path(cfg)
     armed = {"fail_once": False}
     path_cls = type(marker)
@@ -901,7 +901,7 @@ def test_command_gate_and_step_gate_return_equal_verdicts(
     import typer
 
     from bakar.commands import _tree_removal
-    from bakar.steps import kas_lock
+    from bakar.steps import kas_lock, lock_marker
 
     cfg = _cfg(tmp_path)
     marker = lock_gate.lock_marker_path(cfg)
@@ -913,7 +913,7 @@ def test_command_gate_and_step_gate_return_equal_verdicts(
     refusal = refusals.get(case)
     monkeypatch.setattr(lock_gate, "lock_mutation_guard", lambda _cfg: refusal)
     monkeypatch.setattr(kas_lock, "local_build_holder", lambda _cfg: 4242 if case == "live-record" else None)
-    monkeypatch.setattr(kas_lock, "_MARKER_REREAD_DELAY_S", 0)
+    monkeypatch.setattr(lock_marker, "_MARKER_REREAD_DELAY_S", 0)
     expected = kas_lock.removal_gate_verdict(cfg)
 
     refuses = case in ("peer-held", "live-record")

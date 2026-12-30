@@ -744,6 +744,37 @@ RELOCATED_BSP_DETECT_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.steps.kas_lock``. It reads them as
+# ``lock_marker.name``, so a stale patch raises instead of leaving a test to run
+# the real marker protocol.
+RELOCATED_LOCK_MARKER_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.steps.kas_lock", name)
+    for name in (
+        "LockHeldByPeerError",
+        "LockUnattributableError",
+        "LockMarkerUnsupportedError",
+        "LockMarkerOutcomeUnknownError",
+        "LockMarkerFileError",
+        "_errno_text",
+        "_MARKER_REREAD_DELAY_S",
+        "_MARKER_CREATE_ATTEMPTS",
+        "_HARDLINK_UNSUPPORTED_ERRNOS",
+        "_chmod_to_umask_default",
+        "_marker_names_host",
+        "_link_landed",
+        "_write_temp_marker",
+        "_create_marker_exclusive",
+        "_replace_marker",
+        "_claim_existing_marker",
+        "peer_lock_reason",
+        "lock_owner_marker",
+        # imports that left with them
+        "contextmanager",
+        "errno",
+        "tempfile",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -793,6 +824,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/insights_joins.py",
     "src/bakar/steps/kas_graph_capture.py",
     "src/bakar/steps/kas_lock.py",
+    "src/bakar/steps/lock_marker.py",
     "src/bakar/steps/kas_overlay.py",
     "src/bakar/steps/kas_pty.py",
     "src/bakar/steps/build_ui_phase.py",
@@ -996,6 +1028,15 @@ def test_relocated_bsp_detect_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_BSP_DETECT_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_lock_marker_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_LOCK_MARKER_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
