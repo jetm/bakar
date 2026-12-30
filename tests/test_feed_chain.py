@@ -18,8 +18,8 @@ import pytest
 from typer.testing import CliRunner
 
 from bakar import feed, feed_delta, feed_serve
+from bakar.commands import _feed_config, app
 from bakar.commands import _feed_refresh_output as refresh_output
-from bakar.commands import app
 from bakar.commands import feed as feed_cmd
 from tests._feed_world import World, make_world
 
@@ -65,7 +65,7 @@ class Chain:
         self.project = world.tmp / "proj"
         self.project.mkdir()
         world.cfg.effective_feed_dir = world.feed_root
-        monkeypatch.setattr(feed_cmd, "_resolve_refresh_cfg", lambda _w, _k: world.cfg)
+        monkeypatch.setattr(_feed_config, "_resolve_refresh_cfg", lambda _w, _k: world.cfg)
         monkeypatch.setattr(feed_cmd, "_resolve_daemon_cfg", lambda _w, _k: world.cfg)
         monkeypatch.setattr(refresh_output, "preflight_blocks", lambda **_k: False)
         real_run = feed_cmd._feed_refresh.run_refresh

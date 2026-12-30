@@ -29,7 +29,7 @@ from typer.testing import CliRunner
 from bakar import feed
 from bakar.cli import app
 from bakar.commands._build_flavors import _ReleaseCtx, _run_single_preset_release
-from bakar.commands.feed import _resolve_refresh_cfg
+from bakar.commands._feed_config import _resolve_refresh_cfg
 from bakar.config import BSPSpec, ResolveRequest, resolve
 from bakar.preset_config import PresetEntry
 from tests._feed_world import make_world

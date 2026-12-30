@@ -52,11 +52,11 @@ from bakar import (
     feed_serve,
     feed_shadow,
 )
-from bakar.commands import _feed_check, _feed_refresh, _feed_refresh_output, _feed_refresh_remote
+from bakar.commands import _feed_check, _feed_config, _feed_refresh, _feed_refresh_output, _feed_refresh_remote
 from bakar.commands._app import app, console
 from bakar.commands._feed_describe import DescribeError, describe_build
-from bakar.commands._helpers import WorkspaceOption, resolve_global_config
-from bakar.commands._workspace import _normalize_dispatch, _resolve_daemon_cfg, _resolve_workspace, invoking_cwd
+from bakar.commands._helpers import WorkspaceOption
+from bakar.commands._workspace import _resolve_daemon_cfg, invoking_cwd
 from bakar.diagnostics import Status, markup_safe
 from bakar.fmt import fmt_bytes_iec
 
@@ -336,22 +336,6 @@ def sync(
         console.print(f"warning: {markup_safe(warning)}", soft_wrap=True)
 
 
-def _resolve_refresh_cfg(workspace: Path | None, kas_yaml: Path):
-    """Resolve the build config with the global flags applied.
-
-    ``refresh`` launches kas, unlike the other feed verbs, so it cannot use
-    ``_resolve_daemon_cfg`` (plain ``resolve``).
-    """
-    import bakar.commands._app as _state
-    from bakar.config import ResolveRequest
-
-    family, _bsp, dispatched_yaml, _manifest = _normalize_dispatch(kas_yaml, None)
-    ws = _resolve_workspace(workspace, kas_yaml=dispatched_yaml, family=family)
-    return resolve_global_config(
-        ResolveRequest(workspace=ws, bsp_family=family, kas_yaml=dispatched_yaml, user_config=_state._USER_CONFIG)
-    )
-
-
 FromHostOption = Annotated[
     str | None,
     typer.Option(
@@ -451,7 +435,7 @@ def refresh(
 
     import bakar.commands._app as _state
 
-    cfg = _resolve_refresh_cfg(workspace, kas_yaml)
+    cfg = _feed_config._resolve_refresh_cfg(workspace, kas_yaml)
     feed_root = feed_mod.resolve_feed_root(cfg)
     # Only a typed pair is held against the build's declared pair on a remote
     # refresh; the defaults filled in below are local guesses.

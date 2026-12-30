@@ -778,7 +778,7 @@ def test_preflight_omits_the_root_checks_when_no_roots_are_given() -> None:
 def _refresh_patches(cfg):
     """Stub everything that builds, resolves a workspace, or binds a socket."""
     return (
-        mock.patch("bakar.commands.feed._resolve_refresh_cfg", return_value=cfg),
+        mock.patch("bakar.commands._feed_config._resolve_refresh_cfg", return_value=cfg),
         mock.patch("bakar.commands.feed._feed_refresh.run_refresh"),
         mock.patch("bakar.commands.feed._feed_refresh_output.preflight_blocks", return_value=False),
         mock.patch("bakar.commands.feed._feed_refresh_output.check_port", return_value=None),
@@ -1168,7 +1168,7 @@ def test_refresh_cfg_equals_the_cfg_bakar_bitbake_resolves(
 ) -> None:
     """The refresh must read the build directory, tmpdir and layers of the build it runs."""
     from bakar.commands import bitbake as bitbake_cmd
-    from bakar.commands.feed import _resolve_refresh_cfg
+    from bakar.commands._feed_config import _resolve_refresh_cfg
 
     layout = meta_avocado_worktree_layout
     monkeypatch.setenv("BAKAR_WORKTREE_BUILD_DIR", "build-{stem}-dispatched")
@@ -1386,7 +1386,7 @@ def test_refresh_from_advertises_the_pair_the_delta_was_published_under(
         channel="local",
     )
     with (
-        mock.patch("bakar.commands.feed._resolve_refresh_cfg", return_value=cfg),
+        mock.patch("bakar.commands._feed_config._resolve_refresh_cfg", return_value=cfg),
         mock.patch("bakar.commands.feed._feed_refresh_output.preflight_blocks", return_value=False),
         mock.patch("bakar.commands.feed._feed_refresh_output.check_port", return_value=None),
         mock.patch("bakar.feed_ops.declared_release_channel", return_value=(None, None)),

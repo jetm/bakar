@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 _DAEMON = "bakar.commands.feed._resolve_daemon_cfg"
-_REFRESH = "bakar.commands.feed._resolve_refresh_cfg"
+_REFRESH = "bakar.commands._feed_config._resolve_refresh_cfg"
 
 # verb -> (resolver patched, arguments after the verb that reach the resolver, position of the workspace argument)
 _VERBS = {

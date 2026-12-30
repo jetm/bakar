@@ -807,6 +807,20 @@ RELOCATED_KAS_SHELL_SYMBOLS: list[tuple[str, str]] = [
     )
 ]
 
+# Names that moved off ``bakar.commands.feed``. It reads the resolver as
+# ``_feed_config.name``, so a stale patch raises instead of letting a test resolve
+# a real workspace. The rest are imports only the moved code read.
+RELOCATED_FEED_CONFIG_SYMBOLS: list[tuple[str, str]] = [
+    ("bakar.commands.feed", name)
+    for name in (
+        "_resolve_refresh_cfg",
+        # imports that left with it
+        "_normalize_dispatch",
+        "_resolve_workspace",
+        "resolve_global_config",
+    )
+]
+
 # Public surface ``bakar.diagnostics`` must keep exposing regardless of what
 # moves out of it.
 DIAGNOSTICS_PUBLIC_NAMES: tuple[str, ...] = (
@@ -878,6 +892,7 @@ EXTRACTED_MODULES: tuple[str, ...] = (
     "src/bakar/commands/_cache_reset.py",
     "src/bakar/feed_refresh.py",
     "src/bakar/feed_refresh_recipes.py",
+    "src/bakar/commands/_feed_config.py",
 )
 
 # The ``check_*`` surface ``bakar doctor`` walks, pinned as it stood at
@@ -1079,6 +1094,15 @@ def test_relocated_kas_shell_symbols_are_not_re_exported() -> None:
     still_present = [
         f"{module_path}.{symbol}"
         for module_path, symbol in RELOCATED_KAS_SHELL_SYMBOLS
+        if hasattr(import_module(module_path), symbol)
+    ]
+    assert not still_present, f"relocated names re-exported from their origin: {still_present}"
+
+
+def test_relocated_feed_config_symbols_are_not_re_exported() -> None:
+    still_present = [
+        f"{module_path}.{symbol}"
+        for module_path, symbol in RELOCATED_FEED_CONFIG_SYMBOLS
         if hasattr(import_module(module_path), symbol)
     ]
     assert not still_present, f"relocated names re-exported from their origin: {still_present}"
@@ -1406,6 +1430,25 @@ def test_kas_graph_capture_does_not_import_kas_build() -> None:
     ]
 
     assert not found, f"kas_graph_capture imports kas_build at run time on lines {found}"
+
+
+def test_feed_describe_does_not_import_feed_command() -> None:
+    """``feed`` imports the describer, so the describer must not import it back.
+
+    Reads the AST because ``sys.modules`` cannot show an import inside a function
+    body, which is how this cycle was held open.
+    """
+    source = Path(import_module("bakar.commands._feed_describe").__file__ or "").read_text(encoding="utf-8")
+    imported: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.extend((node.lineno, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.extend((node.lineno, f"{node.module}.{alias.name}") for alias in node.names)
+            imported.append((node.lineno, node.module or ""))
+    found = [line for line, name in imported if name == "bakar.commands.feed"]
+
+    assert not found, f"_feed_describe imports the feed command on lines {found}"
 
 
 @pytest.mark.parametrize("module", ["_cache_prune", "_cache_reset"])

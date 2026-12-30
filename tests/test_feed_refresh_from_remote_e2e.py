@@ -81,7 +81,7 @@ class FakeHost:
     def _stub_local_side(self, monkeypatch: pytest.MonkeyPatch) -> None:
         tmp = self.tmp
         monkeypatch.setattr(refresh.feed_ops, "scripts_dir", lambda _y: tmp / "scripts")
-        monkeypatch.setattr("bakar.commands.feed._resolve_refresh_cfg", lambda _w, _k: self.build.world.cfg)
+        monkeypatch.setattr("bakar.commands._feed_config._resolve_refresh_cfg", lambda _w, _k: self.build.world.cfg)
         monkeypatch.setattr("bakar.commands.feed._feed_refresh_output.preflight_blocks", lambda **_k: False)
         monkeypatch.setattr("bakar.commands.feed._feed_refresh_output.check_port", lambda _o: None)
         monkeypatch.setattr(remote_mod, "preflight_or_report", lambda _host, *, assume_yes: True)

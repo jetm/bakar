@@ -42,6 +42,7 @@ from bakar import (
     layers,
     observability,
 )
+from bakar.commands import _feed_config
 from bakar.commands import _feed_refresh as refresh
 from bakar.gitutil import run_git
 from bakar.release_workspace import REPO_POLICY_ENV
@@ -104,14 +105,12 @@ def resolve_host_cfg(workspace: Path, kas_yaml: Path, *, build_dir: str | None) 
     the workspace routing may set. Anything the resolution prints goes to stderr
     so stdout carries only the document.
     """
-    from bakar.commands.feed import _resolve_refresh_cfg  # deferred: feed.py imports this module
-
     saved_env = {key: os.environ.get(key) for key in (BUILD_DIR_ENV, REPO_POLICY_ENV)}
     if build_dir:
         os.environ[BUILD_DIR_ENV] = build_dir
     try:
         with contextlib.redirect_stdout(sys.stderr):
-            return _resolve_refresh_cfg(workspace, kas_yaml)
+            return _feed_config._resolve_refresh_cfg(workspace, kas_yaml)
     except typer.Exit as exc:
         raise DescribeError(
             f"could not resolve the build configuration for {kas_yaml} in workspace {workspace} "

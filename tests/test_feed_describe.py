@@ -626,7 +626,7 @@ def test_failed_and_running_runs_resolve_no_configuration(host: Host) -> None:
 @pytest.fixture
 def spy_resolution(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
     """Replace ``_resolve_refresh_cfg`` with a recorder of the process-wide state it runs under."""
-    from bakar.commands import feed as feed_cmd
+    from bakar.commands import _feed_config
 
     seen: list[dict[str, object]] = []
 
@@ -639,7 +639,7 @@ def spy_resolution(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
         )
         return "cfg"
 
-    monkeypatch.setattr(feed_cmd, "_resolve_refresh_cfg", spy)
+    monkeypatch.setattr(_feed_config, "_resolve_refresh_cfg", spy)
     monkeypatch.delenv("BAKAR_WORKTREE_BUILD_DIR", raising=False)
     return seen
 
@@ -656,12 +656,12 @@ def test_build_dir_is_applied_during_resolution_only(spy_resolution: list[dict[s
 def test_global_state_and_environment_are_restored_when_resolution_raises(
     monkeypatch: pytest.MonkeyPatch, spy_resolution: list[dict[str, object]]
 ) -> None:
-    from bakar.commands import feed as feed_cmd
+    from bakar.commands import _feed_config
 
     def boom(_w: object, _k: object) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(feed_cmd, "_resolve_refresh_cfg", boom)
+    monkeypatch.setattr(_feed_config, "_resolve_refresh_cfg", boom)
     before = app_state._GLOBAL_OPTIONS
     monkeypatch.setenv("BAKAR_WORKTREE_BUILD_DIR", "kept")
     with pytest.raises(RuntimeError, match="boom"):
