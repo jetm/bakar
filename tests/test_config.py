@@ -13,7 +13,18 @@ from pathlib import Path
 import pytest
 
 from bakar.build_layout import compose_preset_output_path
-from bakar.config import ResolveRequest
+from bakar.config import (
+    DEFAULT_NXP_DISTRO,
+    DEFAULT_NXP_IMAGE,
+    DEFAULT_NXP_MACHINE,
+    DEFAULT_NXP_MANIFEST,
+    DEFAULT_NXP_REPO_BRANCH,
+    DEFAULT_TI_DISTRO,
+    DEFAULT_TI_IMAGE,
+    DEFAULT_TI_MANIFEST,
+    BSPSpec,
+    ResolveRequest,
+)
 from bakar.config_resolve import resolve
 from bakar.preset_config import PresetEntry
 from bakar.user_config import UserConfig
@@ -978,3 +989,133 @@ def test_effective_cache_targets_includes_ccache_when_enabled(tmp_path: Path, mo
     cfg = make_build_config(workspace=tmp_path, ccache=True)
 
     assert cfg.effective_cache_targets == (("ccache_dir", cfg.effective_ccache_dir, False),)
+
+
+# ---------------------------------------------------------------------------
+# vendors.toml defaults
+# ---------------------------------------------------------------------------
+
+_VENDORS_TOML = r"""
+[[vendors]]
+name = "bare"
+family = "nxp"
+manifest_regex = "bare-.*\\.xml"
+
+[[vendors]]
+name = "acme"
+family = "nxp"
+manifest_regex = "(acme|imx-6\\.12)-?.*\\.xml"
+default_machine = "acme-board"
+default_distro = "acme-distro"
+default_image = "acme-image"
+default_branch = "acme-branch"
+default_manifest = "acme-1.xml"
+
+[[vendors]]
+name = "later"
+family = "nxp"
+manifest_regex = ".*"
+default_machine = "later-board"
+default_manifest = "later-1.xml"
+
+[[vendors]]
+name = "acme-ti"
+family = "ti"
+manifest_regex = "processor-sdk-.*\\.txt"
+default_machine = "acme-ti-board"
+default_branch = "acme-ti-branch"
+"""
+
+
+def _write_vendors(text: str = _VENDORS_TOML) -> None:
+    path = Path.home() / ".config" / "bakar" / "vendors.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def _target(cfg) -> tuple[str, str, str, str]:
+    return cfg.machine, cfg.distro, cfg.image, cfg.repo_branch
+
+
+@pytest.mark.parametrize("manifest", ["acme-2.xml", "boards/acme-2.xml", "imx-6.12.49-2.2.0.xml"])
+def test_vendor_defaults_replace_the_built_ins(tmp_path: Path, manifest: str) -> None:
+    """The matching entry's branch also replaces the one inferred from the file name."""
+    _write_vendors()
+    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp", spec=BSPSpec(manifest=manifest)))
+
+    assert cfg.manifest == manifest
+    assert _target(cfg) == ("acme-board", "acme-distro", "acme-image", "acme-branch")
+
+
+def test_vendor_default_branch_replaces_the_inferred_ti_branch(tmp_path: Path) -> None:
+    _write_vendors()
+    cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family="ti"))
+
+    assert cfg.manifest == DEFAULT_TI_MANIFEST
+    assert _target(cfg) == ("acme-ti-board", DEFAULT_TI_DISTRO, DEFAULT_TI_IMAGE, "acme-ti-branch")
+
+
+def test_vendor_default_manifest_is_the_first_one_set_in_the_family(tmp_path: Path) -> None:
+    """The entry that matches the default manifest then supplies the other defaults."""
+    _write_vendors()
+    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp"))
+
+    assert cfg.manifest == "acme-1.xml"
+    assert cfg.machine == "acme-board"
+
+
+def test_vendor_default_applies_from_the_first_matching_entry_only(tmp_path: Path) -> None:
+    """A matching entry with no defaults keeps the built-ins, whatever later entries match."""
+    _write_vendors()
+    spec = BSPSpec(manifest="bare-1.xml")
+    cfg = resolve(ResolveRequest(workspace=_workspace(tmp_path), bsp_family="nxp", spec=spec))
+
+    assert _target(cfg) == (DEFAULT_NXP_MACHINE, DEFAULT_NXP_DISTRO, DEFAULT_NXP_IMAGE, DEFAULT_NXP_REPO_BRANCH)
+
+
+@pytest.mark.parametrize("tier", ["flag", "env", "workspace", "preset", "user"])
+def test_vendor_default_loses_to_every_user_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tier: str) -> None:
+    _write_vendors()
+    spec = BSPSpec()
+    user = UserConfig()
+    workspace_config = WorkspaceConfig()
+    preset = None
+    if tier == "flag":
+        spec = BSPSpec(manifest="acme-9.xml", machine="mine", repo_branch="my-branch")
+    elif tier == "env":
+        monkeypatch.setenv("BAKAR_MANIFEST", "acme-9.xml")
+        monkeypatch.setenv("BAKAR_MACHINE", "mine")
+        monkeypatch.setenv("BAKAR_REPO_BRANCH", "my-branch")
+    elif tier == "workspace":
+        workspace_config = WorkspaceConfig(nxp_manifest="acme-9.xml", nxp_machine="mine")
+    elif tier == "preset":
+        preset = PresetEntry(name="p", family="nxp", manifest="acme-9.xml", machine="mine", branch="my-branch")
+    else:
+        user = UserConfig(nxp_manifest="acme-9.xml", nxp_machine="mine")
+
+    cfg = resolve(
+        ResolveRequest(
+            workspace=_workspace(tmp_path),
+            bsp_family="nxp",
+            spec=spec,
+            user_config=user,
+            workspace_config=workspace_config,
+            preset=preset,
+        )
+    )
+
+    # Neither config file has a branch key, so the vendor's branch stands there.
+    branch = "acme-branch" if tier in ("workspace", "user") else "my-branch"
+    assert (cfg.manifest, cfg.machine, cfg.repo_branch) == ("acme-9.xml", "mine", branch)
+    assert cfg.distro == "acme-distro"
+
+
+def test_vendor_default_leaves_a_kas_file_build_alone(tmp_path: Path) -> None:
+    """A kas file build names no manifest, so no entry can match one."""
+    _write_vendors()
+    kas_yaml = tmp_path / "my.yml"
+    kas_yaml.write_text("header:\n  version: 14\nrepos: {}\n")
+    cfg = resolve(ResolveRequest(workspace=tmp_path, bsp_family="nxp", kas_yaml=kas_yaml))
+
+    assert cfg.manifest == DEFAULT_NXP_MANIFEST
+    assert cfg.machine == DEFAULT_NXP_MACHINE

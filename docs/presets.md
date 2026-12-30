@@ -99,7 +99,8 @@ CLI flag
     workspace .bakar.toml
       preset (--preset <name>)
         user ~/.config/bakar/config.toml
-          built-in family default
+          matching ~/.config/bakar/vendors.toml entry
+            built-in family default
 ```
 
 Explicit flags always win. Passing `--image avocado-os-dev` alongside `--preset avocado-qemux86-64` uses `avocado-os-dev` for the image and the preset values for everything else:

@@ -1,15 +1,16 @@
 # Configuration
 
-bakar resolves configuration from six sources in priority order (highest first):
+bakar resolves configuration from seven sources in priority order (highest first):
 
 1. **CLI flags** (e.g. `-m imx8mp-var-dart`)
 2. **`BAKAR_*` environment variables**
 3. **Workspace `.bakar.toml`** - per-workspace defaults written by `bakar init`
 4. **Preset** - the entry named by `--preset`, which supplies `machine`, `distro`, `image` and `manifest`
 5. **`~/.config/bakar/config.toml`** - persistent per-user defaults
-6. **Built-in BSP defaults** - per-family fallbacks compiled into bakar
+6. **`~/.config/bakar/vendors.toml`** - defaults of the vendor entry that matches the manifest, see [vendors.toml](#vendorstoml)
+7. **Built-in BSP defaults** - per-family fallbacks compiled into bakar
 
-The resolution order is: `CLI flag > BAKAR_* env var > workspace .bakar.toml > preset > user config.toml > built-in default`.
+The resolution order is: `CLI flag > BAKAR_* env var > workspace .bakar.toml > preset > user config.toml > vendors.toml default > built-in default`.
 
 The preset tier covers only the four target fields above. The `[build]` toggles
 have their own tiers, listed in [config-reference.md](config-reference.md#build-toggles).
@@ -205,6 +206,8 @@ default_image   = "my-image"
 ```
 
 Vendor entries are checked before built-in regexes. `bakar build -f my-board-2.2.0.xml` dispatches to your vendor config automatically. See [config-reference.md](config-reference.md) for the full vendors.toml field reference.
+
+In a manifest build, the first entry of the family whose `manifest_regex` matches the manifest supplies `default_machine`, `default_distro`, `default_image` and `default_branch`. They replace only the built-in defaults, so a flag, a `BAKAR_*` variable, the workspace file, a preset or `config.toml` still wins. `default_branch` also replaces the branch bakar derives from the manifest's file name. When no manifest is given anywhere, the first entry of the family that sets `default_manifest` supplies it. A build from a kas file names no manifest and uses none of these keys.
 
 ## Build telemetry directories
 

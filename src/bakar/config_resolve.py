@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -44,7 +44,7 @@ from bakar.sstate_seed import MARKER_NAME, resolve_seed_for_workspace, seed_mirr
 
 if TYPE_CHECKING:
     from bakar.user_config import UserConfig
-    from bakar.vendor_config import BspFamily
+    from bakar.vendor_config import BspFamily, VendorEntry
     from bakar.workspace_config import WorkspaceConfig
 
 # NXP kernel -> variscite-bsp-platform branch mapping. The manifest XML
@@ -187,6 +187,8 @@ class _FamilyDefaults:
     ws_distro: str | None
     ws_image: str | None
     ws_manifest: str | None
+    # Branch of the matching vendor entry; it also outranks a branch inferred from the manifest name.
+    v_branch: str | None = None
 
 
 def _family_defaults(
@@ -263,6 +265,33 @@ def _family_defaults(
     )
 
 
+def _family_vendors(
+    bsp_family: Literal["nxp", "ti", "generic", "bbsetup", "qcom"],
+) -> list[VendorEntry]:
+    """Return the family's ``vendors.toml`` entries in file order, none when the file is invalid."""
+    from bakar.vendor_config import load_vendors
+
+    try:
+        return [entry for entry in load_vendors() if entry.family == bsp_family]
+    except ValueError:
+        return []
+
+
+def _apply_vendor_entry(fd: _FamilyDefaults, vendors: list[VendorEntry], manifest: str) -> _FamilyDefaults:
+    """Replace the built-in defaults with those of the first entry that matches ``manifest``."""
+    name = Path(manifest).name
+    entry = next((entry for entry in vendors if re.match(entry.manifest_regex, name)), None)
+    if entry is None:
+        return fd
+    return replace(
+        fd,
+        d_machine=entry.default_machine or fd.d_machine,
+        d_distro=entry.default_distro or fd.d_distro,
+        d_image=entry.default_image or fd.d_image,
+        v_branch=entry.default_branch or None,
+    )
+
+
 def _resolve_branch(
     bsp_family: Literal["nxp", "ti", "generic", "bbsetup", "qcom"],
     fd: _FamilyDefaults,
@@ -270,6 +299,8 @@ def _resolve_branch(
     resolved_manifest: str,
 ) -> str:
     """Resolve the effective repo branch from CLI flag, env, and BSP family inference."""
+    if fd.v_branch is not None:
+        return pick(repo_branch, "BAKAR_REPO_BRANCH", FallbackTiers(default=fd.v_branch))
     # qcom uses a fixed branch (no per-manifest inference), like generic/bbsetup.
     if bsp_family in ("generic", "bbsetup", "qcom"):
         return pick(repo_branch, "BAKAR_REPO_BRANCH", FallbackTiers(default=fd.d_branch))
@@ -302,14 +333,9 @@ def _configured_repo_url(
     env_url = os.environ.get("BAKAR_REPO_URL")
     if env_url and bsp_family != "qcom":
         return env_url, True
-    try:
-        from bakar.vendor_config import load_vendors
-
-        for entry in load_vendors():
-            if entry.family == bsp_family and entry.repo_url and re.match(entry.manifest_regex, Path(manifest).name):
-                return entry.repo_url, True
-    except ValueError:
-        pass
+    for entry in _family_vendors(bsp_family):
+        if entry.repo_url and re.match(entry.manifest_regex, Path(manifest).name):
+            return entry.repo_url, True
     if env_url:
         return env_url, False
     if bsp_family != "qcom" and user_config is not None and user_config.nxp_repo_url:
@@ -357,7 +383,7 @@ def resolve(request: ResolveRequest) -> BuildConfig:
 
     Precedence, highest to lowest:
     ``CLI flag > BAKAR_* env var > workspace .bakar.toml > user config.toml >
-    built-in default``. ``workspace_config`` carries the
+    vendors.toml default > built-in default``. ``workspace_config`` carries the
     ``[defaults.<family>]`` values from the workspace's ``.bakar.toml``; when
     ``None`` (the default) it is auto-loaded from ``workspace`` via
     :func:`load_workspace_config`, so every existing caller picks up the
@@ -368,10 +394,16 @@ def resolve(request: ResolveRequest) -> BuildConfig:
     (``machine``, ``distro``, ``image``, ``manifest``, ``repo_branch``). When
     ``None`` (the default), a :class:`BSPSpec` with all fields at their
     defaults is used. ``repo_branch`` is special: it has no
-    config field, so when neither arg nor env is set, NXP infers it from the
-    manifest filename via :data:`BRANCH_BY_MANIFEST_PREFIX`; TI infers it from
-    the ``processor-sdk-<poky>-...-<sdk>-config_<var>`` regex via
+    config field, so when neither arg nor env is set, the vendor entry supplies
+    it; without one, NXP infers it from the manifest filename via
+    :data:`BRANCH_BY_MANIFEST_PREFIX` and TI infers it from the
+    ``processor-sdk-<poky>-...-<sdk>-config_<var>`` regex via
     :func:`bakar.config.infer_bsp_branch`.
+
+    For a manifest build, a ``vendors.toml`` entry of the family that matches the
+    manifest replaces the built-in machine, distro, image and branch, and the
+    first entry of the family with a ``default_manifest`` replaces the built-in
+    manifest.
 
     ``kas_yaml`` is the BYO override path. When set, it lands in
     :attr:`BuildConfig.kas_yaml_override` and ``cfg.kas_yaml`` returns
@@ -481,6 +513,9 @@ def resolve(request: ResolveRequest) -> BuildConfig:
         workspace_config = load_workspace_config(workspace)
 
     fd = _family_defaults(bsp_family, user_config, workspace_config)
+    # A kas file build has no manifest for a vendor entry to match.
+    vendors = _family_vendors(bsp_family) if kas_yaml is None else []
+    vendor_manifest = next((entry.default_manifest for entry in vendors if entry.default_manifest), None)
 
     resolved_manifest = pick(
         spec.manifest,
@@ -489,9 +524,10 @@ def resolve(request: ResolveRequest) -> BuildConfig:
             workspace=fd.ws_manifest,
             preset=preset.manifest if preset is not None else None,
             user=fd.u_manifest,
-            default=fd.d_manifest,
+            default=vendor_manifest or fd.d_manifest,
         ),
     )
+    fd = _apply_vendor_entry(fd, vendors, resolved_manifest)
     resolved_branch = _resolve_branch(bsp_family, fd, spec.repo_branch, resolved_manifest)
 
     def _host(field_name: str, default: float) -> float:
