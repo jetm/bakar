@@ -482,8 +482,9 @@ def test_status_keeps_the_constant_defaults(cli: CliRunner, cfg, tmp_path: Path)
         result = cli.invoke(app, ["feed", "status", str(_yaml(tmp_path))])
 
     assert result.exit_code == 0, result.output
-    assert status.call_args.kwargs["release"] == feed_mod.DEFAULT_RELEASE
-    assert status.call_args.kwargs["channel"] == feed_mod.DEFAULT_CHANNEL
+    ref = status.call_args.args[0]
+    assert ref.release == feed_mod.DEFAULT_RELEASE
+    assert ref.channel == feed_mod.DEFAULT_CHANNEL
 
 
 def test_gc_keeps_the_constant_defaults(cli: CliRunner, cfg, feed_root: Path, tmp_path: Path) -> None:

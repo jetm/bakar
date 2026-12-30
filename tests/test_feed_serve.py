@@ -25,6 +25,7 @@ import pytest
 
 from bakar.feed.serve import (
     DEFAULT_BIND,
+    ChannelRef,
     _state_dir,
     _statefile,
     feed_status,
@@ -148,7 +149,7 @@ def test_starting_records_a_live_pid_and_the_bound_port(tmp_path) -> None:
         assert pid is not None
         assert is_serving(feed) is True
         assert recorded_port(feed) == port
-        url = feed_status(feed, release="dev", channel="local")["url"]
+        url = feed_status(ChannelRef(feed, "dev", "local"))["url"]
         assert isinstance(url, str)
         assert url.endswith(f":{port}")
     finally:
@@ -269,7 +270,7 @@ def test_invalid_pid_state_is_not_serving_and_stop_sends_no_signal(tmp_path, mon
     monkeypatch.setattr("bakar.proc_tree.os.kill", _recorder)
 
     assert is_serving(feed) is False
-    assert feed_status(feed, release="dev", channel="local", port=8080)["serving"] is False
+    assert feed_status(ChannelRef(feed, "dev", "local"), port=8080)["serving"] is False
     assert stop_serving(feed) is False
 
 
@@ -303,7 +304,7 @@ def test_status_reports_the_feed_shape(tmp_path) -> None:
     """Status names the root, targets, pool size and URL."""
     feed = _feed(tmp_path, machines=("qemux86-64", "imx93-frdm"), pool=3)
 
-    status = feed_status(feed, release="dev", channel="local", port=8080)
+    status = feed_status(ChannelRef(feed, "dev", "local"), port=8080)
 
     assert status["feed_root"] == feed
     assert status["targets"] == ["imx93-frdm", "qemux86-64"]
@@ -320,7 +321,7 @@ def test_status_on_a_never_synced_feed_reports_empty_rather_than_failing(tmp_pat
     Raising would make the first thing a user runs after configuring a feed look
     like a broken tool.
     """
-    status = feed_status(tmp_path / "feed", release="dev", channel="local", port=8080)
+    status = feed_status(ChannelRef(tmp_path / "feed", "dev", "local"), port=8080)
 
     assert status["targets"] == []
     assert status["pool_entries"] == 0
@@ -333,7 +334,7 @@ def test_status_reports_the_announced_snapshot(tmp_path) -> None:
     pointer = feed / "dev" / "local" / "target" / "qemux86-64" / "snapshots-latest.json"
     pointer.write_text(json.dumps({"id": "20260822T210520Z", "created": "2026-08-22T21:05:20Z"}))
 
-    status = feed_status(feed, release="dev", channel="local", port=8080)
+    status = feed_status(ChannelRef(feed, "dev", "local"), port=8080)
 
     assert status["snapshots"] == ["20260822T210520Z"]
 
@@ -347,4 +348,4 @@ def test_status_tolerates_an_unreadable_pointer(tmp_path) -> None:
     feed = _feed(tmp_path, machines=("qemux86-64",))
     (feed / "dev" / "local" / "target" / "qemux86-64" / "snapshots-latest.json").write_text("{not json")
 
-    assert feed_status(feed, release="dev", channel="local", port=8080)["snapshots"] == []
+    assert feed_status(ChannelRef(feed, "dev", "local"), port=8080)["snapshots"] == []

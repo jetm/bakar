@@ -30,6 +30,7 @@ from bakar.diagnostics import markup_safe
 from bakar.feed import layout as feed_layout
 from bakar.feed import retention as feed_retention
 from bakar.feed import serve as feed_serve
+from bakar.feed.serve import ChannelRef
 
 
 def _served_channel(release: str | None, channel: str | None) -> tuple[str, str] | None:
@@ -46,12 +47,15 @@ def _served_channel(release: str | None, channel: str | None) -> tuple[str, str]
     return release, channel
 
 
-def _open_view(feed_root: Path, release: str, channel: str) -> Path:
-    _require_index_channel(feed_root, release, channel)
+def _open_view(ref: ChannelRef) -> Path:
+    _require_index_channel(ref.feed_root, ref.release, ref.channel)
     try:
-        return feed_serve.open_channel_view(feed_root, release, channel)
+        return feed_serve.open_channel_view(ref)
     except OSError as exc:
-        console.print(f"cannot serve {markup_safe(f'{release}/{channel}')}: {markup_safe(str(exc))}", soft_wrap=True)
+        console.print(
+            f"cannot serve {markup_safe(f'{ref.release}/{ref.channel}')}: {markup_safe(str(exc))}",
+            soft_wrap=True,
+        )
         raise typer.Exit(code=1) from exc
 
 
@@ -71,7 +75,7 @@ def serve(
     what = str(root)
     if only is not None:
         what = markup_safe(f"{root} {'/'.join(only)}")
-        root = _open_view(root, *only)
+        root = _open_view(ChannelRef(root, *only))
     if feed_serve.is_serving(root):
         running_port = feed_serve.recorded_port(root)
         where = f" at http://localhost:{running_port}" if running_port is not None else ""
@@ -117,12 +121,7 @@ def status(
     """Report what the feed holds, without starting anything."""
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
     feed_root = feed_mod.resolve_feed_root(cfg)
-    report = feed_serve.feed_status(
-        feed_root,
-        release=release,
-        channel=channel,
-        port=port,
-    )
+    report = feed_serve.feed_status(ChannelRef(feed_root, release, channel), port=port)
     targets = cast("list[str]", report["targets"])
     console.print(f"feed:     {report['feed_root']}")
     console.print(f"channel:  {report['channel_root']}")
@@ -175,19 +174,20 @@ def gc(
     """Prune old snapshots, stale metadata and orphaned pool entries."""
     cfg = _resolve_daemon_cfg(workspace, kas_yaml)
     feed_root = feed_mod.resolve_feed_root(cfg)
+    ref = ChannelRef(feed_root, release, channel)
     # Refused before the lock: taking it creates the feed root, so a mistyped or
     # unmounted feed_dir would otherwise get a fresh directory first.
-    _require_gc_channel(feed_root, release, channel)
+    _require_gc_channel(ref)
     if not confirm:
         # A preview writes nothing, so it must not wait behind a long sync.
-        _run_gc(feed_root, release, channel, keep, confirm)
+        _run_gc(ref, keep, confirm)
         return
     with _locked(feed_root):
-        _run_gc(feed_root, release, channel, keep, confirm)
+        _run_gc(ref, keep, confirm)
 
 
-def _require_gc_channel(feed_root: Path, release: str, channel: str) -> Path:
-    channel_dir = feed_mod.channel_root(feed_root, release=release, channel=channel)
+def _require_gc_channel(ref: ChannelRef) -> Path:
+    channel_dir = ref.directory
 
     # Refuse rather than plan against a channel that is not there. Without a kas
     # YAML the workspace comes from a CWD walk, so the resolved feed root can be
@@ -202,8 +202,9 @@ def _require_gc_channel(feed_root: Path, release: str, channel: str) -> Path:
     return channel_dir
 
 
-def _run_gc(feed_root: Path, release: str, channel: str, keep: int, confirm: bool) -> None:
-    channel_dir = _require_gc_channel(feed_root, release, channel)
+def _run_gc(ref: ChannelRef, keep: int, confirm: bool) -> None:
+    channel_dir = _require_gc_channel(ref)
+    feed_root = ref.feed_root
 
     console.print(f"feed:    {feed_root}")
     console.print(f"channel: {channel_dir}")

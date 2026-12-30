@@ -7,6 +7,7 @@ and ends it by its own process object, so none survives a failing test.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import http.client
 import os
@@ -21,6 +22,7 @@ from typer.testing import CliRunner
 from bakar import daemon_log
 from bakar.commands import app
 from bakar.feed import serve as feed_serve
+from bakar.feed.serve import ChannelRef
 
 pytestmark = pytest.mark.unit
 
@@ -95,6 +97,22 @@ def _view_entries(view: Path) -> list[str]:
     )
 
 
+# --- the channel reference -------------------------------------------------
+
+
+def test_a_channel_reference_names_its_directory(tmp_path) -> None:
+    ref = ChannelRef(tmp_path, "2026", "lab")
+
+    assert ref.directory == tmp_path / "2026" / "lab"
+
+
+def test_a_channel_reference_cannot_be_changed(tmp_path) -> None:
+    ref = ChannelRef(tmp_path, "2026", "lab")
+
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        ref.channel = "other"  # ty: ignore[invalid-assignment]
+
+
 # --- the view --------------------------------------------------------------
 
 
@@ -102,7 +120,7 @@ def test_the_view_lies_in_the_state_directory_under_the_feeds_hash(feed_root, tm
     monkeypatch.setattr(daemon_log, "STATE_DIR", tmp_path / "state")
     digest = hashlib.sha256(str(feed_root.resolve()).encode()).hexdigest()[:12]
 
-    view = feed_serve.channel_view(feed_root, "2026", "lab")
+    view = feed_serve.channel_view(ChannelRef(feed_root, "2026", "lab"))
 
     assert view == tmp_path / "state" / "feed-serve" / f"feed-{digest}" / "2026" / "lab"
     assert not (tmp_path / "state").exists()
@@ -112,30 +130,33 @@ def test_a_feed_reached_through_a_link_has_the_same_view(feed_root, tmp_path) ->
     alias = tmp_path / "alias"
     alias.symlink_to(feed_root)
 
-    assert feed_serve.channel_view(alias, "2026", "lab") == feed_serve.channel_view(feed_root, "2026", "lab")
+    real = ChannelRef(feed_root, "2026", "lab")
+    linked = ChannelRef(alias, "2026", "lab")
+
+    assert feed_serve.channel_view(linked) == feed_serve.channel_view(real)
 
 
 def test_opening_a_view_twice_leaves_one_link_to_the_channel(feed_root) -> None:
-    feed_serve.open_channel_view(feed_root, "2026", "lab")
-    view = feed_serve.open_channel_view(feed_root, "2026", "lab")
+    feed_serve.open_channel_view(ChannelRef(feed_root, "2026", "lab"))
+    view = feed_serve.open_channel_view(ChannelRef(feed_root, "2026", "lab"))
 
     assert _view_entries(view) == ["2026", "2026/lab"]
     assert (view / "2026" / "lab").readlink() == (feed_root / "2026" / "lab").resolve()
 
 
 def test_a_link_to_another_place_is_replaced(feed_root) -> None:
-    link = feed_serve.channel_view(feed_root, "2026", "lab") / "2026" / "lab"
+    link = feed_serve.channel_view(ChannelRef(feed_root, "2026", "lab")) / "2026" / "lab"
     link.parent.mkdir(parents=True)
     link.symlink_to(feed_root / "2026" / "other")
 
-    feed_serve.open_channel_view(feed_root, "2026", "lab")
+    feed_serve.open_channel_view(ChannelRef(feed_root, "2026", "lab"))
 
     assert link.readlink() == (feed_root / "2026" / "lab").resolve()
 
 
 @pytest.mark.parametrize("kind", ["file", "directory"])
 def test_anything_else_at_the_link_path_refuses_in_one_line(feed_root, feed, servers, kind) -> None:
-    link = feed_serve.channel_view(feed_root, "2026", "lab") / "2026" / "lab"
+    link = feed_serve.channel_view(ChannelRef(feed_root, "2026", "lab")) / "2026" / "lab"
     link.parent.mkdir(parents=True)
     if kind == "file":
         link.write_text("mine")
@@ -154,7 +175,7 @@ def test_anything_else_at_the_link_path_refuses_in_one_line(feed_root, feed, ser
 
 def test_a_channel_that_does_not_exist_opens_no_view(feed_root) -> None:
     with pytest.raises(FileNotFoundError):
-        feed_serve.open_channel_view(feed_root, "2026", "typo")
+        feed_serve.open_channel_view(ChannelRef(feed_root, "2026", "typo"))
 
     assert not (daemon_log.STATE_DIR / "feed-serve").exists()
 
@@ -162,9 +183,9 @@ def test_a_channel_that_does_not_exist_opens_no_view(feed_root) -> None:
 def test_only_views_with_a_state_file_of_this_feed_are_listed(feed_root, tmp_path) -> None:
     other_feed = tmp_path / "elsewhere" / "feed"
     (other_feed / "2026" / "lab").mkdir(parents=True)
-    opened = feed_serve.open_channel_view(feed_root, "2026", "lab")
-    feed_serve.open_channel_view(feed_root, "2026", "other")
-    foreign = feed_serve.open_channel_view(other_feed, "2026", "lab")
+    opened = feed_serve.open_channel_view(ChannelRef(feed_root, "2026", "lab"))
+    feed_serve.open_channel_view(ChannelRef(feed_root, "2026", "other"))
+    foreign = feed_serve.open_channel_view(ChannelRef(other_feed, "2026", "lab"))
     for view in (opened, foreign):
         (view / ".bakar").mkdir()
         (view / ".bakar" / "serve.json").write_text("{}")
@@ -195,7 +216,7 @@ def test_one_channel_answers_and_no_other(feed_root, feed, servers) -> None:
         "/../../../2026/other/targets.json",
     ):
         assert _get(port, path)[0] == 404, path
-    view = feed_serve.channel_view(feed_root, "2026", "lab")
+    view = feed_serve.channel_view(ChannelRef(feed_root, "2026", "lab"))
     assert _view_entries(view) == [".bakar", ".bakar/serve.json", "2026", "2026/lab"]
 
 

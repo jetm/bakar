@@ -51,11 +51,12 @@ import subprocess
 import sys
 import time
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from bakar import central_service, daemon_log, proc_tree
 from bakar.atomic_write import atomic_write_text
-from bakar.feed import DEFAULT_CHANNEL, DEFAULT_RELEASE, channel_root
+from bakar.feed import channel_root
 from bakar.feed import layout as feed_layout
 from bakar.feed.index import derive_targets
 from bakar.feed.retention import pinned_snapshots, pool_entries
@@ -72,6 +73,20 @@ DEFAULT_BIND = "127.0.0.1"
 
 _STARTUP_PROBE_DEADLINE_SECONDS = 5.0
 _STARTUP_PROBE_INTERVAL_SECONDS = 0.1
+
+
+@dataclass(frozen=True)
+class ChannelRef:
+    """One ``<release>/<channel>`` of the feed rooted at ``feed_root``."""
+
+    feed_root: Path
+    release: str
+    channel: str
+
+    @property
+    def directory(self) -> Path:
+        """Return where the channel lies, whether or not it exists."""
+        return channel_root(self.feed_root, release=self.release, channel=self.channel)
 
 
 def _state_dir(feed_root: Path) -> Path:
@@ -110,20 +125,20 @@ def _views_dir(feed_root: Path) -> Path:
     return daemon_log.STATE_DIR / _VIEWS_SUBDIR / f"{resolved.name}-{digest}"
 
 
-def channel_view(feed_root: Path, release: str, channel: str) -> Path:
+def channel_view(ref: ChannelRef) -> Path:
     """Return the root a server of only ``<release>/<channel>`` is given and recorded under."""
-    return _views_dir(feed_root) / release / channel
+    return _views_dir(ref.feed_root) / ref.release / ref.channel
 
 
-def open_channel_view(feed_root: Path, release: str, channel: str) -> Path:
+def open_channel_view(ref: ChannelRef) -> Path:
     """Create the view of one channel and return it.
 
     Raises ``OSError`` when the channel does not exist, before anything is
     created, and when something other than a link is where the link belongs.
     """
-    target = channel_root(feed_root, release=release, channel=channel).resolve(strict=True)
-    view = channel_view(feed_root, release, channel)
-    link = view / release / channel
+    target = ref.directory.resolve(strict=True)
+    view = channel_view(ref)
+    link = view / ref.release / ref.channel
     link.parent.mkdir(parents=True, exist_ok=True)
     if link.is_symlink():
         if link.readlink() == target:
@@ -293,13 +308,7 @@ def stop_serving(feed_root: Path) -> bool:
     return running
 
 
-def feed_status(
-    feed_root: Path,
-    *,
-    release: str = DEFAULT_RELEASE,
-    channel: str = DEFAULT_CHANNEL,
-    port: int = DEFAULT_PORT,
-) -> dict[str, object]:
+def feed_status(ref: ChannelRef, *, port: int = DEFAULT_PORT) -> dict[str, object]:
     """Report what the feed holds, without starting anything.
 
     Answers on an empty or malformed feed rather than raising: status is what a
@@ -310,14 +319,14 @@ def feed_status(
     comes from what it recorded, so this cannot report a URL the server is not
     actually on.
     """
-    channel_dir = channel_root(feed_root, release=release, channel=channel)
-    server_root = serving_root(feed_root)
+    channel_dir = ref.directory
+    server_root = serving_root(ref.feed_root)
     serving = is_serving(server_root)
     live_port = recorded_port(server_root) if serving else None
     shown_port = live_port if live_port is not None else port
 
     return {
-        "feed_root": feed_root,
+        "feed_root": ref.feed_root,
         "channel_root": channel_dir,
         "targets": list(derive_targets(channel_dir)),
         "pool_entries": len(pool_entries(channel_dir)),
