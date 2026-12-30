@@ -135,8 +135,7 @@ class _ResetTargets:
     emptied_links: list[Path]
     kept_links: list[Path]
     # Resolved before any delete: the current directory may be one the reset removes.
-    workspace: Path | None
-    marker_roots: list[Path]
+    marker_workspaces: list[Path]
 
 
 def _refuse_empty_override(
@@ -198,11 +197,10 @@ def _resolve_reset_targets(
     protected = _cache_reset_wipe._protected_paths([*build_dirs, binary_root])
     emptied_links = [b for b in build_dirs if _cache_reset_guards._is_emptied_link(b)]
     kept_links = [b for b in build_dirs if b.is_symlink() and b not in emptied_links]
-    # The workspace the build directories were listed under. A nearer directory holding only qcom/
-    # builds there too, so the marker search looks at both.
-    nearer = _cache_reset_guards._reset_workspace_from_cwd()
-    workspace = _find_workspace_from_cwd() or nearer
-    marker_roots = [*build_dirs, *([nearer] if nearer is not None and nearer != workspace else [])]
+    # The workspace the build directories were listed under, and a nearer one holding only qcom/:
+    # builds run under either.
+    found = (_find_workspace_from_cwd(), _cache_reset_guards._reset_workspace_from_cwd())
+    marker_workspaces = list(dict.fromkeys(ws for ws in found if ws is not None))
     return _ResetTargets(
         sstate=sstate,
         build_dirs=build_dirs,
@@ -214,8 +212,7 @@ def _resolve_reset_targets(
         protected=protected,
         emptied_links=emptied_links,
         kept_links=kept_links,
-        workspace=workspace,
-        marker_roots=marker_roots,
+        marker_workspaces=marker_workspaces,
     )
 
 
@@ -419,7 +416,7 @@ def _run_reset_actions(
         # The caller checked the first step just before. The secondaries are scanned for too:
         # a node sees only its own processes, not a build started on this host.
         if not force and not stopped and i > 0:
-            stopped = _cache_reset_guards._build_started_here(targets.marker_roots, targets.workspace)
+            stopped = _cache_reset_guards._build_started_here(targets.build_dirs, targets.marker_workspaces)
             # The server restart is the last local step, so only an earlier stop misses it.
             server_reset = not stopped or thunk is reset_secondaries
         if stopped:
@@ -501,7 +498,7 @@ def _run_full_reset(
 
     if not force:
         # Asking the nodes can take minutes; refuse while still nothing is stopped or removed.
-        _cache_reset_guards._refuse_if_build_running_here(targets.marker_roots, targets.workspace)
+        _cache_reset_guards._refuse_if_build_running_here(targets.build_dirs, targets.marker_workspaces)
 
     leftovers, server_reset = _run_reset_actions(actions, _secondaries_step, targets, force=force)
 

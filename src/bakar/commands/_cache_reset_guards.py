@@ -235,39 +235,41 @@ def _full_reset_refusal(
     )
 
 
-def _marker_topdirs(build_dirs: Sequence[Path], workspace: Path | None) -> list[Path]:
+def _marker_topdirs(build_dirs: Sequence[Path], workspaces: Sequence[Path]) -> list[Path]:
     """Every directory whose ownership marker the reset looks at, listed afresh on each call.
 
     A build directory keeps its marker directly or one level down, a preset builds
     under ``<workspace>/build/<output>``, and a kas file in a subdirectory builds
-    next to itself, which is found up to three levels below the workspace.
+    next to itself, which is found up to three levels below the workspace. Each
+    of *workspaces* is searched this way.
     """
-    roots = [*build_dirs]
+    roots: list[Path] = []
     beside_kas_files: list[Path] = []
-    if workspace is not None:
-        roots = [workspace, *(p for p in workspace.glob("build/*") if p.is_dir()), *roots]
-        beside_kas_files = [p for depth in (1, 2, 3) for p in workspace.glob("*/" * depth + "build")]
+    for workspace in workspaces:
+        roots += [workspace, *(p for p in workspace.glob("build/*") if p.is_dir())]
+        beside_kas_files += [p for depth in (1, 2, 3) for p in workspace.glob("*/" * depth + "build")]
+    roots += build_dirs
     topdirs = [topdir for root in roots for topdir in run_discovery.workspace_topdirs(root)]
     return list(dict.fromkeys([*build_dirs, *topdirs, *beside_kas_files]))
 
 
-def _marker_holder_here(build_dirs: Sequence[Path], workspace: Path | None) -> str | None:
+def _marker_holder_here(build_dirs: Sequence[Path], workspaces: Sequence[Path]) -> str | None:
     """Name the first live process on this host that holds a build directory's marker, or None.
 
     It holds the marker before bitbake starts, when the process scan sees no build yet.
     """
-    for topdir in _marker_topdirs(build_dirs, workspace):
+    for topdir in _marker_topdirs(build_dirs, workspaces):
         pid = lock_marker.other_marker_holder(lock_gate.marker_path(topdir))
         if pid is not None:
             return f"process {pid} holds the build directory {topdir}"
     return None
 
 
-def _refuse_if_build_running_here(build_dirs: Sequence[Path] = (), workspace: Path | None = None) -> None:
+def _refuse_if_build_running_here(build_dirs: Sequence[Path] = (), workspaces: Sequence[Path] = ()) -> None:
     """Exit 1 when a build runs on this host, or when the scan cannot tell.
 
     A process that holds the marker of one of *build_dirs*, or of a build directory
-    of *workspace*, counts as a build. With neither given, only the scan decides.
+    of *workspaces*, counts as a build. With neither given, only the scan decides.
     """
     try:
         running, evidence = _bitbake_build_running()
@@ -288,7 +290,7 @@ def _refuse_if_build_running_here(build_dirs: Sequence[Path] = (), workspace: Pa
             highlight=False,
         )
         raise typer.Exit(code=1)
-    holder = _marker_holder_here(build_dirs, workspace)
+    holder = _marker_holder_here(build_dirs, workspaces)
     if holder is not None:
         console.print(
             f"[red]Refusing --full: a build directory is in use:[/] {neutralize(holder)}; nothing was removed. "
@@ -299,7 +301,7 @@ def _refuse_if_build_running_here(build_dirs: Sequence[Path] = (), workspace: Pa
         raise typer.Exit(code=1)
 
 
-def _build_started_here(build_dirs: Sequence[Path] = (), workspace: Path | None = None) -> bool:
+def _build_started_here(build_dirs: Sequence[Path] = (), workspaces: Sequence[Path] = ()) -> bool:
     """Whether the reset must stop midway: a build runs on this host now, or the scan cannot tell.
 
     Never reads the current directory, which the reset may have removed.
@@ -312,7 +314,7 @@ def _build_started_here(build_dirs: Sequence[Path] = (), workspace: Path | None 
         if running:
             why = f"a bitbake build started on this host: {evidence}"
         else:
-            holder = _marker_holder_here(build_dirs, workspace)
+            holder = _marker_holder_here(build_dirs, workspaces)
             if holder is None:
                 return False
             why = f"a build directory is in use now: {holder}"

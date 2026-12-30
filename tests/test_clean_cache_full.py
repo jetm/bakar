@@ -2443,18 +2443,19 @@ def test_marker_holder_of_a_kas_file_build_in_a_subdirectory(
     _assert_nothing_done(tmp_path, ws / "build-a", calls)
 
 
+@pytest.mark.parametrize("where", ["qcom/build-poky", "build/myboard/qcom/build-poky", "a/b/c/build"])
 def test_marker_holder_below_a_nearer_qcom_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_marker: Callable[[Path], int], where: str
 ) -> None:
     """The build directories come from the outer workspace, but a build can run under the nearer ``qcom/``."""
     ws, calls = _marker_env(tmp_path, monkeypatch)
     nearer = _workspace(ws / "sub", "qcom")
-    pid = hold_marker(nearer / "qcom" / "build-poky")
+    pid = hold_marker(nearer / where)
     monkeypatch.chdir(nearer)
 
     result = runner.invoke(app, ["clean-cache", "--full", "-y"])
 
-    _assert_held(result, nearer / "qcom" / "build-poky", pid)
+    _assert_held(result, nearer / where, pid)
     _assert_nothing_done(tmp_path, ws / "build-a", calls)
 
 
