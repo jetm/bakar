@@ -165,7 +165,8 @@ def apply_plan(
     write or a config write): no later step runs, and the steps before it stay
     applied. A privileged script that exits nonzero may itself be partly applied.
     """
-    _con = console or Console(stderr=True)  # stdout is reserved for payloads
+    # stdout is reserved for payloads. emoji=False: ``a:bug:b`` in a command or path is text.
+    _con = console or Console(stderr=True, emoji=False)
     privileged_ops: list[RunCommand | WriteFile] = []
     for action in plan.actions:
         privileged_ops.extend(op for op in action.operations() if op.needs_root)

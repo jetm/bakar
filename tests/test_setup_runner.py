@@ -141,6 +141,22 @@ def test_yes_with_failing_sudo_n_exits_nonzero(monkeypatch) -> None:
     assert cfg.applied == 0
 
 
+def test_default_console_leaves_emoji_codes_alone(monkeypatch, capsys) -> None:
+    """A failed command holding ``:bug:`` is printed as written."""
+
+    def _fail(argv, *args, **kwargs):
+        raise subprocess.CalledProcessError(1, argv)
+
+    monkeypatch.setattr(runner.subprocess, "run", _fail)
+    command = RunCommand(argv=["a:bug:b"], needs_root=False)
+    plan = SetupPlan(actions=[_FakeAction("tool", needs_root=False, ops=[command])])
+
+    with pytest.raises(runner.SetupApplyError):
+        runner.apply_plan(plan)
+
+    assert "a:bug:b" in capsys.readouterr().err
+
+
 def test_needed_confirmation_without_a_callable_applies_nothing(monkeypatch) -> None:
     """With no consent and nobody to ask, the plan is refused before any operation."""
     recorder = _Recorder()

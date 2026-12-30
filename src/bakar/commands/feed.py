@@ -58,7 +58,7 @@ from bakar.commands._feed_describe import DescribeError, describe_build
 from bakar.commands._helpers import WorkspaceOption
 from bakar.commands._workspace import _resolve_daemon_cfg, invoking_cwd
 from bakar.diagnostics import Status, markup_safe
-from bakar.fmt import fmt_bytes_iec
+from bakar.fmt import fmt_bytes_iec, neutralize
 
 feed_app = typer.Typer(
     help="Manage the local package feed (doctor/sync/refresh/mirror/import/compose/check/index/serve/stop/status/gc).",
@@ -602,7 +602,7 @@ def mirror(
         raise typer.Exit(code=1) from exc
 
     console.print(f"feed: {result.feed_root}")
-    console.print(f"source: {result.source_channel}")
+    console.print(f"source: {neutralize(result.source_channel)}", soft_wrap=True, highlight=False)
     for outcome in result.repos:
         signed_suffix = " (signed)" if outcome.signed else ""
         console.print(f"  {escape(outcome.repo)}: {outcome.packages} package(s){signed_suffix}")

@@ -965,6 +965,22 @@ def test_mirror_defaults_to_full_download(cli: CliRunner, cfg) -> None:
     assert mirrored.call_args.args[0].metadata_only is False
 
 
+def test_mirror_prints_the_source_url_as_text(cli: CliRunner, cfg) -> None:
+    with _patch_cfg(cfg), mock.patch("bakar.commands.feed.feed_mirror.mirror") as mirrored:
+        mirrored.return_value = mock.Mock(
+            feed_root=cfg.effective_feed_dir,
+            source_channel="https://x/[bold]/2024/edge",
+            repos=[],
+            unpublished=[],
+            packages_downloaded=0,
+            bytes_downloaded=0,
+            packages_reused=0,
+        )
+        result = cli.invoke(app, ["feed", "mirror", "https://x", "--repo", "sdk/all"])
+
+    assert "source: https://x/[bold]/2024/edge" in result.output
+
+
 def _refresh_request(cli: CliRunner, cfg, tmp_path: Path, *extra: str):
     """Invoke ``feed refresh`` with everything stubbed and return ``(result, request_passed_to_run_refresh)``."""
     project = tmp_path / "proj"
