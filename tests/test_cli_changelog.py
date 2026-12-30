@@ -460,6 +460,7 @@ def _invoke_changelog(runner: CliRunner, tmp_path: Path, from_arg: Path | str, t
         patch("bakar.commands.changelog._resolve_workspace", return_value=tmp_path),
         patch("bakar.commands.changelog.resolve") as mock_resolve,
     ):
+        mock_resolve.return_value.manifest_path = tmp_path / ".repo" / "manifests" / "imx.xml"
         mock_resolve.return_value.bsp_root = tmp_path
         return runner.invoke(app, ["changelog", str(from_arg), str(to_arg), "-w", str(tmp_path), *extra])
 
@@ -559,32 +560,77 @@ def test_git_ref_reader_prefers_kas_lock_then_sorted_names(tmp_path: Path) -> No
     assert pins == {"poky": _SHA_C}
 
 
-def test_git_ref_reader_skips_an_unparsable_lockfile(tmp_path: Path) -> None:
-    from bakar.commands.changelog import _read_pins_from_git_ref
-
+@pytest.mark.parametrize("first", ["overrides: [\n", _kas_yaml_lock({"poky": '"--output=x"'})])
+def test_git_ref_unreadable_lockfile_is_not_replaced_by_the_next_one(
+    runner: CliRunner, tmp_path: Path, first: str
+) -> None:
     _make_git_repo(tmp_path)
-    _commit_files(
-        tmp_path,
-        {
-            "a.lock.yml": "overrides: [\n",
-            "b.lock.yml": _kas_yaml_lock({"poky": _SHA_B}),
-        },
-    )
+    _commit_files(tmp_path, {"a.lock.yml": first, "b.lock.yml": _kas_yaml_lock({"poky": _SHA_B})})
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
 
-    pins, _ = _read_pins_from_git_ref("HEAD", tmp_path)
+    result = _invoke_changelog(runner, tmp_path, "HEAD", other)
 
-    assert pins == {"poky": _SHA_B}
+    assert result.exit_code == 2, result.output
+    assert "a.lock.yml" in _flat(result)
+    assert "b.lock.yml" not in _flat(result)
 
 
-def test_git_ref_reader_skips_an_unparsable_manifest(tmp_path: Path) -> None:
-    from bakar.commands.changelog import _read_pins_from_git_ref
+_GOOD_XML = f'<manifest><project path="sources/poky" revision="{_SHA_B}"/></manifest>'
 
+
+@pytest.mark.parametrize(
+    "configured",
+    [
+        pytest.param('<manifest>\n  <project path="sources/poky"', id="truncated"),
+        pytest.param('<manifest><project path="sources/poky" revision="main"/></manifest>', id="no-commit-pins"),
+        pytest.param(None, id="absent-at-the-ref"),
+    ],
+)
+def test_git_ref_unreadable_manifest_is_not_replaced_by_another_file(
+    runner: CliRunner, tmp_path: Path, configured: str | None
+) -> None:
+    """Neither another manifest nor a good lockfile stands in for the configured one."""
     manifests = tmp_path / ".repo" / "manifests"
     _make_git_repo(manifests)
-    good = f'<manifest><project path="sources/poky" revision="{_SHA_B}"/></manifest>'
-    _commit_files(manifests, {"a.xml": _TRUNCATED_XML, "b.xml": good})
+    _commit_files(manifests, {"other.xml": _GOOD_XML} | ({"imx.xml": configured} if configured else {}))
+    _make_git_repo(tmp_path)
+    _commit_files(tmp_path, {"kas.lock": json.dumps({"repos": {"poky": {"commit": _SHA_B}}})})
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
 
-    assert _read_pins_from_git_ref("HEAD", tmp_path) == ({"sources/poky": _SHA_B}, True)
+    result = _invoke_changelog(runner, tmp_path, "HEAD", other)
+
+    assert result.exit_code == 2, result.output
+    assert "HEAD:imx.xml" in _flat(result)
+    assert "other.xml" not in _flat(result)
+
+
+def test_git_ref_reads_the_configured_manifest_past_a_broken_one(runner: CliRunner, tmp_path: Path) -> None:
+    manifests = tmp_path / ".repo" / "manifests"
+    _make_git_repo(manifests)
+    _commit_files(manifests, {"a.xml": "<manifest", "imx.xml": _GOOD_XML})
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
+
+    result = _invoke_changelog(runner, tmp_path, "HEAD", other)
+
+    assert result.exit_code == 0, result.output
+    assert f"{_SHA_B[:8]}..{_SHA_A[:8]}" in result.output
+
+
+@pytest.mark.parametrize("name", ["imx-6.6.52-2.2.0.xml", "arago-scarthgap.txt"])
+def test_git_ref_named_manifest_is_not_replaced_by_a_lockfile(runner: CliRunner, tmp_path: Path, name: str) -> None:
+    """--manifest names the source even where nothing was synced; a TI config is refused."""
+    _make_git_repo(tmp_path)
+    _commit_files(tmp_path, {"kas.lock": json.dumps({"repos": {"poky": {"commit": _SHA_B}}})})
+    other = tmp_path / "to.xml"
+    _write_manifest(other, [("sources/poky", _SHA_A)])
+
+    result = runner.invoke(app, ["changelog", "HEAD", str(other), "-w", str(tmp_path), "-f", name])
+
+    assert result.exit_code == 2, result.output
+    assert name in _flat(result)
 
 
 # ---------------------------------------------------------------------------

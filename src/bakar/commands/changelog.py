@@ -3,19 +3,19 @@
 Compares two pinned workspace states and emits Added/Removed/Modified
 sections. Each positional argument is auto-detected as:
 
-- A ``.xml`` file path -> manifest XML (NXP/TI pin map via
+- A ``.xml`` file path -> manifest XML (NXP pin map via
   :func:`bakar.workspace.parse_manifest_pins`).
 - A kas lockfile, the YAML or JSON file ``kas lock`` writes -> BYO/bbsetup pin
   map via :func:`bakar.pin_state.parse_kas_lockfile`.
-- Anything else -> git ref (the ref's tree is read for a manifest XML or kas
-  lockfile via ``git show <ref>:<path>``).
+- Anything else -> git ref (the configured manifest, or the first kas lockfile,
+  read via ``git show <ref>:<path>``).
 
 Modified layers list a commit count and a ``git log --oneline <from>..<to>``
 excerpt from the checked-out source directory. Unchanged layers are omitted.
 
 Pin-key reconciliation: manifest keys carry a leading path component
-(``"sources/meta-imx"``); the bare name used for display and source-dir
-lookup is the last component. This mirrors the reconciliation in
+(``"sources/meta-imx"``); the name used for display and source-dir lookup is
+the key without that first component. This mirrors the reconciliation in
 :mod:`bakar.commands.drift`.
 """
 
@@ -74,114 +74,91 @@ def _read_pins_from_file(path: Path) -> tuple[dict[str, str], bool]:
     raise typer.Exit(code=2)
 
 
-def _read_pins_from_git_ref(ref: str, bsp_root: Path) -> tuple[dict[str, str], bool]:
-    """Return ``(pins, is_manifest)`` by reading a manifest or lockfile at a git ref.
-
-    Searches common paths under *bsp_root* for a manifest XML or kas lockfile
-    tracked in git. A candidate that does not parse is skipped; when none
-    works, prints the last parse failure and raises :exc:`typer.Exit` (code 2).
-
-    Strategy:
-    1. Try ``git show <ref>:.repo/manifests/<last-manifest-xml>`` for NXP/TI.
-    2. For BYO/bbsetup, list the top-level names at the ref and read the kas
-       lockfiles (``kas.lock`` first, then ``<name>.lock.yml|yaml|json`` in
-       sorted order); the first that parses wins.
-    """
-    # For NXP/TI, .repo/manifests is its own git repo (not tracked by bsp_root).
-    # Run git commands inside .repo/manifests to list and read manifest XMLs.
-    manifests_dir = bsp_root / ".repo" / "manifests"
-    candidates: list[tuple[Path, str, bool]] = []  # (git_cwd, git_path, is_manifest)
-
-    if manifests_dir.is_dir():
-        try:
-            ls = subprocess.run(
-                ["git", "-C", str(manifests_dir), "ls-tree", "--name-only", ref, "--"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if ls.returncode == 0:
-                candidates.extend(
-                    (manifests_dir, fname, True) for fname in ls.stdout.splitlines() if fname.endswith(".xml")
-                )
-        except OSError:
-            pass
-
-    # BYO/bbsetup: the lockfile kas lock writes, or a legacy kas.lock, at the bsp_root.
+def _git_text(cwd: Path, *args: str) -> str:
+    """Return the output of a git command, raising :exc:`ValueError` with git's reason on failure."""
     try:
-        ws_ls = subprocess.run(
-            ["git", "-C", str(bsp_root), "ls-tree", "--name-only", ref, "--"],
+        out = subprocess.run(
+            ["git", "-C", str(cwd), *args],
             capture_output=True,
             text=True,
             check=False,
         )
-    except OSError:
-        ws_ls = None
-    if ws_ls is not None and ws_ls.returncode == 0:
-        names = {
-            n
-            for n in ws_ls.stdout.splitlines()
-            if n == pin_state.LEGACY_LOCKFILE_NAME or pin_state.is_kas_lockfile_name(n)
-        }
-        ordered = sorted(names, key=lambda n: (n != pin_state.LEGACY_LOCKFILE_NAME, n))
-        # "./" keeps the path relative to bsp_root when it is a repository subdirectory.
-        candidates.extend((bsp_root, f"./{n}", False) for n in ordered)
+    except OSError as exc:
+        raise ValueError(str(exc)) from exc
+    if out.returncode != 0:
+        raise ValueError(next(iter(out.stderr.splitlines()), f"git exited {out.returncode}"))
+    return out.stdout
 
-    last_reason: str | None = None
-    for git_cwd, git_path, is_manifest in candidates:
-        try:
-            out = subprocess.run(
-                ["git", "-C", str(git_cwd), "show", f"{ref}:{git_path}"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except OSError:
-            continue
-        except UnicodeDecodeError as exc:
-            last_reason = f"cannot read {git_path}: {exc}"
-            continue
-        if out.returncode != 0:
-            continue
 
-        content = out.stdout
-        if is_manifest:
-            # Write to a temp file and parse via parse_manifest_pins
-            with tempfile.NamedTemporaryFile(suffix=".xml", mode="w", delete=False) as tmp:
-                tmp.write(content)
-                tmp_path = Path(tmp.name)
-            try:
-                pins = dict(parse_manifest_pins(tmp_path))
-            except ManifestReadError as exc:
-                # Name the file the user knows, not the temporary copy.
-                last_reason = str(exc).replace(str(tmp_path), f"{ref}:{git_path}")
-                continue
-            finally:
-                tmp_path.unlink(missing_ok=True)
-            if pins:
-                return pins, True
-        else:
-            try:
-                return pin_state.parse_kas_lockfile_text(content, name=git_path), False
-            except ValueError as exc:
-                last_reason = str(exc)
-                continue
+def _show_at_ref(ref: str, cwd: Path, name: str) -> str:
+    try:
+        # "./" keeps the path relative to cwd when it is a repository subdirectory.
+        return _git_text(cwd, "show", f"{ref}:./{name}")
+    except ValueError as exc:
+        raise ValueError(f"cannot read {ref}:{name}: {exc}") from exc
 
-    console.print(f"[red]Cannot read pins from git ref:[/] {neutralize(repr(ref))}", highlight=False)
-    if last_reason is not None:
-        console.print(neutralize(last_reason), highlight=False)
-    else:
-        console.print("No manifest XML or kas lockfile found at that ref under the workspace.")
+
+def _manifest_pins_at_ref(ref: str, manifest: Path) -> dict[str, str]:
+    """Return the pins of *manifest* as committed at *ref*; raise ValueError when it yields none."""
+    if not _is_manifest_xml(manifest):
+        raise ValueError(f"changelog does not read TI layer config files: {manifest}")
+    # The manifests directory is its own git repository, so ref is resolved there.
+    content = _show_at_ref(ref, manifest.parent, manifest.name)
+    with tempfile.NamedTemporaryFile(suffix=".xml", mode="w", delete=False) as tmp:
+        tmp.write(content)
+        tmp_path = Path(tmp.name)
+    try:
+        pins = dict(parse_manifest_pins(tmp_path))
+    except ManifestReadError as exc:
+        # Name the file the user knows, not the temporary copy.
+        raise ValueError(str(exc).replace(str(tmp_path), f"{ref}:{manifest.name}")) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    if not pins:
+        raise ValueError(f"manifest {ref}:{manifest.name} pins no project to a commit")
+    return pins
+
+
+def _lockfile_pins_at_ref(ref: str, bsp_root: Path) -> dict[str, str]:
+    """Return the pins of the first kas lockfile at *ref*: ``kas.lock``, then ``<name>.lock.*`` sorted."""
+    names = [
+        n
+        for n in _git_text(bsp_root, "ls-tree", "--name-only", ref, "--").splitlines()
+        if n == pin_state.LEGACY_LOCKFILE_NAME or pin_state.is_kas_lockfile_name(n)
+    ]
+    if not names:
+        raise ValueError("No manifest XML or kas lockfile found at that ref under the workspace.")
+    first = min(names, key=lambda n: (n != pin_state.LEGACY_LOCKFILE_NAME, n))
+    return pin_state.parse_kas_lockfile_text(_show_at_ref(ref, bsp_root, first), name=f"{ref}:{first}")
+
+
+def _read_pins_from_git_ref(ref: str, bsp_root: Path, manifest: Path | None = None) -> tuple[dict[str, str], bool]:
+    """Return ``(pins, is_manifest)`` by reading one manifest or lockfile at a git ref.
+
+    Reads *manifest* when it is given, else the first kas lockfile under
+    *bsp_root*. When that file cannot be read, prints why and raises
+    :exc:`typer.Exit` (code 2): pins from another file would describe a
+    different build.
+    """
+    try:
+        if manifest is not None:
+            return _manifest_pins_at_ref(ref, manifest), True
+        return _lockfile_pins_at_ref(ref, bsp_root), False
+    except ValueError as exc:
+        console.print(f"[red]Cannot read pins from git ref:[/] {neutralize(repr(ref))}", highlight=False)
+        console.print(neutralize(exc), highlight=False)
+    if manifest is not None:
+        console.print("Pass --manifest to read another manifest, or give a manifest or lockfile path.")
     raise typer.Exit(code=2)
 
 
-def _resolve_pins(arg: str, bsp_root: Path) -> tuple[dict[str, str], bool]:
+def _resolve_pins(arg: str, bsp_root: Path, manifest: Path | None) -> tuple[dict[str, str], bool]:
     """Return ``(pins, is_manifest)`` for a positional ``<from>``/``<to>`` argument.
 
     Dispatches on:
     - ``.xml`` extension -> manifest file
     - kas lockfile (the YAML or JSON file ``kas lock`` writes) -> pin map
-    - otherwise -> git ref
+    - otherwise -> git ref, read from *manifest* when it is given
     """
     path = Path(arg)
 
@@ -192,7 +169,7 @@ def _resolve_pins(arg: str, bsp_root: Path) -> tuple[dict[str, str], bool]:
         return _read_pins_from_file(path)
 
     # Git ref path
-    return _read_pins_from_git_ref(arg, bsp_root)
+    return _read_pins_from_git_ref(arg, bsp_root, manifest)
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +217,7 @@ def changelog(
     workspace: WorkspaceOption = None,
     manifest: Annotated[
         str | None,
-        typer.Option("--manifest", "-f", help="Manifest filename (NXP/TI) used to dispatch BSP family."),
+        typer.Option("--manifest", "-f", help="Manifest filename (NXP) to read at a git ref."),
     ] = None,
     fmt: Annotated[
         str,
@@ -251,9 +228,12 @@ def changelog(
 
     Each positional argument is auto-detected:
 
-    - A `.xml` file -> manifest XML pin map (NXP/TI).
+    - A `.xml` file -> manifest XML pin map (NXP).
     - A kas lockfile, the YAML or JSON file `kas lock` writes -> pin map (BYO/bbsetup).
-    - Anything else -> a git ref (read manifest or lockfile content from that ref).
+    - Anything else -> a git ref (read the configured manifest, or the first lockfile, from that ref).
+
+    A git ref whose manifest or lockfile cannot be read exits 2 naming that
+    file; no other file is read in its place.
 
     Outputs Added (only in `<to>`), Removed (only in `<from>`), and
     Modified (SHA changed) sections. Unchanged layers are omitted. For
@@ -280,9 +260,13 @@ def changelog(
 
     bsp_root = cfg.bsp_root
 
+    # A manifest that was named or synced is the source; otherwise the workspace is pinned by a lockfile.
+    has_manifest = manifest is not None or cfg.manifest_path.parent.is_dir()
+    ref_manifest = cfg.manifest_path if has_manifest else None
+
     # Resolve pins for both states
-    from_pins_raw, from_is_manifest = _resolve_pins(from_state, bsp_root)
-    to_pins_raw, to_is_manifest = _resolve_pins(to_state, bsp_root)
+    from_pins_raw, from_is_manifest = _resolve_pins(from_state, bsp_root, ref_manifest)
+    to_pins_raw, to_is_manifest = _resolve_pins(to_state, bsp_root, ref_manifest)
 
     from_pins = pin_state._normalize_pin_keys(from_pins_raw, is_manifest=from_is_manifest)
     to_pins = pin_state._normalize_pin_keys(to_pins_raw, is_manifest=to_is_manifest)

@@ -20,6 +20,7 @@ bakar changelog FROM TO [OPTIONS]
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--workspace` | `-w` | Workspace root override |
+| `--manifest` | `-f` | Manifest filename (NXP) to read at a git ref |
 | `--format` | | Output format: `text` (default) or `md` (markdown) |
 
 ## Examples
@@ -95,10 +96,14 @@ Each positional argument is classified independently:
   top-level `repos` key). Pins are read from each entry's `commit` field.
   Applicable to BYO/bbsetup workspaces.
 - **Git ref** - anything that is not a `.xml` path and not a file on disk.
-  bakar runs `git show <ref>:<path>` to find a manifest XML (in
-  `.repo/manifests/`) or a kas lockfile (`kas.lock` or
-  `*.lock.yml|yaml|json` at the workspace root) at that ref. A candidate that
-  does not parse is skipped.
+  bakar reads one file at that ref with `git show <ref>:<path>`:
+  - the configured manifest (`--manifest`, or the workspace's setting) when
+    `--manifest` is given or `.repo/manifests/` exists. The ref is one of the
+    `.repo/manifests` repository.
+  - otherwise the first kas lockfile at the workspace root: `kas.lock`, then
+    `*.lock.yml|yaml|json` in sorted order.
+
+  When that file cannot be read, bakar reads no other file in its place.
 
 The two arguments can be different types. For example, `FROM` can be a
 manifest XML and `TO` can be a git ref; bakar auto-detects each one
@@ -106,9 +111,10 @@ independently.
 
 **Unreadable input:** an argument that does not parse is reported with the
 reason, such as the YAML or XML parser's error, and the command exits 2. For a
-git ref where no candidate works, the last parse failure is printed. A lockfile
-`commit` value that begins with `-` is refused, so it can never reach `git` as
-an option; tags and branch names are accepted.
+git ref, the message names the file that was read. A manifest that pins no
+project to a commit is refused at a ref, and so is a TI layer config, which is
+not XML. A lockfile `commit` value that begins with `-` is refused, so it can
+never reach `git` as an option; tags and branch names are accepted.
 
 **Commit log excerpts:** for Modified layers, bakar runs
 `git log --oneline <from-sha>..<to-sha>` in the checked-out source directory
@@ -119,7 +125,7 @@ omitted; only the SHA range is shown.
 **Exit codes:**
 
 - `0`: completed successfully
-- `2`: a pin input could not be parsed, a git ref yielded no manifest or lockfile, or `--format` was unknown
+- `2`: a pin input could not be parsed, the manifest or first lockfile at a git ref could not be read, or `--format` was unknown
 
 ## See also
 
