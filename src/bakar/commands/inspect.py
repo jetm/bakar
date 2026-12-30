@@ -26,10 +26,12 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 from bakar.commands._app import app, console
 from bakar.commands._helpers import (
     WorkspaceOption,
+    failed_capture_tail,
     resolve_query_target,
 )
 from bakar.inspect_parse import parse_env_vars, parse_getvar_value
@@ -223,26 +225,26 @@ def _print_report(recipe: str, report: dict, *, output_json: bool) -> None:
 
     # Identity
     console.print("[bold]Identity:[/]", highlight=False)
-    console.print(f"  PN:          {identity.get('PN', '')}", highlight=False)
-    console.print(f"  PV:          {identity.get('PV', '')}", highlight=False)
-    console.print(f"  PR:          {identity.get('PR', '')}", highlight=False)
-    console.print(f"  layer:       {identity.get('layer', '')}", highlight=False)
-    console.print(f"  recipe_file: {identity.get('recipe_file', '')}", highlight=False)
+    console.print(f"  PN:          {escape(identity.get('PN', ''))}", highlight=False)
+    console.print(f"  PV:          {escape(identity.get('PV', ''))}", highlight=False)
+    console.print(f"  PR:          {escape(identity.get('PR', ''))}", highlight=False)
+    console.print(f"  layer:       {escape(identity.get('layer', ''))}", highlight=False)
+    console.print(f"  recipe_file: {escape(identity.get('recipe_file', ''))}", highlight=False)
     bbappends = identity.get("bbappends", "")
     if bbappends:
         console.print("  bbappends:", highlight=False)
         for a in bbappends.splitlines():
-            console.print(f"    {a}", highlight=False)
+            console.print(f"    {escape(a)}", highlight=False)
 
     # Sources
     console.print("[bold]Sources:[/]", highlight=False)
-    console.print(f"  LICENSE:          {sources.get('LICENSE', '')}", highlight=False)
-    console.print(f"  LIC_FILES_CHKSUM: {sources.get('LIC_FILES_CHKSUM', '')}", highlight=False)
+    console.print(f"  LICENSE:          {escape(sources.get('LICENSE', ''))}", highlight=False)
+    console.print(f"  LIC_FILES_CHKSUM: {escape(sources.get('LIC_FILES_CHKSUM', ''))}", highlight=False)
     src_uri = sources.get("SRC_URI", "")
     if src_uri:
         console.print("  SRC_URI:", highlight=False)
         for uri in src_uri.split():
-            console.print(f"    {uri}", highlight=False)
+            console.print(f"    {escape(uri)}", highlight=False)
     else:
         console.print("  SRC_URI: (none)", highlight=False)
 
@@ -250,12 +252,12 @@ def _print_report(recipe: str, report: dict, *, output_json: bool) -> None:
     console.print("[bold]Paths:[/]", highlight=False)
     for var in ("WORKDIR", "S", "B", "D", "T"):
         val = paths.get(var, "")
-        console.print(f"  {var}: {val}", highlight=False)
+        console.print(f"  {var}: {escape(val)}", highlight=False)
 
     # Inherits
     console.print("[bold]Inherits:[/]", highlight=False)
     if inherits:
-        console.print(f"  {' '.join(inherits)}", highlight=False)
+        console.print(f"  {escape(' '.join(inherits))}", highlight=False)
     else:
         console.print("  (none)", highlight=False)
 
@@ -266,11 +268,11 @@ def _print_report(recipe: str, report: dict, *, output_json: bool) -> None:
             pkg = pkg_info["package"]
             rdeps = pkg_info["rdepends"]
             if rdeps:
-                console.print(f"  {pkg}:", highlight=False)
+                console.print(f"  {escape(pkg)}:", highlight=False)
                 for rd in rdeps:
-                    console.print(f"    {rd}", highlight=False)
+                    console.print(f"    {escape(rd)}", highlight=False)
             else:
-                console.print(f"  {pkg}", highlight=False)
+                console.print(f"  {escape(pkg)}", highlight=False)
     else:
         console.print("  (none)", highlight=False)
 
@@ -281,24 +283,24 @@ def _print_report(recipe: str, report: dict, *, output_json: bool) -> None:
     console.print("  build (DEPENDS):", highlight=False)
     if depends:
         for dep in depends:
-            console.print(f"    {dep}", highlight=False)
+            console.print(f"    {escape(dep)}", highlight=False)
     else:
         console.print("    (none)", highlight=False)
     console.print("  runtime (RDEPENDS):", highlight=False)
     if rdepends:
         for dep in rdepends:
-            console.print(f"    {dep}", highlight=False)
+            console.print(f"    {escape(dep)}", highlight=False)
     else:
         console.print("    (none)", highlight=False)
 
     if "transitive_forward" in dependencies:
         console.print("  transitive forward deps:", highlight=False)
         for dep in dependencies["transitive_forward"]:
-            console.print(f"    {dep}", highlight=False)
+            console.print(f"    {escape(dep)}", highlight=False)
     if "transitive_reverse" in dependencies:
         console.print("  transitive reverse deps:", highlight=False)
         for dep in dependencies["transitive_reverse"]:
-            console.print(f"    {dep}", highlight=False)
+            console.print(f"    {escape(dep)}", highlight=False)
 
 
 # ---------------------------------------------------------------------------
@@ -388,10 +390,8 @@ def inspect(
         show_recipes_text = show_recipes_out.read_text(errors="replace") if show_recipes_out.exists() else ""
 
         if rc_show != 0:
-            console.print(
-                f"[red]bitbake-layers show-recipes failed for recipe '{recipe}' (exit {rc_show}).[/]\n"
-                f"{show_recipes_text}"
-            )
+            console.print(f"[red]bitbake-layers show-recipes failed for recipe '{escape(recipe)}' (exit {rc_show}).[/]")
+            console.print(failed_capture_tail(show_recipes_text), markup=False, highlight=False)
             raise typer.Exit(code=rc_show)
 
         # --- Step 2: full environment dump (also provides WORKDIR/S/B/D/T paths) ---
@@ -407,7 +407,8 @@ def inspect(
         env_text = env_out.read_text(errors="replace") if env_out.exists() else ""
 
         if rc_env != 0:
-            console.print(f"[red]bitbake -e {recipe} failed (exit {rc_env}).[/]\n{env_text}")
+            console.print(f"[red]bitbake -e {escape(recipe)} failed (exit {rc_env}).[/]")
+            console.print(failed_capture_tail(env_text), markup=False, highlight=False)
             raise typer.Exit(code=rc_env)
         # --- Step 4 (optional): transitive deps ---
         # ``bitbake -g`` writes pn-buildlist to ${TOPDIR}; its stdout is bitbake
@@ -423,16 +424,16 @@ def inspect(
             )
             topdir_text = topdir_out.read_text(errors="replace") if topdir_out.exists() else ""
             if rc_topdir != 0:
-                console.print(f"[red]bitbake-getvar TOPDIR failed for recipe '{recipe}' (exit {rc_topdir}).[/]")
+                console.print(f"[red]bitbake-getvar TOPDIR failed for recipe '{escape(recipe)}' (exit {rc_topdir}).[/]")
                 if topdir_text.strip():
-                    console.print(topdir_text)
+                    console.print(failed_capture_tail(topdir_text), markup=False, highlight=False)
                 raise typer.Exit(code=rc_topdir)
 
             topdir = parse_getvar_value(topdir_text, "TOPDIR").strip()
             if not topdir or "\n" in topdir:
-                console.print(f"[red]could not resolve TOPDIR for recipe '{recipe}'.[/]")
+                console.print(f"[red]could not resolve TOPDIR for recipe '{escape(recipe)}'.[/]")
                 if topdir_text.strip():
-                    console.print(topdir_text)
+                    console.print(failed_capture_tail(topdir_text), markup=False, highlight=False)
                 raise typer.Exit(code=1)
 
             recursive_out = log.run_dir / "inspect-recursive.log"
@@ -443,7 +444,8 @@ def inspect(
             )
             recursive_gen_text = recursive_out.read_text(errors="replace") if recursive_out.exists() else ""
             if rc_rec != 0:
-                console.print(f"[red]bitbake -g {recipe} failed (exit {rc_rec}).[/]\n{recursive_gen_text}")
+                console.print(f"[red]bitbake -g {escape(recipe)} failed (exit {rc_rec}).[/]")
+                console.print(failed_capture_tail(recursive_gen_text), markup=False, highlight=False)
                 raise typer.Exit(code=rc_rec)
 
             buildlist_out = log.run_dir / "inspect-pn-buildlist.log"
@@ -454,7 +456,8 @@ def inspect(
             )
             recursive_text = buildlist_out.read_text(errors="replace") if buildlist_out.exists() else ""
             if rc_buildlist != 0:
-                console.print(f"[red]could not read {topdir}/pn-buildlist (exit {rc_buildlist}).[/]\n{recursive_text}")
+                console.print(f"[red]could not read {escape(topdir)}/pn-buildlist (exit {rc_buildlist}).[/]")
+                console.print(failed_capture_tail(recursive_text), markup=False, highlight=False)
                 raise typer.Exit(code=rc_buildlist)
 
     report = _assemble_report(recipe, show_recipes_text, env_text, env_text, recursive_text)

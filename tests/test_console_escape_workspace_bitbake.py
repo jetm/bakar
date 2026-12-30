@@ -1,7 +1,8 @@
-"""Console sinks in commands/_workspace, bitbake and graph survive markup-shaped text."""
+"""Console sinks in commands and remote dispatch survive markup-shaped text."""
 
 from __future__ import annotations
 
+import importlib
 import io
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -13,10 +14,12 @@ from rich.console import Console
 import bakar.commands.bitbake  # noqa: F401 - registers the commands on app
 from bakar.cli import app
 from bakar.commands import _workspace, graph
+from bakar.steps import remote_dispatch
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from click.testing import Result
     from typer.testing import CliRunner as _CliRunner
 
 pytestmark = pytest.mark.unit
@@ -84,3 +87,126 @@ def test_listtasks_failure_prints_markup_shaped_output(runner: _CliRunner, nxp_w
         )
     assert result.exit_code == 7, result.output
     assert HOSTILE in result.stderr
+
+
+CAPTURED = "[/build] [WARNING]"
+
+
+def _invoke_inspect(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: _CliRunner,
+    workspace: Path,
+    steps: dict[str, tuple[int, str]],
+    *extra: str,
+    recipe: str = "busybox",
+) -> tuple[Result, str]:
+    """Run ``bakar inspect`` with each capture step faked from ``steps``; unlisted steps succeed empty."""
+    module = importlib.import_module("bakar.commands.inspect")
+    con, buf = _capture()
+
+    def fake_capture(ctx, command, capture):
+        rc, text = steps.get(capture.step, (0, ""))
+        capture.stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        capture.stdout_path.write_text(text)
+        return rc
+
+    monkeypatch.setattr(module, "run_shell_capture", fake_capture)
+    monkeypatch.setattr(module, "console", con)
+    result = runner.invoke(
+        app,
+        ["inspect", recipe, "--manifest", "imx-6.6.52-2.2.0.xml", "--workspace", str(workspace), *extra],
+    )
+    return result, buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("step", "extra"),
+    [
+        ("inspect_show_recipes", ()),
+        ("inspect_env", ()),
+        ("inspect_topdir", ("--recursive",)),
+        ("inspect_recursive", ("--recursive",)),
+        ("inspect_pn_buildlist", ("--recursive",)),
+    ],
+)
+def test_inspect_captured_output_of_failed_step_is_plain_text(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: _CliRunner,
+    nxp_workspace: Path,
+    step: str,
+    extra: tuple[str, ...],
+) -> None:
+    steps = {"inspect_topdir": (0, 'TOPDIR="/build/[/x]"\n'), step: (7, CAPTURED)}
+    result, out = _invoke_inspect(monkeypatch, runner, nxp_workspace, steps, *extra, recipe="bad[/r]")
+    assert result.exit_code == 7, result.exception
+    assert CAPTURED in out
+    assert ("/build/[/x]" if step == "inspect_pn_buildlist" else "bad[/r]") in out
+
+
+def test_inspect_captured_output_of_unresolved_topdir_is_plain_text(
+    monkeypatch: pytest.MonkeyPatch, runner: _CliRunner, nxp_workspace: Path
+) -> None:
+    # No TOPDIR= line and more than one line of text: no value can be resolved.
+    steps = {"inspect_topdir": (0, f"NOTE\n{CAPTURED}")}
+    result, out = _invoke_inspect(monkeypatch, runner, nxp_workspace, steps, "--recursive", recipe="bad[/r]")
+    assert result.exit_code == 1, result.exception
+    assert CAPTURED in out
+    assert "bad[/r]" in out
+
+
+def test_inspect_captured_output_values_in_report_are_plain_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = importlib.import_module("bakar.commands.inspect")
+    con, buf = _capture()
+    monkeypatch.setattr(module, "console", con)
+
+    def value(name: str) -> str:
+        return f"{name} {CAPTURED}"
+
+    report = {
+        "identity": {k: value(k) for k in ("PN", "PV", "PR", "layer", "recipe_file", "bbappends")},
+        "sources": {k: value(k) for k in ("LICENSE", "LIC_FILES_CHKSUM")} | {"SRC_URI": "file://a[/build]"},
+        "paths": {k: value(k) for k in ("WORKDIR", "S", "B", "D", "T")},
+        "inherits": [value("inherit")],
+        "packages": [
+            {"package": value("pkg"), "rdepends": [value("pkgdep")]},
+            {"package": value("lonepkg"), "rdepends": []},
+        ],
+        "dependencies": {k: [value(k)] for k in ("DEPENDS", "RDEPENDS", "transitive_forward", "transitive_reverse")},
+    }
+    module._print_report("busybox", report, output_json=False)
+    out = buf.getvalue()
+    names = (
+        "PN",
+        "PV",
+        "PR",
+        "layer",
+        "recipe_file",
+        "bbappends",
+        "LICENSE",
+        "LIC_FILES_CHKSUM",
+        "WORKDIR",
+        "S",
+        "B",
+        "D",
+        "T",
+        "inherit",
+        "pkg",
+        "pkgdep",
+        "lonepkg",
+        "DEPENDS",
+        "RDEPENDS",
+        "transitive_forward",
+        "transitive_reverse",
+    )
+    for name in names:
+        assert value(name) in out
+    assert "file://a[/build]" in out
+
+
+def test_remote_version_markup_shaped_is_printed(monkeypatch: pytest.MonkeyPatch) -> None:
+    con, buf = _capture()
+    monkeypatch.setattr(remote_dispatch.dispatch_ssh, "console", con)
+    monkeypatch.setattr(remote_dispatch, "_local_bakar_version", lambda: "1.0 [/y]")
+    assert remote_dispatch.check_versions("2.0 [/x]", assume_yes=False) is False
+    assert "'1.0 [/y]'" in buf.getvalue()
+    assert "'2.0 [/x]'" in buf.getvalue()

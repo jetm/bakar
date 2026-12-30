@@ -444,9 +444,9 @@ def check_versions(remote_version: str | None, *, assume_yes: bool) -> bool:
     local_ver = _local_bakar_version()
     if local_ver and remote_version and remote_version != local_ver:
         dispatch_ssh.console.print(
-            f"[red]bakar mismatch[/]: local {local_ver!r} vs remote {remote_version!r}. The host's own bakar "
-            "is different (the parenthesised id is a content hash), so the result may not match a local "
-            "build. --yes runs it anyway, which is the user's decision."
+            f"[red]bakar mismatch[/]: local {escape(repr(local_ver))} vs remote {escape(repr(remote_version))}. "
+            "The host's own bakar is different (the parenthesised id is a content hash), so the result may not "
+            "match a local build. --yes runs it anyway, which is the user's decision."
         )
         if not assume_yes:
             return False
