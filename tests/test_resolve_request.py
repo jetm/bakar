@@ -36,7 +36,7 @@ from bakar.config import (
 from bakar.config_resolve import resolve
 from bakar.preset_config import PresetEntry
 from bakar.user_config import UserConfig
-from bakar.workspace_config import WorkspaceConfig, write_workspace_config
+from bakar.workspace_config import ConfigError, WorkspaceConfig, write_workspace_config
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -297,3 +297,20 @@ def test_family_is_explicit_false_defers_to_the_preset_family(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="conflicts with preset"):
         resolve(dataclasses.replace(request, family_is_explicit=True))
+
+
+@pytest.mark.parametrize("preset_family", ["nxp", "ti"])
+def test_qcom_preset_conflict_is_a_config_error(tmp_path, preset_family) -> None:
+    preset = PresetEntry(name="p", family=preset_family, manifest="preset.xml")
+    request = ResolveRequest(workspace=_nxp_workspace(tmp_path), bsp_family="qcom", preset=preset)
+
+    with pytest.raises(ConfigError, match="conflicts with preset"):
+        resolve(request)
+
+
+@pytest.mark.parametrize("preset_family", ["generic", "bbsetup"])
+def test_qcom_preset_without_a_vendor_family_keeps_qcom(tmp_path, preset_family) -> None:
+    preset = PresetEntry(name="p", family=preset_family, kas_yaml="preset.yml")
+    request = ResolveRequest(workspace=_nxp_workspace(tmp_path), bsp_family="qcom", preset=preset)
+
+    assert resolve(request).bsp_family == "qcom"

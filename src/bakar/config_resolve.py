@@ -396,7 +396,7 @@ def resolve(request: ResolveRequest) -> BuildConfig:
     ``family_is_explicit`` (default ``True``) marks whether ``bsp_family``
     came from an explicit user flag. When a caller-supplied ``bsp_family``
     disagrees with an active ``preset``'s family, the default raises
-    ``ValueError`` loudly. Pass ``family_is_explicit=False`` when
+    ``ConfigError`` (a ``ValueError``) loudly. Pass ``family_is_explicit=False`` when
     ``bsp_family`` was instead derived via a heuristic fallback default -
     in that case a disagreement silently defers to the preset's family
 
@@ -434,6 +434,8 @@ def resolve(request: ResolveRequest) -> BuildConfig:
     # explicit, concrete family (nxp/ti) that disagrees with the active preset's
     # family, that is a genuine conflict (e.g. a TI preset invoked with an NXP
     # manifest) - raise loudly instead of silently keeping the explicit value.
+    # "qcom" conflicts only with an NXP or TI preset: a preset cannot declare
+    # qcom, so a generic or bbsetup preset leaves the Qualcomm family alone.
     #
     # "generic" is excluded from the conflict check: it is the dispatch
     # classifier's fallback value for "not recognized as nxp/ti", not a
@@ -449,11 +451,17 @@ def resolve(request: ResolveRequest) -> BuildConfig:
     # not-explicit branch below does and why.
     if bsp_family is None:
         bsp_family = cast("BspFamily", preset.family) if preset is not None else "nxp"
-    elif preset is not None and bsp_family in ("nxp", "ti") and bsp_family != preset.family:
+    elif (
+        preset is not None
+        and bsp_family != preset.family
+        and (bsp_family in ("nxp", "ti") or (bsp_family == "qcom" and preset.family in ("nxp", "ti")))
+    ):
         if not family_is_explicit:
             bsp_family = cast("BspFamily", preset.family)
         else:
-            raise ValueError(
+            from bakar.workspace_config import ConfigError
+
+            raise ConfigError(
                 f"bsp_family={bsp_family!r} conflicts with preset {preset.name!r}'s family={preset.family!r}"
             )
 
