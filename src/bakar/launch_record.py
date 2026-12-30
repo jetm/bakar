@@ -14,13 +14,20 @@ the launch record's ``leader`` picks.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import socket
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from bakar import proc_tree
 from bakar.atomic_write import atomic_write_text
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Iterable
 
 _PID_FILENAME = "build.pid"
 _META_FILENAME = "build.meta.json"
@@ -36,10 +43,32 @@ def write_pid(run_dir: Path, pgid: int) -> None:
     atomic_write_text(run_dir / _PID_FILENAME, f"{pgid}\n")
 
 
+@contextlib.contextmanager
+def _record_lock(run_dir: Path) -> Generator[None]:
+    """Serialize a merge into the sidecar with other merges and with its removal.
+
+    The launcher and a ``bakar stop`` in another process both do these. The lock
+    is taken on the directory itself, so it leaves no file behind. A file system
+    that cannot lock a directory (NFS) runs the block without the lock.
+    """
+    try:
+        fd = os.open(run_dir, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        yield
+        return
+    try:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def remove_pid(run_dir: Path) -> None:
     """Remove ``run_dir/build.pid`` and ``build.meta.json``; no-op if absent."""
-    (run_dir / _PID_FILENAME).unlink(missing_ok=True)
-    (run_dir / _META_FILENAME).unlink(missing_ok=True)
+    with _record_lock(run_dir):
+        (run_dir / _PID_FILENAME).unlink(missing_ok=True)
+        (run_dir / _META_FILENAME).unlink(missing_ok=True)
 
 
 @dataclass(frozen=True)
@@ -53,12 +82,20 @@ class LaunchRecord:
     the kind of process that leads the group, ``"kas"`` or ``"bitbake"``; a
     record naming neither reads as ``"kas"``. ``host`` is the name of the host
     that launched the build, or ``None`` when the record holds none.
+
+    ``boot_id`` and ``leader_start`` (clock ticks since boot) tell the recorded
+    group leader from a later process with the same number; both are ``None`` in
+    a record an older bakar wrote. ``procs`` maps the pid of each process
+    :func:`record_procs` added to its start ticks.
     """
 
     pgid: int | None
     mode: str
     leader: str = _LEADER_KAS
     host: str | None = field(default=None, compare=False)
+    boot_id: str | None = field(default=None, compare=False)
+    leader_start: int | None = field(default=None, compare=False)
+    procs: dict[int, int] = field(default_factory=dict, compare=False)
 
 
 def write_launch_record(
@@ -71,15 +108,19 @@ def write_launch_record(
     """Write the ``build.meta.json`` sidecar and the ``build.pid`` back-compat file.
 
     The JSON sidecar records ``pgid``/``mode``/``leader`` so ``bakar stop`` can
-    target the build. ``write_pid`` is still called so a ``build.pid`` holding
-    the PGID exists for back-compat with tooling that only knows about the
-    pidfile.
+    target the build, and the boot id and the leader's start time so a later
+    process that got the same number is not taken for it. Call it before the
+    leader is reaped, or its start time cannot be read. ``write_pid`` is still
+    called so a ``build.pid`` holding the PGID exists for back-compat with
+    tooling that only knows about the pidfile.
     """
     payload = {
         "pgid": pgid,
         "mode": mode,
         "leader": leader,
         "host": socket.gethostname(),
+        "boot_id": proc_tree.boot_id(),
+        "leader_start": proc_tree.proc_start_ticks(pgid),
     }
     atomic_write_text(run_dir / _META_FILENAME, json.dumps(payload) + "\n")
     write_pid(run_dir, pgid)
@@ -119,24 +160,52 @@ def _read_lenient(path: Path) -> str:
     return path.read_bytes().decode(errors="replace")
 
 
-def _parse_meta(run_dir: Path) -> LaunchRecord | None:
-    """The sidecar's record, or ``None`` when it is missing or unparseable."""
+def _load_meta(run_dir: Path) -> dict | None:
+    """The sidecar's JSON object, or ``None`` when it is missing or unparseable."""
     try:
         raw = _read_lenient(run_dir / _META_FILENAME)
         obj = json.loads(raw)
     except OSError, ValueError:
         return None
-    if not isinstance(obj, dict):
-        return None
-    pgid = obj.get("pgid")
+    return obj if isinstance(obj, dict) else None
+
+
+def _parse_meta(run_dir: Path) -> LaunchRecord | None:
+    """The sidecar's record, or ``None`` when it is missing or unparseable."""
+    obj = _load_meta(run_dir)
+    return None if obj is None else _record_from(obj)
+
+
+def _record_from(obj: dict) -> LaunchRecord:
+    """Build the record from the sidecar's object; a field of the wrong type reads as absent."""
     mode = obj.get("mode")
     host = obj.get("host")
+    boot = obj.get("boot_id")
     return LaunchRecord(
         host=host if isinstance(host, str) else None,
-        pgid=pgid if isinstance(pgid, int) and not isinstance(pgid, bool) else None,
+        pgid=_int_or_none(obj.get("pgid")),
         mode=mode if mode == _HOST_MODE else _UNKNOWN_MODE,
         leader=_LEADER_BITBAKE if obj.get("leader") == _LEADER_BITBAKE else _LEADER_KAS,
+        boot_id=boot if isinstance(boot, str) else None,
+        leader_start=_int_or_none(obj.get("leader_start")),
+        procs=_procs_from(obj.get("procs")),
     )
+
+
+def _int_or_none(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _procs_from(value: object) -> dict[int, int]:
+    """``pid -> start`` of the well-formed entries of the sidecar's ``procs`` list."""
+    procs: dict[int, int] = {}
+    for entry in value if isinstance(value, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        pid, start = _int_or_none(entry.get("pid")), _int_or_none(entry.get("start"))
+        if pid is not None and 0 < pid <= _PID_MAX and start is not None:
+            procs[pid] = start
+    return procs
 
 
 def unreadable_launch_files(run_dir: Path) -> list[Path]:
@@ -174,14 +243,17 @@ def is_build_running(run_dir: Path) -> tuple[bool, int | None, bool]:
 
     - ``pgid`` is the recorded process-group id, or ``None`` when the pidfile
       is missing or unparseable.
-    - ``live`` is True iff ``os.killpg(pgid, 0)`` confirms the group exists.
+    - ``live`` is True iff ``os.killpg(pgid, 0)`` confirms the group exists and
+      the record does not prove that the number was reused (see
+      :func:`leader_identity_matches`).
     - ``cmdline_ok`` is True iff ``/proc/<pgid>/cmdline`` is readable and is the
       kind of process the launch record's ``leader`` names. For ``kas`` any
       null-separated field containing ``kas`` matches. That is a substring test,
       so a still-running build launched by an older bakar also matches; keep it
       a substring test. For ``bitbake`` a field must contain
       ``setup-environment`` or have the exact base name ``bitbake``. It is False
-      when the process is dead or the procfs entry is unreadable.
+      when the process is dead or the procfs entry is unreadable, and when the
+      record holds the leader's start time and the process does not have it.
     """
     pid_file = run_dir / _PID_FILENAME
     try:
@@ -210,7 +282,77 @@ def is_build_running(run_dir: Path) -> tuple[bool, int | None, bool]:
         # alive and let the cmdline check decide identity.
         pass
 
-    return (True, pgid, _leader_matches(pgid, read_launch_record(run_dir).leader) is True)
+    record = read_launch_record(run_dir)
+    verdict = leader_identity_matches(record)
+    if verdict is False:
+        return (False, pgid, False)
+    verified = verdict is True or record.leader_start is None
+    return (True, pgid, verified and _leader_matches(pgid, record.leader) is True)
+
+
+def leader_identity_matches(record: LaunchRecord) -> bool | None:
+    """Whether the process at the recorded PGID is the recorded group leader.
+
+    ``False`` proves that the recorded group is gone: its number now belongs to
+    another process, or the record is from another boot. ``None`` proves nothing:
+    the record holds no identity, or no process has the number, in which case
+    members of the group can still be running.
+    """
+    if record.pgid is None or record.leader_start is None:
+        return None
+    if record.boot_id != proc_tree.boot_id():
+        return False
+    start = proc_tree.proc_start_ticks(record.pgid)
+    return None if start is None else start == record.leader_start
+
+
+def record_procs(run_dir: Path, pids: Iterable[int]) -> bool:
+    """Add the identities (pid and start ticks) of ``pids`` to the sidecar.
+
+    Call it only while each pid is known to be this build's. A pid that is
+    already gone is left out, and a recorded pid with another start time is
+    replaced, because the process recorded before has ended. Nothing is written
+    when nothing changes, so a poll loop may call it on every turn.
+
+    Returns False, and writes nothing, when there is no usable sidecar, when it
+    names no boot (an older bakar wrote it), when it names another host or boot,
+    or when the write fails. Never raises ``OSError``.
+    """
+    with _record_lock(run_dir):
+        obj = _load_meta(run_dir)
+        if obj is None:
+            return False
+        record = _record_from(obj)
+        if not _is_this_boot(record):
+            return False
+        seen = {pid: start for pid in pids if (start := proc_tree.proc_start_ticks(pid)) is not None}
+        merged = record.procs | seen
+        if merged == record.procs:
+            return True
+        obj["procs"] = [{"pid": pid, "start": start} for pid, start in sorted(merged.items())]
+        try:
+            atomic_write_text(run_dir / _META_FILENAME, json.dumps(obj) + "\n")
+        except OSError:
+            return False
+        return True
+
+
+def live_procs(run_dir: Path) -> list[int]:
+    """Return the pids of the recorded processes that still run, sorted.
+
+    Holds only what :func:`record_procs` added, so not the group leader. Empty
+    when the record is from another host or boot, or names neither.
+    """
+    record = read_launch_record(run_dir)
+    if not _is_this_boot(record):
+        return []
+    return sorted(pid for pid, start in record.procs.items() if proc_tree.identity_alive(pid, start))
+
+
+def _is_this_boot(record: LaunchRecord) -> bool:
+    """True when the record's pids and start ticks were taken on this host in this boot."""
+    # Both: a container shares the boot id of its host but has its own pids.
+    return record.boot_id is not None and record.boot_id == proc_tree.boot_id() and record.host == socket.gethostname()
 
 
 def _leader_matches(pgid: int, leader: str) -> bool | None:

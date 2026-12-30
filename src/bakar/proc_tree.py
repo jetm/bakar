@@ -192,13 +192,57 @@ def _proc_ppid(pid: int, proc_root: Path = _PROC_ROOT) -> int | None:
     return None
 
 
+def _stat_after_name(pid: int, proc_root: Path) -> list[str]:
+    """Fields 3 and up of ``/proc/<pid>/stat``; [] when unreadable."""
+    try:
+        raw = (proc_root / str(pid) / "stat").read_bytes()
+    except OSError:
+        return []
+    # The command name, in parentheses, may itself hold spaces, ")" and any byte.
+    return raw.decode("utf-8", "replace").rpartition(")")[2].split()
+
+
+def boot_id(proc_root: Path = _PROC_ROOT) -> str | None:
+    """Return the kernel's id for this boot, or None when unreadable."""
+    try:
+        return (proc_root / "sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError, ValueError:
+        return None
+
+
+def proc_start_ticks(pid: int, proc_root: Path = _PROC_ROOT) -> int | None:
+    """Return when ``pid`` started, in clock ticks since boot, or None when unreadable.
+
+    Together with :func:`boot_id` and the pid this names one process: the value
+    does not move with the wall clock, and a reused pid has another one. A
+    zombie still has it.
+    """
+    try:
+        return int(_stat_after_name(pid, proc_root)[19])
+    except ValueError, IndexError:
+        return None
+
+
+def identity_alive(pid: int, start: int, proc_root: Path = _PROC_ROOT) -> bool:
+    """True while ``pid`` is the process that started at ``start`` ticks and is no zombie.
+
+    The caller must know that ``start`` was taken in the current boot.
+    """
+    fields = _stat_after_name(pid, proc_root)
+    try:
+        return int(fields[19]) == start and fields[0] not in ("Z", "X")
+    except ValueError, IndexError:
+        return False
+
+
 def _proc_started(pid: int, proc_root: Path = _PROC_ROOT) -> float | None:
     """Return when ``pid`` started, in seconds since the epoch, or None when unreadable."""
+    ticks = proc_start_ticks(pid, proc_root)
+    if ticks is None:
+        return None
     try:
-        # The command name, in parentheses, may itself hold spaces and ")".
-        after_name = (proc_root / str(pid) / "stat").read_text().rpartition(")")[2].split()
         boot = next(line for line in (proc_root / "stat").read_text().splitlines() if line.startswith("btime "))
-        return int(boot.split()[1]) + int(after_name[19]) / os.sysconf("SC_CLK_TCK")
+        return int(boot.split()[1]) + ticks / os.sysconf("SC_CLK_TCK")
     except OSError, ValueError, IndexError, StopIteration:
         return None
 
