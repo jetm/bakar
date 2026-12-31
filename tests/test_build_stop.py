@@ -364,7 +364,9 @@ def test_second_interrupt_still_ends_a_child_that_ignores_sigterm(
 ) -> None:
     ready = tmp_path / "ready"
     child = subprocess.Popen(
-        ["bash", "-c", 'trap "" TERM INT; : > "$1"; while :; do sleep 0.1; done', "bash", str(ready)],
+        # Bounded to about two minutes: if pytest dies before the cleanup below,
+        # an endless copy holds up the next shutdown until systemd kills it.
+        ["bash", "-c", 'trap "" TERM INT; : > "$1"; for _ in {1..1200}; do sleep 0.1; done', "bash", str(ready)],
         start_new_session=True,
     )
     timers = [threading.Timer(delay, _interrupt_self) for delay in (0.1, 0.25)]

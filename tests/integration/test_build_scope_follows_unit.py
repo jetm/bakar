@@ -29,8 +29,9 @@ if TYPE_CHECKING:
 
 pytestmark = [pytest.mark.integration, pytest.mark.real_home]
 
-# Ends on SIGKILL only, as bitbake's server does for its first 30 seconds.
-_STUBBORN = ["bash", "-c", "trap '' TERM; while :; do sleep 0.1; done"]
+# Ends on SIGKILL only, as bitbake's server does for its first 30 seconds. It
+# gives up after about two minutes, so a leaked copy cannot hold up a shutdown.
+_STUBBORN = ["bash", "-c", "trap '' TERM; for _ in {1..1200}; do sleep 0.1; done"]
 
 
 def _systemctl(*args: str) -> str:
